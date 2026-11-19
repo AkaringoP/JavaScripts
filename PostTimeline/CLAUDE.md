@@ -31,6 +31,14 @@ Unsupported source URLs cause the script to exit silently.
 - Custom CSS tooltips (`.pt-tooltip` / `.pt-tip`) used instead of native `title` to support colored delta text
 - Delta colors in tooltips: red = sniper (source→asset < 60s AND asset→post < 15s), green = archive dig (source→asset ≥ 30d)
 
+## Source Date Cache
+- GM storage keys `pt_cache_v1_<type>:<id>` (Bluesky: `bluesky:<handle>:<rkey>`, DeviantArt: `deviantart:<url>`). X is never cached (pure calculation).
+- Value is an object `{d, t, x?}`: `d` = normalized ISO date (or `null` for a negative entry, only valid with `x`), `t` = write time (ms), `x` = optional expiry (ms). Legacy v1.3 values are plain strings and read as `{d, t: 0}`.
+- Every date passes `normalizeDate()` before it is shown or stored; anything that fails validation reads as a cache miss.
+- Bounded: `CACHE_MAX_ENTRIES` (2000). Every `CACHE_PRUNE_INTERVAL` (50) writes, counted in `pt_cache_writes`, `pruneCache()` deletes oldest entries down to `CACHE_PRUNE_TARGET` (1800): unreadable/expired first, then legacy, then by `t`. A missing counter prunes on the first write, so upgraded installs shrink right away.
+- Why bounded: userscript managers hand the script its whole storage on every page load, and Danbooru does a full page load per post.
+- Needs `@grant GM_listValues` and `GM_deleteValue`; pruning is skipped if a manager lacks them.
+
 ## Turbo Lifecycle
 - `turbo:load` triggers `init()` on Turbo navigation
 - `turbo:before-visit` triggers `cleanup()` to clear refresh interval

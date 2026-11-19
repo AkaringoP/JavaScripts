@@ -13,6 +13,8 @@
 // @grant        GM_cookie.list
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @connect      pixiv.net
 // @connect      public.api.bsky.app
@@ -954,6 +956,125 @@
   const CACHE_KEY_PREFIX = 'pt_cache_v1_';
 
   /**
+   * @const {number} Maximum number of cached source dates. Userscript
+   * managers hand a script its whole storage on every page load, so the
+   * cache must stay small (about 100 bytes per entry, ~200 KB at the cap).
+   */
+  const CACHE_MAX_ENTRIES = 2000;
+
+  /** @const {number} Entry count a prune trims the cache down to. */
+  const CACHE_PRUNE_TARGET = 1800;
+
+  /** @const {number} Prune at most once per this many cache writes. */
+  const CACHE_PRUNE_INTERVAL = 50;
+
+  /**
+   * @const {string} GM storage key counting cache writes since the last
+   * prune. Deliberately outside CACHE_KEY_PREFIX so it is not an entry.
+   */
+  const CACHE_WRITE_COUNT_KEY = 'pt_cache_writes';
+
+  /**
+   * A cached source date, stored as an object under a CACHE_KEY_PREFIX key.
+   * @typedef {Object} CacheEntry
+   * @property {?string} d - ISO 8601 date, or null for a negative entry
+   *     ("this source has no date"), which is only valid with an expiry.
+   * @property {number} t - Write time (epoch ms). Legacy v1 values, which
+   *     were plain date strings, read as 0 so pruning removes them first.
+   * @property {number} [x] - Expiry (epoch ms). Absent means no expiry.
+   */
+
+  /**
+   * Reads and validates a cache entry. Accepts the current object format and
+   * legacy v1 plain-string values. Missing, malformed, expired, or invalid
+   * entries read as a miss (null).
+   * @param {string} key
+   * @return {?CacheEntry}
+   */
+  function readCacheEntry(key) {
+    const raw = GM_getValue(key, null);
+    if (typeof raw === 'string') {
+      const d = normalizeDate(raw);
+      return d ? {d, t: 0} : null;
+    }
+    if (!raw || typeof raw !== 'object') return null;
+
+    const hasExpiry = Number.isFinite(raw.x);
+    if (hasExpiry && Date.now() >= raw.x) return null;
+    const t = Number.isFinite(raw.t) ? raw.t : 0;
+    if (raw.d === null) {
+      // A negative entry without an expiry would stick forever; ignore it.
+      return hasExpiry ? {d: null, t, x: raw.x} : null;
+    }
+    const d = typeof raw.d === 'string' ? normalizeDate(raw.d) : null;
+    if (!d) return null;
+    return hasExpiry ? {d, t, x: raw.x} : {d, t};
+  }
+
+  /**
+   * Writes a cache entry and counts the write toward the next prune.
+   * @param {string} key
+   * @param {?string} date - Normalized ISO 8601 date, or null for a negative
+   *     entry. Negative entries are written only when ttlMs is given.
+   * @param {{ttlMs: (number|undefined)}=} opts
+   */
+  function writeCacheEntry(key, date, {ttlMs} = {}) {
+    const hasTtl = Number.isFinite(ttlMs) && ttlMs > 0;
+    if (date === null && !hasTtl) return;
+    const now = Date.now();
+    /** @type {CacheEntry} */
+    const entry = {d: date, t: now};
+    if (hasTtl) entry.x = now + ttlMs;
+    GM_setValue(key, entry);
+    countCacheWrite();
+  }
+
+  /**
+   * Counts a cache write and, every CACHE_PRUNE_INTERVAL writes, schedules a
+   * prune after the current rendering work. The counter lives in GM storage
+   * and is shared by all tabs; an increment lost to a race only delays the
+   * next prune. A missing counter (first run after install or after the
+   * upgrade from the unbounded v1.3 cache) prunes on the first write.
+   */
+  function countCacheWrite() {
+    const stored = GM_getValue(CACHE_WRITE_COUNT_KEY, CACHE_PRUNE_INTERVAL - 1);
+    const count = (Number(stored) || 0) + 1;
+    if (count < CACHE_PRUNE_INTERVAL) {
+      GM_setValue(CACHE_WRITE_COUNT_KEY, count);
+      return;
+    }
+    GM_setValue(CACHE_WRITE_COUNT_KEY, 0);
+    setTimeout(pruneCache, 0);
+  }
+
+  /**
+   * When the cache holds more than CACHE_MAX_ENTRIES entries, deletes the
+   * oldest until CACHE_PRUNE_TARGET remain. Unreadable and expired entries
+   * go first, then legacy v1 entries, then by write time. Does nothing if
+   * the userscript manager lacks GM_listValues / GM_deleteValue.
+   */
+  function pruneCache() {
+    if (typeof GM_listValues !== 'function' ||
+        typeof GM_deleteValue !== 'function') {
+      return;
+    }
+    try {
+      const keys =
+        GM_listValues().filter((k) => k.startsWith(CACHE_KEY_PREFIX));
+      if (keys.length <= CACHE_MAX_ENTRIES) return;
+      const ranked = keys.map((key) => {
+        const entry = readCacheEntry(key);
+        return {key, t: entry ? entry.t : -1};
+      });
+      ranked.sort((a, b) => a.t - b.t);
+      const excess = ranked.length - CACHE_PRUNE_TARGET;
+      for (const {key} of ranked.slice(0, excess)) GM_deleteValue(key);
+    } catch (e) {
+      console.warn('[PostTimeline] cache prune failed:', e);
+    }
+  }
+
+  /**
    * Builds a stable cache key from a source descriptor.
    * @param {{type: string, [key: string]: string}} source
    * @return {string}
@@ -979,7 +1100,8 @@
    * persisted so that logging in (or transient failures recovering) shows
    * fresh data on the next visit instead of a stale unavailable state.
    *
-   * No TTL: per-work publication dates on these platforms are immutable.
+   * No TTL on dates: per-work publication dates on these platforms are
+   * immutable. Total size is bounded by CACHE_MAX_ENTRIES instead.
    *
    * @param {{type: string, [key: string]: string}} source
    * @return {Promise<SourceDateResult>}
@@ -988,12 +1110,11 @@
     if (source.type === 'twitter') return fetchSourceDate(source);
 
     const cacheKey = buildCacheKey(source);
-    // A cached value that fails validation is treated as a cache miss.
-    const cached = normalizeDate(GM_getValue(cacheKey, null));
-    if (cached) return {date: cached};
+    const cached = readCacheEntry(cacheKey);
+    if (cached?.d) return {date: cached.d};
 
     const result = await fetchSourceDate(source);
-    if (result.date) GM_setValue(cacheKey, result.date);
+    if (result.date) writeCacheEntry(cacheKey, result.date);
     return result;
   }
 
