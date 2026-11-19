@@ -2,7 +2,7 @@
 // @name         Danbooru Post Timeline
 // @namespace    https://github.com/AkaringoP
 // @version      1.3
-// @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt) and when it was first uploaded to Danbooru as a media asset.
+// @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt, plus Tumblr, Weibo, Patreon and more via Danbooru's source data) and when it was first uploaded to Danbooru as a media asset.
 // @author       AkaringoP
 // @license      MIT
 // @match        *://danbooru.donmai.us/posts/*
@@ -406,12 +406,17 @@
   }
 
   /**
-   * Detects the source platform of the current post.
+   * Detects the source platform of the current post. Every descriptor carries
+   * the source URL as `pageUrl` so a failed platform lookup can fall back to
+   * Danbooru's source data for the same page.
    * @return {{type: string, label: string, [key: string]: string}|null}
    */
   function detectSource() {
     const sourceUrl = getSourceUrl();
-    return sourceUrl ? detectSourceFromUrl(sourceUrl) : null;
+    if (!sourceUrl) return null;
+    const source = detectSourceFromUrl(sourceUrl) ??
+      detectDanbooruFallbackSource(sourceUrl);
+    return source ? {...source, pageUrl: sourceUrl} : null;
   }
 
   /**
@@ -528,6 +533,99 @@
       if (post) return {type: 'fanbox', label: 'Fanbox', id: post[1]};
     }
 
+    return null;
+  }
+
+  /**
+   * Sites whose date comes from Danbooru's /source.json (`published_at`).
+   * Only sites whose Danbooru extractor implements published_at are listed,
+   * because every lookup costs a request against a shared rate limit and
+   * makes Danbooru's server fetch the URL. Re-post sites (Pinterest, Duitang,
+   * Minitokyo) are left out on purpose: their date is when someone re-posted
+   * the work, not when the artist published it.
+   *
+   * - domains: hostname equals the domain or is a subdomain of it.
+   * - hosts: hostname must equal one of these exactly.
+   * - excludeDomains: rejected even if `domains` matches (image CDNs whose
+   *   URLs have no file extension, unsupported sections).
+   * - path: if set, the pathname must match it.
+   * - imageUrlOk: image/video URLs are accepted too. Elsewhere such URLs are
+   *   skipped, since most extractors return no date for them.
+   *
+   * @const {!ReadonlyArray<{label: string,
+   *     domains: (Array<string>|undefined),
+   *     hosts: (Array<string>|undefined),
+   *     excludeDomains: (Array<string>|undefined),
+   *     path: (RegExp|undefined), imageUrlOk: (boolean|undefined)}>}
+   */
+  const DANBOORU_FALLBACK_SITES = Object.freeze([
+    {label: 'Tumblr', domains: ['tumblr.com'],
+      excludeDomains: ['media.tumblr.com']},
+    {label: 'Weibo', domains: ['weibo.com', 'weibo.cn']},
+    {label: 'Lofter', domains: ['lofter.com']},
+    {label: 'Bilibili', domains: ['bilibili.com'],
+      excludeDomains: ['live.bilibili.com']},
+    {label: 'Patreon', domains: ['patreon.com']},
+    {label: 'Newgrounds', domains: ['newgrounds.com']},
+    {label: 'Itaku', domains: ['itaku.ee']},
+    {label: 'Boosty', domains: ['boosty.to'],
+      excludeDomains: ['images.boosty.to']},
+    {label: 'TikTok', domains: ['tiktok.com']},
+    // Image URLs carry the upload hour in their path.
+    {label: 'Mihuashi', domains: ['mihuashi.com'], imageUrlOk: true},
+    {label: 'Huajia', hosts: ['huajia.163.com']},
+    {label: 'Taittsuu', domains: ['taittsuu.com']},
+    {label: 'Yachiyo Room', domains: ['yachiyo-room.com']},
+    {label: 'Baraag', domains: ['baraag.net']},
+    // Tweet image URLs with no known tweet. The date is the media upload
+    // time, decoded from the snowflake media ID.
+    {label: 'X', hosts: ['pbs.twimg.com', 'video.twimg.com'],
+      imageUrlOk: true},
+    // Forms of supported platforms that their own fetchers cannot handle.
+    {label: 'Pixiv', hosts: ['www.pixiv.net', 'pixiv.net'],
+      path: /^\/novel\/(?:show\.php$|series\/\d+(?:\/|$))/},
+    {label: 'DeviantArt', hosts: ['www.deviantart.com', 'deviantart.com'],
+      path: /^\/deviation\/\d+(?:\/|$)/},
+  ]);
+
+  /**
+   * Path endings of image/video URLs: the ones Danbooru treats as such
+   * (Source::URL#image_url?) plus Tumblr's .pnj/.gifv.
+   * @const {!RegExp}
+   */
+  const MEDIA_PATH_RE =
+    /\.(?:jpe?g|png|gif|webp|webm|avif|mp4|swf|flac|mp3|ogg|wav|pnj|gifv)$/i;
+
+  /**
+   * Returns a Danbooru-fallback descriptor if the URL belongs to a site in
+   * DANBOORU_FALLBACK_SITES, else null.
+   * @param {string} sourceUrl
+   * @return {{type: string, label: string, url: string}|null}
+   */
+  function detectDanbooruFallbackSource(sourceUrl) {
+    let url;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname;
+    const path = url.pathname;
+    const isMedia = MEDIA_PATH_RE.test(path);
+
+    for (const site of DANBOORU_FALLBACK_SITES) {
+      const hostOk =
+        (site.domains ?? []).some((d) => hostMatches(host, d)) ||
+        (site.hosts ?? []).includes(host);
+      if (!hostOk) continue;
+      if ((site.excludeDomains ?? []).some((d) => hostMatches(host, d))) {
+        continue;
+      }
+      if (site.path && !site.path.test(path)) continue;
+      if (isMedia && !site.imageUrlOk) continue;
+      return {type: 'danbooru', label: site.label, url: sourceUrl};
+    }
     return null;
   }
 
@@ -1154,6 +1252,309 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Danbooru fallback (/source.json published_at)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Platforms whose own lookup can fail (login walls, pre-snowflake tweets,
+   * transient errors) and for which Danbooru also reports published_at.
+   * Fanbox, Fantia, Seiga and ArtStation are absent: Danbooru has no
+   * published_at for them.
+   * @const {!ReadonlySet<string>}
+   */
+  const DANBOORU_FALLBACK_TYPES =
+    new Set(['pixiv', 'twitter', 'bluesky', 'deviantart', 'pawoo']);
+
+  /**
+   * @const {number} Client-side timeout for /source.json (ms). Danbooru
+   * allows 20 s per outbound request and an extractor may make several;
+   * aborting early would only waste the rate-limit point already spent.
+   */
+  const DANBOORU_SOURCE_TIMEOUT_MS = 30_000;
+
+  /** @const {number} How long "Danbooru has no date" is cached (7 days). */
+  const DANBOORU_NO_DATE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  /**
+   * @const {number} How long a Danbooru 5xx is cached (1 hour). An extractor
+   * that crashes on a URL usually crashes again, and every retry costs a
+   * rate-limit point.
+   */
+  const DANBOORU_ERROR_TTL_MS = 60 * 60 * 1000;
+
+  /**
+   * @const {number} Longer URLs are not looked up at all. They could not be
+   * cached (key size), so a post whose source was set to a long allowlisted
+   * URL would otherwise cost a rate-limit point on every visit. Danbooru's
+   * normalized page URLs are far shorter.
+   */
+  const DANBOORU_MAX_URL_LENGTH = 300;
+
+  /**
+   * @const {string} GM storage key: epoch ms until which no tab sends
+   * /source.json requests.
+   */
+  const SOURCE_BACKOFF_KEY = 'pt_source_backoff_until';
+
+  /** @const {number} Pause after a 429 from /source.json (ms). */
+  const SOURCE_RATE_LIMIT_BACKOFF_MS = 60_000;
+
+  /**
+   * @const {number} Longest pause ever applied (ms). A stored pause further
+   * in the future than this (clock change, bad header) is ignored, so the
+   * fallback cannot be switched off indefinitely.
+   */
+  const SOURCE_BACKOFF_MAX_MS = 5 * 60_000;
+
+  /**
+   * @const {string} GM storage key for the script's own request budget
+   * `{p: points, at: epoch ms}`, shared by all tabs.
+   */
+  const SOURCE_LOCAL_BUDGET_KEY = 'pt_source_budget';
+
+  /**
+   * @const {number} Most /source.json requests the script sends in a burst.
+   * It refills at Danbooru's rate, so on its own the script never takes more
+   * than this from Danbooru's 50-point bucket. This holds even where the
+   * X-Rate-Limit header cannot be read.
+   */
+  const SOURCE_LOCAL_BURST = 30;
+
+  /**
+   * @const {number} Rate-limit points left for the user's own source lookups.
+   * Danbooru's /source.json budget (`sources:show`: 50 burst, 1 point per
+   * 3 s) is shared with the upload page's and post editor's "Fetch source
+   * data" and the commentary fetcher, so the script stops here instead of
+   * draining it.
+   */
+  const SOURCE_BUDGET_RESERVE = 10;
+
+  /** @const {number} Points to let the budget refill to after a pause. */
+  const SOURCE_BUDGET_RESUME_AT = 20;
+
+  /** @const {number} Danbooru refills one point every 3 s (20 per minute). */
+  const SOURCE_POINT_REFILL_MS = 3_000;
+
+  /**
+   * Whether the current Danbooru user is logged in. /source.json rejects
+   * anonymous users, so there is no point sending the request. Reads the
+   * `data-current-user-is-anonymous` attribute Danbooru puts on <body>.
+   * @return {boolean}
+   */
+  function isDanbooruLoggedIn() {
+    return document.body?.dataset.currentUserIsAnonymous !== 'true';
+  }
+
+  /**
+   * Reads the stored pause end, ignoring values beyond the maximum pause.
+   * @return {number} Epoch ms, or 0 if no valid pause is stored.
+   */
+  function readSourceBackoff() {
+    const until = Number(GM_getValue(SOURCE_BACKOFF_KEY, 0)) || 0;
+    return until > Date.now() + SOURCE_BACKOFF_MAX_MS ? 0 : until;
+  }
+
+  /** @return {boolean} True while a rate-limit pause is in effect. */
+  function isSourceBackoffActive() {
+    return readSourceBackoff() > Date.now();
+  }
+
+  /**
+   * Pauses /source.json requests in every tab for `durationMs` (capped at
+   * SOURCE_BACKOFF_MAX_MS), unless a longer pause is already in effect.
+   * @param {number} durationMs
+   */
+  function extendSourceBackoff(durationMs) {
+    const until = Date.now() + Math.min(durationMs, SOURCE_BACKOFF_MAX_MS);
+    if (until > readSourceBackoff()) GM_setValue(SOURCE_BACKOFF_KEY, until);
+  }
+
+  /**
+   * Takes one point from the script's own request budget (SOURCE_LOCAL_BURST
+   * points, refilled one per SOURCE_POINT_REFILL_MS). A lost update from a
+   * cross-tab race costs at most one extra request.
+   * @return {boolean} False if the budget is empty; send no request then.
+   */
+  function takeLocalSourcePoint() {
+    const now = Date.now();
+    const saved = GM_getValue(SOURCE_LOCAL_BUDGET_KEY, null);
+    let points = SOURCE_LOCAL_BURST;
+    if (saved && Number.isFinite(saved.p) && Number.isFinite(saved.at) &&
+        saved.at <= now) {
+      points = Math.min(SOURCE_LOCAL_BURST,
+          saved.p + (now - saved.at) / SOURCE_POINT_REFILL_MS);
+    }
+    if (points < 1) return false;
+    GM_setValue(SOURCE_LOCAL_BUDGET_KEY, {p: points - 1, at: now});
+    return true;
+  }
+
+  /**
+   * Reads the remaining rate-limit points from Danbooru's `X-Rate-Limit`
+   * response header and pauses requests when they drop to the reserve. Only
+   * the point values are used; the keys (which contain the user ID, IP
+   * subnet and session ID) are neither stored nor logged.
+   * @param {!Response} res
+   */
+  function applySourceBudget(res) {
+    const header = res.headers.get('X-Rate-Limit');
+    if (!header) return;
+    let points;
+    try {
+      points = Object.values(JSON.parse(header)?.limits ?? {})
+          .map(Number)
+          .filter(Number.isFinite);
+    } catch {
+      return;
+    }
+    if (!points.length) return;
+    const remaining = Math.min(...points);
+    if (remaining <= SOURCE_BUDGET_RESERVE) {
+      extendSourceBackoff(
+          (SOURCE_BUDGET_RESUME_AT - remaining) * SOURCE_POINT_REFILL_MS);
+    }
+  }
+
+  /**
+   * Resolves once the tab is visible. Tabs opened in the background wait,
+   * so opening dozens of posts at once does not spend the shared budget on
+   * pages nobody is looking at yet.
+   * @return {!Promise<void>}
+   */
+  function waitUntilVisible() {
+    if (document.visibilityState !== 'hidden') return Promise.resolve();
+    return new Promise((resolve) => {
+      const onChange = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', onChange);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', onChange);
+    });
+  }
+
+  /**
+   * One /source.json request. JSON only — never /source.js, which returns a
+   * script to execute.
+   * @param {string} pageUrl
+   * @return {!Promise<{date: ?string, negativeTtlMs: (number|undefined)}>}
+   *     `negativeTtlMs` is set when "no date" should be cached.
+   */
+  async function requestDanbooruSourceDate(pageUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(
+        () => controller.abort(), DANBOORU_SOURCE_TIMEOUT_MS);
+    activeRequests.push({abort: () => controller.abort()});
+    try {
+      const res = await fetch(
+          `/source.json?${new URLSearchParams({url: pageUrl})}`,
+          {signal: controller.signal, headers: {Accept: 'application/json'}});
+      applySourceBudget(res);
+      if (res.status === 429) {
+        // Requests while limited add a penalty, so stop instead of retrying.
+        extendSourceBackoff(SOURCE_RATE_LIMIT_BACKOFF_MS);
+        return {date: null};
+      }
+      if (res.status >= 500) {
+        return {date: null, negativeTtlMs: DANBOORU_ERROR_TTL_MS};
+      }
+      if (!res.ok) return {date: null};
+      const data = await res.json();
+      const date = normalizeDate(data?.published_at);
+      return date ?
+        {date} : {date: null, negativeTtlMs: DANBOORU_NO_DATE_TTL_MS};
+    } catch (e) {
+      console.warn('[PostTimeline] Danbooru source request failed:', e);
+      return {date: null};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Gets a source date from Danbooru's /source.json, with caching. Results
+   * are cached under `danbooru:<url>` (dates and "no date"), except that a
+   * date found for a platform with its own cache key is stored there, so the
+   * next visit skips both lookups.
+   * @param {string} pageUrl - The normalized source URL of the post.
+   * @param {?string=} platformCacheKey - Where to store a found date instead.
+   * @return {!Promise<SourceDateResult>}
+   */
+  async function fetchDanbooruDateCached(pageUrl, platformCacheKey = null) {
+    if (pageUrl.length > DANBOORU_MAX_URL_LENGTH) return {date: null};
+    const cacheKey = `${CACHE_KEY_PREFIX}danbooru:${pageUrl}`;
+    const cached = readCacheEntry(cacheKey);
+    if (cached) return {date: cached.d};
+
+    if (!isDanbooruLoggedIn()) return {date: null};
+    await waitUntilVisible();
+    if (isSourceBackoffActive() || !takeLocalSourcePoint()) {
+      return {date: null};
+    }
+
+    const {date, negativeTtlMs} = await requestDanbooruSourceDate(pageUrl);
+    if (date) {
+      writeCacheEntry(platformCacheKey ?? cacheKey, date);
+    } else if (negativeTtlMs) {
+      writeCacheEntry(cacheKey, null, {ttlMs: negativeTtlMs});
+    }
+    return {date};
+  }
+
+  /**
+   * Whether the source URL is exactly the page URL Danbooru emits for the
+   * extracted ID. Only then may a date Danbooru found for that URL be stored
+   * under the platform's own cache key, which every post of the same work
+   * reads. Otherwise a crafted source that Danbooru reads differently from
+   * the script (or a Pixiv image URL, whose date is the file's, not the
+   * work's) could overwrite the work's date for good.
+   * @param {{type: string, pageUrl: string, [key: string]: string}} source
+   * @return {boolean}
+   */
+  function isCanonicalPageUrl(source) {
+    switch (source.type) {
+      case 'pixiv':
+        return source.pageUrl === `https://www.pixiv.net/artworks/${source.id}`;
+      case 'bluesky':
+        return source.pageUrl ===
+          `https://bsky.app/profile/${source.handle}/post/${source.rkey}`;
+      case 'pawoo':
+        return new RegExp(
+            `^https://pawoo\\.net/(?:@[\\w.-]+|web/statuses)/${source.id}$`)
+            .test(source.pageUrl);
+      case 'deviantart':
+        // Its cache key is the URL itself, so the two cannot disagree.
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Resolves the source date for a detected source: the platform's own
+   * lookup first, then Danbooru's source data if that found nothing and
+   * Danbooru supports the platform. Login-required results are returned as
+   * is so the "log in" link still shows.
+   * @param {{type: string, label: string, pageUrl: string,
+   *     [key: string]: string}} source
+   * @return {!Promise<SourceDateResult>}
+   */
+  async function resolveSourceDate(source) {
+    if (source.type === 'danbooru') {
+      return fetchDanbooruDateCached(source.url);
+    }
+    const primary = await fetchSourceDateCached(source);
+    if (primary.date || primary.loginRequired ||
+        !DANBOORU_FALLBACK_TYPES.has(source.type)) {
+      return primary;
+    }
+    // X has no platform cache key (its date is computed, not fetched).
+    const platformKey =
+      isCanonicalPageUrl(source) ? buildCacheKey(source) : null;
+    return fetchDanbooruDateCached(source.pageUrl, platformKey);
+  }
+
+  // ---------------------------------------------------------------------------
   // Settings
   // ---------------------------------------------------------------------------
 
@@ -1538,7 +1939,7 @@
       // Fetch both dates in parallel.
       const [assetDate, sourceResult] = await Promise.all([
         mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : Promise.resolve(null),
-        fetchSourceDateCached(source),
+        resolveSourceDate(source),
       ]);
       const sourceDate = sourceResult.date;
       const loginOpts = sourceResult.loginRequired

@@ -25,6 +25,17 @@ Shows three chronological entries above the Size row:
 
 Unsupported source URLs cause the script to exit silently.
 
+## Danbooru Fallback (`/source.json`)
+- Same-origin `fetch('/source.json?url=<pageUrl>')`, reading only `published_at`. Never `/source.js` (it returns a script to execute).
+- Used for (1) sites in `DANBOORU_FALLBACK_SITES` (Danbooru extractors that implement `published_at`; re-post sites Pinterest/Duitang/Minitokyo excluded on purpose), and (2) Pixiv/X/Bluesky/DeviantArt/Pawoo when their own lookup returns no date (`DANBOORU_FALLBACK_TYPES`). Fanbox/Fantia/Seiga/ArtStation have no `published_at` in Danbooru. Entry point: `resolveSourceDate()`.
+- Image/video URLs are skipped (`MEDIA_PATH_RE`) except for sites with `imageUrlOk` (X `twimg.com`, Mihuashi).
+- Requires Danbooru login (`body[data-current-user-is-anonymous]`); anonymous users get 403, so no request is sent.
+- Rate limit `sources:show` (50 burst, 1 point / 3 s) is shared with the upload page's and post editor's "Fetch source data". Two layers keep the script from draining it:
+  - Its own budget (`pt_source_budget`): at most `SOURCE_LOCAL_BURST` (30) requests in a burst, refilled at Danbooru's rate. Works even where the `X-Rate-Limit` header is unreadable.
+  - Reads `X-Rate-Limit` and pauses all tabs (`pt_source_backoff_until`) when ≤ `SOURCE_BUDGET_RESERVE` (10) points remain, and for 60 s after a 429. Pauses are capped at 5 min; a stored value further out is ignored.
+- Requests while limited add a penalty — never retry a 429. Background tabs wait for `visibilitychange`.
+- Never store or log the `X-Rate-Limit` keys (they contain user ID, IP subnet, session ID).
+
 ## Source Detection
 - `getSourceUrl()` reads the first link in `#post-info-source`. That link is Danbooru's **normalized** page URL (`Post#normalized_source`), not the raw source (the raw one is the `»` link). Match the URL forms Danbooru emits (its `Source::URL::*#page_url`), e.g. `x.com/i/web/status/{id}`, `pawoo.net/web/statuses/{id}`, `www.pixiv.net/fanbox/creator/{uid}/post/{id}`.
 - Post sources are user-editable, so `detectSourceFromUrl()` parses with `new URL`, accepts only http(s), checks the hostname with `hostMatches()` (exact or subdomain), and only then matches the path. Never match platform names anywhere in the URL string.
@@ -37,6 +48,7 @@ Unsupported source URLs cause the script to exit silently.
 
 ## Source Date Cache
 - GM storage keys `pt_cache_v1_<type>:<id>` (Bluesky: `bluesky:<handle>:<rkey>`, DeviantArt: `deviantart:<url>`). X is never cached (pure calculation).
+- Danbooru fallback keys `pt_cache_v1_danbooru:<pageUrl>` (URLs over 300 chars are not looked up at all, since they could not be cached). A date the fallback finds for a platform with its own key is stored under that key instead, but only if the source URL is exactly the canonical page URL for the extracted ID (`isCanonicalPageUrl`) — otherwise a crafted source could overwrite the work's date for every post of that work. Negative entries: "no date" 7 days, Danbooru 5xx 1 hour; 403/429/network errors are not cached.
 - Value is an object `{d, t, x?}`: `d` = normalized ISO date (or `null` for a negative entry, only valid with `x`), `t` = write time (ms), `x` = optional expiry (ms). Legacy v1.3 values are plain strings and read as `{d, t: 0}`.
 - Every date passes `normalizeDate()` before it is shown or stored; anything that fails validation reads as a cache miss.
 - Bounded: `CACHE_MAX_ENTRIES` (2000). Every `CACHE_PRUNE_INTERVAL` (50) writes, counted in `pt_cache_writes`, `pruneCache()` deletes oldest entries down to `CACHE_PRUNE_TARGET` (1800): unreadable/expired first, then legacy, then by `t`. A missing counter prunes on the first write, so upgraded installs shrink right away.
