@@ -46,6 +46,13 @@
   const TWITTER_EPOCH = 1288834974657n;
 
   /**
+   * @const {bigint} Tweet IDs below this value are pre-snowflake sequential
+   * IDs (before 2010-11-04) and cannot be decoded as timestamps. Same
+   * threshold as Danbooru's Source::URL::Twitter.parse_time_from_snowflake_id.
+   */
+  const TWITTER_SNOWFLAKE_MIN_ID = 300_000_000_000_000n;
+
+  /**
    * Whether GM_cookie.list is available in the current userscript manager.
    *
    * Modern browsers block third-party cookies by default (Chrome Privacy
@@ -165,6 +172,44 @@
   // ---------------------------------------------------------------------------
   // Utility
   // ---------------------------------------------------------------------------
+
+  /**
+   * @const {number} Earliest plausible source date (2000-01-01 UTC, epoch ms).
+   * Anything older is treated as malformed data.
+   */
+  const MIN_VALID_DATE_MS = Date.UTC(2000, 0, 1);
+
+  /**
+   * @const {number} Maximum tolerated clock skew into the future (24 hours, ms).
+   * Anything later than now + this value is treated as malformed data.
+   */
+  const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * Validates a date value and normalizes it to an ISO 8601 string.
+   * Accepts a date string or a finite number (epoch ms). Returns null for any
+   * other type, unparseable values, or dates outside the plausible range
+   * [MIN_VALID_DATE_MS, now + MAX_FUTURE_SKEW_MS]. Never throws.
+   * @param {*} value
+   * @return {string|null} ISO 8601 date string, or null if invalid.
+   */
+  function normalizeDate(value) {
+    try {
+      if (typeof value !== 'string' &&
+          !(typeof value === 'number' && Number.isFinite(value))) {
+        return null;
+      }
+      const d = new Date(value);
+      const ms = d.getTime();
+      if (Number.isNaN(ms)) return null;
+      if (ms < MIN_VALID_DATE_MS || ms > Date.now() + MAX_FUTURE_SKEW_MS) {
+        return null;
+      }
+      return d.toISOString();
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Formats a date string as a relative time string (from now).
@@ -582,11 +627,14 @@
    * Extracts the creation timestamp from a Twitter/X Snowflake ID.
    * No network request needed — pure bitwise calculation.
    * @param {string} tweetId
-   * @return {string} ISO 8601 date string
+   * @return {string|null} ISO 8601 date string, or null for pre-snowflake IDs
+   *     or out-of-range results.
    */
   function getTwitterTimestamp(tweetId) {
-    const timestampMs = Number((BigInt(tweetId) >> 22n) + TWITTER_EPOCH);
-    return new Date(timestampMs).toISOString();
+    const id = BigInt(tweetId);
+    if (id < TWITTER_SNOWFLAKE_MIN_ID) return null;
+    const timestampMs = Number((id >> 22n) + TWITTER_EPOCH);
+    return normalizeDate(timestampMs);
   }
 
   /**
@@ -862,10 +910,22 @@
 
   /**
    * Dispatches to the appropriate source date fetcher based on source type.
+   * Every returned date passes through normalizeDate (single choke point);
+   * other result fields (loginRequired, loginUrl) are preserved unchanged.
    * @param {{type: string, [key: string]: string}} source
    * @return {Promise<SourceDateResult>}
    */
   async function fetchSourceDate(source) {
+    const result = await fetchSourceDateRaw(source);
+    return {...result, date: normalizeDate(result.date)};
+  }
+
+  /**
+   * Unvalidated dispatch to the per-platform fetchers. Use fetchSourceDate.
+   * @param {{type: string, [key: string]: string}} source
+   * @return {Promise<SourceDateResult>}
+   */
+  async function fetchSourceDateRaw(source) {
     switch (source.type) {
       case 'pixiv':
         return fetchPixivDate(source.id);
@@ -928,7 +988,8 @@
     if (source.type === 'twitter') return fetchSourceDate(source);
 
     const cacheKey = buildCacheKey(source);
-    const cached = GM_getValue(cacheKey, null);
+    // A cached value that fails validation is treated as a cache miss.
+    const cached = normalizeDate(GM_getValue(cacheKey, null));
     if (cached) return {date: cached};
 
     const result = await fetchSourceDate(source);
@@ -1284,102 +1345,119 @@
    * Uses a generation counter to discard stale results from Turbo navigation.
    */
   async function init() {
-    cleanup();
+    /** @type {?HTMLElement} */
+    let sourceLoadingRow = null;
+    /** @type {?HTMLElement} */
+    let assetLoadingRow = null;
+    /** @type {string} */
+    let sourceLabel = '';
+    try {
+      cleanup();
 
-    // Guard against duplicate execution (e.g. turbo:load + direct call).
-    if (document.querySelector('#pt-source-row')) return;
+      // Guard against duplicate execution (e.g. turbo:load + direct call).
+      if (document.querySelector('#pt-source-row')) return;
 
-    injectStyles();
+      injectStyles();
 
-    const source = detectSource();
-    if (!source) return;
+      const source = detectSource();
+      if (!source) return;
 
-    const mediaAssetId = getMediaAssetId();
+      const mediaAssetId = getMediaAssetId();
 
-    const dateRow = findDateRow();
-    if (!dateRow) {
-      console.warn('[PostTimeline] Date row not found in Information section.');
-      return;
-    }
+      const dateRow = findDateRow();
+      if (!dateRow) {
+        console.warn('[PostTimeline] Date row not found in Information section.');
+        return;
+      }
 
-    const gen = ++initGeneration;
+      const gen = ++initGeneration;
 
-    // Insert loading placeholders BEFORE the Date row to establish chronological order:
-    // Source (oldest) -> Asset -> Date (newest, Danbooru's own row)
-    const sourceLoadingRow = createSourceRow(source.label, 'loading');
-    const assetLoadingRow = createAssetRow('loading');
-    dateRow.before(sourceLoadingRow, assetLoadingRow);
+      // Insert loading placeholders BEFORE the Date row to establish chronological order:
+      // Source (oldest) -> Asset -> Date (newest, Danbooru's own row)
+      sourceLabel = source.label;
+      sourceLoadingRow = createSourceRow(source.label, 'loading');
+      assetLoadingRow = createAssetRow('loading');
+      dateRow.before(sourceLoadingRow, assetLoadingRow);
 
-    // Fetch both dates in parallel.
-    const [assetDate, sourceResult] = await Promise.all([
-      mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : Promise.resolve(null),
-      fetchSourceDateCached(source),
-    ]);
-    const sourceDate = sourceResult.date;
-    const loginOpts = sourceResult.loginRequired
-      ? {loginRequired: true, loginUrl: sourceResult.loginUrl}
-      : null;
+      // Fetch both dates in parallel.
+      const [assetDate, sourceResult] = await Promise.all([
+        mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : Promise.resolve(null),
+        fetchSourceDateCached(source),
+      ]);
+      const sourceDate = sourceResult.date;
+      const loginOpts = sourceResult.loginRequired
+        ? {loginRequired: true, loginUrl: sourceResult.loginUrl}
+        : null;
 
-    // Discard results if a newer init() has started (Turbo navigation during fetch).
-    if (gen !== initGeneration) return;
+      // Discard results if a newer init() has started (Turbo navigation during fetch).
+      if (gen !== initGeneration) return;
 
-    // Get post date for tooltip delta calculations.
-    const postTimeEl = dateRow.querySelector('time[datetime]');
-    const postTitleStr = postTimeEl?.getAttribute('title') ?? null;
-    const postDate = parseDanbooruTimeTitle(postTitleStr);
+      // Get post date for tooltip delta calculations.
+      const postTimeEl = dateRow.querySelector('time[datetime]');
+      const postTitleStr = postTimeEl?.getAttribute('title') ?? null;
+      const postDate = parseDanbooruTimeTitle(postTitleStr);
 
-    // Calculate tooltip deltas and colors.
-    /** @type {{deltaText: string|null, color: string|null}} */
-    const sourceTooltipOpts = {deltaText: null, color: null};
-    /** @type {{deltaText: string|null, color: string|null}} */
-    const assetTooltipOpts = {deltaText: null, color: null};
+      // Calculate tooltip deltas and colors.
+      /** @type {{deltaText: string|null, color: string|null}} */
+      const sourceTooltipOpts = {deltaText: null, color: null};
+      /** @type {{deltaText: string|null, color: string|null}} */
+      const assetTooltipOpts = {deltaText: null, color: null};
 
-    if (sourceDate && assetDate) {
-      const srcToAssetMs =
-        new Date(assetDate).getTime() - new Date(sourceDate).getTime();
-      const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
-      sourceTooltipOpts.deltaText =
-        `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
-    }
-    if (assetDate && postDate) {
-      const assetToPostMs =
-        new Date(postDate).getTime() - new Date(assetDate).getTime();
-      const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
-      assetTooltipOpts.deltaText =
-        `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
-    }
-    if (sourceDate && assetDate && postDate) {
-      const colors = determineDeltaColors(sourceDate, assetDate, postDate);
-      sourceTooltipOpts.color = colors.sourceColor;
-      assetTooltipOpts.color = colors.assetColor;
-    }
+      if (sourceDate && assetDate) {
+        const srcToAssetMs =
+          new Date(assetDate).getTime() - new Date(sourceDate).getTime();
+        const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
+        sourceTooltipOpts.deltaText =
+          `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
+      }
+      if (assetDate && postDate) {
+        const assetToPostMs =
+          new Date(postDate).getTime() - new Date(assetDate).getTime();
+        const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
+        assetTooltipOpts.deltaText =
+          `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
+      }
+      if (sourceDate && assetDate && postDate) {
+        const colors = determineDeltaColors(sourceDate, assetDate, postDate);
+        sourceTooltipOpts.color = colors.sourceColor;
+        assetTooltipOpts.color = colors.assetColor;
+      }
 
-    // Replace loading placeholders with real data.
-    const newSourceRow = createSourceRow(source.label, sourceDate, sourceTooltipOpts, loginOpts);
-    const newAssetRow = createAssetRow(assetDate, assetTooltipOpts);
-    sourceLoadingRow.replaceWith(newSourceRow);
-    assetLoadingRow.replaceWith(newAssetRow);
+      // Replace loading placeholders with real data.
+      const newSourceRow = createSourceRow(source.label, sourceDate, sourceTooltipOpts, loginOpts);
+      const newAssetRow = createAssetRow(assetDate, assetTooltipOpts);
+      sourceLoadingRow.replaceWith(newSourceRow);
+      assetLoadingRow.replaceWith(newAssetRow);
 
-    // Annotate Danbooru's Date row (rename label + consistent relative time).
-    const postWrapper = postDate ? annotateDateRow(dateRow, postDate) : null;
+      // Annotate Danbooru's Date row (rename label + consistent relative time).
+      const postWrapper = postDate ? annotateDateRow(dateRow, postDate) : null;
 
-    // Keep all three rows' relative times in sync (all display "ago").
-    const sourceTooltipEl = newSourceRow.querySelector('.pt-tooltip');
-    const assetTooltipEl = newAssetRow.querySelector('.pt-tooltip');
+      // Keep all three rows' relative times in sync (all display "ago").
+      const sourceTooltipEl = newSourceRow.querySelector('.pt-tooltip');
+      const assetTooltipEl = newAssetRow.querySelector('.pt-tooltip');
 
-    if ((sourceTooltipEl && sourceDate) || (assetTooltipEl && assetDate) ||
-        (postWrapper && postDate)) {
-      refreshIntervalId = setInterval(() => {
-        if (sourceTooltipEl && sourceDate) {
-          sourceTooltipEl.firstChild.textContent = formatRelativeTime(sourceDate);
-        }
-        if (assetTooltipEl && assetDate) {
-          assetTooltipEl.firstChild.textContent = formatRelativeTime(assetDate);
-        }
-        if (postWrapper && postDate) {
-          postWrapper.firstChild.textContent = formatRelativeTime(postDate);
-        }
-      }, 60_000);
+      if ((sourceTooltipEl && sourceDate) || (assetTooltipEl && assetDate) ||
+          (postWrapper && postDate)) {
+        refreshIntervalId = setInterval(() => {
+          if (sourceTooltipEl && sourceDate) {
+            sourceTooltipEl.firstChild.textContent = formatRelativeTime(sourceDate);
+          }
+          if (assetTooltipEl && assetDate) {
+            assetTooltipEl.firstChild.textContent = formatRelativeTime(assetDate);
+          }
+          if (postWrapper && postDate) {
+            postWrapper.firstChild.textContent = formatRelativeTime(postDate);
+          }
+        }, 60_000);
+      }
+    } catch (e) {
+      console.warn('[PostTimeline] init failed:', e);
+      if (sourceLoadingRow?.isConnected) {
+        sourceLoadingRow.replaceWith(createSourceRow(sourceLabel, null));
+      }
+      if (assetLoadingRow?.isConnected) {
+        assetLoadingRow.replaceWith(createAssetRow(null));
+      }
     }
   }
 
