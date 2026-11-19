@@ -666,43 +666,86 @@
   let activeRequests = [];
 
   /**
+   * True once the page is being unloaded for good (not just put into the
+   * back/forward cache). No new requests are started after that.
+   * @type {boolean}
+   */
+  let pageUnloading = false;
+
+  /** Cancels every in-flight request started by this page. */
+  function abortActiveRequests() {
+    const requests = activeRequests;
+    activeRequests = [];
+    for (const req of requests) req.abort();
+  }
+
+  /** @const {number} Timeout for GM_xmlhttpRequest calls (ms). */
+  const GM_FETCH_TIMEOUT_MS = 10_000;
+
+  /**
    * Promise wrapper for GM_xmlhttpRequest with abort support.
-   * Returns a handle that resolves to a GmResponse on success or null on
-   * network error / timeout. The returned `abort` function cancels the
-   * in-flight request and is registered on `activeRequests` so that
-   * cleanup() can cancel all pending requests on Turbo navigation.
+   * Resolves to a GmResponse on success, or null on network error, timeout
+   * or abort; it always settles. Its abort function is registered on
+   * `activeRequests` so that cleanup() and pagehide can cancel it.
+   *
+   * The timeout is enforced with our own timer as well: Tampermonkey ignores
+   * `timeout` in fetch mode on Chrome, and `anonymous` switches to fetch mode.
    *
    * @param {string} url
-   * @param {{headers?: Object, label?: string}} [opts]
-   * @return {Promise<?GmResponse>}
+   * @param {{headers: (Object|undefined), label: (string|undefined),
+   *     anonymous: (boolean|undefined)}=} opts - `anonymous` sends no cookies;
+   *     use it for public APIs that need no login.
+   * @return {!Promise<?GmResponse>}
    */
-  function gmFetch(url, {headers = {}, label = ''} = {}) {
-    let handle;
+  function gmFetch(url, {headers = {}, label = '', anonymous = false} = {}) {
+    let resolvePromise;
     const promise = new Promise((resolve) => {
-      handle = GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        headers,
-        timeout: 10000,
-        onload(res) {
-          resolve({
-            ok: res.status >= 200 && res.status < 300,
-            status: res.status,
-            text: res.responseText,
-            finalUrl: res.finalUrl ?? url,
-          });
-        },
-        onerror() {
-          console.warn(`[PostTimeline] ${label} request failed.`);
-          resolve(null);
-        },
-        ontimeout() {
-          console.warn(`[PostTimeline] ${label} request timed out.`);
-          resolve(null);
-        },
-      });
+      resolvePromise = resolve;
     });
-    activeRequests.push({abort: () => handle?.abort?.()});
+    let settled = false;
+    let handle = null;
+    const finish = (value, warning = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (warning) console.warn(`[PostTimeline] ${label} ${warning}`);
+      resolvePromise(value);
+    };
+    const timer = setTimeout(() => {
+      handle?.abort?.();
+      finish(null, 'request timed out.');
+    }, GM_FETCH_TIMEOUT_MS);
+
+    handle = GM_xmlhttpRequest({
+      method: 'GET',
+      url,
+      headers,
+      ...(anonymous ? {anonymous: true} : {}),
+      timeout: GM_FETCH_TIMEOUT_MS,
+      onload(res) {
+        finish({
+          ok: res.status >= 200 && res.status < 300,
+          status: res.status,
+          text: res.responseText,
+          finalUrl: res.finalUrl ?? url,
+        });
+      },
+      onerror() {
+        finish(null, 'request failed.');
+      },
+      ontimeout() {
+        finish(null, 'request timed out.');
+      },
+      onabort() {
+        finish(null);
+      },
+    });
+    activeRequests.push({
+      abort: () => {
+        handle?.abort?.();
+        finish(null);
+      },
+    });
     return promise;
   }
 
@@ -722,12 +765,14 @@
 
   /**
    * Fetches the media asset's created_at date from Danbooru's API.
+   * `only=created_at` trims the response to the one field we read.
    * @param {string} mediaAssetId
    * @return {Promise<string|null>}
    */
   async function fetchMediaAssetDate(mediaAssetId) {
     try {
-      const res = await fetch(`/media_assets/${mediaAssetId}.json`);
+      const res =
+        await fetch(`/media_assets/${mediaAssetId}.json?only=created_at`);
       if (!res.ok) return null;
       const data = await res.json();
       return data.created_at ?? null;
@@ -785,7 +830,7 @@
     if (!handle.startsWith('did:')) {
       const handleRes = await gmFetch(
         `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
-        {label: 'Bluesky handle resolution'},
+        {label: 'Bluesky handle resolution', anonymous: true},
       );
       if (!handleRes || !handleRes.ok) return null;
       try {
@@ -800,7 +845,7 @@
     const uri = `at://${did}/app.bsky.feed.post/${rkey}`;
     const postRes = await gmFetch(
       `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=0&parentHeight=0`,
-      {label: 'Bluesky post fetch'},
+      {label: 'Bluesky post fetch', anonymous: true},
     );
     if (!postRes || !postRes.ok) return null;
     try {
@@ -962,7 +1007,7 @@
   async function fetchDeviantArtDate(deviationUrl) {
     const res = await gmFetch(
       `https://backend.deviantart.com/oembed?url=${encodeURIComponent(deviationUrl)}`,
-      {label: 'DeviantArt oEmbed'},
+      {label: 'DeviantArt oEmbed', anonymous: true},
     );
     if (!res) return {date: null};
     if (!res.ok) {
@@ -989,7 +1034,7 @@
   async function fetchPawooDate(statusId) {
     const res = await gmFetch(
       `https://pawoo.net/api/v1/statuses/${statusId}`,
-      {label: 'Pawoo API'},
+      {label: 'Pawoo API', anonymous: true},
     );
     if (!res) return {date: null};
     if (!res.ok) {
@@ -1488,7 +1533,7 @@
 
     if (!isDanbooruLoggedIn()) return {date: null};
     await waitUntilVisible();
-    if (isSourceBackoffActive() || !takeLocalSourcePoint()) {
+    if (pageUnloading || isSourceBackoffActive() || !takeLocalSourcePoint()) {
       return {date: null};
     }
 
@@ -1936,8 +1981,20 @@
       clearInterval(refreshIntervalId);
       refreshIntervalId = null;
     }
-    for (const req of activeRequests) req.abort();
-    activeRequests = [];
+    abortActiveRequests();
+  }
+
+  /**
+   * Cancels in-flight requests when the page is unloaded. GM_xmlhttpRequest
+   * runs in the extension, so without this its requests outlive the page.
+   * A page entering the back/forward cache (`persisted`) keeps its requests
+   * and refresh timer, so the timeline is complete when the user returns.
+   * @param {!PageTransitionEvent} e
+   */
+  function onPageHide(e) {
+    if (e.persisted) return;
+    pageUnloading = true;
+    abortActiveRequests();
   }
 
   /**
@@ -2092,6 +2149,7 @@
   // Turbo lifecycle: clean up interval on navigation, re-init on load.
   document.addEventListener('turbo:before-visit', cleanup);
   document.addEventListener('turbo:load', init);
+  window.addEventListener('pagehide', onPageHide);
 
   // Register a Tampermonkey menu entry for editing color thresholds.
   // Guarded because GM_registerMenuCommand is not part of @grant none scripts

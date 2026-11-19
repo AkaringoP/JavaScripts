@@ -67,3 +67,9 @@ Unsupported source URLs cause the script to exit silently.
 - `readCookies(url)` uses `GM_cookie.list` to read from the browser's unpartitioned cookie store and attaches cookies manually via the `Cookie` header
 - `HAS_GM_COOKIE` constant: when `false` (Safari, Violentmonkey, Greasemonkey), auth-required platforms show "unavailable" instead of "login required"
 - When `HAS_GM_COOKIE` is `true` (Chrome/Firefox + Tampermonkey), auth-failure shows "login required (log in)" with a link
+- Public APIs that need no login (Bluesky, Pawoo, DeviantArt oEmbed) are called with `anonymous: true`, so the user's cookies for those sites are not sent. ArtStation keeps cookies: it sits behind Cloudflare, and dropping them might trigger challenges (not verified).
+
+## Request Handling (`gmFetch`)
+- Tampermonkey switches to fetch mode for `anonymous` (and `redirect`), and in fetch mode on Chrome `timeout` is ignored. `gmFetch` therefore enforces `GM_FETCH_TIMEOUT_MS` with its own timer, handles `onabort`, and always settles (null on error/timeout/abort).
+- `redirect: 'error'` is deliberately **not** used on the cookie-carrying requests (Fanbox/Fantia/Seiga): Tampermonkey checks both the initial and the final URL against `@connect`, so a redirect cannot carry cookies outside the listed hosts anyway, while fetch mode's handling of the manual `Cookie`/`Origin` headers is undocumented and could break login-gated lookups.
+- `pagehide` with `persisted === false` aborts all in-flight requests (`GM_xmlhttpRequest` runs in the extension and would otherwise outlive the page) and blocks new Danbooru fallback requests. A page entering the back/forward cache keeps its requests so the timeline completes on return.
