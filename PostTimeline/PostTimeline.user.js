@@ -395,102 +395,137 @@
   }
 
   /**
-   * Extracts the Pixiv artwork ID from a URL.
-   * @param {string} url
-   * @return {string|null}
+   * Returns true if `hostname` is `domain` itself or one of its subdomains.
+   * Plain suffix matching would let `evilx.com` pass for `x.com`.
+   * @param {string} hostname - Lowercase hostname from a parsed URL.
+   * @param {string} domain
+   * @return {boolean}
    */
-  function extractPixivArtworkId(url) {
-    const artworksMatch = url.match(/pixiv\.net(?:\/[a-z]{2})?\/artworks\/(\d+)/i);
-    if (artworksMatch) return artworksMatch[1];
-
-    const pximgMatch = url.match(/\/(\d+)_p\d+/);
-    if (pximgMatch) return pximgMatch[1];
-
-    return null;
+  function hostMatches(hostname, domain) {
+    return hostname === domain || hostname.endsWith(`.${domain}`);
   }
 
   /**
-   * Detects the source platform and extracts relevant identifiers.
-   * Supported: Pixiv, X/Twitter, Bluesky, Fantia, Seiga, ArtStation, Pawoo, Fanbox.
+   * Detects the source platform of the current post.
    * @return {{type: string, label: string, [key: string]: string}|null}
    */
   function detectSource() {
     const sourceUrl = getSourceUrl();
-    if (!sourceUrl) return null;
+    return sourceUrl ? detectSourceFromUrl(sourceUrl) : null;
+  }
 
-    // Pixiv
-    if (/pixiv\.net|pximg\.net/.test(sourceUrl)) {
-      const artworkId = extractPixivArtworkId(sourceUrl);
-      if (artworkId) return {type: 'pixiv', label: 'Pixiv', id: artworkId};
+  /**
+   * Detects the source platform from a URL and extracts its identifiers.
+   * Supported: Pixiv, X/Twitter, Bluesky, Fantia, Seiga, ArtStation,
+   * DeviantArt, Pawoo, Fanbox.
+   *
+   * The URL is the first link in #post-info-source, which Danbooru has
+   * already normalized to the work's page URL (Post#normalized_source), so the
+   * patterns follow the forms Danbooru emits. Any member can edit a post's
+   * source, so the hostname is checked first and only the path is matched.
+   *
+   * @param {string} sourceUrl
+   * @return {{type: string, label: string, [key: string]: string}|null}
+   */
+  function detectSourceFromUrl(sourceUrl) {
+    let url;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname;
+    const path = url.pathname;
+
+    // Pixiv: www.pixiv.net/artworks/{id} (optionally /{lang}/artworks/{id}).
+    // Danbooru also emits legacy Fanbox posts under pixiv.net:
+    // www.pixiv.net/fanbox/creator/{userId}/post/{id}.
+    if (hostMatches(host, 'pixiv.net')) {
+      const artwork = path.match(/^\/(?:[a-z]{2}\/)?artworks\/(\d+)(?:\/|$)/i);
+      if (artwork) return {type: 'pixiv', label: 'Pixiv', id: artwork[1]};
+      const fanbox = path.match(/^\/fanbox\/creator\/\d+\/post\/(\d+)(?:\/|$)/);
+      if (fanbox) return {type: 'fanbox', label: 'Fanbox', id: fanbox[1]};
     }
 
-    // X/Twitter (status URL only; pbs.twimg.com image URLs lack tweet IDs)
-    const twitterMatch = sourceUrl.match(
-      /(?:twitter\.com|x\.com)\/\w+\/status\/(\d+)/i
-    );
-    if (twitterMatch) return {type: 'twitter', label: 'X', id: twitterMatch[1]};
-
-    // Bluesky
-    const bskyMatch = sourceUrl.match(
-      /bsky\.app\/profile\/([^/]+)\/post\/([a-z0-9]+)/i
-    );
-    if (bskyMatch) {
-      return {
-        type: 'bluesky', label: 'Bluesky',
-        handle: bskyMatch[1], rkey: bskyMatch[2],
-      };
+    // Pixiv image URL: i.pximg.net/.../{id}_p{page}.{ext}. booth.pximg.net
+    // belongs to Booth, not Pixiv.
+    if (hostMatches(host, 'pximg.net') && host !== 'booth.pximg.net') {
+      const image = path.match(/\/(\d+)_p\d+/);
+      if (image) return {type: 'pixiv', label: 'Pixiv', id: image[1]};
     }
 
-    // Fantia
-    const fantiaMatch = sourceUrl.match(/\/\/(?:www\.)?fantia\.jp\/posts\/(\d+)/i);
-    if (fantiaMatch) {
-      return {type: 'fantia', label: 'Fantia', id: fantiaMatch[1]};
+    // X/Twitter: x.com/{user}/status/{id}, or x.com/i/web/status/{id} when
+    // the username is unknown. pbs.twimg.com image URLs lack tweet IDs.
+    // Mirrors (fxtwitter.com etc.) arrive already normalized to x.com.
+    if (hostMatches(host, 'x.com') || hostMatches(host, 'twitter.com')) {
+      const tweet = path.match(/^\/(?:i\/web|\w+)\/status\/(\d+)(?:\/|$)/i);
+      if (tweet) return {type: 'twitter', label: 'X', id: tweet[1]};
     }
 
-    // Nico Nico Seiga (CDN URLs like lohas.nicoseiga.jp are not supported)
-    const seigaMatch = sourceUrl.match(
-      /\/\/seiga\.nicovideo\.jp\/seiga\/im(\d+)/i
-    );
-    if (seigaMatch) {
-      return {type: 'seiga', label: 'Seiga', id: seigaMatch[1]};
+    // Bluesky: bsky.app/profile/{handle or DID}/post/{rkey}
+    if (hostMatches(host, 'bsky.app')) {
+      const post =
+        path.match(/^\/profile\/([^/]+)\/post\/([a-z0-9]+)(?:\/|$)/i);
+      if (post) {
+        return {
+          type: 'bluesky', label: 'Bluesky',
+          handle: post[1], rkey: post[2],
+        };
+      }
     }
 
-    // ArtStation
-    // Pattern 1: www.artstation.com/artwork/{hash}
-    // Pattern 2: {username}.artstation.com/projects/{hash}
-    const artStationMatch = sourceUrl.match(
-      /\/\/(?:www\.artstation\.com\/artwork|(?!www\.)[^/]+\.artstation\.com\/projects)\/([a-z0-9]+)/i
-    );
-    if (artStationMatch) {
-      return {type: 'artstation', label: 'ArtStation', id: artStationMatch[1]};
+    // Fantia: fantia.jp/posts/{id}
+    if (hostMatches(host, 'fantia.jp')) {
+      const post = path.match(/^\/posts\/(\d+)(?:\/|$)/);
+      if (post) return {type: 'fantia', label: 'Fantia', id: post[1]};
     }
 
-    // DeviantArt
-    // Pattern 1: www.deviantart.com/{user}/art/{slug}
-    // Pattern 2: fav.me/{code}  (short URL)
-    // Pattern 3: sta.sh/{code}  (Stash)
-    if (/\/\/(?:www\.)?deviantart\.com\/[^/]+\/art\/[^/?#]+|\/\/fav\.me\/[a-z0-9]+|\/\/sta\.sh\/[a-z0-9]+/i.test(sourceUrl)) {
+    // Nico Nico Seiga: seiga.nicovideo.jp/seiga/im{id}
+    // (CDN URLs like lohas.nicoseiga.jp are not supported)
+    if (host === 'seiga.nicovideo.jp') {
+      const illust = path.match(/^\/seiga\/im(\d+)(?:\/|$)/i);
+      if (illust) return {type: 'seiga', label: 'Seiga', id: illust[1]};
+    }
+
+    // ArtStation: www.artstation.com/artwork/{hash} or
+    // {username}.artstation.com/projects/{hash}
+    if (hostMatches(host, 'artstation.com')) {
+      const isMainHost =
+        host === 'artstation.com' || host === 'www.artstation.com';
+      const work = path.match(isMainHost ?
+        /^\/artwork\/([a-z0-9]+)(?:\/|$)/i :
+        /^\/projects\/([a-z0-9]+)(?:\/|$)/i);
+      if (work) return {type: 'artstation', label: 'ArtStation', id: work[1]};
+    }
+
+    // DeviantArt: www.deviantart.com/{user}/art/{slug}, or sta.sh/{code}.
+    // The oEmbed API needs the username, so Danbooru's ID-only form
+    // (www.deviantart.com/deviation/{id}, also what fav.me URLs become) is
+    // not handled here.
+    if ((host === 'deviantart.com' || host === 'www.deviantart.com') &&
+        /^\/[^/]+\/art\/[^/]+/.test(path)) {
+      return {type: 'deviantart', label: 'DeviantArt', url: sourceUrl};
+    }
+    if (host === 'sta.sh' && /^\/[a-z0-9]+(?:\/|$)/i.test(path)) {
       return {type: 'deviantart', label: 'DeviantArt', url: sourceUrl};
     }
 
-    // Pawoo (Mastodon instance)
-    const pawooMatch = sourceUrl.match(
-      /\/\/pawoo\.net\/@[^/]+\/(\d+)/i
-    );
-    if (pawooMatch) {
-      return {type: 'pawoo', label: 'Pawoo', id: pawooMatch[1]};
+    // Pawoo (Mastodon): pawoo.net/@{user}/{id}, or pawoo.net/web/statuses/{id}
+    // when the username is unknown.
+    if (hostMatches(host, 'pawoo.net')) {
+      const status = path.match(/^\/(?:@[^/]+|web\/statuses)\/(\d+)(?:\/|$)/);
+      if (status) return {type: 'pawoo', label: 'Pawoo', id: status[1]};
     }
 
-    // Fanbox (must come after Pixiv — fanbox.cc is unrelated to pixiv.net)
-    // Pattern 1: {creator}.fanbox.cc/posts/{id}
-    // Pattern 2: www.fanbox.cc/@{creator}/posts/{id}
-    // Pattern 3: downloads.fanbox.cc/images/post/{id}/... (CDN)
-    const fanboxMatch = sourceUrl.match(
-      /fanbox\.cc\/(?:@[^/]+\/)?posts\/(\d+)|downloads\.fanbox\.cc\/images\/post\/(\d+)/i
-    );
-    if (fanboxMatch) {
-      const postId = fanboxMatch[1] ?? fanboxMatch[2];
-      return {type: 'fanbox', label: 'Fanbox', id: postId};
+    // Fanbox: {creator}.fanbox.cc/posts/{id},
+    // www.fanbox.cc/@{creator}/posts/{id}, or
+    // downloads.fanbox.cc/images/post/{id}/... (CDN)
+    if (hostMatches(host, 'fanbox.cc')) {
+      const post = host === 'downloads.fanbox.cc' ?
+        path.match(/^\/images\/post\/(\d+)(?:\/|$)/) :
+        path.match(/^\/(?:@[^/]+\/)?posts\/(\d+)(?:\/|$)/);
+      if (post) return {type: 'fanbox', label: 'Fanbox', id: post[1]};
     }
 
     return null;

@@ -21,9 +21,13 @@ Shows three chronological entries above the Size row:
 | Nico Seiga | HTML scraping of `<span class="created">` | Session cookie | `GM_cookie.list` for explicit cookie sending |
 | Pawoo | `pawoo.net/api/v1/statuses/{id}` public API | None | Mastodon instance |
 | ArtStation | `artstation.com/projects/{hash}.json` public API | None | Uses `published_at` field |
-| DeviantArt | `backend.deviantart.com/oembed` public oEmbed API | None | Uses `pubdate` field (RFC 2822); mature content shows "unavailable" |
+| DeviantArt | `backend.deviantart.com/oembed` public oEmbed API | None | Uses `pubdate` field (RFC 2822); mature content shows "unavailable". oEmbed needs `/{user}/art/{slug}-{id}` or `sta.sh`; the ID-only `/deviation/{id}` form (what `fav.me` becomes) returns 404 |
 
 Unsupported source URLs cause the script to exit silently.
+
+## Source Detection
+- `getSourceUrl()` reads the first link in `#post-info-source`. That link is Danbooru's **normalized** page URL (`Post#normalized_source`), not the raw source (the raw one is the `»` link). Match the URL forms Danbooru emits (its `Source::URL::*#page_url`), e.g. `x.com/i/web/status/{id}`, `pawoo.net/web/statuses/{id}`, `www.pixiv.net/fanbox/creator/{uid}/post/{id}`.
+- Post sources are user-editable, so `detectSourceFromUrl()` parses with `new URL`, accepts only http(s), checks the hostname with `hostMatches()` (exact or subdomain), and only then matches the path. Never match platform names anywhere in the URL string.
 
 ## Key Design Decisions
 - All three rows show relative time ("ago") for consistency; deltas moved to tooltips
