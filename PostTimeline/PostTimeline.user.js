@@ -1712,18 +1712,62 @@
     const tip = document.createElement('span');
     tip.className = 'pt-tip';
     tip.textContent = absTime;
-
-    if (deltaText) {
-      const deltaSpan = document.createElement('span');
-      deltaSpan.className = 'pt-tip-delta' +
-        (color === 'red' ? ' pt-tip-delta--red' :
-         color === 'green' ? ' pt-tip-delta--green' : '');
-      deltaSpan.textContent = `(${deltaText})`;
-      tip.appendChild(deltaSpan);
-    }
+    appendTooltipDelta(tip, deltaText, color);
 
     wrapper.appendChild(tip);
     return wrapper;
+  }
+
+  /**
+   * Appends the abbreviated delta (e.g. "(12y before Asset)") to a `.pt-tip`
+   * element. Does nothing when deltaText is empty.
+   * @param {!Element} tip - The `.pt-tip` span.
+   * @param {string|null} deltaText
+   * @param {'red'|'green'|null} color
+   */
+  function appendTooltipDelta(tip, deltaText, color) {
+    if (!deltaText) return;
+    const deltaSpan = document.createElement('span');
+    deltaSpan.className = 'pt-tip-delta' +
+      (color === 'red' ? ' pt-tip-delta--red' :
+       color === 'green' ? ' pt-tip-delta--green' : '');
+    deltaSpan.textContent = `(${deltaText})`;
+    tip.appendChild(deltaSpan);
+  }
+
+  /**
+   * Computes the tooltip deltas and colors for the Source and Asset rows.
+   * A delta needs both of its dates; colors need all three.
+   * @param {?string} sourceDate
+   * @param {?string} assetDate
+   * @param {?string} postDate
+   * @return {{source: {deltaText: ?string, color: ?string},
+   *     asset: {deltaText: ?string, color: ?string}}}
+   */
+  function computeTooltipDeltas(sourceDate, assetDate, postDate) {
+    const source = {deltaText: null, color: null};
+    const asset = {deltaText: null, color: null};
+
+    if (sourceDate && assetDate) {
+      const srcToAssetMs =
+        new Date(assetDate).getTime() - new Date(sourceDate).getTime();
+      const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
+      source.deltaText =
+        `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
+    }
+    if (assetDate && postDate) {
+      const assetToPostMs =
+        new Date(postDate).getTime() - new Date(assetDate).getTime();
+      const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
+      asset.deltaText =
+        `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
+    }
+    if (sourceDate && assetDate && postDate) {
+      const colors = determineDeltaColors(sourceDate, assetDate, postDate);
+      source.color = colors.sourceColor;
+      asset.color = colors.assetColor;
+    }
+    return {source, asset};
   }
 
   /**
@@ -1897,8 +1941,28 @@
   }
 
   /**
-   * Main orchestrator. Detects the source platform, fetches dates in parallel,
-   * inserts timeline rows, and starts the 60s refresh interval.
+   * Runs an async lookup and turns a thrown error into `fallback`, so one
+   * failing row cannot take the other row down with it.
+   * @template T
+   * @param {function(): !Promise<T>} lookup
+   * @param {T} fallback
+   * @param {string} what - Name used in the warning.
+   * @return {!Promise<T>}
+   */
+  async function settleLookup(lookup, fallback, what) {
+    try {
+      return await lookup();
+    } catch (e) {
+      console.warn(`[PostTimeline] ${what} failed:`, e);
+      return fallback;
+    }
+  }
+
+  /**
+   * Main orchestrator. Detects the source platform, annotates the Post row,
+   * fetches the Asset and Source dates in parallel and renders each row as
+   * soon as its own date arrives. Once both are in, adds the deltas to the
+   * tooltips and starts the 60s refresh interval.
    * Uses a generation counter to discard stale results from Turbo navigation.
    */
   async function init() {
@@ -1936,62 +2000,69 @@
       assetLoadingRow = createAssetRow('loading');
       dateRow.before(sourceLoadingRow, assetLoadingRow);
 
-      // Fetch both dates in parallel.
-      const [assetDate, sourceResult] = await Promise.all([
-        mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : Promise.resolve(null),
-        resolveSourceDate(source),
-      ]);
-      const sourceDate = sourceResult.date;
-      const loginOpts = sourceResult.loginRequired
-        ? {loginRequired: true, loginUrl: sourceResult.loginUrl}
-        : null;
-
-      // Discard results if a newer init() has started (Turbo navigation during fetch).
-      if (gen !== initGeneration) return;
-
-      // Get post date for tooltip delta calculations.
+      // The post date is already on the page, so the Post row (Danbooru's
+      // Date row, renamed and given our relative time) needs no waiting.
+      // Read the title before annotateDateRow removes it.
       const postTimeEl = dateRow.querySelector('time[datetime]');
-      const postTitleStr = postTimeEl?.getAttribute('title') ?? null;
-      const postDate = parseDanbooruTimeTitle(postTitleStr);
-
-      // Calculate tooltip deltas and colors.
-      /** @type {{deltaText: string|null, color: string|null}} */
-      const sourceTooltipOpts = {deltaText: null, color: null};
-      /** @type {{deltaText: string|null, color: string|null}} */
-      const assetTooltipOpts = {deltaText: null, color: null};
-
-      if (sourceDate && assetDate) {
-        const srcToAssetMs =
-          new Date(assetDate).getTime() - new Date(sourceDate).getTime();
-        const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
-        sourceTooltipOpts.deltaText =
-          `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
-      }
-      if (assetDate && postDate) {
-        const assetToPostMs =
-          new Date(postDate).getTime() - new Date(assetDate).getTime();
-        const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
-        assetTooltipOpts.deltaText =
-          `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
-      }
-      if (sourceDate && assetDate && postDate) {
-        const colors = determineDeltaColors(sourceDate, assetDate, postDate);
-        sourceTooltipOpts.color = colors.sourceColor;
-        assetTooltipOpts.color = colors.assetColor;
-      }
-
-      // Replace loading placeholders with real data.
-      const newSourceRow = createSourceRow(source.label, sourceDate, sourceTooltipOpts, loginOpts);
-      const newAssetRow = createAssetRow(assetDate, assetTooltipOpts);
-      sourceLoadingRow.replaceWith(newSourceRow);
-      assetLoadingRow.replaceWith(newAssetRow);
-
-      // Annotate Danbooru's Date row (rename label + consistent relative time).
+      const postDate =
+        parseDanbooruTimeTitle(postTimeEl?.getAttribute('title') ?? null);
       const postWrapper = postDate ? annotateDateRow(dateRow, postDate) : null;
 
+      // Fetch both dates in parallel; each row renders as soon as its own
+      // date arrives, without deltas (those need both dates).
+      /** @type {?HTMLElement} */
+      let assetRow = null;
+      /** @type {?HTMLElement} */
+      let sourceRow = null;
+      const isCurrent = () => gen === initGeneration;
+
+      const assetTask = settleLookup(
+          async () => mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : null,
+          null, 'Asset lookup',
+      ).then((date) => {
+        if (isCurrent() && assetLoadingRow.isConnected) {
+          assetRow = createAssetRow(date);
+          assetLoadingRow.replaceWith(assetRow);
+        }
+        return date;
+      });
+
+      const sourceTask = settleLookup(
+          () => resolveSourceDate(source), {date: null}, 'Source lookup',
+      ).then((result) => {
+        if (isCurrent() && sourceLoadingRow.isConnected) {
+          const loginOpts = result.loginRequired ?
+            {loginRequired: true, loginUrl: result.loginUrl} : null;
+          sourceRow =
+            createSourceRow(source.label, result.date, undefined, loginOpts);
+          sourceLoadingRow.replaceWith(sourceRow);
+        }
+        return result;
+      });
+
+      const [assetDate, sourceResult] =
+        await Promise.all([assetTask, sourceTask]);
+      const sourceDate = sourceResult.date;
+
+      // Discard results if a newer init() has started (Turbo navigation during fetch).
+      if (!isCurrent()) return;
+
+      // Both dates are in: add deltas and colors to the existing tooltips.
+      const deltas = computeTooltipDeltas(sourceDate, assetDate, postDate);
+      const sourceTip = sourceRow?.querySelector('.pt-tip');
+      const assetTip = assetRow?.querySelector('.pt-tip');
+      if (sourceTip) {
+        appendTooltipDelta(
+            sourceTip, deltas.source.deltaText, deltas.source.color);
+      }
+      if (assetTip) {
+        appendTooltipDelta(
+            assetTip, deltas.asset.deltaText, deltas.asset.color);
+      }
+
       // Keep all three rows' relative times in sync (all display "ago").
-      const sourceTooltipEl = newSourceRow.querySelector('.pt-tooltip');
-      const assetTooltipEl = newAssetRow.querySelector('.pt-tooltip');
+      const sourceTooltipEl = sourceRow?.querySelector('.pt-tooltip');
+      const assetTooltipEl = assetRow?.querySelector('.pt-tooltip');
 
       if ((sourceTooltipEl && sourceDate) || (assetTooltipEl && assetDate) ||
           (postWrapper && postDate)) {

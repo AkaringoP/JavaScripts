@@ -42,7 +42,8 @@ Unsupported source URLs cause the script to exit silently.
 
 ## Key Design Decisions
 - All three rows show relative time ("ago") for consistency; deltas moved to tooltips
-- All three rows refresh every 60s via `setInterval`; Danbooru's `<time>` is hidden to prevent inconsistent rounding
+- Rows render independently: the Post row is annotated immediately (its date is on the page), and the Source and Asset rows each replace their "loading..." row as soon as their own lookup settles (`settleLookup` turns a thrown error into "unavailable" for that row only). Deltas and colors need both dates, so they are appended to the existing tooltips (`appendTooltipDelta`) after both settle
+- All three rows refresh every 60s via `setInterval` (started once, after the deltas are in); Danbooru's `<time>` is hidden to prevent inconsistent rounding
 - Custom CSS tooltips (`.pt-tooltip` / `.pt-tip`) used instead of native `title` to support colored delta text
 - Delta colors in tooltips: red = sniper (source→asset < 60s AND asset→post < 15s), green = archive dig (source→asset ≥ 30d)
 
