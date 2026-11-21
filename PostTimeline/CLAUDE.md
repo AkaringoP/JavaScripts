@@ -56,11 +56,11 @@ Unsupported source URLs cause the script to exit silently.
 - Why bounded: userscript managers hand the script its whole storage on every page load, and Danbooru does a full page load per post.
 - Needs `@grant GM_listValues` and `GM_deleteValue`; pruning is skipped if a manager lacks them.
 
-## Turbo Lifecycle
-- `turbo:load` triggers `init()` on Turbo navigation
-- `turbo:before-visit` triggers `cleanup()` to clear refresh interval
-- Generation counter (`initGeneration`) discards stale async results
-- Duplicate guard via `#pt-source-row` prevents double execution
+## Page Lifecycle
+- Danbooru does **not** use Turbo (no Turbo/Hotwire dependency; the front end uses Alpine.js), so every post is a full page load and the script is injected fresh each time. The `turbo:load` / `turbo:before-visit` listeners never fire; they are kept only because they are harmless.
+- `init()` checks the duplicate guard (`#pt-source-row`) **before** `cleanup()`, so a second call on the same page cannot cancel the first call's lookups.
+- `cleanup()` bumps the generation counter (`initGeneration`), clears the refresh interval and aborts in-flight requests; async results from an older generation are discarded.
+- `pagehide` handling: see "Request Handling".
 
 ## Third-Party Cookie Handling
 - `GM_xmlhttpRequest` cookie forwarding is affected when the target domain differs from `danbooru.donmai.us`

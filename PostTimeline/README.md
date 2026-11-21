@@ -78,7 +78,7 @@ Press *Save* and the page reloads with the new thresholds applied. *Reset* fills
 
 - Source dates are cached after the first successful lookup, so revisiting a post you've already seen renders the timeline instantly with no network call. The cache keeps the 2,000 most recent works and trims itself automatically.
 - Failed and *login required* states are intentionally **not** cached, so logging in (or a service recovering) shows fresh data on the next visit instead of a stale error. The one exception: when Danbooru's source data confirms there is no date, that is remembered for 7 days (1 hour if Danbooru errored), so the same post doesn't use up your lookup limit again.
-- In-flight network requests are cancelled when you navigate away mid-fetch, so the script never holds up Danbooru's normal Turbo navigation.
+- In-flight network requests are cancelled when you leave the page mid-fetch, so lookups to other sites don't keep running in the background. (Going back with the browser's back button keeps them, so the timeline is complete when you return.)
 
 ## License
 

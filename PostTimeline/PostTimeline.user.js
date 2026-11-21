@@ -25,6 +25,7 @@
 // @connect      www.artstation.com
 // @connect      backend.deviantart.com
 // @run-at       document-end
+// @noframes
 // ==/UserScript==
 
 (() => {
@@ -636,7 +637,9 @@
   function getMediaAssetId() {
     const link =
       document.querySelector('#post-info-size a[href^="/media_assets/"]') ||
-      document.querySelector('a[href^="/media_assets/"]');
+      // Stay inside the Information section: commentary and comments can
+      // contain user-written /media_assets/ links too.
+      document.querySelector('#post-information a[href^="/media_assets/"]');
     if (!link) return null;
 
     const match = link.pathname.match(/\/media_assets\/(\d+)/);
@@ -1582,14 +1585,17 @@
    * is so the "log in" link still shows.
    * @param {{type: string, label: string, pageUrl: string,
    *     [key: string]: string}} source
+   * @param {function(): boolean=} isCurrent - False once the caller's
+   *     init() was superseded; a platform lookup aborted by cleanup() then
+   *     must not trigger a Danbooru request.
    * @return {!Promise<SourceDateResult>}
    */
-  async function resolveSourceDate(source) {
+  async function resolveSourceDate(source, isCurrent = () => true) {
     if (source.type === 'danbooru') {
       return fetchDanbooruDateCached(source.url);
     }
     const primary = await fetchSourceDateCached(source);
-    if (primary.date || primary.loginRequired ||
+    if (primary.date || primary.loginRequired || !isCurrent() ||
         !DANBOORU_FALLBACK_TYPES.has(source.type)) {
       return primary;
     }
@@ -1682,10 +1688,20 @@
       }
     });
 
+    // Every way of closing goes through close(), so the document-level
+    // keydown listener is always removed.
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    const close = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+    };
+
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.textContent = 'Cancel';
-    cancelBtn.addEventListener('click', () => overlay.remove());
+    cancelBtn.addEventListener('click', close);
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
@@ -1697,7 +1713,7 @@
           GM_setValue(THRESHOLD_KEYS[f.key], n);
         }
       }
-      overlay.remove();
+      close();
       location.reload();
     });
 
@@ -1705,16 +1721,10 @@
     popover.appendChild(buttons);
 
     // Backdrop click closes; clicks inside popover do not propagate.
-    overlay.addEventListener('click', () => overlay.remove());
+    overlay.addEventListener('click', close);
     popover.addEventListener('click', (e) => e.stopPropagation());
 
     // Escape key closes.
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        overlay.remove();
-        document.removeEventListener('keydown', onKey);
-      }
-    };
     document.addEventListener('keydown', onKey);
 
     overlay.appendChild(popover);
@@ -1867,7 +1877,7 @@
           loginLink.textContent = '(log in)';
           loginLink.href = loginOpts.loginUrl;
           loginLink.target = '_blank';
-          loginLink.rel = 'noopener';
+          loginLink.rel = 'noopener noreferrer';
           li.appendChild(loginLink);
         }
       } else {
@@ -1972,11 +1982,14 @@
   let initGeneration = 0;
 
   /**
-   * Clears the periodic refresh interval and cancels any in-flight requests
-   * started by init(). Called on Turbo navigation (turbo:before-visit) and
-   * at the start of each init() to ensure no stale state carries over.
+   * Clears the periodic refresh interval, cancels any in-flight requests
+   * started by init(), and bumps the generation so late results of the
+   * previous init() are discarded. Called on Turbo navigation
+   * (turbo:before-visit) and at the start of each init() to ensure no stale
+   * state carries over, even when that init() then exits early.
    */
   function cleanup() {
+    initGeneration++;
     if (refreshIntervalId !== null) {
       clearInterval(refreshIntervalId);
       refreshIntervalId = null;
@@ -2030,10 +2043,13 @@
     /** @type {string} */
     let sourceLabel = '';
     try {
-      cleanup();
-
-      // Guard against duplicate execution (e.g. turbo:load + direct call).
+      // Guard against duplicate execution on the same page (e.g. turbo:load
+      // + direct call). Checked before cleanup() so a second call does not
+      // cancel the first one's lookups and leave its rows at "loading...".
       if (document.querySelector('#pt-source-row')) return;
+
+      cleanup();
+      const gen = initGeneration;
 
       injectStyles();
 
@@ -2047,8 +2063,6 @@
         console.warn('[PostTimeline] Date row not found in Information section.');
         return;
       }
-
-      const gen = ++initGeneration;
 
       // Insert loading placeholders BEFORE the Date row to establish chronological order:
       // Source (oldest) -> Asset -> Date (newest, Danbooru's own row)
@@ -2085,7 +2099,8 @@
       });
 
       const sourceTask = settleLookup(
-          () => resolveSourceDate(source), {date: null}, 'Source lookup',
+          () => resolveSourceDate(source, isCurrent), {date: null},
+          'Source lookup',
       ).then((result) => {
         if (isCurrent() && sourceLoadingRow.isConnected) {
           const loginOpts = result.loginRequired ?
@@ -2147,6 +2162,8 @@
   }
 
   // Turbo lifecycle: clean up interval on navigation, re-init on load.
+  // Danbooru does not use Turbo today (every post is a full page load), so
+  // these never fire; they are kept because they are harmless.
   document.addEventListener('turbo:before-visit', cleanup);
   document.addEventListener('turbo:load', init);
   window.addEventListener('pagehide', onPageHide);
