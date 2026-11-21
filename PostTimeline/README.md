@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript that shows the full timeline of a Danbooru post: when the artwork was originally published, when its image first arrived on Danbooru, and when this particular post was created.
 
-[**Click here to install (v1.3)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.4)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## What you see
 

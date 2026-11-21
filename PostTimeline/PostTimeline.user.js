@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Post Timeline
 // @namespace    https://github.com/AkaringoP
-// @version      1.3
+// @version      1.4
 // @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt, plus Tumblr, Weibo, Patreon and more via Danbooru's source data) and when it was first uploaded to Danbooru as a media asset.
 // @author       AkaringoP
 // @license      MIT
