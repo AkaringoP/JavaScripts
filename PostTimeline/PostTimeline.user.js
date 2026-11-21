@@ -822,38 +822,45 @@
 
   /**
    * Fetches a Bluesky post's creation date via the public AppView API.
-   * Two-step process: resolve handle to DID, then fetch post thread.
-   * Handles that already start with `did:` skip the first step.
+   * The AppView accepts a handle in the AT-URI and resolves it itself, so the
+   * common case is one request. That is not in the AT-URI spec, so if the
+   * direct request fails, fall back to resolving the handle to a DID first.
    * @param {string} handle - Bluesky handle or DID
    * @param {string} rkey - Post record key
    * @return {Promise<string|null>}
    */
   async function fetchBlueskyDate(handle, rkey) {
-    let did = handle;
-    if (!handle.startsWith('did:')) {
-      const handleRes = await gmFetch(
-        `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
-        {label: 'Bluesky handle resolution', anonymous: true},
-      );
-      if (!handleRes || !handleRes.ok) return null;
-      try {
-        const data = JSON.parse(handleRes.text);
-        if (!data.did) return null;
-        did = data.did;
-      } catch {
-        return null;
-      }
-    }
+    const direct = await fetchBlueskyPostDate(handle, rkey);
+    if (direct || handle.startsWith('did:')) return direct;
 
-    const uri = `at://${did}/app.bsky.feed.post/${rkey}`;
-    const postRes = await gmFetch(
+    const handleRes = await gmFetch(
+      `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
+      {label: 'Bluesky handle resolution', anonymous: true},
+    );
+    if (!handleRes || !handleRes.ok) return null;
+    try {
+      const did = JSON.parse(handleRes.text).did;
+      return did ? fetchBlueskyPostDate(did, rkey) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fetches a post thread by author (handle or DID) and returns createdAt.
+   * @param {string} author
+   * @param {string} rkey
+   * @return {Promise<string|null>}
+   */
+  async function fetchBlueskyPostDate(author, rkey) {
+    const uri = `at://${author}/app.bsky.feed.post/${rkey}`;
+    const res = await gmFetch(
       `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=0&parentHeight=0`,
       {label: 'Bluesky post fetch', anonymous: true},
     );
-    if (!postRes || !postRes.ok) return null;
+    if (!res || !res.ok) return null;
     try {
-      const data = JSON.parse(postRes.text);
-      return data?.thread?.post?.record?.createdAt ?? null;
+      return JSON.parse(res.text)?.thread?.post?.record?.createdAt ?? null;
     } catch {
       return null;
     }
