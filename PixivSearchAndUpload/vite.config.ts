@@ -27,9 +27,9 @@ function publishBundle(): Plugin {
 }
 
 // The userscript's header. @grant lines are collected from the GM_* imports
-// in src/, and @version is package.json's. Until a release adds @updateURL,
-// a userscript manager updates from the address the script was installed
-// from.
+// in src/, and @version is package.json's. @updateURL and @downloadURL go
+// in with 1.0.0, pointing at the bundle on main. Until then a userscript
+// manager updates from the address the script was installed from.
 export default defineConfig({
   define: {
     PDSU_VERSION: JSON.stringify(pkg.version),

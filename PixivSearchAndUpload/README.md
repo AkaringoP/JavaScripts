@@ -106,7 +106,7 @@ npm run build      # check, then bundle
 | Path | What it is |
 | :--- | :--- |
 | `src/` | The userscript. `main.ts` is the entry |
-| `PixivSearchAndUpload.user.js` | The built userscript. Never edited by hand; rebuilt and committed with every change to `src/`, so that a branch's raw address installs it |
+| `PixivSearchAndUpload.user.js` | The built userscript. Never edited by hand; rebuilt and committed with every change to `src/`. On `main` it is the release, the file the Install link names; on a branch its raw address installs the build in progress |
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
@@ -443,5 +443,5 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **pixiv's viewers** (`#manga`, `#big_<page>`): what the fixed button and the summary do while one is open was not checked.
 - **The old list markup** of the R-18 lists is tested from an excerpt written by hand from the analysis, since those captures are not committed. Muted or hidden works were never captured.
 - **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
-- **Release.** `@updateURL` and `@downloadURL` are not in the header yet; until they are, a manager updates the script from the address it was installed from. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
+- **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. `@updateURL` and `@downloadURL` go into the header with 1.0.0, pointing at that file. Until then a manager updates the script from the address it was installed from, which keeps a phone that installed a build from a branch on that branch. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
 - **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, where the two Mods go on serving.

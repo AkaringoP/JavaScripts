@@ -34,8 +34,13 @@ behaviour.
   `npm run bundle` and commit `PixivSearchAndUpload.user.js` with it. Never
   edit that file.
 - **Header.** It lives in `vite.config.ts`. `@name`, `@match`, `@connect`
-  and the like change only with the user's confirmation. `@version` follows
-  `package.json`.
+  and the like change only with the user's confirmation (the present values
+  were confirmed on 2026-11-30). `@version` follows `package.json`.
+- **Release.** The release is the bundle on `main`; nothing is deployed.
+  `@updateURL` and `@downloadURL` are added with 1.0.0, pointing at
+  `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js`,
+  and not before: a phone that installed a build from a branch has to keep
+  updating from that branch until then.
 - **Browser only.** No Node API in `src/`, no HTML built from strings, CSS in
   one constant injected by the script.
 - **Mobile only for now.** On a desktop browser the script must not read or
