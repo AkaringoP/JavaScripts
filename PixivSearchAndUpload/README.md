@@ -21,6 +21,8 @@ npm run build      # check, then bundle
 | `src/` | The userscript. `main.ts` is the entry |
 | `PixivSearchAndUpload.user.js` | The built userscript. Never edited by hand; rebuilt and committed with every change to `src/`, so that a branch's raw address installs it |
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
+| `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
+| `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
@@ -35,6 +37,27 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 - **Compiler** (`tsconfig.json`): `strict`, and on top of it `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedSideEffectImports`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, and library types checked too. `tsconfig.app.json` checks `src/` again without Node's types, so a Node API used in the userscript does not compile.
 - **Lint** (`eslint.config.js`): gts, typescript-eslint's `strict-type-checked` and `stylistic-type-checked`, and more: explicit return types, no `any`, no `!`, no unchecked `as`, only booleans in conditions, exhaustive `switch`, GTS naming, JSDoc on every declaration, and in `src/` no HTML built from strings.
 - A rule is switched off, or a line exempted, only with a comment that says why.
+
+### How a lookup works
+
+`src/lookup/lookup.ts`. Not connected to the page yet: the scan that feeds it artwork IDs comes next.
+
+1. Artworks wanted are queued. One request asks for up to 100 of them: `GET /posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<id>,<id>,…`. The posts are filed under their artworks by `pixiv_id`, and each post's page and revision date are read from its source with Danbooru's own rules (`src/pixiv-url.ts`).
+2. A full page (200 posts) is followed by the next one, `page=b<lowest post ID>`. At most ten pages are read for a batch. If they are not enough, the artworks with posts are answered but marked incomplete, and the others are asked for again in batches of ten; one that such a small batch cannot finish either fails as `too-many-posts`.
+3. One request at a time, for the artworks nearest the viewport first, and only for those within range of it; farther ones wait for a scroll. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
+4. Answers are written into the entries taken when the request went out, so an artwork forgotten meanwhile is not touched.
+
+| Answer | What happens |
+| :--- | :--- |
+| A list of posts | Filed under the artworks |
+| 5xx, timeout, network error | Asked once more after 1.5 s, then the artworks fail and are tried again after 30 s, 2 min and 10 min (then every 10 min) |
+| A 2xx that is not a list (a maintenance page) | Fails, tried again like the above |
+| 401, 403 (a block in front of Danbooru) | The batch and everything queued fail as `blocked`; nothing is sent for 60 s; tried again on a return to the tab |
+| 429 | The batch goes back in the queue; nothing is sent for 60 s |
+| Two failed batches in a row | Nothing is sent for 60 s |
+| Any other 4xx, the search-term limit | Fails for good |
+
+A return to the tab, or the browser coming back online, lifts a pause and tries every failure except the last row at once.
 
 ### pixiv's mobile markup
 
@@ -89,5 +112,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |
 | A ugoira's sample image address uploads its first frame as a still. A ugoira must be uploaded by its artwork address | `app/logical/source/url/pixiv.rb` (`ugoira_frame_url?`) |
 | Reading `posts.json` is not rate limited by Danbooru itself (only the Atom format is); Cloudflare sits in front | `app/policies/application_policy.rb`, `app/policies/post_policy.rb` |
+| A search without an order is sorted by post ID, newest first, so `page=b<id>` neither skips nor repeats a post | `app/logical/post_query_builder.rb` (`posts`), `app/models/post.rb` (`order_matches`) |
+| Posts the account may not see (banned, restricted) are still listed by `posts.json`, with their source and `pixiv_id`; only the MD5 and file addresses are left out | `app/policies/post_policy.rb` (`api_attributes`) |
 | Too many search terms: HTTP 422 with `{"success": false, "error": "PostQuery::TagLimitError", …}` | `app/controllers/application_controller.rb`, live |
 | Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
