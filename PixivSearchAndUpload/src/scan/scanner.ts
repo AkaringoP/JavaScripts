@@ -1,5 +1,6 @@
 import {parseArtworkPage} from '../pixiv-url';
-import {distanceToViewport} from './geometry';
+import {distanceToViewport, sameBox} from './geometry';
+import type {Box} from './geometry';
 import {OWN_ATTRIBUTE, readTile, tileSignature} from './tile';
 import type {Tile} from './tile';
 import {
@@ -15,24 +16,47 @@ import {
 const SCAN_DELAY_MS = 100;
 /** A scan also runs this often while the tab is shown, for what the observer misses. */
 const POLL_MS = 2_000;
-/** How often scrolling may wake the lookups up. */
-const SCROLL_WAKE_MS = 200;
+/** While the page scrolls, what came near is looked for this often. */
+const MOVE_DELAY_MS = 150;
 /**
  * Attributes whose change means a thumbnail shows another artwork or its
  * picture arrived. pixiv sets many others in bursts (data-gtm-*), which are
  * left alone.
  */
 const WATCHED_ATTRIBUTES = ['src', 'href', 'data-tx', 'data-ga4-entity-id'];
+/** The links that may be thumbnails. */
+const LINK = 'a[href*="/artworks/"]';
+/**
+ * A tile within this many viewport heights of the viewport is near: it is
+ * time to draw on it and look it up.
+ */
+const NEAR_VIEWPORTS = 1;
+/**
+ * When a tile is near, every tile within this many viewport heights is
+ * handed on with it. Each time the script draws on a list the browser lays
+ * the whole list out again (pixiv's lists are one run of inline boxes), so
+ * it draws on a few screens at a go, not on a row at a time.
+ */
+const AHEAD_VIEWPORTS = 3;
 
 /** What the scanner hands its findings to. */
 export interface ScanHost {
-  /** Thumbnails that appeared, or were read again because they changed. */
-  readonly found: (tiles: readonly Tile[]) => void;
-  /** A thumbnail gone from the page, or replaced by a new reading. */
+  /**
+   * Tiles to draw on and look up from now on: one of them came near the
+   * viewport, the others are a few screens around it. Each tile comes once.
+   */
+  readonly near: (tiles: readonly Tile[]) => void;
+  /**
+   * An element handed on before was read again, with the same cell: `next`
+   * takes the place of `previous` (its picture arrived, or it shows another
+   * artwork).
+   */
+  readonly replaced: (previous: Tile, next: Tile) => void;
+  /** A tile gone from the page, or whose element is none any more. */
   readonly lost: (tile: Tile) => void;
-  /** Called after every scan, to check what is shown on every thumbnail. */
+  /** Called after every scan, to check what is drawn is still there. */
   readonly scanned: () => void;
-  /** Called when scrolling or resizing may have brought thumbnails near. */
+  /** Called while the page scrolls or its size changes. */
   readonly moved: () => void;
   /** Called when the tab is shown again, or the browser back online. */
   readonly returned: () => void;
@@ -45,69 +69,140 @@ function isOwn(node: Node): boolean {
 }
 
 /**
- * Finds the thumbnails in the page and keeps them up to date: when elements
- * are added, when a thumbnail starts to show another artwork, and every
- * POLL_MS while the tab is shown.
+ * The link a change concerns: the link itself, whatever its address is now,
+ * or the artwork link around the element.
+ */
+function linkOf(target: Node): Element | null {
+  if (target instanceof HTMLAnchorElement) {
+    return target;
+  }
+  return target instanceof Element ? target.closest(LINK) : null;
+}
+
+/** Adds a value to the set under a key. */
+function addTo<K, V>(sets: Map<K, Set<V>>, key: K, value: V): void {
+  const set = sets.get(key);
+  if (set === undefined) {
+    sets.set(key, new Set([value]));
+  } else {
+    set.add(value);
+  }
+}
+
+/** Takes a value from the set under a key. */
+function takeFrom<K, V>(sets: Map<K, Set<V>>, key: K, value: V): void {
+  const set = sets.get(key);
+  set?.delete(value);
+  if (set?.size === 0) {
+    sets.delete(key);
+  }
+}
+
+/**
+ * Finds the tiles in the page and keeps them up to date, at a cost that
+ * follows what changed, not how long the page is.
+ *
+ * - A link is read once. It is read again when something in it changed
+ *   (the observer names it), when it comes back into the page, or when the
+ *   page moved to another artwork.
+ * - A tile waits until it comes near the viewport; then it is handed on,
+ *   with those a few screens around it, and not looked at again. A waiting
+ *   tile is measured once: where it is while the page scrolls is worked
+ *   out from that. Only the nearest is measured each time, and all of them
+ *   again if it is not where it was.
+ * - A scan runs when elements come or go, when a watched attribute changes,
+ *   and every POLL_MS while the tab is shown. A scan with nothing new costs
+ *   one query for the links and a look at each tile.
  */
 export class Scanner {
   private readonly host: ScanHost;
   private readonly tiles = new Map<Element, Tile>();
   private readonly byArtwork = new Map<string, Set<Tile>>();
+  /**
+   * Tiles that have not come near yet, and where each one's cell was when
+   * last measured, from the top left of the page.
+   */
+  private readonly waiting = new Map<Tile, Box | null>();
+  /** Whether something that scrolls inside the page did, since last looked. */
+  private innerScroll = false;
+  /** Links read, and not changed since. */
+  private seen = new WeakSet<Element>();
+  /** Links in which something changed since the last scan. */
+  private readonly dirty = new Set<Element>();
+  /** The artwork the page showed at the last scan. */
+  private current: string | null = null;
+  private viewport = {width: 0, height: 0};
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
-  private wakeTimer: ReturnType<typeof setTimeout> | null = null;
+  private moveTimer: ReturnType<typeof setTimeout> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
 
-  /** Sets up nothing yet: see start(). */
+  /** Watches nothing yet: see start(). */
   constructor(host: ScanHost) {
     this.host = host;
   }
 
-  /** Every thumbnail in the page. */
-  allTiles(): IterableIterator<Tile> {
-    return this.tiles.values();
-  }
-
-  /** The thumbnails of an artwork in the page. */
+  /** The tiles of an artwork in the page. */
   tilesOf(artworkId: string): readonly Tile[] {
     return [...(this.byArtwork.get(artworkId) ?? [])];
   }
 
   /**
-   * How far the nearest thumbnail of an artwork is from the viewport; null
-   * when none is in the page.
+   * How far the nearest tile of an artwork is from the viewport: null when
+   * none is in the page, infinite when none is within AHEAD_VIEWPORTS. The
+   * artwork the page shows is at no distance, wherever its summary is.
    */
   distance(artworkId: string): number | null {
-    let nearest: number | null = null;
-    for (const tile of this.byArtwork.get(artworkId) ?? []) {
-      if (tile.cell.isConnected) {
-        const distance = distanceToViewport(
-          tile.cell.getBoundingClientRect(),
-          window.innerWidth,
-          window.innerHeight,
-        );
-        nearest = nearest === null ? distance : Math.min(nearest, distance);
-      }
+    const tiles = this.byArtwork.get(artworkId);
+    if (tiles === undefined) {
+      return null;
     }
-    return nearest;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const tile of tiles) {
+      if (tile.kind === 'summary') {
+        return 0;
+      }
+      nearest = Math.min(nearest, this.distanceOf(tile));
+    }
+    return nearest <= this.viewport.height * AHEAD_VIEWPORTS
+      ? nearest
+      : Number.POSITIVE_INFINITY;
   }
 
   /** Scans now, and from then on whenever the page changes. */
   start(): void {
     new MutationObserver(records => {
-      if (records.some(record => this.matters(record))) {
-        this.scheduleScan();
-      }
+      this.onMutations(records);
     }).observe(document.documentElement, {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: WATCHED_ATTRIBUTES,
     });
-    const onMove = (): void => {
-      this.scheduleWake();
+    const measure = (): void => {
+      // Read here, not at each use: the read makes the browser bring its
+      // layout up to date.
+      this.viewport = {width: window.innerWidth, height: window.innerHeight};
     };
-    document.addEventListener('scroll', onMove, {capture: true, passive: true});
-    window.addEventListener('resize', onMove, {passive: true});
+    // Whatever scrolls: the page, a carousel, a dialog. The last two move
+    // the tiles in them on the page: they are measured again.
+    document.addEventListener(
+      'scroll',
+      event => {
+        this.innerScroll ||= event.target !== document;
+        this.scheduleMove();
+      },
+      {capture: true, passive: true},
+    );
+    window.addEventListener(
+      'resize',
+      () => {
+        measure();
+        this.innerScroll = true;
+        this.scheduleMove();
+      },
+      {passive: true},
+    );
+    measure();
     document.addEventListener('visibilitychange', () => {
       this.onVisibility();
     });
@@ -119,74 +214,244 @@ export class Scanner {
   }
 
   /**
-   * Reads every thumbnail in the page, and the artwork page's summary and
-   * pages, and forgets those gone.
+   * Reads the links not read yet and those that changed, and the artwork
+   * page's summary and main picture, forgets the tiles that are gone, and
+   * hands on the tiles that came near.
    */
   scan(): void {
     const current = parseArtworkPage(location.href);
-    const seen = new Set<Element>();
-    const found: Tile[] = [];
-    // Reads what an element shows unless that is what it showed before.
-    const consider = (
-      key: Element,
-      signature: string,
-      read: () => Tile | null,
-    ): void => {
-      seen.add(key);
-      const known = this.tiles.get(key);
-      if (known?.signature === signature) {
-        return;
-      }
-      if (known !== undefined) {
-        this.remove(known);
-      }
-      const tile = read();
-      if (tile !== null) {
-        this.add(tile);
-        found.push(tile);
-      }
-    };
-    const links = document.querySelectorAll<HTMLAnchorElement>(
-      'a[href*="/artworks/"]',
-    );
-    for (const link of links) {
+    if (current !== this.current) {
+      // Whether a link is a thumbnail depends on the artwork shown.
+      this.current = current;
+      this.seen = new WeakSet();
+    }
+    const look = (link: HTMLAnchorElement): void => {
+      this.seen.add(link);
       if (!isOwn(link)) {
         const signature = tileSignature(link, current);
-        consider(link, signature, () => readTile(link, current, signature));
+        this.consider(link, signature, () =>
+          readTile(link, current, signature),
+        );
+      }
+    };
+    for (const link of this.dirty) {
+      if (link instanceof HTMLAnchorElement && link.isConnected) {
+        look(link);
       }
     }
-    const row = document.querySelector<HTMLElement>(SUMMARY_ROW);
+    this.dirty.clear();
+    for (const link of document.querySelectorAll<HTMLAnchorElement>(LINK)) {
+      if (!this.seen.has(link)) {
+        look(link);
+      }
+    }
+    const row =
+      current === null
+        ? null
+        : document.querySelector<HTMLElement>(SUMMARY_ROW);
     if (row !== null && current !== null) {
       const signature = summarySignature(row, current);
-      consider(row, signature, () => readSummary(row, current, signature));
+      this.consider(row, signature, () => readSummary(row, current, signature));
     }
-    const main = document.querySelector(MAIN_IN_VIEW);
+    const main = current === null ? null : document.querySelector(MAIN_IN_VIEW);
     if (main !== null && current !== null) {
       const signature = mainSignature(main, current);
-      consider(main, signature, () => readMain(main, current, signature));
+      this.consider(main, signature, () => readMain(main, current, signature));
     }
     for (const [key, tile] of this.tiles) {
-      if (!seen.has(key)) {
-        this.remove(tile);
+      const gone =
+        tile.kind === 'summary' || tile.kind === 'main'
+          ? key !== row && key !== main
+          : !key.isConnected;
+      if (gone) {
+        this.forget(tile);
       }
     }
-    if (found.length > 0) {
-      this.host.found(found);
-    }
+    this.handOn(false);
     this.host.scanned();
   }
 
-  /** Whether a change can concern a thumbnail. */
-  private matters(record: MutationRecord): boolean {
-    if (isOwn(record.target)) {
-      return false;
-    }
-    if (record.type === 'attributes') {
-      return true;
-    }
-    return Array.from(record.addedNodes).some(
-      node => node instanceof Element && !isOwn(node),
+  /** How far a tile is from the viewport now. */
+  private distanceOf(tile: Tile): number {
+    return distanceToViewport(
+      tile.cell.getBoundingClientRect(),
+      this.viewport.width,
+      this.viewport.height,
     );
+  }
+
+  /** Measures where a waiting tile's cell is on the page. */
+  private place(tile: Tile, scrollX: number, scrollY: number): Box {
+    const rect = tile.cell.getBoundingClientRect();
+    const box = {
+      left: rect.left + scrollX,
+      top: rect.top + scrollY,
+      width: rect.width,
+      height: rect.height,
+    };
+    this.waiting.set(tile, box);
+    return box;
+  }
+
+  /**
+   * Hands the waiting tiles on if one of them came near: that one and all
+   * within AHEAD_VIEWPORTS. The artwork page's summary does not wait: it
+   * is drawn wherever it is, and the fixed button with it.
+   * @param fresh Whether to measure every waiting tile again.
+   */
+  private handOn(fresh: boolean): void {
+    if (this.waiting.size === 0) {
+      return;
+    }
+    const {scrollX, scrollY} = window;
+    const {width, height} = this.viewport;
+    const distances = new Map<Tile, number>();
+    const measureAll = (again: boolean): void => {
+      for (const [tile, placed] of this.waiting) {
+        const box =
+          placed === null || again
+            ? this.place(tile, scrollX, scrollY)
+            : placed;
+        distances.set(
+          tile,
+          tile.kind === 'summary'
+            ? 0
+            : distanceToViewport(
+                {...box, left: box.left - scrollX, top: box.top - scrollY},
+                width,
+                height,
+              ),
+        );
+      }
+    };
+    measureAll(fresh);
+    if (!fresh) {
+      // The nearest by what is remembered: if it is not where it was, the
+      // page moved under the tiles, and all are measured again.
+      let nearest: Tile | null = null;
+      let least = Number.POSITIVE_INFINITY;
+      for (const [tile, distance] of distances) {
+        if (distance < least) {
+          least = distance;
+          nearest = tile;
+        }
+      }
+      const remembered = nearest === null ? null : this.waiting.get(nearest);
+      if (
+        nearest !== null &&
+        remembered !== null &&
+        remembered !== undefined &&
+        !sameBox(remembered, this.place(nearest, scrollX, scrollY))
+      ) {
+        measureAll(true);
+      }
+    }
+    const near = height * NEAR_VIEWPORTS;
+    const ahead = height * AHEAD_VIEWPORTS;
+    const within = [...distances].filter(([, distance]) => distance <= ahead);
+    if (within.some(([, distance]) => distance <= near)) {
+      for (const [tile] of within) {
+        this.waiting.delete(tile);
+      }
+      this.host.near(within.map(([tile]) => tile));
+    }
+  }
+
+  /**
+   * Reads what an element shows unless that is what it showed before. A
+   * new reading with the same cell replaces the old one in place.
+   */
+  private consider(
+    key: Element,
+    signature: string,
+    read: () => Tile | null,
+  ): void {
+    const known = this.tiles.get(key);
+    if (known?.signature === signature) {
+      return;
+    }
+    const tile = read();
+    const inPlace =
+      known !== undefined &&
+      tile?.cell === known.cell &&
+      !this.waiting.has(known);
+    if (known !== undefined && !inPlace) {
+      this.forget(known);
+    }
+    if (tile === null) {
+      return;
+    }
+    this.tiles.set(key, tile);
+    addTo(this.byArtwork, tile.artworkId, tile);
+    tile.cell.dataset['pdsuArtwork'] = tile.artworkId;
+    if (known !== undefined && inPlace) {
+      takeFrom(this.byArtwork, known.artworkId, known);
+      this.host.replaced(known, tile);
+    } else {
+      this.waiting.set(tile, null);
+    }
+  }
+
+  /** Forgets a tile, and tells the host if it was handed on. */
+  private forget(tile: Tile): void {
+    this.tiles.delete(tile.key);
+    // Read again if it comes back (a list the page kept and puts back).
+    this.seen.delete(tile.key);
+    takeFrom(this.byArtwork, tile.artworkId, tile);
+    if (tile.cell.dataset['pdsuArtwork'] === tile.artworkId) {
+      delete tile.cell.dataset['pdsuArtwork'];
+    }
+    if (!this.waiting.delete(tile)) {
+      this.host.lost(tile);
+    }
+  }
+
+  /**
+   * Notes the links in which something changed, and scans when a change can
+   * concern a tile. The script's own elements coming is none; one of them
+   * going is (the page may have taken it away).
+   */
+  private onMutations(records: readonly MutationRecord[]): void {
+    let scan = false;
+    for (const record of records) {
+      const {target} = record;
+      if (isOwn(target)) {
+        continue;
+      }
+      const link = linkOf(target);
+      if (record.type === 'attributes') {
+        if (link !== null) {
+          this.dirty.add(link);
+        }
+        scan = true;
+        continue;
+      }
+      const added = Array.from(record.addedNodes).filter(
+        node => node instanceof Element && !isOwn(node),
+      );
+      const removed = Array.from(record.removedNodes).filter(
+        node => node instanceof Element,
+      );
+      // Links that come (back) into the page are read again: they may have
+      // changed while they were out of it.
+      for (const node of added) {
+        if (node instanceof Element) {
+          this.seen.delete(node);
+          node.querySelectorAll(LINK).forEach(inner => this.seen.delete(inner));
+        }
+      }
+      if (added.length > 0 || removed.some(node => !isOwn(node))) {
+        if (link !== null) {
+          this.dirty.add(link);
+        }
+        scan = true;
+      } else if (removed.length > 0) {
+        scan = true;
+      }
+    }
+    if (scan) {
+      this.scheduleScan();
+    }
   }
 
   /** Polls while the tab is shown, and scans on a return. */
@@ -217,37 +482,16 @@ export class Scanner {
     }, SCAN_DELAY_MS);
   }
 
-  /** Tells the host about a scroll, at most every SCROLL_WAKE_MS. */
-  private scheduleWake(): void {
-    if (this.wakeTimer !== null) {
+  /** Looks for what came near, at most every MOVE_DELAY_MS. */
+  private scheduleMove(): void {
+    if (this.moveTimer !== null) {
       return;
     }
-    this.wakeTimer = setTimeout(() => {
-      this.wakeTimer = null;
+    this.moveTimer = setTimeout(() => {
+      this.moveTimer = null;
+      this.handOn(this.innerScroll);
+      this.innerScroll = false;
       this.host.moved();
-    }, SCROLL_WAKE_MS);
-  }
-
-  /** Records a thumbnail and marks its cell. */
-  private add(tile: Tile): void {
-    this.tiles.set(tile.key, tile);
-    const set = this.byArtwork.get(tile.artworkId) ?? new Set<Tile>();
-    set.add(tile);
-    this.byArtwork.set(tile.artworkId, set);
-    tile.cell.dataset['pdsuArtwork'] = tile.artworkId;
-  }
-
-  /** Forgets a thumbnail and unmarks its cell. */
-  private remove(tile: Tile): void {
-    this.tiles.delete(tile.key);
-    const set = this.byArtwork.get(tile.artworkId);
-    set?.delete(tile);
-    if (set?.size === 0) {
-      this.byArtwork.delete(tile.artworkId);
-    }
-    if (tile.cell.dataset['pdsuArtwork'] === tile.artworkId) {
-      delete tile.cell.dataset['pdsuArtwork'];
-    }
-    this.host.lost(tile);
+    }, MOVE_DELAY_MS);
   }
 }

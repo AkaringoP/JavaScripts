@@ -87,23 +87,25 @@ export function readPageInfo(cell: HTMLElement): PageInfo {
 /**
  * What a link shows now. The touch app keeps elements and changes their
  * addresses when it moves between artworks; the Next.js app swaps a
- * placeholder for the picture once it comes near the screen.
+ * placeholder for the picture once it comes near the screen. What a link
+ * to the artwork the page shows is depends on that artwork, so the
+ * signature of a link whose address has its number names it.
  */
 export function tileSignature(
   link: HTMLAnchorElement,
   currentArtworkId: string | null,
 ): string {
+  const href = link.getAttribute('href') ?? '';
+  // Pictures by their addresses, placeholders as empty entries.
   const pictures = Array.from(
-    link.querySelectorAll('img'),
-    img => img.getAttribute('src') ?? '',
+    link.querySelectorAll('img, figure'),
+    picture => picture.getAttribute('src') ?? '',
   );
-  const placeholders = link.querySelectorAll('figure').length;
-  return [
-    currentArtworkId ?? '',
-    link.href,
-    pictures.join(' '),
-    String(placeholders),
-  ].join('|');
+  const shown =
+    currentArtworkId !== null && href.includes(currentArtworkId)
+      ? currentArtworkId
+      : '';
+  return `${shown}|${href}|${pictures.join(' ')}`;
 }
 
 /** Whether an image is a stand-in for one still to load. */

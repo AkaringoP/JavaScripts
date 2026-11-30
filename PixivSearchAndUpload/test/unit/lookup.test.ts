@@ -4,6 +4,7 @@ import {
   ERROR_BACKOFF_MS,
   FLUSH_DELAY_MS,
   Lookup,
+  MAX_ENTRIES,
   MAX_IDS_PER_REQUEST,
   PAUSE_MS,
   RETRY_DELAY_MS,
@@ -80,7 +81,6 @@ function rig(): Rig {
       const distance = distances.get(id);
       return distance === undefined ? 0 : distance;
     },
-    range: () => 800,
     isVisible: (): boolean => {
       visibleChecks += 1;
       return ctl.visible;
@@ -489,6 +489,41 @@ describe('Lookup: failures', () => {
   });
 });
 
+describe('Lookup: a long session', () => {
+  it('forgets artworks that left the page, oldest first, beyond its cap', async () => {
+    const r = rig();
+    r.lookup.want(['1', '2', '3']);
+    await wait(1000);
+    expect(r.lookup.get('1')?.state).toBe('done');
+    // Two of them leave the page; the page then fills up to one over the cap.
+    r.distances.set('1', null);
+    r.distances.set('2', null);
+    r.lookup.want(ids(1000, MAX_ENTRIES - 2));
+    expect(r.lookup.get('1')).toBeUndefined();
+    // No more is forgotten than needed, and nothing that is on the page.
+    expect(r.lookup.get('2')?.state).toBe('done');
+    expect(r.lookup.get('3')?.state).toBe('done');
+    expect(r.lookup.get('1000')).toBeDefined();
+  });
+
+  it('keeps every artwork on the page, however many', () => {
+    const r = rig();
+    const all = ids(1000, MAX_ENTRIES + 50);
+    r.lookup.want(all);
+    expect(all.every(id => r.lookup.get(id) !== undefined)).toBe(true);
+  });
+
+  it('does not forget an artwork whose answer is on its way', async () => {
+    const r = rig();
+    r.lookup.want(['1']);
+    await wait(FLUSH_DELAY_MS + ANSWER_MS / 2);
+    expect(r.lookup.get('1')?.state).toBe('loading');
+    r.distances.set('1', null);
+    r.lookup.want(ids(1000, MAX_ENTRIES));
+    expect(r.lookup.get('1')?.state).toBe('loading');
+  });
+});
+
 describe('Lookup: when to send', () => {
   it('sends nothing from a tab that is not shown (M4)', async () => {
     const r = rig();
@@ -497,7 +532,7 @@ describe('Lookup: when to send', () => {
     await wait(PAUSE_MS);
     expect(r.asked).toHaveLength(0);
     r.ctl.visible = true;
-    r.lookup.wake();
+    r.lookup.resume();
     await wait(1000);
     expect(r.asked).toHaveLength(1);
   });
@@ -511,7 +546,7 @@ describe('Lookup: when to send', () => {
     await wait(PAUSE_MS);
     expect(r.asked).toHaveLength(1);
     r.ctl.visible = true;
-    r.lookup.wake();
+    r.lookup.resume();
     await wait(1000);
     expect(r.asked).toHaveLength(3);
   });
@@ -530,7 +565,7 @@ describe('Lookup: when to send', () => {
 
   it('leaves artworks far from the viewport queued until they come near', async () => {
     const r = rig();
-    r.distances.set('111', 5000);
+    r.distances.set('111', Number.POSITIVE_INFINITY);
     r.lookup.want(['111', '222']);
     await wait(1000);
     expect(r.asked.map(a => a.ids)).toEqual([['222']]);
@@ -545,7 +580,7 @@ describe('Lookup: when to send', () => {
 
   it('sends a queued artwork when a new thumbnail of it comes in range', async () => {
     const r = rig();
-    r.distances.set('111', 5000);
+    r.distances.set('111', Number.POSITIVE_INFINITY);
     r.lookup.want(['111']);
     await wait(1000);
     expect(r.asked).toEqual([]);

@@ -85,11 +85,14 @@ function main(): void {
     GM_openInTab(url, {active: true, setParent: true});
   };
   // The scanner, the lookup and the painters need each other: the lookup
-  // asks how far an artwork's thumbnails are, the scanner hands it the
-  // artworks it finds, both ask for thumbnails to be painted, and the
-  // buttons and the rechecks ask the lookup to look again.
+  // asks how far an artwork's tiles are, the scanner hands it the artworks
+  // that come near, both ask for tiles to be painted, and the buttons and
+  // the rechecks ask the lookup to look again.
   let scanner: Scanner | null = null;
   let lookup: Lookup | null = null;
+  // The tiles drawn on: those that came near the viewport at some time.
+  // Only they are kept up to date; the others get theirs when they come.
+  const painted = new Set<Tile>();
   const isShown = (): boolean => document.visibilityState === 'visible';
   const isOnline = (): boolean => navigator.onLine;
   const fetch = async (url: string): Promise<FetchResult> =>
@@ -163,12 +166,15 @@ function main(): void {
     {
       fetch,
       distance: id => scanner?.distance(id) ?? null,
-      range: () => window.innerHeight,
       isVisible: isShown,
       isOnline,
       onChange: ids => {
         for (const id of ids) {
-          scanner?.tilesOf(id).forEach(paint);
+          for (const tile of scanner?.tilesOf(id) ?? []) {
+            if (painted.has(tile)) {
+              paint(tile);
+            }
+          }
         }
         // An artwork's reason is a block only after a lookup was blocked.
         const blocked = ids.some(id => lookup?.get(id)?.reason === 'blocked');
@@ -179,8 +185,13 @@ function main(): void {
     },
     base,
   );
+  // Draws on a tile from now on, and looks its artwork up.
+  const show = (tile: Tile): void => {
+    painted.add(tile);
+    paint(tile);
+  };
   scanner = new Scanner({
-    found: tiles => {
+    near: tiles => {
       lookup.want(tiles.map(tile => tile.artworkId));
       if (!accountWanted) {
         accountWanted = true;
@@ -194,8 +205,17 @@ function main(): void {
           return isStale(entry, judge(entry, subjectOf(tile)), now);
         })
         .forEach(tile => lookup.refresh(tile.artworkId));
+      tiles.forEach(show);
+    },
+    replaced: (previous, next) => {
+      // Drawn in place: the cell is the same.
+      if (painted.delete(previous)) {
+        lookup.want([next.artworkId]);
+        show(next);
+      }
     },
     lost: tile => {
+      painted.delete(tile);
       painter.hide(tile);
       buttons.hide(tile);
       if (tile.kind === 'summary') {
@@ -203,10 +223,15 @@ function main(): void {
       }
     },
     scanned: () => {
-      // Paints new thumbnails and puts back bars the page removed; otherwise
-      // touches nothing.
-      for (const tile of scanner?.allTiles() ?? []) {
-        paint(tile);
+      // Puts back what the page took away; otherwise touches nothing.
+      for (const tile of painted) {
+        const intact =
+          painter.intact(tile) &&
+          buttons.intact(tile) &&
+          (tile.kind !== 'summary' || fixed.intact());
+        if (!intact) {
+          paint(tile);
+        }
       }
     },
     moved: () => {
@@ -244,9 +269,7 @@ function main(): void {
     },
     changed: next => {
       settings = next;
-      for (const tile of scanner.allTiles()) {
-        paint(tile);
-      }
+      painted.forEach(paint);
     },
   });
   const tips = new Tips(prepare);

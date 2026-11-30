@@ -155,15 +155,12 @@ describe('the scan', () => {
       ...Array<string>(4).fill('100000001'),
       ...related.ids,
     ]);
-    // The related works sit below the pages, out of range until scrolled to.
-    expect(askedIds(session)).toEqual(['100000001']);
-    await session.page.evaluate(() => {
-      document.querySelector('.works-grid-list')?.scrollIntoView();
-    });
-    await session.page.waitForTimeout(800);
+    // The related works sit under the pages, two screens down: looked up
+    // with the artwork, in one request.
     expect(askedIds(session).sort(byText)).toEqual(
       ['100000001', ...related.ids].sort(byText),
     );
+    expect(session.requests).toHaveLength(1);
     await session.close();
   });
 });
@@ -295,13 +292,14 @@ describe('what is looked up when', () => {
     const {html, ids} = thumbnails(
       excerpt('touch-list', 'one page, no badge'),
       1000,
-      60,
+      120,
     );
     const session = await run(browser, touchList(html));
+    // The screen and three more below it.
     const near = await session.page.$$eval('[data-pdsu-artwork]', cells =>
       cells
         .filter(
-          cell => cell.getBoundingClientRect().top < 2 * window.innerHeight,
+          cell => cell.getBoundingClientRect().top < 4 * window.innerHeight,
         )
         .map(cell => cell.getAttribute('data-pdsu-artwork') ?? ''),
     );
@@ -315,8 +313,8 @@ describe('what is looked up when', () => {
       await session.page.waitForTimeout(400);
     }
     expect(askedIds(session).sort(byText)).toEqual([...ids].sort(byText));
-    // One request for each stretch that came into range, not one per scroll.
-    expect(session.requests.length).toBeLessThan(12);
+    // One request for each stretch of a few screens, not one per scroll.
+    expect(session.requests.length).toBeLessThanOrEqual(4);
     await session.close();
   });
 

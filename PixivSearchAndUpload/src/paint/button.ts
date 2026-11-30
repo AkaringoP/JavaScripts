@@ -71,13 +71,6 @@ function onTap(element: HTMLElement, act: () => void): void {
   });
 }
 
-/** The upload button of a tile, if it has one. */
-function buttonOf(tile: Tile): HTMLAnchorElement | null {
-  return tile.cell.querySelector<HTMLAnchorElement>(
-    `:scope > .${UPLOAD_CLASS}`,
-  );
-}
-
 /**
  * Upload buttons on pictures: list thumbnails, an artwork page's main
  * picture and its pages. A button's address is a real link, so a long
@@ -87,6 +80,11 @@ function buttonOf(tile: Tile): HTMLAnchorElement | null {
 export class Buttons {
   private readonly prepare: () => void;
   private readonly upload: Uploader;
+  /** The button put on each cell, and what it shows. */
+  private readonly buttons = new WeakMap<
+    HTMLElement,
+    {readonly button: HTMLAnchorElement; key: string}
+  >();
 
   /**
    * Adds nothing to the page until the first button.
@@ -101,13 +99,12 @@ export class Buttons {
   /** Shows a tile's button, ringed when its picture is on Danbooru. */
   show(tile: Tile, url: string, posted: boolean): void {
     const key = `${tile.artworkId}|${url}|${String(posted)}`;
-    const existing = buttonOf(tile);
-    if (existing?.dataset['key'] === key) {
+    const placed = this.intact(tile) ? this.buttons.get(tile.cell) : undefined;
+    if (placed?.key === key) {
       return;
     }
     this.prepare();
-    const button = existing ?? this.create();
-    button.dataset['key'] = key;
+    const button = placed?.button ?? this.create();
     button.dataset['artwork'] = tile.artworkId;
     button.href = url;
     button.toggleAttribute('data-posted', posted);
@@ -115,14 +112,27 @@ export class Buttons {
       'aria-label',
       posted ? 'Upload to Danbooru (it is there)' : 'Upload to Danbooru',
     );
-    if (existing === null) {
+    if (placed === undefined) {
+      // A button the page moved elsewhere goes; the new one takes its place.
+      this.hide(tile);
       tile.cell.append(button);
     }
+    this.buttons.set(tile.cell, {button, key});
+  }
+
+  /**
+   * Whether a tile's button is where it was put. True for a tile without
+   * one: there is nothing to put back.
+   */
+  intact(tile: Tile): boolean {
+    const placed = this.buttons.get(tile.cell);
+    return placed === undefined || placed.button.parentNode === tile.cell;
   }
 
   /** Takes a tile's button away. */
   hide(tile: Tile): void {
-    buttonOf(tile)?.remove();
+    this.buttons.get(tile.cell)?.button.remove();
+    this.buttons.delete(tile.cell);
   }
 
   /** A button that opens its own address when tapped. */
@@ -203,6 +213,11 @@ export class FixedButton {
       document.body.append(button);
     }
     this.button = button;
+  }
+
+  /** Whether the button is in the page still, if it was shown. */
+  intact(): boolean {
+    return this.button === null || this.button.isConnected;
   }
 
   /** Takes the button away. */

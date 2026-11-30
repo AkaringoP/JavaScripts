@@ -28,6 +28,11 @@ export const PAUSE_MS = 60_000;
 export const ERROR_BACKOFF_MS = [30_000, 120_000, 600_000] as const;
 /** Lookups wanted close together go out in one request. */
 export const FLUSH_DELAY_MS = 250;
+/**
+ * Artworks remembered at most. Beyond it, those no longer on the page are
+ * forgotten, oldest first; those on the page are all kept.
+ */
+export const MAX_ENTRIES = 2_400;
 
 /** Failures a return to the tab, or the network coming back, tries again. */
 const RESUMABLE: ReadonlySet<FailureReason> = new Set<FailureReason>([
@@ -68,11 +73,10 @@ export interface LookupHost {
   readonly fetch: (url: string) => Promise<FetchResult>;
   /**
    * How far, in CSS pixels, the nearest thumbnail of an artwork is from the
-   * viewport: 0 when one is visible. Null when none is on the page.
+   * viewport: 0 when one is visible. Infinite when the artwork is on the
+   * page but too far to be looked up yet. Null when it is not on the page.
    */
   readonly distance: (artworkId: string) => number | null;
-  /** How far from the viewport an artwork may be and still be looked up. */
-  readonly range: () => number;
   /** Whether the tab is shown. Nothing is sent from a hidden tab. */
   readonly isVisible: () => boolean;
   /** Whether the browser is online. */
@@ -170,14 +174,17 @@ export class Lookup {
     return this.cache.get(artworkId);
   }
 
-  /** Looks the artworks up unless they were already. */
+  /**
+   * Looks the artworks up unless they were already. Called when their
+   * thumbnails come near the viewport.
+   */
   want(artworkIds: Iterable<string>): void {
     for (const id of artworkIds) {
       if (!this.cache.has(id)) {
         this.cache.set(id, newEntry());
       }
     }
-    // A new thumbnail may also bring an artwork already queued into range.
+    this.trim();
     this.schedule();
   }
 
@@ -186,7 +193,7 @@ export class Lookup {
     this.cache.delete(artworkId);
   }
 
-  /** Something changed that may let a lookup go out: a scroll, a shown tab. */
+  /** The page scrolled: an artwork queued may have come near. */
   wake(): void {
     this.schedule();
   }
@@ -250,6 +257,18 @@ export class Lookup {
     this.schedule();
   }
 
+  /** Keeps the cache within MAX_ENTRIES where the page allows. */
+  private trim(): void {
+    for (const [id, entry] of this.cache) {
+      if (this.cache.size <= MAX_ENTRIES) {
+        return;
+      }
+      if (entry.state !== 'loading' && this.host.distance(id) === null) {
+        this.cache.delete(id);
+      }
+    }
+  }
+
   /** Whether a request may go out now. */
   private maySend(now: number): boolean {
     return (
@@ -265,12 +284,10 @@ export class Lookup {
     if (!this.host.isVisible() || !this.host.isOnline()) {
       return null;
     }
-    const range = this.host.range();
     let soonest = Number.POSITIVE_INFINITY;
     for (const [id, entry] of this.cache) {
       if (entry.state === 'pending') {
-        const distance = this.host.distance(id);
-        if (distance !== null && distance <= range) {
+        if (Number.isFinite(this.host.distance(id))) {
           soonest = 0;
         }
       } else if (
@@ -365,12 +382,11 @@ export class Lookup {
   }
 
   /**
-   * The artworks of the next request: the nearest pending ones within range,
+   * The artworks of the next request: the nearest pending ones near enough,
    * newest first among equals. Pending artworks no longer on the page are
    * forgotten. Small and normal batches are not mixed.
    */
   private takeBatch(): string[] {
-    const range = this.host.range();
     const candidates: Candidate[] = [];
     let order = 0;
     for (const [id, entry] of this.cache) {
@@ -381,7 +397,7 @@ export class Lookup {
       const distance = this.host.distance(id);
       if (distance === null) {
         this.cache.delete(id);
-      } else if (distance <= range) {
+      } else if (Number.isFinite(distance)) {
         candidates.push({id, distance, small: entry.small, order});
       }
     }

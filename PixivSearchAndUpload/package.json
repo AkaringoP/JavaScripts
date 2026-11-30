@@ -16,7 +16,8 @@
     "check": "npm run lint && npm run typecheck && npm run test",
     "bundle": "vite build",
     "build": "npm run check && npm run bundle",
-    "test:e2e": "npm run bundle && vitest run --config vitest.e2e.config.ts"
+    "test:e2e": "npm run bundle && vitest run --config vitest.e2e.config.ts",
+    "perf": "npm run bundle && vitest run --config vitest.perf.config.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

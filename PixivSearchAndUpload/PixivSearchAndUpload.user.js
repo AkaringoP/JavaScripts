@@ -508,6 +508,7 @@
 		}
 		want(artworkIds) {
 			for (const id of artworkIds) if (!this.cache.has(id)) this.cache.set(id, newEntry());
+			this.trim();
 			this.schedule();
 		}
 		forget(artworkId) {
@@ -543,16 +544,20 @@
 			if (retried.length > 0) this.host.onChange(retried);
 			this.schedule();
 		}
+		trim() {
+			for (const [id, entry] of this.cache) {
+				if (this.cache.size <= 2400) return;
+				if (entry.state !== "loading" && this.host.distance(id) === null) this.cache.delete(id);
+			}
+		}
 		maySend(now) {
 			return this.host.isVisible() && this.host.isOnline() && now >= this.pausedUntil;
 		}
 		nextWait(now) {
 			if (!this.host.isVisible() || !this.host.isOnline()) return null;
-			const range = this.host.range();
 			let soonest = Number.POSITIVE_INFINITY;
 			for (const [id, entry] of this.cache) if (entry.state === "pending") {
-				const distance = this.host.distance(id);
-				if (distance !== null && distance <= range) soonest = 0;
+				if (Number.isFinite(this.host.distance(id))) soonest = 0;
 			} else if (entry.state === "failed" && entry.reason !== null && isTransient(entry.reason)) soonest = Math.min(soonest, entry.checkedAt + backoffAfter(entry.tries) - now);
 			if (soonest === Number.POSITIVE_INFINITY) return null;
 			return Math.max(soonest, this.pausedUntil - now, 0);
@@ -604,7 +609,6 @@
 			}
 		}
 		takeBatch() {
-			const range = this.host.range();
 			const candidates = [];
 			let order = 0;
 			for (const [id, entry] of this.cache) {
@@ -612,7 +616,7 @@
 				if (entry.state !== "pending") continue;
 				const distance = this.host.distance(id);
 				if (distance === null) this.cache.delete(id);
-				else if (distance <= range) candidates.push({
+				else if (Number.isFinite(distance)) candidates.push({
 					id,
 					distance,
 					small: entry.small,
@@ -766,14 +770,9 @@
 		};
 	}
 	function tileSignature(link, currentArtworkId) {
-		const pictures = Array.from(link.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "");
-		const placeholders = link.querySelectorAll("figure").length;
-		return [
-			currentArtworkId ?? "",
-			link.href,
-			pictures.join(" "),
-			String(placeholders)
-		].join("|");
+		const href = link.getAttribute("href") ?? "";
+		const pictures = Array.from(link.querySelectorAll("img, figure"), (picture) => picture.getAttribute("src") ?? "");
+		return `${currentArtworkId !== null && href.includes(currentArtworkId) ? currentArtworkId : ""}|${href}|${pictures.join(" ")}`;
 	}
 	function isPlaceholder(img) {
 		const src = img.getAttribute("src") ?? "";
@@ -1124,32 +1123,49 @@
 		segment.dataset["label"] = judgement.label;
 		return segment;
 	}
-	function barOf(tile) {
-		return tile.kind === "summary" ? tile.cell.parentElement?.querySelector(`:scope > .pdsu-summary`) ?? null : tile.cell.querySelector(`:scope > .${BAR_CLASS}`);
+	function parentOf(tile) {
+		return tile.kind === "summary" ? tile.cell.parentNode : tile.cell;
 	}
 	var Painter = class {
 		prepare;
+		bars = new WeakMap();
 		constructor(prepare) {
 			this.prepare = prepare;
 		}
 		show(tile, judgement, segments = [judgement]) {
 			const key = keyOf(judgement, segments);
-			const existing = barOf(tile);
-			if (existing?.dataset["key"] === key) return;
+			const placed = this.intact(tile) ? this.bars.get(tile.cell) : void 0;
+			if (placed?.key === key) return;
 			this.prepare();
-			const bar = existing ?? createBar(tile);
-			bar.dataset["key"] = key;
+			const bar = placed?.bar ?? createBar(tile);
 			bar.dataset["state"] = judgement.verdict;
 			bar.toggleAttribute("data-rechecking", judgement.rechecking);
 			bar.setAttribute("aria-label", judgement.label);
-			bar.replaceChildren(...segments.map(createSegment));
-			if (existing === null) {
+			if (bar.children.length === segments.length) segments.forEach((segment, i) => {
+				const element = bar.children[i];
+				if (element instanceof HTMLElement) {
+					element.dataset["state"] = segment.verdict;
+					element.dataset["label"] = segment.label;
+				}
+			});
+			else bar.replaceChildren(...segments.map(createSegment));
+			if (placed === void 0) {
+				this.hide(tile);
 				if (tile.kind === "summary") tile.cell.before(bar);
 				else tile.cell.append(bar);
 			}
+			this.bars.set(tile.cell, {
+				bar,
+				key
+			});
+		}
+		intact(tile) {
+			const placed = this.bars.get(tile.cell);
+			return placed === void 0 || placed.bar.parentNode === parentOf(tile);
 		}
 		hide(tile) {
-			barOf(tile)?.remove();
+			this.bars.get(tile.cell)?.bar.remove();
+			this.bars.delete(tile.cell);
 		}
 	};
 	var SVG_NS = "http://www.w3.org/2000/svg";
@@ -1193,31 +1209,40 @@
 			act();
 		});
 	}
-	function buttonOf(tile) {
-		return tile.cell.querySelector(`:scope > .${UPLOAD_CLASS}`);
-	}
 	var Buttons = class {
 		prepare;
 		upload;
+		buttons = new WeakMap();
 		constructor(prepare, upload) {
 			this.prepare = prepare;
 			this.upload = upload;
 		}
 		show(tile, url, posted) {
 			const key = `${tile.artworkId}|${url}|${String(posted)}`;
-			const existing = buttonOf(tile);
-			if (existing?.dataset["key"] === key) return;
+			const placed = this.intact(tile) ? this.buttons.get(tile.cell) : void 0;
+			if (placed?.key === key) return;
 			this.prepare();
-			const button = existing ?? this.create();
-			button.dataset["key"] = key;
+			const button = placed?.button ?? this.create();
 			button.dataset["artwork"] = tile.artworkId;
 			button.href = url;
 			button.toggleAttribute("data-posted", posted);
 			button.setAttribute("aria-label", posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru");
-			if (existing === null) tile.cell.append(button);
+			if (placed === void 0) {
+				this.hide(tile);
+				tile.cell.append(button);
+			}
+			this.buttons.set(tile.cell, {
+				button,
+				key
+			});
+		}
+		intact(tile) {
+			const placed = this.buttons.get(tile.cell);
+			return placed === void 0 || placed.button.parentNode === tile.cell;
 		}
 		hide(tile) {
-			buttonOf(tile)?.remove();
+			this.buttons.get(tile.cell)?.button.remove();
+			this.buttons.delete(tile.cell);
 		}
 		create() {
 			const button = createLink(UPLOAD_CLASS);
@@ -1264,6 +1289,9 @@
 			button.replaceChildren(iconOf(ICONS[action.kind]));
 			if (current === null) document.body.append(button);
 			this.button = button;
+		}
+		intact() {
+			return this.button === null || this.button.isConnected;
 		}
 		hide() {
 			this.button?.remove();
@@ -1649,58 +1677,94 @@
 	}
 	var SCAN_DELAY_MS = 100;
 	var POLL_MS = 2e3;
-	var SCROLL_WAKE_MS = 200;
+	var MOVE_DELAY_MS = 150;
 	var WATCHED_ATTRIBUTES = [
 		"src",
 		"href",
 		"data-tx",
 		"data-ga4-entity-id"
 	];
+	var LINK = "a[href*=\"/artworks/\"]";
+	var NEAR_VIEWPORTS = 1;
+	var AHEAD_VIEWPORTS = 3;
 	function isOwn(node) {
 		const element = node instanceof Element ? node : node.parentElement;
 		return element?.closest(`[data-pdsu-own]`) !== null && element !== null;
+	}
+	function linkOf(target) {
+		if (target instanceof HTMLAnchorElement) return target;
+		return target instanceof Element ? target.closest(LINK) : null;
+	}
+	function addTo(sets, key, value) {
+		const set = sets.get(key);
+		if (set === void 0) sets.set(key, new Set([value]));
+		else set.add(value);
+	}
+	function takeFrom(sets, key, value) {
+		const set = sets.get(key);
+		set?.delete(value);
+		if (set?.size === 0) sets.delete(key);
 	}
 	var Scanner = class {
 		host;
 		tiles = new Map();
 		byArtwork = new Map();
+		waiting = new Map();
+		innerScroll = false;
+		seen = new WeakSet();
+		dirty = new Set();
+		current = null;
+		viewport = {
+			width: 0,
+			height: 0
+		};
 		scanTimer = null;
-		wakeTimer = null;
+		moveTimer = null;
 		pollTimer = null;
 		constructor(host) {
 			this.host = host;
-		}
-		allTiles() {
-			return this.tiles.values();
 		}
 		tilesOf(artworkId) {
 			return [...this.byArtwork.get(artworkId) ?? []];
 		}
 		distance(artworkId) {
-			let nearest = null;
-			for (const tile of this.byArtwork.get(artworkId) ?? []) if (tile.cell.isConnected) {
-				const distance = distanceToViewport(tile.cell.getBoundingClientRect(), window.innerWidth, window.innerHeight);
-				nearest = nearest === null ? distance : Math.min(nearest, distance);
+			const tiles = this.byArtwork.get(artworkId);
+			if (tiles === void 0) return null;
+			let nearest = Number.POSITIVE_INFINITY;
+			for (const tile of tiles) {
+				if (tile.kind === "summary") return 0;
+				nearest = Math.min(nearest, this.distanceOf(tile));
 			}
-			return nearest;
+			return nearest <= this.viewport.height * AHEAD_VIEWPORTS ? nearest : Number.POSITIVE_INFINITY;
 		}
 		start() {
 			new MutationObserver((records) => {
-				if (records.some((record) => this.matters(record))) this.scheduleScan();
+				this.onMutations(records);
 			}).observe(document.documentElement, {
 				childList: true,
 				subtree: true,
 				attributes: true,
 				attributeFilter: WATCHED_ATTRIBUTES
 			});
-			const onMove = () => {
-				this.scheduleWake();
+			const measure = () => {
+				this.viewport = {
+					width: window.innerWidth,
+					height: window.innerHeight
+				};
 			};
-			document.addEventListener("scroll", onMove, {
+			document.addEventListener("scroll", (event) => {
+				this.innerScroll ||= event.target !== document;
+				this.scheduleMove();
+			}, {
 				capture: true,
 				passive: true
 			});
-			window.addEventListener("resize", onMove, { passive: true });
+			window.addEventListener("resize", () => {
+				measure();
+				this.innerScroll = true;
+				this.scheduleMove();
+			}, { passive: true });
+			measure();
 			document.addEventListener("visibilitychange", () => {
 				this.onVisibility();
 			});
@@ -1712,42 +1776,127 @@
 		}
 		scan() {
 			const current = parseArtworkPage(location.href);
-			const seen = new Set();
-			const found = [];
-			const consider = (key, signature, read) => {
-				seen.add(key);
-				const known = this.tiles.get(key);
-				if (known?.signature === signature) return;
-				if (known !== void 0) this.remove(known);
-				const tile = read();
-				if (tile !== null) {
-					this.add(tile);
-					found.push(tile);
+			if (current !== this.current) {
+				this.current = current;
+				this.seen = new WeakSet();
+			}
+			const look = (link) => {
+				this.seen.add(link);
+				if (!isOwn(link)) {
+					const signature = tileSignature(link, current);
+					this.consider(link, signature, () => readTile(link, current, signature));
 				}
 			};
-			const links = document.querySelectorAll("a[href*=\"/artworks/\"]");
-			for (const link of links) if (!isOwn(link)) {
-				const signature = tileSignature(link, current);
-				consider(link, signature, () => readTile(link, current, signature));
-			}
-			const row = document.querySelector(SUMMARY_ROW);
+			for (const link of this.dirty) if (link instanceof HTMLAnchorElement && link.isConnected) look(link);
+			this.dirty.clear();
+			for (const link of document.querySelectorAll(LINK)) if (!this.seen.has(link)) look(link);
+			const row = current === null ? null : document.querySelector(SUMMARY_ROW);
 			if (row !== null && current !== null) {
 				const signature = summarySignature(row, current);
-				consider(row, signature, () => readSummary(row, current, signature));
+				this.consider(row, signature, () => readSummary(row, current, signature));
 			}
-			const main = document.querySelector(MAIN_IN_VIEW);
+			const main = current === null ? null : document.querySelector(MAIN_IN_VIEW);
 			if (main !== null && current !== null) {
 				const signature = mainSignature(main, current);
-				consider(main, signature, () => readMain(main, current, signature));
+				this.consider(main, signature, () => readMain(main, current, signature));
 			}
-			for (const [key, tile] of this.tiles) if (!seen.has(key)) this.remove(tile);
-			if (found.length > 0) this.host.found(found);
+			for (const [key, tile] of this.tiles) if (tile.kind === "summary" || tile.kind === "main" ? key !== row && key !== main : !key.isConnected) this.forget(tile);
+			this.handOn(false);
 			this.host.scanned();
 		}
-		matters(record) {
-			if (isOwn(record.target)) return false;
-			if (record.type === "attributes") return true;
-			return Array.from(record.addedNodes).some((node) => node instanceof Element && !isOwn(node));
+		distanceOf(tile) {
+			return distanceToViewport(tile.cell.getBoundingClientRect(), this.viewport.width, this.viewport.height);
+		}
+		place(tile, scrollX, scrollY) {
+			const rect = tile.cell.getBoundingClientRect();
+			const box = {
+				left: rect.left + scrollX,
+				top: rect.top + scrollY,
+				width: rect.width,
+				height: rect.height
+			};
+			this.waiting.set(tile, box);
+			return box;
+		}
+		handOn(fresh) {
+			if (this.waiting.size === 0) return;
+			const { scrollX, scrollY } = window;
+			const { width, height } = this.viewport;
+			const distances = new Map();
+			const measureAll = (again) => {
+				for (const [tile, placed] of this.waiting) {
+					const box = placed === null || again ? this.place(tile, scrollX, scrollY) : placed;
+					distances.set(tile, tile.kind === "summary" ? 0 : distanceToViewport({
+						...box,
+						left: box.left - scrollX,
+						top: box.top - scrollY
+					}, width, height));
+				}
+			};
+			measureAll(fresh);
+			if (!fresh) {
+				let nearest = null;
+				let least = Number.POSITIVE_INFINITY;
+				for (const [tile, distance] of distances) if (distance < least) {
+					least = distance;
+					nearest = tile;
+				}
+				const remembered = nearest === null ? null : this.waiting.get(nearest);
+				if (nearest !== null && remembered !== null && remembered !== void 0 && !sameBox(remembered, this.place(nearest, scrollX, scrollY))) measureAll(true);
+			}
+			const near = height * NEAR_VIEWPORTS;
+			const ahead = height * AHEAD_VIEWPORTS;
+			const within = [...distances].filter(([, distance]) => distance <= ahead);
+			if (within.some(([, distance]) => distance <= near)) {
+				for (const [tile] of within) this.waiting.delete(tile);
+				this.host.near(within.map(([tile]) => tile));
+			}
+		}
+		consider(key, signature, read) {
+			const known = this.tiles.get(key);
+			if (known?.signature === signature) return;
+			const tile = read();
+			const inPlace = known !== void 0 && tile?.cell === known.cell && !this.waiting.has(known);
+			if (known !== void 0 && !inPlace) this.forget(known);
+			if (tile === null) return;
+			this.tiles.set(key, tile);
+			addTo(this.byArtwork, tile.artworkId, tile);
+			tile.cell.dataset["pdsuArtwork"] = tile.artworkId;
+			if (known !== void 0 && inPlace) {
+				takeFrom(this.byArtwork, known.artworkId, known);
+				this.host.replaced(known, tile);
+			} else this.waiting.set(tile, null);
+		}
+		forget(tile) {
+			this.tiles.delete(tile.key);
+			this.seen.delete(tile.key);
+			takeFrom(this.byArtwork, tile.artworkId, tile);
+			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) delete tile.cell.dataset["pdsuArtwork"];
+			if (!this.waiting.delete(tile)) this.host.lost(tile);
+		}
+		onMutations(records) {
+			let scan = false;
+			for (const record of records) {
+				const { target } = record;
+				if (isOwn(target)) continue;
+				const link = linkOf(target);
+				if (record.type === "attributes") {
+					if (link !== null) this.dirty.add(link);
+					scan = true;
+					continue;
+				}
+				const added = Array.from(record.addedNodes).filter((node) => node instanceof Element && !isOwn(node));
+				const removed = Array.from(record.removedNodes).filter((node) => node instanceof Element);
+				for (const node of added) if (node instanceof Element) {
+					this.seen.delete(node);
+					node.querySelectorAll(LINK).forEach((inner) => this.seen.delete(inner));
+				}
+				if (added.length > 0 || removed.some((node) => !isOwn(node))) {
+					if (link !== null) this.dirty.add(link);
+					scan = true;
+				} else if (removed.length > 0) scan = true;
+			}
+			if (scan) this.scheduleScan();
 		}
 		onVisibility() {
 			const shown = document.visibilityState === "visible";
@@ -1770,27 +1919,14 @@
 				this.scan();
 			}, SCAN_DELAY_MS);
 		}
-		scheduleWake() {
-			if (this.wakeTimer !== null) return;
-			this.wakeTimer = setTimeout(() => {
-				this.wakeTimer = null;
+		scheduleMove() {
+			if (this.moveTimer !== null) return;
+			this.moveTimer = setTimeout(() => {
+				this.moveTimer = null;
+				this.handOn(this.innerScroll);
+				this.innerScroll = false;
 				this.host.moved();
-			}, SCROLL_WAKE_MS);
-		}
-		add(tile) {
-			this.tiles.set(tile.key, tile);
-			const set = this.byArtwork.get(tile.artworkId) ?? new Set();
-			set.add(tile);
-			this.byArtwork.set(tile.artworkId, set);
-			tile.cell.dataset["pdsuArtwork"] = tile.artworkId;
-		}
-		remove(tile) {
-			this.tiles.delete(tile.key);
-			const set = this.byArtwork.get(tile.artworkId);
-			set?.delete(tile);
-			if (set?.size === 0) this.byArtwork.delete(tile.artworkId);
-			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) delete tile.cell.dataset["pdsuArtwork"];
-			this.host.lost(tile);
+			}, MOVE_DELAY_MS);
 		}
 	};
 	function artworkUrl(artworkId) {
@@ -1871,6 +2007,7 @@
 		};
 		let scanner = null;
 		let lookup = null;
+		const painted = new Set();
 		const isShown = () => document.visibilityState === "visible";
 		const isOnline = () => navigator.onLine;
 		const fetch = async (url) => gmFetch(managerXhr, url);
@@ -1917,16 +2054,19 @@
 		lookup = new Lookup({
 			fetch,
 			distance: (id) => scanner?.distance(id) ?? null,
-			range: () => window.innerHeight,
 			isVisible: isShown,
 			isOnline,
 			onChange: (ids) => {
-				for (const id of ids) scanner?.tilesOf(id).forEach(paint);
+				for (const id of ids) for (const tile of scanner?.tilesOf(id) ?? []) if (painted.has(tile)) paint(tile);
 				if (ids.some((id) => lookup?.get(id)?.reason === "blocked")) toaster.show("blocked");
 			}
 		}, base);
+		const show = (tile) => {
+			painted.add(tile);
+			paint(tile);
+		};
 		scanner = new Scanner({
-			found: (tiles) => {
+			near: (tiles) => {
 				lookup.want(tiles.map((tile) => tile.artworkId));
 				if (!accountWanted) {
 					accountWanted = true;
@@ -1937,14 +2077,22 @@
 					const entry = lookup.get(tile.artworkId);
 					return isStale(entry, judge(entry, subjectOf(tile)), now);
 				}).forEach((tile) => lookup.refresh(tile.artworkId));
+				tiles.forEach(show);
+			},
+			replaced: (previous, next) => {
+				if (painted.delete(previous)) {
+					lookup.want([next.artworkId]);
+					show(next);
+				}
 			},
 			lost: (tile) => {
+				painted.delete(tile);
 				painter.hide(tile);
 				buttons.hide(tile);
 				if (tile.kind === "summary") fixed.hide();
 			},
 			scanned: () => {
-				for (const tile of scanner?.allTiles() ?? []) paint(tile);
+				for (const tile of painted) if (!(painter.intact(tile) && buttons.intact(tile) && (tile.kind !== "summary" || fixed.intact()))) paint(tile);
 			},
 			moved: () => {
 				lookup.wake();
@@ -1976,7 +2124,7 @@
 			},
 			changed: (next) => {
 				settings = next;
-				for (const tile of scanner.allTiles()) paint(tile);
+				painted.forEach(paint);
 			}
 		});
 		const tips = new Tips(prepare);

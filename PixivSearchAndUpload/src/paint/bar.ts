@@ -34,15 +34,11 @@ function createSegment(judgement: Judgement): HTMLElement {
 }
 
 /**
- * The bar of a tile, if it has one: inside the cell of a thumbnail or a
- * page, next to the cell of a summary.
+ * Where the bar of a tile goes: inside the cell of a thumbnail or a page,
+ * next to the cell of a summary.
  */
-function barOf(tile: Tile): HTMLElement | null {
-  return tile.kind === 'summary'
-    ? (tile.cell.parentElement?.querySelector<HTMLElement>(
-        `:scope > .${SUMMARY_CLASS}`,
-      ) ?? null)
-    : tile.cell.querySelector<HTMLElement>(`:scope > .${BAR_CLASS}`);
+function parentOf(tile: Tile): Node | null {
+  return tile.kind === 'summary' ? tile.cell.parentNode : tile.cell;
 }
 
 /**
@@ -51,6 +47,11 @@ function barOf(tile: Tile): HTMLElement | null {
  */
 export class Painter {
   private readonly prepare: () => void;
+  /** The bar put on each cell, and what it shows. */
+  private readonly bars = new WeakMap<
+    HTMLElement,
+    {readonly bar: HTMLElement; key: string}
+  >();
 
   /**
    * Adds nothing to the page until the first bar.
@@ -70,28 +71,52 @@ export class Painter {
     segments: readonly Judgement[] = [judgement],
   ): void {
     const key = keyOf(judgement, segments);
-    const existing = barOf(tile);
-    if (existing?.dataset['key'] === key) {
+    const placed = this.intact(tile) ? this.bars.get(tile.cell) : undefined;
+    if (placed?.key === key) {
       return;
     }
     this.prepare();
-    const bar = existing ?? createBar(tile);
-    bar.dataset['key'] = key;
+    const bar = placed?.bar ?? createBar(tile);
     bar.dataset['state'] = judgement.verdict;
     bar.toggleAttribute('data-rechecking', judgement.rechecking);
     bar.setAttribute('aria-label', judgement.label);
-    bar.replaceChildren(...segments.map(createSegment));
-    if (existing === null) {
+    // The same segments are kept where their number is: a change of state
+    // is then a repaint, not a new layout of the list.
+    if (bar.children.length === segments.length) {
+      segments.forEach((segment, i) => {
+        const element = bar.children[i];
+        if (element instanceof HTMLElement) {
+          element.dataset['state'] = segment.verdict;
+          element.dataset['label'] = segment.label;
+        }
+      });
+    } else {
+      bar.replaceChildren(...segments.map(createSegment));
+    }
+    if (placed === undefined) {
+      // A bar the page moved elsewhere goes; the new one takes its place.
+      this.hide(tile);
       if (tile.kind === 'summary') {
         tile.cell.before(bar);
       } else {
         tile.cell.append(bar);
       }
     }
+    this.bars.set(tile.cell, {bar, key});
+  }
+
+  /**
+   * Whether a tile's bar is where it was put. True for a tile without one:
+   * there is nothing to put back.
+   */
+  intact(tile: Tile): boolean {
+    const placed = this.bars.get(tile.cell);
+    return placed === undefined || placed.bar.parentNode === parentOf(tile);
   }
 
   /** Takes a tile's bar away. */
   hide(tile: Tile): void {
-    barOf(tile)?.remove();
+    this.bars.get(tile.cell)?.bar.remove();
+    this.bars.delete(tile.cell);
   }
 }
