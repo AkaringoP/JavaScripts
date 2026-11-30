@@ -1,0 +1,93 @@
+# Pixiv Danbooru Search and Upload
+
+A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
+
+**Status: in development.** Version 0.1.0 is the project skeleton: on a phone it marks the page with its version and does nothing else, and on a desktop it does nothing at all. There is nothing to use yet.
+
+## For maintainers
+
+TypeScript, built into one file with Vite and [vite-plugin-monkey](https://github.com/lisonge/vite-plugin-monkey). Node 22 or later.
+
+```bash
+npm ci
+npm run check      # lint (no warnings allowed), type check, unit tests
+npm run bundle     # src/ -> PixivSearchAndUpload.user.js
+npm run test:e2e   # bundle, then the scenarios in a browser
+npm run build      # check, then bundle
+```
+
+| Path | What it is |
+| :--- | :--- |
+| `src/` | The userscript. `main.ts` is the entry |
+| `PixivSearchAndUpload.user.js` | The built userscript. Never edited by hand; rebuilt and committed with every change to `src/`, so that a branch's raw address installs it |
+| `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
+| `test/unit/` | vitest tests of logic that needs no browser |
+| `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
+| `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
+| `test/capture.user.js`, `test/run_capture.js` | The tool that captured that markup on a phone, and its scenarios (`node run_capture.js`). Plain JavaScript |
+
+The scenarios need Chromium. In the cloud environment the pre-installed one is used; elsewhere run `npx playwright-core install chromium`, or point `PDSU_CHROMIUM` at a Chrome binary.
+
+### Checks
+
+Google TypeScript Style through [gts](https://github.com/google/gts), made as strict as the tools allow:
+
+- **Compiler** (`tsconfig.json`): `strict`, and on top of it `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noPropertyAccessFromIndexSignature`, `noImplicitOverride`, `noImplicitReturns`, `noUnusedLocals`, `noUnusedParameters`, `noUncheckedSideEffectImports`, `verbatimModuleSyntax`, `erasableSyntaxOnly`, and library types checked too. `tsconfig.app.json` checks `src/` again without Node's types, so a Node API used in the userscript does not compile.
+- **Lint** (`eslint.config.js`): gts, typescript-eslint's `strict-type-checked` and `stylistic-type-checked`, and more: explicit return types, no `any`, no `!`, no unchecked `as`, only booleans in conditions, exhaustive `switch`, GTS naming, JSDoc on every declaration, and in `src/` no HTML built from strings.
+- A rule is switched off, or a line exempted, only with a comment that says why.
+
+### pixiv's mobile markup
+
+From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a browser its mobile pages by user agent, not by window width; the script decides the same way (`src/gate.ts`).
+
+**Two apps answer on a phone.**
+
+| App | Pages | Recognised by |
+| :--- | :--- | :--- |
+| Next.js (React; the app desktop browsers get, laid out for a phone) | Home `/`, tag search `/tags/<tag>/artworks` | `#__next`, `sc-*` classes, `html[data-theme]` |
+| "touch" (Vue) | Following feed `/bookmark_new_illust.php`, bookmarks, a user's works, ranking, `/popular.php`, artwork pages | `data-v-*` attributes, bundles under `s.pximg.net/touch/`, `body.dark` in the dark theme |
+
+**Thumbnails come in three markups.**
+
+| Markup | Structure | Artwork ID | Page count | R-18 |
+| :--- | :--- | :--- | :--- | :--- |
+| touch | `.works-item[data-tx] a.thumbnail-link[href] .thumbnail img.thumb` | `data-tx`, the link | `.badge-page-count span` | `.badge-x-restrict` |
+| touch, old list (the R-18 lists `/popular.php?mode=r18` and `/bookmark_new_illust.php?mode=r18`) | `ul.imglist > li > article > div.imgbox > a[href] > img` | the link | `.page-count` | the list itself |
+| Next.js | `[data-ga4-label=thumbnail][data-ga4-entity-id] a[data-ga4-label=thumbnail_link][data-gtm-value] img` | `data-ga4-entity-id` (`illust/<id>`), `data-gtm-value`, the link | a number in a `span` inside the thumbnail | a "R-18" badge |
+
+- Image addresses are `i.pximg.net/c/<size>/img-master/…_p0_square1200.jpg`, `…/custom-thumb/…_p0_custom1200.jpg` or `img-master/…_p0_master1200.jpg`, with the date of the revision in the path. Two file name forms exist: `<id>_p0` and `<id>-<32 hex digits>_p0`.
+- **Images load late.** The Next.js app has no `img` at all for a thumbnail off screen, only a `figure`; the touch app has the `img` with a `data:` placeholder. The ID must come from the link or the data attribute, and a bar or button belongs on the thumbnail's cell, not on the image.
+- **Elements are reused.** Moving between artworks is in-page navigation, and a thumbnail element stays while its `data-tx` and `href` change to another artwork. What an element shows is decided by what it points at now.
+- Lists only grow while scrolling (no virtual scrolling was seen on the home feed or under an artwork). Tag search is paged. Attributes change in bursts after insertion (`data-gtm-recommend-*`, 18,000 changes in 31 s), so scans follow added nodes and a poll, not attribute changes.
+- A full-screen modal (`div.charcoal-modal-background`) can scroll while the window does not, so distance to the viewport is measured with element boxes.
+- The home feed mixes in novels (`/novel/show.php?id=`). Ads were only in the header.
+
+**Artwork page (touch app).**
+
+- Main image: `.work-main-image img.work-thumb[data-tx]` (`img-master/…_p0_master1200.jpg`). A work of several pages has `.work-main-image.isManga`, a counter `.page-count` ("1/4") and a "See all" button.
+- After "See all": `.manga-pages > .manga-page > a > img`, one per page; pages not yet shown start as `c/100x100/…` placeholders.
+- A ugoira's image has no page number (`<id>_master1200.jpg`), with `.illust-details-ugoira-container > canvas` over it; in lists it carries `.ugoira-play-icon`.
+- Reactions row: `.work-interactions` with `.work-interactions-like` and `.works-bookmark-button`.
+- Two viewers, opened by the address's fragment and closed by dropping it: `#manga` (vertical, `img.page` per page) and `#big_<page>` (zoom, `.illust-details-big img.scaled-image`). Both end up showing the **original** file (`img-original/…_p<N>.<ext>`).
+- Nothing is fixed to the screen: the 48px header scrolls away and there is no bottom navigation. On the Next.js home a 48px tab row is sticky below the header.
+- Themes: dark is `rgb(31, 31, 31)` on `body`; light is white.
+
+Not seen yet: muted or hidden works.
+
+### Danbooru behaviour the script relies on
+
+Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) and, where marked, against the live site on 2026-11-30 while logged out.
+
+| Fact | Where |
+| :--- | :--- |
+| `pixiv:<id>,<id>,…` finds posts by artwork ID. Neither it nor `status:` counts against the search-term limit (2 logged out, 3 for a Member), so one request can ask for many artworks. Live: 147 IDs at once | `app/logical/post_query.rb` (`UNLIMITED_METATAGS`), `app/models/user.rb` (`tag_query_limit`) |
+| A list of more than 1,000 items matches nothing, without an error. Live: the address gets too long first (414 at about 1,000 IDs) | `app/logical/range_parser.rb` (`MAX_ITEMS`), `app/logical/concerns/searchable.rb` (`attribute_matches`) |
+| At most 200 posts per page; `page=b<post id>` gives the next page below that post | `app/logical/post_sets/post.rb` (`MAX_PER_PAGE`), `app/logical/pagination_extension.rb` |
+| `only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta` works, and `has_bad_revision` is a meta tag, so it is in `tag_string_meta`. Live: 39.6 KB became 14.6 KB for 48 artworks against asking for `tag_string` | live |
+| A post has a `pixiv_id` when its source is any pixiv address, an artwork page included, so a post found may carry no page number or date | `app/models/post.rb` (`parse_pixiv_id`), `app/logical/source/url/pixiv.rb` |
+| A post uploaded from pixiv has the original image as its source (`…/img-original/img/<date>/<id>_p<N>.<ext>`): page and revision can be read per post. Live: 197 of the 200 newest pixiv posts, the other 3 ugoira archives | `app/models/upload_media_asset.rb` (`canonical_url`) |
+| `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |
+| A ugoira's sample image address uploads its first frame as a still. A ugoira must be uploaded by its artwork address | `app/logical/source/url/pixiv.rb` (`ugoira_frame_url?`) |
+| Reading `posts.json` is not rate limited by Danbooru itself (only the Atom format is); Cloudflare sits in front | `app/policies/application_policy.rb`, `app/policies/post_policy.rb` |
+| Too many search terms: HTTP 422 with `{"success": false, "error": "PostQuery::TagLimitError", …}` | `app/controllers/application_controller.rb`, live |
+| Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
