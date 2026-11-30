@@ -21,22 +21,25 @@
  *   "Snapshot this page"    stores an outline of the page as it is now.
  *   "Record changes"        starts a recording: scroll or navigate, then tap
  *                           Stop at the top (it stops by itself after 90 s).
- *                           A full page load in between is followed.
+ *                           A full page load in between is followed; a
+ *                           tab opened from the page is not. One recording
+ *                           runs at a time.
  *   "Saved captures"        lists what is stored and saves it as one file.
  *
  * Kept: element names and attributes, computed display, position and
  * overflow, box positions and sizes, the viewport, the user agent and media
- * features, and pixiv's own interface words and badges (a fixed list, and
- * texts made of digits only).
+ * features, pixiv's own interface words and badges (a fixed list), counts
+ * made of digits, and in tokens (attribute values, URL paths and queries,
+ * JSON keys) the words of a fixed web and pixiv vocabulary.
  *
- * Replaced by stand-ins (the same value gets the same stand-in within one
- * capture): artwork and user IDs and every other number of four or more
- * digits, the dates and hashes in image URLs, tag and search words, and the
- * host and path names of other sites.
+ * Replaced by stand-ins: artwork and user IDs and every other number of four
+ * or more digits, dates, the hashes and UUIDs in image URLs, tag and search
+ * words, any other word in a token, and the host and path names of other
+ * sites. Other text keeps only its length, its script and a stand-in. A
+ * stand-in is a number: the same value gets the same one within a capture,
+ * and nothing of the value is in it.
  *
- * Left out: all other text (only its length, its script and a hash salted
- * per capture are kept, so equal texts can be told apart from different
- * ones), input values, script contents, cookies and storage.
+ * Left out: input values, script contents, cookies and storage.
  */
 
 (function() {
@@ -62,8 +65,6 @@
   const TOAST_MS = 4000;
   // Marks the tool's own elements, which are never captured.
   const OWN = 'data-pdsu-capture';
-  // sessionStorage key: the recording that belongs to this tab.
-  const TAB_KEY = 'pdsu-capture-recording';
 
   // Texts kept as they are: pixiv's interface words in Japanese, English,
   // Korean and Chinese, and badges. Compared after normalize().
@@ -93,6 +94,83 @@
   ];
   const UI_TEXT = new Set(UI_WORDS.map(normalize));
 
+  // Words that may stay in tokens: attribute values, JSON keys, and the
+  // path segments and query values of pixiv URLs. Web, React and pixiv
+  // vocabulary; a word of three letters or fewer is always kept. Any other
+  // word gets a stand-in, since it could be a name or a tag.
+  const WORDS = new Set(`
+    about above absolute access account accounts action actions active
+    activity add added adult advert advertisement after age ages ajax alert
+    align all alternate analytics anchor android animation announcement
+    anonymous any apple application apply archive area arrow art article
+    artist artists artwork artworks aside asset assets async attr auth
+    author auto avatar back background badge banner base before beta big
+    blank block body bold book bookmark booth border bottom box brand
+    breadcrumb
+    browse bubble build bundle button buttons cache call campaign cancel
+    canvas caption card carousel cate category cell center change channel
+    chat check checkbox chevron child children chip chunk chunks circle
+    class clear click client clip close code collection collections color
+    column columns comic comics comment comments commission common
+    community compact component components config confirm contact container
+    content contents contest context control controls count counter cover
+    create creator creators current custom daily dark dashboard data date
+    default delete desc description desktop detail details dialog dict
+    dictionary disabled discovery display divider document done down
+    download drawer drop dropdown edit editor element embed empty end
+    entity entry error event events expand expanded explore external extra
+    fanbox favorite feature featured feed female field file fill filter
+    first fixed flag flex focus follow followed follower followers
+    following font footer form frame framework free from front full gallery
+    general global gift grid group guide header heading height help hidden
+    hide high history home horizontal hover howto html icon icons idea
+    illust illustration illustrations illusts image images inner input
+    inside item items jump key kind label landscape lang language large
+    last latest layout lazy left legacy level light like liked likes line
+    link links list live load loader loading local lock login logo logout
+    main male manga manifest map mark marker mask master media medium
+    member members menu message messages meta middle mini mobile modal mode
+    monthly more mount multi mute mypixiv name nav navigation new news next
+    none normal notice notification notifications notify novel novels null
+    number off one open option options order original other outer outline
+    overlay page pager pages pagination panel parent pickup pixiv
+    pixivision placeholder play player point polyfills popular popup portal
+    portrait post posts premium preview previous primary private profile
+    promotion props public push quality query quick radix random range
+    rank ranking rating read recent recommend recommended related remove
+    reply report request requests reset resize resized responsive restrict
+    result results right role rookie root round row runtime safe save
+    scroll search second secondary section see select selected send
+    sensitive series service setting settings share sheet shop show side
+    sidebar sign signup single site size sketch skip slide slider small
+    social sort source space span spinner square stacc stack star start
+    state static status step sticky store stream style submit success
+    summary support swipe switch table tabs tag tagged tags target text
+    thumb thumbnail thumbnails time timeline title toast today toggle tool
+    toolbar tooltip top total touch track translate trend trending type
+    ugoira unread update upload user users vertical video view viewer views
+    visible wall warning watch watchlist webpack weekly wide widget width
+    window work works wrap wrapper yesterday zone zoom emoji sticker stamp
+    reaction regular sent received
+  `.trim().split(/\s+/));
+  // Domains whose names say nothing about the user: kept, with any labels in
+  // front of them replaced (a fanbox.cc subdomain is a creator's name).
+  const PUBLIC_DOMAINS = new Set([
+    'google.com', 'google.co.jp', 'googlesyndication.com', 'doubleclick.net',
+    'googletagmanager.com', 'google-analytics.com', 'googletagservices.com',
+    'googleapis.com', 'gstatic.com', 'youtube.com', 'ytimg.com',
+    'twitter.com', 'x.com', 'twimg.com', 't.co', 'facebook.com',
+    'fbcdn.net', 'instagram.com', 'tumblr.com', 'fanbox.cc', 'booth.pm',
+    'skeb.jp', 'fantia.jp', 'patreon.com', 'ci-en.net', 'dlsite.com',
+    'amazon.com', 'amazon.co.jp', 'amazon-adsystem.com', 'apple.com',
+    'line.me', 'discord.com', 'discord.gg', 'weibo.com', 'bilibili.com',
+    'nicovideo.jp', 'cloudflare.com', 'cloudfront.net', 'amazonaws.com',
+    'akamaized.net', 'sentry.io', 'recaptcha.net', 'hcaptcha.com',
+    'adnxs.com', 'criteo.com', 'rubiconproject.com', 'pubmatic.com',
+    'yahoo.co.jp', 'yimg.jp', 'microad.jp', 'i-mobile.co.jp',
+  ]);
+  const PUBLIC_SUBDOMAINS = new Set(['www', 'm', 'mobile', 'api', 'cdn']);
+
   const URL_ATTRS = new Set([
     'href', 'src', 'poster', 'action', 'formaction', 'xlink:href', 'cite',
     'background', 'manifest', 'data-src', 'data-original', 'data-href',
@@ -112,6 +190,27 @@
     'aria-posinset', 'aria-setsize', 'aria-valuenow', 'aria-valuemin',
     'aria-valuemax', 'start', 'step', 'min', 'max',
   ]);
+  // Attributes whose values come from a fixed list in the HTML, SVG or ARIA
+  // specifications. Kept as they are.
+  const ENUM_ATTRS = new Set([
+    'role', 'type', 'rel', 'target', 'lang', 'dir', 'loading', 'decoding',
+    'fetchpriority', 'crossorigin', 'referrerpolicy', 'method', 'enctype',
+    'autocomplete', 'inputmode', 'enterkeyhint', 'autocapitalize',
+    'spellcheck', 'translate', 'contenteditable', 'draggable', 'hidden',
+    'open', 'disabled', 'checked', 'selected', 'readonly', 'required',
+    'multiple', 'autoplay', 'muted', 'loop', 'playsinline', 'controls',
+    'preload', 'async', 'defer', 'charset', 'http-equiv', 'as', 'media',
+    'sizes', 'xmlns', 'xmlns:xlink', 'version', 'focusable', 'fill',
+    'stroke', 'fill-rule', 'clip-rule', 'stroke-linecap', 'stroke-linejoin',
+    'fill-opacity', 'stroke-opacity', 'viewBox', 'preserveAspectRatio',
+    'shape-rendering', 'text-anchor', 'dominant-baseline', 'color',
+    'aria-hidden', 'aria-expanded', 'aria-pressed', 'aria-selected',
+    'aria-checked', 'aria-current', 'aria-haspopup', 'aria-live',
+    'aria-modal', 'aria-orientation', 'aria-disabled', 'aria-busy',
+    'aria-atomic', 'aria-relevant', 'aria-autocomplete',
+    'aria-multiselectable', 'aria-readonly', 'aria-required', 'aria-invalid',
+    'aria-sort',
+  ]);
   // <meta> names and properties whose content is kept as it is.
   const META_KEEP = new Set([
     'viewport', 'theme-color', 'color-scheme', 'format-detection', 'robots',
@@ -126,20 +225,27 @@
     'name', 'nick', 'title', 'text', 'comment', 'return_to', 'url', 'ref',
     'redirect', 'next', 'email', 'user', 'account',
   ]);
-  // data-* attributes whose short token values are kept even when the value
-  // is rare in the page. Other rare tokens could be names and are hashed.
-  const DATA_NAME_KEEP = new RegExp(
-      '^data-(?:ga4-label|testid|test-id|state|type|theme|mode|variant|' +
-      'size|status|side|align|orientation|placement|active|selected|open|' +
-      'disabled|index)$|-(?:label|type|kind|category|action)$');
-  // A data-* token value used at least this often in the page is a label of
-  // the page's structure, not something about a person.
-  const DATA_TOKEN_MIN_USES = 3;
+  // Path segments after these are always replaced: tags, account names,
+  // pixiv encyclopedia articles.
+  const NAME_BEFORE = new Set(['tags', 'stacc', 'member', 'a']);
   const SKIP_CONTENT = new Set(['script', 'style', 'noscript', 'template']);
-  const HEX32 = /[0-9a-f]{32}/gi;
   const PIXIV_HOST = /(?:^|\.)pixiv\.net$/;
   const PXIMG_HOST = /(?:^|\.)pximg\.net$/;
   const DATE_SEG_LENGTHS = [4, 2, 2, 2, 2, 2];
+  // In a token, one of: a date, a UUID, 32 hex digits, a number of four or
+  // more digits, a run of letters.
+  const TOKEN_PARTS = new RegExp(
+      '(\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2})|' +
+      '([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|' +
+      '([0-9a-f]{32})|(\\d{4,})|([a-z]+)', 'gi');
+  // In a file name, a UUID or 32 hex digits.
+  const HASH_PARTS = new RegExp(
+      '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|' +
+      '[0-9a-f]{32}', 'gi');
+  // A text that reads as a date, or a time of day.
+  const DATE_TEXT = new RegExp(
+      '\\d{4}\\s*[/.-]\\s*\\d{1,2}|' +
+      '\\d{1,2}\\s*[/.-]\\s*\\d{1,2}\\s*[/.-]\\s*\\d{2,4}|\\d{1,2}:\\d{2}');
 
   // -------------- helpers --------------
 
@@ -204,27 +310,18 @@
     return !!(el && el.closest('[' + OWN + ']'));
   }
 
-  /**
-   * Counts the values of data-* attributes in the page.
-   * @return {!Map<string, number>}
-   */
-  function dataFreq() {
-    const freq = new Map();
-    for (const el of document.querySelectorAll('*')) {
-      for (const a of el.attributes) {
-        if (a.name.startsWith('data-')) {
-          freq.set(a.value, (freq.get(a.value) || 0) + 1);
-        }
-      }
-    }
-    return freq;
-  }
-
   // -------------- anonymizer --------------
+
+  /** Kinds of stand-in, each numbered on its own. */
+  const STAND_IN_KINDS =
+      ['id', 'date', 'hex', 'uuid', 'seg', 'word', 'text', 'host'];
 
   /**
    * Replaces identifying values with stand-ins. The same value always gets
-   * the same stand-in, so links and images of one artwork still match.
+   * the same stand-in, so links and images of one artwork still match, and
+   * equal texts can be told from different ones. A stand-in is only a
+   * number: nothing of the value is in it, and the table is never written
+   * to a capture.
    */
   class Anonymizer {
     /**
@@ -232,27 +329,16 @@
      *     to carry on its stand-ins, or null.
      */
     constructor(saved) {
-      /** @private @const {string} Never written to a capture. */
-      this.salt_ = saved ? saved.salt : Anonymizer.newSalt_();
       /** @private @const {!Object<string, !Map<string, string>>} */
       this.maps_ = {};
-      for (const kind of ['id', 'date', 'hex', 'seg', 'host']) {
+      for (const kind of STAND_IN_KINDS) {
         this.maps_[kind] = new Map(saved ? saved[kind] : []);
       }
     }
 
-    /**
-     * @return {string} 16 random base-36 characters.
-     * @private
-     */
-    static newSalt_() {
-      const bytes = crypto.getRandomValues(new Uint8Array(16));
-      return Array.from(bytes, (b) => (b % 36).toString(36)).join('');
-    }
-
     /** @return {!Object} The state, to be passed to the constructor. */
     toJSON() {
-      const out = {salt: this.salt_};
+      const out = {};
       for (const [kind, map] of Object.entries(this.maps_)) {
         out[kind] = [...map];
       }
@@ -296,16 +382,21 @@
     }
 
     /**
-     * @param {string} real 32 hex digits.
-     * @return {string} A stand-in of 32 hex digits.
+     * @param {string} real 32 hex digits, or a UUID.
+     * @return {string} A stand-in of the same form.
      */
-    hex(real) {
-      return this.standIn_(
-          'hex', real.toLowerCase(), (n) => n.toString(16).padStart(32, '0'));
+    hash(real) {
+      const key = real.toLowerCase();
+      if (key.length === 32) {
+        return this.standIn_(
+            'hex', key, (n) => n.toString(16).padStart(32, '0'));
+      }
+      return this.standIn_('uuid', key,
+          (n) => '00000000-0000-0000-0000-' + n.toString(16).padStart(12, '0'));
     }
 
     /**
-     * @param {string} real A word, tag, name or path.
+     * @param {string} real A tag, name, search word or path.
      * @return {string} "s" and a number.
      */
     seg(real) {
@@ -313,7 +404,7 @@
     }
 
     /**
-     * @param {string} real Host labels in front of a site's own domain.
+     * @param {string} real Host labels in front of a domain.
      * @return {string} "h" and a number.
      */
     host(real) {
@@ -321,24 +412,45 @@
     }
 
     /**
-     * @param {string} s
-     * @return {string} A hash of s, salted per capture.
+     * A run of letters in a token: kept when every word in it (split at
+     * capitals, as in camelCase) is short or a known word.
+     * @param {string} run
+     * @return {string} The run, or "w" and a number.
      * @private
      */
-    hash_(s) {
-      const str = this.salt_ + s;
-      let h = 0x811c9dc5;
-      for (let i = 0; i < str.length; i++) {
-        h ^= str.charCodeAt(i);
-        h = Math.imul(h, 0x01000193) >>> 0;
-      }
-      return h.toString(36);
+    word_(run) {
+      const parts = run.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g) || [run];
+      const known = parts.every((p) => {
+        const w = p.toLowerCase();
+        return w.length <= 3 || WORDS.has(w) ||
+            WORDS.has(w.replace(/(?:es|s|ed|ing)$/, ''));
+      });
+      return known ? run : this.standIn_('word', run, (n) => 'w' + n);
     }
 
     /**
-     * Text: kept when it is an interface word, a badge, or digits only
-     * (counts, "1/3") but not a date; otherwise described by length, script
-     * and hash.
+     * A token (letters, digits, "_", "-", ".", ":", "/", "#"): dates, hashes
+     * and numbers of four or more digits replaced, and runs of letters that
+     * are not known words.
+     * @param {string} v
+     * @return {string}
+     */
+    token(v) {
+      return v.replace(TOKEN_PARTS, (m, date, uuid, hex, num, run) => {
+        if (date) {
+          return this.seg(date);
+        }
+        if (uuid || hex) {
+          return this.hash(m);
+        }
+        return num ? this.id(num) : this.word_(run);
+      });
+    }
+
+    /**
+     * Text: kept when it is an interface word, up to three symbols, or a
+     * count made of digits (numbers of four or more digits replaced, dates
+     * and times not kept); otherwise its length, script and a stand-in.
      * @param {string} raw
      * @return {string|!Object}
      */
@@ -347,14 +459,16 @@
       if (!s) {
         return '';
       }
-      const count = /^(?=.*\d)[\d\s.,:/+%#×-]{1,12}$/.test(s) &&
-          !/\d{4}\s*[/.-]\s*\d{1,2}|\d{1,2}\s*[/.-]\s*\d{1,2}\s*[/.-]\s*\d{2,4}/
-              .test(s);
-      if (UI_TEXT.has(normalize(s)) || count ||
-          /^[\p{P}\p{S}\s]{1,6}$/u.test(s)) {
+      if (UI_TEXT.has(normalize(s)) || /^[\p{P}\p{S}]{1,3}$/u.test(s)) {
         return s;
       }
-      return {n: s.length, k: scriptOf(s), h: this.hash_(s)};
+      if (/^(?=.*\d)[\d\s.,/+%#×-]{1,12}$/.test(s) && !DATE_TEXT.test(s)) {
+        return s.replace(/\d{4,}/g, (d) => this.id(d));
+      }
+      return {
+        n: s.length, k: scriptOf(s),
+        t: this.standIn_('text', s, (n) => 'x' + n),
+      };
     }
 
     /**
@@ -369,7 +483,9 @@
         return s;
       }
       if (s[0] === '#') {
-        return clip(s, 80);
+        const rest = s.slice(1);
+        return '#' + (/^[\w.:/-]{0,80}$/.test(rest) ? this.token(rest) :
+            this.seg(rest));
       }
       const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(s);
       if (scheme && !/^https?$/i.test(scheme[1])) {
@@ -405,27 +521,35 @@
 
     /**
      * @param {string} name A host name.
-     * @return {string} The name with its labels in front of the site's own
-     *     domain replaced, except on pixiv's sites.
+     * @return {string} pixiv's hosts as they are; a public site's domain with
+     *     the labels in front of it replaced; any other host replaced but for
+     *     its top-level domain.
      * @private
      */
     hostName_(name) {
       if (PIXIV_HOST.test(name) || PXIMG_HOST.test(name)) {
         return name;
       }
-      const labels = name.split('.');
-      if (/^\d+(?:\.\d+){3}$/.test(name)) {
+      if (/^\d+(?:\.\d+){3}$/.test(name) || !name.includes('.')) {
         return this.host(name);
       }
+      const labels = name.split('.');
       const n = labels.length;
-      const keep =
+      // "jp" or "co.jp"
+      const tld =
           n >= 3 && labels[n - 2].length <= 3 && labels[n - 1].length === 2 ?
-          3 : 2;
-      if (n <= keep || (n === keep + 1 && labels[0] === 'www')) {
-        return name;
+          2 : 1;
+      const domain = labels.slice(-(tld + 1)).join('.');
+      if (PUBLIC_DOMAINS.has(domain)) {
+        const sub = labels.slice(0, n - tld - 1);
+        const plain = sub.length === 1 && PUBLIC_SUBDOMAINS.has(sub[0]);
+        if (!sub.length || plain) {
+          return name;
+        }
+        return this.host(sub.join('.')) + '.' + domain;
       }
-      return this.host(labels.slice(0, n - keep).join('.')) + '.' +
-          labels.slice(n - keep).join('.');
+      return this.host(labels.slice(0, n - tld).join('.')) + '.' +
+          labels.slice(n - tld).join('.');
     }
 
     /**
@@ -445,9 +569,8 @@
       }
       const last = segs.length - 1;
       for (let i = 1; i < last; i++) {
-        if (/^\d{5,}$/.test(segs[i])) {
-          segs[i] = this.id(segs[i]);
-        }
+        segs[i] = /^\d{5,}$/.test(segs[i]) ? this.id(segs[i]) :
+            segs[i].replace(HASH_PARTS, (h) => this.hash(h));
       }
       segs[last] = this.fileName_(segs[last]);
       return segs.join('/');
@@ -455,19 +578,19 @@
 
     /**
      * Image file names: the leading number (artwork, user or novel ID, after
-     * an optional "ci", "sci" or "tei"), and 32-digit hashes.
+     * an optional "ci", "sci" or "tei"), hashes and UUIDs.
      * @param {string} f
      * @return {string}
      * @private
      */
     fileName_(f) {
-      const hex = (s) => s.replace(HEX32, (h) => this.hex(h));
+      const hashes = (s) => s.replace(HASH_PARTS, (h) => this.hash(h));
       const m = /^([a-z]*)(\d{3,})(-[0-9a-f]{32})?(.*)$/i.exec(f);
       if (!m) {
-        return hex(f);
+        return hashes(f);
       }
-      const hash = m[3] ? '-' + this.hex(m[3].slice(1)) : '';
-      return m[1] + this.id(m[2]) + hash + hex(m[4]);
+      const hash = m[3] ? '-' + this.hash(m[3].slice(1)) : '';
+      return m[1] + this.id(m[2]) + hash + hashes(m[4]);
     }
 
     /**
@@ -487,17 +610,16 @@
         } catch {
           // Keep it encoded.
         }
-        const prev = segs[i - 1];
-        if (prev === 'tags' || prev === 'stacc' || prev === 'member') {
+        if (NAME_BEFORE.has(segs[i - 1])) {
           return this.seg(dec);
         }
-        if (/^\d{3,}$/.test(seg)) {
-          return this.id(seg);
+        if (/^\d+$/.test(seg)) {
+          return seg.length >= 3 ? this.id(seg) : seg;
         }
-        if (/[^\x21-\x7e]/.test(dec) || /[%@]/.test(seg)) {
-          return this.seg(dec);
+        if (/^[\w-]+\.php$/.test(seg)) {
+          return seg;
         }
-        return seg.replace(/\d{5,}/g, (d) => this.id(d));
+        return /^[\w.:-]{1,64}$/.test(seg) ? this.token(seg) : this.seg(dec);
       }).join('/');
     }
 
@@ -517,7 +639,7 @@
       }
       const parts = [];
       for (const [k, v] of u.searchParams) {
-        const key = /^[\w.[\]-]{1,32}$/.test(k) ? k : this.seg(k);
+        const key = /^[\w.[\]-]{1,32}$/.test(k) ? this.token(k) : this.seg(k);
         let val;
         if (!v) {
           val = '';
@@ -525,8 +647,8 @@
           val = this.seg(v);
         } else if (/^\d+$/.test(v)) {
           val = v.length >= 3 ? this.id(v) : v;
-        } else if (/^[\w.-]{1,24}$/.test(v)) {
-          val = v.replace(/\d{5,}/g, (d) => this.id(d));
+        } else if (/^[\w.:-]{1,40}$/.test(v)) {
+          val = this.token(v);
         } else {
           val = this.seg(v);
         }
@@ -558,8 +680,8 @@
     }
 
     /**
-     * JSON in an attribute: structure and keys kept, numbers of four or more
-     * digits replaced, strings treated as URLs or text.
+     * JSON in an attribute: structure kept, keys and values treated as
+     * tokens, numbers, URLs or text.
      * @param {string} raw
      * @return {string|!Object}
      * @private
@@ -597,11 +719,11 @@
       if (x && typeof x === 'object') {
         const out = {};
         for (const [k, v] of Object.entries(x).slice(0, 100)) {
-          let key = k;
+          let key;
           if (/^\d+$/.test(k)) {
             key = k.length >= 4 ? this.id(k) : k;
-          } else if (!/^[\w$.-]{1,40}$/.test(k) || /\d{4,}/.test(k)) {
-            key = this.seg(k);
+          } else {
+            key = /^[\w$.-]{1,40}$/.test(k) ? this.token(k) : this.seg(k);
           }
           out[key] = this.jsonValue_(v, depth + 1);
         }
@@ -611,21 +733,16 @@
         return Number.isInteger(x) && Math.abs(x) >= 1000 ?
             Number(this.id(String(x))) : x;
       }
-      if (typeof x === 'string') {
-        return this.value_(x, false);
-      }
-      return x;
+      return typeof x === 'string' ? this.value_(x) : x;
     }
 
     /**
      * An attribute value of no known kind.
      * @param {string} v
-     * @param {boolean} keepTokens Whether a short token (a word with "_",
-     *     "-", ".", ":" or "/") is kept rather than hashed.
      * @return {string|!Object}
      * @private
      */
-    value_(v, keepTokens) {
+    value_(v) {
       if (v === '') {
         return '';
       }
@@ -641,8 +758,8 @@
       if (/^[[{]/.test(v)) {
         return this.json_(v);
       }
-      if (keepTokens && /^[\w.:/#-]{1,48}$/.test(v)) {
-        return v.replace(/\d{5,}/g, (d) => this.id(d));
+      if (/^[\w.:/#-]{1,64}$/.test(v)) {
+        return this.token(v);
       }
       return this.text(v);
     }
@@ -651,11 +768,9 @@
      * @param {!Element} el
      * @param {string} name
      * @param {string} value
-     * @param {?Map<string, number>} freq Uses of each data-* value in the
-     *     page.
      * @return {*} The value to write, or undefined to leave it out.
      */
-    attr(el, name, value, freq) {
+    attr(el, name, value) {
       if (name === OWN || DROP_ATTRS.has(name)) {
         return undefined;
       }
@@ -680,30 +795,25 @@
       if (GEOMETRY_ATTRS.has(name)) {
         return clip(value, 40);
       }
-      if (NUMBER_ATTRS.has(name)) {
-        return clip(value, 40);
+      if (NUMBER_ATTRS.has(name) || ENUM_ATTRS.has(name)) {
+        return clip(value, 60);
       }
       if (name === 'content' && el.localName === 'meta') {
         const key = (el.getAttribute('name') || el.getAttribute('property') ||
             el.getAttribute('http-equiv') || '').toLowerCase();
-        return META_KEEP.has(key) ? value : this.value_(value, false);
+        return META_KEEP.has(key) ? value : this.value_(value);
       }
-      if (name.startsWith('data-')) {
-        const common = !!freq && (freq.get(value) || 0) >= DATA_TOKEN_MIN_USES;
-        return this.value_(value, common || DATA_NAME_KEEP.test(name));
-      }
-      return this.value_(value, true);
+      return this.value_(value);
     }
 
     /**
      * @param {!Element} el
-     * @param {?Map<string, number>} freq
      * @return {?Object} The element's attributes as written, or null.
      */
-    attrs(el, freq) {
+    attrs(el) {
       let out = null;
       for (const {name, value} of el.attributes) {
-        const v = this.attr(el, name, value, freq);
+        const v = this.attr(el, name, value);
         if (v !== undefined) {
           out = out || {};
           out[name] = v;
@@ -718,7 +828,6 @@
   /**
    * @typedef {{
    *   anon: !Anonymizer,
-   *   freq: ?Map<string, number>,
    *   layout: boolean,
    *   count: number,
    *   max: number,
@@ -811,7 +920,7 @@
     w.count++;
     const tag = el.localName;
     const node = {t: tag, i: w.refFor(el)};
-    const attrs = w.anon.attrs(el, w.freq);
+    const attrs = w.anon.attrs(el);
     if (attrs) {
       node.a = attrs;
     }
@@ -927,16 +1036,15 @@
   /**
    * An outline of the whole page.
    * @param {!Anonymizer} anon
-   * @param {!Map<string, number>} freq From dataFreq().
    * @param {?WeakMap<!Element, string>} refs When given, each element is
    *     recorded in it as prefix + its index.
    * @param {string} prefix
    * @return {!Object}
    */
-  function snapshotDocument(anon, freq, refs, prefix) {
+  function snapshotDocument(anon, refs, prefix) {
     const t0 = performance.now();
     const w = {
-      anon, freq, layout: true, count: 0, max: MAX_SNAPSHOT_ELEMENTS,
+      anon, layout: true, count: 0, max: MAX_SNAPSHOT_ELEMENTS,
       truncated: false, refFor: null,
     };
     w.refFor = (el) => {
@@ -1020,7 +1128,7 @@
   /** Menu command: stores an outline of the page. */
   function takeSnapshot() {
     const anon = new Anonymizer(null);
-    const snap = snapshotDocument(anon, dataFreq(), null, '');
+    const snap = snapshotDocument(anon, null, '');
     const json = JSON.stringify(snap);
     const id = nextId();
     saveCapture(id, json, {
@@ -1033,15 +1141,26 @@
 
   // -------------- recording --------------
 
+  // One recording at a time, in one page at a time. GM storage holds its
+  // state under "rec:meta" ({id, owner, savedAt, ...}) and its parts under
+  // "rec:<id>:snap:<k>" and "rec:<id>:ev:<chunk>". owner is the page that
+  // records (PAGE_TOKEN); a page that finds itself no longer the owner
+  // stops without writing. A page about to be left marks the recording in
+  // this tab's sessionStorage (LEFT_KEY), and the next page of the tab
+  // carries it on only with that mark, so a tab opened from it does not.
+
+  /** Identifies this page among every page that runs the script. */
+  const PAGE_TOKEN = Math.random().toString(36).slice(2) + Date.now();
+  const LEFT_KEY = 'pdsu-capture-left';
+
   /**
    * The recording in progress in this page, or null.
-   * meta is what is stored between page loads; events are those not stored
-   * yet; refs names every element seen ("<page>:<index>" from a snapshot,
+   * meta is what is stored between pages; events are those not stored yet;
+   * refs names every element seen ("<page>:<index>" from a snapshot,
    * "n<number>" otherwise).
    * @type {?{
    *   meta: !Object,
    *   anon: !Anonymizer,
-   *   freq: !Map<string, number>,
    *   events: !Array<!Object>,
    *   refs: !WeakMap<!Element, string>,
    *   scrolled: !Map<!Element, number>,
@@ -1054,6 +1173,15 @@
    * }}
    */
   let rec = null;
+
+  /**
+   * @param {number} id
+   * @param {string} part "snap:<k>" or "ev:<chunk>".
+   * @return {string} The storage key of a part of recording id.
+   */
+  function recKey(id, part) {
+    return 'rec:' + id + ':' + part;
+  }
 
   /**
    * Adds an event to the recording.
@@ -1084,7 +1212,7 @@
     rec.refs.set(el, r);
     const p = parent || el.parentElement;
     push({
-      k: 'def', n: r, tag: el.localName, a: rec.anon.attrs(el, rec.freq),
+      k: 'def', n: r, tag: el.localName, a: rec.anon.attrs(el),
       p: p ? ref(p) : null,
     });
     return r;
@@ -1122,8 +1250,7 @@
       return;
     }
     const w = {
-      anon: rec.anon, freq: rec.freq, layout: false, count: 0, max: room,
-      truncated: false,
+      anon: rec.anon, layout: false, count: 0, max: room, truncated: false,
       refFor: (e) => {
         const has = rec.refs.get(e);
         if (has) {
@@ -1139,6 +1266,14 @@
     push(w.truncated ? {k: 'add', p, tree, cut: true} : {k: 'add', p, tree});
   }
 
+  /**
+   * @param {!Node} node
+   * @return {boolean} Whether node is a text node with more than white space.
+   */
+  function isText(node) {
+    return node.nodeType === Node.TEXT_NODE && /\S/.test(node.data);
+  }
+
   /** @param {!Array<!MutationRecord>} muts */
   function onMutations(muts) {
     if (!rec) {
@@ -1152,11 +1287,20 @@
         const el = m.target;
         const name = m.attributeName;
         const now = el.getAttribute(name);
-        const v = now === null ? null : rec.anon.attr(el, name, now, rec.freq);
+        const v = now === null ? null : rec.anon.attr(el, name, now);
         const o = m.oldValue === null ? null :
-            rec.anon.attr(el, name, m.oldValue, rec.freq);
+            rec.anon.attr(el, name, m.oldValue);
         if (JSON.stringify(v) !== JSON.stringify(o)) {
           push({k: 'attr', n: ref(el), a: name, o, v});
+        }
+        continue;
+      }
+      if (m.type === 'characterData') {
+        const parent = m.target.parentElement;
+        const o = rec.anon.text(m.oldValue || '');
+        const v = rec.anon.text(m.target.data);
+        if (parent && JSON.stringify(v) !== JSON.stringify(o)) {
+          push({k: 'text', n: ref(parent), o, v});
         }
         continue;
       }
@@ -1164,11 +1308,15 @@
         if (n.nodeType === Node.ELEMENT_NODE && !n.hasAttribute(OWN)) {
           push({k: 'rm', p: ref(m.target), n: ref(n, m.target),
             sum: summarize(n)});
+        } else if (isText(n)) {
+          push({k: 'text-', p: ref(m.target), v: rec.anon.text(n.data)});
         }
       }
       for (const n of m.addedNodes) {
         if (n.nodeType === Node.ELEMENT_NODE && !n.hasAttribute(OWN)) {
           recordAdd(m.target, n);
+        } else if (isText(n)) {
+          push({k: 'text+', p: ref(m.target), v: rec.anon.text(n.data)});
         }
       }
     }
@@ -1193,36 +1341,22 @@
     }
   }
 
-  /**
-   * A page restored from the back-forward cache keeps the recording state it
-   * had when it was left, while another page may have carried the recording
-   * on since. Takes the stored state over, or ends here if the recording
-   * ended elsewhere.
-   * @param {!PageTransitionEvent} e
-   */
-  function onPageShow(e) {
-    if (!e.persisted || !rec) {
-      return;
-    }
-    const stored = GM_getValue('rec:meta', null);
-    if (!stored || stored.id !== rec.meta.id) {
-      teardown();
-      rec = null;
-      return;
-    }
-    if (stored.savedAt > rec.meta.savedAt) {
-      rec.meta = stored;
-      rec.anon = new Anonymizer(stored.anon);
-      rec.events = [];
-    }
-    push({k: 'load', u: rec.anon.url(location.href), restored: true});
-  }
-
   /** Records a change of the tab's visibility. */
   function onVisibility() {
     push({k: 'vis', v: document.visibilityState});
     if (document.visibilityState === 'hidden') {
       persist();
+    }
+  }
+
+  /** Stores the recording and marks it in this tab before the page goes. */
+  function onPageHide() {
+    if (persist()) {
+      try {
+        sessionStorage.setItem(LEFT_KEY, String(rec.meta.id));
+      } catch {
+        // The next page then cannot carry the recording on.
+      }
     }
   }
 
@@ -1255,14 +1389,25 @@
     }
   }
 
-  /** Stores the events so far and the state needed to carry on. */
+  /**
+   * Stores the events so far and the state needed to carry on, if this page
+   * still owns the recording; otherwise lets it go.
+   * @return {boolean} Whether this page still records.
+   */
   function persist() {
     if (!rec) {
-      return;
+      return false;
     }
     const m = rec.meta;
+    const stored = GM_getValue('rec:meta', null);
+    if (!stored || stored.id !== m.id || stored.owner !== PAGE_TOKEN) {
+      teardown();
+      rec = null;
+      toast(`Recording #${m.id} went on in another page, or ended there.`);
+      return false;
+    }
     if (rec.events.length) {
-      GM_setValue('rec:ev:' + m.chunks, JSON.stringify(rec.events));
+      GM_setValue(recKey(m.id, 'ev:' + m.chunks), JSON.stringify(rec.events));
       m.chunks++;
       m.events += rec.events.length;
       rec.events = [];
@@ -1270,6 +1415,7 @@
     m.savedAt = Date.now();
     m.anon = rec.anon.toJSON();
     GM_setValue('rec:meta', m);
+    return true;
   }
 
   /**
@@ -1283,43 +1429,6 @@
     rec.listeners.push([target, type, fn, opts]);
   }
 
-  /**
-   * Starts or carries on a recording in this page.
-   * @param {!Object} meta
-   * @param {!Anonymizer} anon
-   * @param {boolean} resumed Whether this page was loaded during it.
-   */
-  function beginRecording(meta, anon, resumed) {
-    const freq = dataFreq();
-    rec = {
-      meta, anon, freq, events: [], refs: new WeakMap(), scrolled: new Map(),
-      href: location.href, y: Math.round(scrollY), observer: null,
-      timers: [], listeners: [], ui: null,
-    };
-    const k = meta.snaps;
-    const snap = snapshotDocument(anon, freq, rec.refs, k + ':');
-    GM_setValue('rec:snap:' + k, JSON.stringify(snap));
-    meta.snaps = k + 1;
-    if (!resumed) {
-      meta.page = snap.page;
-    }
-    push({k: resumed ? 'load' : 'start', u: snap.page, snap: k});
-    rec.observer = new MutationObserver(onMutations);
-    rec.observer.observe(document.documentElement, {
-      childList: true, subtree: true, attributes: true,
-      attributeOldValue: true,
-    });
-    listen(document, 'scroll', onScroll, {capture: true, passive: true});
-    listen(document, 'pointerdown', onTap, {capture: true, passive: true});
-    listen(document, 'visibilitychange', onVisibility);
-    listen(window, 'pagehide', persist);
-    listen(window, 'pageshow', onPageShow);
-    rec.timers.push(
-        setInterval(sample, REC_SAMPLE_MS), setInterval(persist, REC_SAVE_MS));
-    rec.ui = showChip();
-    persist();
-  }
-
   /** Disconnects the recording from the page: observer, timers, UI. */
   function teardown() {
     rec.observer.disconnect();
@@ -1330,17 +1439,69 @@
     rec.ui.chip.remove();
   }
 
-  /** Starts a recording. */
-  function startRecording() {
-    const meta = {
-      id: nextId(), startedAt: Date.now(), savedAt: 0, page: '', snaps: 0,
-      chunks: 0, events: 0, evEls: 0, dropped: 0, nextNew: 1, anon: null,
+  /**
+   * Starts or carries on a recording in this page, which becomes its owner.
+   * @param {!Object} meta
+   * @param {!Anonymizer} anon
+   * @param {boolean} resumed Whether this page was loaded during it.
+   */
+  function beginRecording(meta, anon, resumed) {
+    meta.owner = PAGE_TOKEN;
+    rec = {
+      meta, anon, events: [], refs: new WeakMap(), scrolled: new Map(),
+      href: location.href, y: Math.round(scrollY), observer: null,
+      timers: [], listeners: [], ui: null,
     };
-    try {
-      sessionStorage.setItem(TAB_KEY, String(meta.id));
-    } catch {
-      // Without it a page load ends the recording.
+    const k = meta.snaps;
+    const snap = snapshotDocument(anon, rec.refs, k + ':');
+    GM_setValue(recKey(meta.id, 'snap:' + k), JSON.stringify(snap));
+    meta.snaps = k + 1;
+    if (!resumed) {
+      meta.page = snap.page;
     }
+    push({k: resumed ? 'load' : 'start', u: snap.page, snap: k});
+    rec.observer = new MutationObserver(onMutations);
+    rec.observer.observe(document.documentElement, {
+      childList: true, subtree: true, attributes: true,
+      attributeOldValue: true, characterData: true,
+      characterDataOldValue: true,
+    });
+    listen(document, 'scroll', onScroll, {capture: true, passive: true});
+    listen(document, 'pointerdown', onTap, {capture: true, passive: true});
+    listen(document, 'visibilitychange', onVisibility);
+    listen(window, 'pagehide', onPageHide);
+    rec.timers.push(
+        setInterval(sample, REC_SAMPLE_MS), setInterval(persist, REC_SAVE_MS));
+    rec.ui = showChip();
+    GM_setValue('rec:meta', meta);
+    persist();
+  }
+
+  /**
+   * @param {?Object} meta
+   * @return {boolean} Whether meta was stored recently enough that its page
+   *     may still be recording.
+   */
+  function isLive(meta) {
+    return !!meta && Date.now() - meta.savedAt <= REC_RESUME_MS;
+  }
+
+  /** Starts a recording, unless another page is recording. */
+  function startRecording() {
+    const current = GM_getValue('rec:meta', null);
+    if (isLive(current)) {
+      toast(`Recording #${current.id} is running in another page. Stop it ` +
+          'there first.');
+      return;
+    }
+    if (current) {
+      finishRecording(current, 'interrupted');
+    }
+    const meta = {
+      id: nextId(), owner: '', startedAt: Date.now(), savedAt: Date.now(),
+      page: '', snaps: 0, chunks: 0, events: 0, evEls: 0, dropped: 0,
+      nextNew: 1, anon: null,
+    };
     beginRecording(meta, new Anonymizer(null), false);
     toast('Recording. Scroll or navigate, then tap Stop.');
   }
@@ -1355,82 +1516,134 @@
     }
     onMutations(rec.observer.takeRecords());
     push({k: 'stop', why});
+    if (!persist()) {
+      return;
+    }
     teardown();
-    persist();
     const meta = rec.meta;
     rec = null;
-    try {
-      sessionStorage.removeItem(TAB_KEY);
-    } catch {
-      // Nothing to clear.
-    }
     finishRecording(meta, why);
   }
 
   /**
-   * Joins the stored parts of a recording into one capture.
+   * Joins the stored parts of a recording into one capture, unless it is
+   * stored already, and removes the parts.
    * @param {!Object} meta
    * @param {string} why How it ended.
    */
   function finishRecording(meta, why) {
-    const snaps = [];
-    for (let k = 0; k < meta.snaps; k++) {
-      snaps.push(GM_getValue('rec:snap:' + k, 'null'));
-    }
-    const parts = [];
-    for (let c = 0; c < meta.chunks; c++) {
-      const s = GM_getValue('rec:ev:' + c, '[]');
-      if (s.length > 2) {
-        parts.push(s.slice(1, -1));
+    const done = GM_getValue('cap:' + meta.id, null) !== null;
+    let json = '';
+    if (!done) {
+      const snaps = [];
+      for (let k = 0; k < meta.snaps; k++) {
+        snaps.push(GM_getValue(recKey(meta.id, 'snap:' + k), 'null'));
       }
+      const parts = [];
+      for (let c = 0; c < meta.chunks; c++) {
+        const s = GM_getValue(recKey(meta.id, 'ev:' + c), '[]');
+        if (s.length > 2) {
+          parts.push(s.slice(1, -1));
+        }
+      }
+      const head = {
+        kind: 'recording', v: VERSION,
+        at: new Date(meta.startedAt).toISOString(),
+        ms: meta.savedAt - meta.startedAt, stopped: why, events: meta.events,
+        dropped: meta.dropped, eventElements: meta.evEls, pages: meta.snaps,
+      };
+      json = JSON.stringify(head).slice(0, -1) +
+          ',"snapshots":[' + snaps.join(',') + '],"log":[' +
+          parts.join(',') + ']}';
+      saveCapture(meta.id, json, {
+        kind: 'recording', page: meta.page, at: head.at, events: meta.events,
+        snapshots: meta.snaps,
+      });
     }
-    const head = {
-      kind: 'recording', v: VERSION, at: new Date(meta.startedAt).toISOString(),
-      ms: (meta.savedAt || Date.now()) - meta.startedAt, stopped: why,
-      events: meta.events, dropped: meta.dropped, eventElements: meta.evEls,
-      pages: meta.snaps,
-    };
-    const json = JSON.stringify(head).slice(0, -1) +
-        ',"snapshots":[' + snaps.join(',') + '],"log":[' + parts.join(',') +
-        ']}';
-    saveCapture(meta.id, json, {
-      kind: 'recording', page: meta.page, at: head.at, events: meta.events,
-      snapshots: meta.snaps,
-    });
+    const prefix = recKey(meta.id, '');
     for (const key of GM_listValues()) {
-      if (key.startsWith('rec:')) {
+      if (key.startsWith(prefix)) {
         GM_deleteValue(key);
       }
     }
-    toast(`Recording #${meta.id}: ${meta.events} events, ${meta.snaps} ` +
-        `page(s), ${kb(json.length)} KB` +
-        (why === 'interrupted' ? ' (interrupted)' : ''));
+    const current = GM_getValue('rec:meta', null);
+    if (current && current.id === meta.id) {
+      GM_deleteValue('rec:meta');
+    }
+    if (!done) {
+      toast(`Recording #${meta.id}: ${meta.events} events, ${meta.snaps} ` +
+          `page(s), ${kb(json.length)} KB` +
+          (why === 'interrupted' ? ' (interrupted)' : ''));
+    }
   }
 
   /**
-   * At start-up: carries on this tab's recording after a page load, or
-   * stores one that was left behind.
+   * When a page starts or comes back from the back-forward cache without a
+   * recording: carries on this tab's recording if the page before was
+   * recording, says so if another page is recording, and stores one left
+   * behind.
    */
   function resumeRecording() {
     const meta = GM_getValue('rec:meta', null);
     if (!meta) {
       return;
     }
-    let mine = false;
+    let left = null;
     try {
-      mine = sessionStorage.getItem(TAB_KEY) === String(meta.id);
+      left = sessionStorage.getItem(LEFT_KEY);
     } catch {
-      // Treated as another tab's.
+      // Treated as another tab's recording.
     }
-    const now = Date.now();
-    const fresh = now - meta.savedAt <= REC_RESUME_MS;
-    if (mine && fresh && now - meta.startedAt < REC_MAX_MS) {
-      beginRecording(meta, new Anonymizer(meta.anon), true);
-    } else if (!mine && fresh) {
-      // Another tab is recording.
+    if (!isLive(meta)) {
+      finishRecording(meta, 'interrupted');
+    } else if (left === String(meta.id)) {
+      try {
+        sessionStorage.removeItem(LEFT_KEY);
+      } catch {
+        // Nothing to clear.
+      }
+      if (Date.now() - meta.startedAt < REC_MAX_MS) {
+        beginRecording(meta, new Anonymizer(meta.anon), true);
+      } else {
+        finishRecording(meta, 'timeout');
+      }
     } else {
-      finishRecording(meta, mine && fresh ? 'timeout' : 'interrupted');
+      toast(`Recording #${meta.id} is running in another page.`);
     }
+  }
+
+  /**
+   * A page restored from the back-forward cache. One that was recording
+   * takes the stored state over (another page of the tab may have carried
+   * the recording on), or stops if the recording ended. One that was not
+   * recording looks for a recording to carry on.
+   * @param {!PageTransitionEvent} e
+   */
+  function onPageShow(e) {
+    if (!e.persisted) {
+      return;
+    }
+    if (!rec) {
+      resumeRecording();
+      return;
+    }
+    const stored = GM_getValue('rec:meta', null);
+    try {
+      sessionStorage.removeItem(LEFT_KEY);
+    } catch {
+      // Nothing to clear.
+    }
+    if (!stored || stored.id !== rec.meta.id) {
+      teardown();
+      rec = null;
+      return;
+    }
+    rec.meta = stored;
+    rec.meta.owner = PAGE_TOKEN;
+    rec.anon = new Anonymizer(stored.anon);
+    rec.events = [];
+    GM_setValue('rec:meta', rec.meta);
+    push({k: 'load', u: rec.anon.url(location.href), restored: true});
   }
 
   /** Menu command: starts a recording, or stops the one running. */
@@ -1762,5 +1975,6 @@
   GM_registerMenuCommand('Snapshot this page', takeSnapshot);
   GM_registerMenuCommand('Record changes (start / stop)', toggleRecording);
   GM_registerMenuCommand('Saved captures', openPanel);
+  window.addEventListener('pageshow', onPageShow);
   resumeRecording();
 })();
