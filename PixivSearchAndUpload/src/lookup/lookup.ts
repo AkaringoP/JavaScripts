@@ -172,16 +172,13 @@ export class Lookup {
 
   /** Looks the artworks up unless they were already. */
   want(artworkIds: Iterable<string>): void {
-    let added = false;
     for (const id of artworkIds) {
       if (!this.cache.has(id)) {
         this.cache.set(id, newEntry());
-        added = true;
       }
     }
-    if (added) {
-      this.schedule();
-    }
+    // A new thumbnail may also bring an artwork already queued into range.
+    this.schedule();
   }
 
   /** Forgets an artwork. An answer already on its way is not written. */

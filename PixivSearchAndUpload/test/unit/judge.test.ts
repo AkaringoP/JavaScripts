@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {judge} from '../../src/judge';
+import {judge, judgeSegments} from '../../src/judge';
 import type {Subject} from '../../src/judge';
 import type {Entry} from '../../src/lookup/lookup';
 import type {PostSummary} from '../../src/lookup/response';
@@ -338,5 +338,58 @@ describe('judge: one page of a work', () => {
   it('counts a post that names no page or version as maybe this page', () => {
     const posts = [post(3, null, {date: null}), post(2, 1, {date: BEFORE})];
     expect(judge(done(posts), page2()).verdict).toBe('partial');
+  });
+});
+
+describe('judgeSegments: the summary of an artwork page', () => {
+  const verdicts = (entry: Entry | undefined, subject: Subject): string[] =>
+    judgeSegments(entry, subject).map(j => j.verdict);
+
+  it('has one segment for a work of one page', () => {
+    expect(judgeSegments(done([post(1, 0)]), artwork(1))).toEqual([
+      judge(done([post(1, 0)]), artwork(1)),
+    ]);
+  });
+
+  it('has one segment for a ugoira, its archive posted', () => {
+    const posts = [post(9, null, {ugoira: true})];
+    expect(verdicts(done(posts), artwork(1))).toEqual(['found']);
+  });
+
+  it('has a segment for each page of a work of up to eight pages', () => {
+    const posts = [post(3, 2), post(1, 0)];
+    expect(verdicts(done(posts), artwork(4))).toEqual([
+      'found',
+      'missing',
+      'found',
+      'missing',
+    ]);
+    expect(judgeSegments(done(posts), artwork(4))[1]?.label).toBe(
+      'Page 2 is not on Danbooru (other pages are)',
+    );
+    expect(verdicts(done(posts), artwork(8))).toHaveLength(8);
+  });
+
+  it('has one segment for the whole of a longer work', () => {
+    const posts = [post(3, 2), post(1, 0)];
+    expect(judgeSegments(done(posts), artwork(9))).toEqual([
+      judge(done(posts), artwork(9)),
+    ]);
+  });
+
+  it('shows every page the same while nothing is known, or on a failure', () => {
+    expect(verdicts(undefined, artwork(3))).toEqual([
+      'checking',
+      'checking',
+      'checking',
+    ]);
+    const failed = done([], {state: 'failed', reason: 'network', tries: 1});
+    expect(verdicts(failed, artwork(2))).toEqual(['failed', 'failed']);
+    expect(verdicts(done([]), artwork(2))).toEqual(['missing', 'missing']);
+  });
+
+  it('shows the pages posted only in an older version as revised', () => {
+    const posts = [post(1, 0, {date: BEFORE})];
+    expect(verdicts(done(posts), artwork(2))).toEqual(['revised', 'missing']);
   });
 });

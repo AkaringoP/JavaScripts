@@ -86,6 +86,10 @@ describe('the bars', () => {
             found.push(`${String(own.length)} bars`);
             continue;
           }
+          // A thumbnail stands for its whole work, in one segment.
+          if (own[0]?.children.length !== 1) {
+            found.push(`${String(own[0]?.children.length)} segments`);
+          }
           const bar = own[0]?.getBoundingClientRect();
           const box = cell.getBoundingClientRect();
           if (bar === undefined) {

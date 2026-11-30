@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.0
+// @version      0.4.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -30,6 +30,7 @@
 		};
 	}
 	var MAX_LISTED_PAGES = 10;
+	var MAX_SEGMENTS = 8;
 	var FAILURE_TEXT = {
 		network: "Danbooru could not be reached",
 		timeout: "Danbooru did not answer in time",
@@ -129,6 +130,14 @@
 		const currentHere = current.filter((p) => p.page === page || p.page === null);
 		const olderHere = older.filter((p) => p.page === page);
 		return currentHere.length === 0 && olderHere.length > 0 ? judgeOlder(olderHere) : judgePage(page, current, entry.complete);
+	}
+	function judgeSegments(entry, subject) {
+		const { pageCount } = subject;
+		if (pageCount <= 1 || pageCount > MAX_SEGMENTS) return [judge(entry, subject)];
+		return Array.from(Array(pageCount).keys(), (page) => judge(entry, {
+			...subject,
+			page
+		}));
 	}
 	var FETCH_TIMEOUT_MS = 15e3;
 	var WATCHDOG_GRACE_MS = 1e3;
@@ -287,7 +296,7 @@
 			}
 		};
 	}
-	function readPage(items) {
+	function readPage$1(items) {
 		const ids = items.map(idOf).filter((id) => id !== null);
 		return {
 			count: items.length,
@@ -317,7 +326,7 @@
 		};
 		if (status >= 200 && status < 300) return Array.isArray(body) ? {
 			kind: "posts",
-			page: readPage(body)
+			page: readPage$1(body)
 		} : {
 			kind: "failure",
 			reason: "bad-response",
@@ -410,12 +419,8 @@
 			return this.cache.get(artworkId);
 		}
 		want(artworkIds) {
-			let added = false;
-			for (const id of artworkIds) if (!this.cache.has(id)) {
-				this.cache.set(id, newEntry());
-				added = true;
-			}
-			if (added) this.schedule();
+			for (const id of artworkIds) if (!this.cache.has(id)) this.cache.set(id, newEntry());
+			this.schedule();
 		}
 		forget(artworkId) {
 			this.cache.delete(artworkId);
@@ -687,9 +692,29 @@
 		}
 		return cell ?? nearest ?? link;
 	}
+	var PAGE_CELL = ".manga-page";
+	function readPage(link, artworkId, signature) {
+		const picture = link.querySelector("img");
+		const named = parsePixivImage(picture?.getAttribute("src") ?? "");
+		const page = named?.artworkId === artworkId ? named.page : null;
+		if (picture === null || page === null) return null;
+		const cell = findCell(picture, link);
+		return {
+			kind: "page",
+			key: link,
+			artworkId,
+			cell,
+			date: named?.date ?? null,
+			pageCount: cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
+			pageOfWork: page,
+			signature
+		};
+	}
 	function readTile(link, currentArtworkId, signature) {
 		const artworkId = parseArtworkPage(link.href);
-		if (artworkId === null || artworkId === currentArtworkId) return null;
+		if (artworkId === null) return null;
+		const isPage = link.closest(PAGE_CELL) !== null;
+		if (isPage || artworkId === currentArtworkId) return isPage && artworkId === currentArtworkId ? readPage(link, artworkId, signature) : null;
 		const images = Array.from(link.querySelectorAll("img"));
 		const artworkImages = images.flatMap((img) => {
 			const named = parsePixivImage(img.getAttribute("src") ?? "");
@@ -699,19 +724,15 @@
 			}];
 		});
 		const own = artworkImages.find(({ named }) => named.artworkId === artworkId);
-		const image = own?.img ?? null;
-		const named = own?.named ?? null;
-		const picture = image ?? artworkImages[0]?.img ?? images.find(isPlaceholder) ?? link.querySelector("figure");
+		const picture = own?.img ?? artworkImages[0]?.img ?? images.find(isPlaceholder) ?? link.querySelector("figure");
 		if (picture === null) return null;
 		const cell = findCell(picture, link);
 		return {
-			link,
+			kind: "thumbnail",
+			key: link,
 			artworkId,
 			cell,
-			image,
-			page: named?.page ?? null,
-			date: named?.date ?? null,
-			ugoira: named?.ugoira ?? false,
+			date: own?.named.date ?? null,
 			...readPageInfo(cell),
 			signature
 		};
@@ -726,6 +747,8 @@
 	};
 	var BAND_OPACITY = .75;
 	var BAR_CLASS = "pdsu-bar";
+	var SUMMARY_CLASS = "pdsu-summary";
+	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var BAR_CSS = `
   .${BAR_CLASS} {
     position: absolute;
@@ -734,6 +757,7 @@
     bottom: 6px;
     z-index: 5;
     display: flex;
+    gap: 3px;
     box-sizing: content-box;
     height: 6px;
     margin: 0;
@@ -743,37 +767,42 @@
     box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
     pointer-events: none;
   }
-  .${BAR_CLASS} > .pdsu-bar-seg {
+  .${BAR_CLASS}.${SUMMARY_CLASS} {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    margin: 0 12px 8px;
+  }
+  .${SEGMENT_CLASS} {
     display: block;
     flex: 1 1 auto;
     box-sizing: border-box;
     height: 100%;
     border-radius: 3px;
   }
-  .${BAR_CLASS}[data-state="found"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="found"] {
     background: ${PALETTE.found};
   }
-  .${BAR_CLASS}[data-state="partial"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="partial"] {
     background: repeating-linear-gradient(
       135deg, ${PALETTE.partial} 0 3px, transparent 3px 6px);
   }
-  .${BAR_CLASS}[data-state="revised"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="revised"] {
     border-radius: 0;
     background: linear-gradient(${PALETTE.revised} 0 2px, transparent 2px 4px,
       ${PALETTE.revised} 4px);
   }
-  .${BAR_CLASS}[data-state="missing"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="missing"] {
     box-shadow: inset 0 0 0 2px ${PALETTE.missing};
   }
-  .${BAR_CLASS}[data-state="failed"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="failed"] {
     background: repeating-linear-gradient(
       90deg, ${PALETTE.failed} 0 4px, transparent 4px 10px);
   }
-  .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
+  .${SEGMENT_CLASS}[data-state="checking"] {
     background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
       center / 100% 2px no-repeat;
-  }
-  .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
     animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
   }
   @keyframes pdsu-pulse {
@@ -781,23 +810,33 @@
     to { opacity: 0.35; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
+    .${SEGMENT_CLASS}[data-state="checking"] {
       animation: none;
     }
   }
 `;
-	function keyOf(judgement) {
-		return `${judgement.verdict}|${judgement.label}`;
+	function keyOf(judgement, segments) {
+		return [
+			judgement.verdict,
+			judgement.label,
+			...segments.map((segment) => segment.verdict)
+		].join("|");
 	}
-	function createBar() {
+	function createBar(tile) {
 		const bar = document.createElement("span");
 		bar.setAttribute(OWN_ATTRIBUTE, "");
-		bar.className = BAR_CLASS;
+		bar.className = tile.kind === "summary" ? `${BAR_CLASS} ${SUMMARY_CLASS}` : BAR_CLASS;
 		bar.setAttribute("role", "img");
-		const segment = document.createElement("span");
-		segment.className = "pdsu-bar-seg";
-		bar.append(segment);
 		return bar;
+	}
+	function createSegment(judgement) {
+		const segment = document.createElement("span");
+		segment.className = SEGMENT_CLASS;
+		segment.dataset["state"] = judgement.verdict;
+		return segment;
+	}
+	function barOf(tile) {
+		return tile.kind === "summary" ? tile.cell.parentElement?.querySelector(`:scope > .${SUMMARY_CLASS}`) ?? null : tile.cell.querySelector(`:scope > .${BAR_CLASS}`);
 	}
 	var Painter = class {
 		addStyle;
@@ -805,24 +844,62 @@
 		constructor(addStyle) {
 			this.addStyle = addStyle;
 		}
-		show(tile, judgement) {
-			const key = keyOf(judgement);
-			const existing = tile.cell.querySelector(`:scope > .${BAR_CLASS}`);
+		show(tile, judgement, segments = [judgement]) {
+			const key = keyOf(judgement, segments);
+			const existing = barOf(tile);
 			if (existing?.dataset["key"] === key) return;
 			if (!this.styled) {
 				this.addStyle(BAR_CSS);
 				this.styled = true;
 			}
-			const bar = existing ?? createBar();
+			const bar = existing ?? createBar(tile);
 			bar.dataset["key"] = key;
 			bar.dataset["state"] = judgement.verdict;
 			bar.setAttribute("aria-label", judgement.label);
-			if (existing === null) tile.cell.append(bar);
+			bar.replaceChildren(...segments.map(createSegment));
+			if (existing === null) {
+				if (tile.kind === "summary") tile.cell.before(bar);
+				else tile.cell.append(bar);
+			}
 		}
 		hide(tile) {
-			tile.cell.querySelector(`:scope > .${BAR_CLASS}`)?.remove();
+			barOf(tile)?.remove();
 		}
 	};
+	var VIEW = ".illust-details-view";
+	var SUMMARY_ROW = `${VIEW} .work-interactions`;
+	var MAIN_PICTURE = "img.work-thumb";
+	var MAIN_BOX = ".work-main-image";
+	var PAGE_PICTURES = ".manga-page img";
+	function summarySignature(row, currentArtworkId) {
+		const main = row.closest(VIEW)?.querySelector(MAIN_PICTURE);
+		return [
+			currentArtworkId,
+			main?.getAttribute("data-tx") ?? "",
+			main?.getAttribute("src") ?? ""
+		].join("|");
+	}
+	function readSummary(row, currentArtworkId, signature) {
+		const view = row.closest(VIEW);
+		const cell = Array.from(view?.children ?? []).find((child) => child instanceof HTMLElement && child.contains(row));
+		if (view === null || cell === void 0) return null;
+		const main = view.querySelector(MAIN_PICTURE);
+		const pages = Array.from(view.querySelectorAll(PAGE_PICTURES));
+		const shown = main === null ? pages.map((img) => parseArtworkPage(img.closest("a")?.href ?? "")) : [main.getAttribute("data-tx")];
+		if (shown.length === 0 || shown.some((id) => id !== currentArtworkId)) return null;
+		const named = [...main === null ? [] : [main], ...pages].map((img) => parsePixivImage(img.getAttribute("src") ?? "")).find((image) => image?.artworkId === currentArtworkId);
+		const box = view.querySelector(MAIN_BOX);
+		return {
+			kind: "summary",
+			key: row,
+			artworkId: currentArtworkId,
+			cell,
+			date: named?.date ?? null,
+			pageCount: box === null ? pages.length : readPageInfo(box).pageCount,
+			pageOfWork: null,
+			signature
+		};
+	}
 	var SCAN_DELAY_MS = 100;
 	var POLL_MS = 2e3;
 	var SCROLL_WAKE_MS = 200;
@@ -890,21 +967,28 @@
 			const current = parseArtworkPage(location.href);
 			const seen = new Set();
 			const found = [];
-			const links = document.querySelectorAll("a[href*=\"/artworks/\"]");
-			for (const link of links) {
-				if (isOwn(link)) continue;
-				seen.add(link);
-				const signature = tileSignature(link, current);
-				const known = this.tiles.get(link);
-				if (known?.signature === signature) continue;
+			const consider = (key, signature, read) => {
+				seen.add(key);
+				const known = this.tiles.get(key);
+				if (known?.signature === signature) return;
 				if (known !== void 0) this.remove(known);
-				const tile = readTile(link, current, signature);
+				const tile = read();
 				if (tile !== null) {
 					this.add(tile);
 					found.push(tile);
 				}
+			};
+			const links = document.querySelectorAll("a[href*=\"/artworks/\"]");
+			for (const link of links) if (!isOwn(link)) {
+				const signature = tileSignature(link, current);
+				consider(link, signature, () => readTile(link, current, signature));
 			}
-			for (const [link, tile] of this.tiles) if (!seen.has(link)) this.remove(tile);
+			const row = document.querySelector(SUMMARY_ROW);
+			if (row !== null && current !== null) {
+				const signature = summarySignature(row, current);
+				consider(row, signature, () => readSummary(row, current, signature));
+			}
+			for (const [key, tile] of this.tiles) if (!seen.has(key)) this.remove(tile);
 			if (found.length > 0) this.host.found(found);
 			this.host.scanned();
 		}
@@ -942,14 +1026,14 @@
 			}, SCROLL_WAKE_MS);
 		}
 		add(tile) {
-			this.tiles.set(tile.link, tile);
+			this.tiles.set(tile.key, tile);
 			const set = this.byArtwork.get(tile.artworkId) ?? new Set();
 			set.add(tile);
 			this.byArtwork.set(tile.artworkId, set);
 			tile.cell.dataset["pdsuArtwork"] = tile.artworkId;
 		}
 		remove(tile) {
-			this.tiles.delete(tile.link);
+			this.tiles.delete(tile.key);
 			const set = this.byArtwork.get(tile.artworkId);
 			set?.delete(tile);
 			if (set?.size === 0) this.byArtwork.delete(tile.artworkId);
@@ -960,22 +1044,25 @@
 	var DANBOORU_URL = "https://danbooru.donmai.us/";
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.3.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.4.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.3.0";
-		console.info(`[PDSU] v0.3.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.4.0";
+		console.info(`[PDSU] v0.4.0 loaded`);
 		const painter = new Painter((css) => {
 			_GM_addStyle(css);
 		});
 		let scanner = null;
 		let lookup = null;
 		const paint = (tile) => {
-			painter.show(tile, judge(lookup?.get(tile.artworkId), {
+			const entry = lookup?.get(tile.artworkId);
+			const subject = {
 				pageCount: tile.pageCount,
 				page: tile.pageOfWork,
 				date: tile.date
-			}));
+			};
+			const whole = judge(entry, subject);
+			painter.show(tile, whole, tile.kind === "summary" ? judgeSegments(entry, subject) : [whole]);
 		};
 		lookup = new Lookup({
 			fetch: async (url) => gmFetch(managerXhr, url),

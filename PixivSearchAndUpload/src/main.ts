@@ -1,7 +1,7 @@
 import {GM_addStyle} from '$';
 
 import {isMobileBrowser, readBrowserInfo} from './gate';
-import {judge} from './judge';
+import {judge, judgeSegments} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
@@ -37,13 +37,17 @@ function main(): void {
   let scanner: Scanner | null = null;
   let lookup: Lookup | null = null;
   const paint = (tile: Tile): void => {
+    const entry = lookup?.get(tile.artworkId);
+    const subject = {
+      pageCount: tile.pageCount,
+      page: tile.pageOfWork,
+      date: tile.date,
+    };
+    const whole = judge(entry, subject);
     painter.show(
       tile,
-      judge(lookup?.get(tile.artworkId), {
-        pageCount: tile.pageCount,
-        page: tile.pageOfWork,
-        date: tile.date,
-      }),
+      whole,
+      tile.kind === 'summary' ? judgeSegments(entry, subject) : [whole],
     );
   };
   lookup = new Lookup(

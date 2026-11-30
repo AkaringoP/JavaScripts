@@ -2,6 +2,7 @@ import {parseArtworkPage} from '../pixiv-url';
 import {distanceToViewport} from './geometry';
 import {OWN_ATTRIBUTE, readTile, tileSignature} from './tile';
 import type {Tile} from './tile';
+import {SUMMARY_ROW, readSummary, summarySignature} from './work';
 
 /** How long changes to the page settle before they are scanned. */
 const SCAN_DELAY_MS = 100;
@@ -43,7 +44,7 @@ function isOwn(node: Node): boolean {
  */
 export class Scanner {
   private readonly host: ScanHost;
-  private readonly tiles = new Map<HTMLAnchorElement, Tile>();
+  private readonly tiles = new Map<Element, Tile>();
   private readonly byArtwork = new Map<string, Set<Tile>>();
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private wakeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -110,35 +111,50 @@ export class Scanner {
     this.scan();
   }
 
-  /** Reads every thumbnail in the page, and forgets those gone. */
+  /**
+   * Reads every thumbnail in the page, and the artwork page's summary and
+   * pages, and forgets those gone.
+   */
   scan(): void {
     const current = parseArtworkPage(location.href);
-    const seen = new Set<HTMLAnchorElement>();
+    const seen = new Set<Element>();
     const found: Tile[] = [];
-    const links = document.querySelectorAll<HTMLAnchorElement>(
-      'a[href*="/artworks/"]',
-    );
-    for (const link of links) {
-      if (isOwn(link)) {
-        continue;
-      }
-      seen.add(link);
-      const signature = tileSignature(link, current);
-      const known = this.tiles.get(link);
+    // Reads what an element shows unless that is what it showed before.
+    const consider = (
+      key: Element,
+      signature: string,
+      read: () => Tile | null,
+    ): void => {
+      seen.add(key);
+      const known = this.tiles.get(key);
       if (known?.signature === signature) {
-        continue;
+        return;
       }
       if (known !== undefined) {
         this.remove(known);
       }
-      const tile = readTile(link, current, signature);
+      const tile = read();
       if (tile !== null) {
         this.add(tile);
         found.push(tile);
       }
+    };
+    const links = document.querySelectorAll<HTMLAnchorElement>(
+      'a[href*="/artworks/"]',
+    );
+    for (const link of links) {
+      if (!isOwn(link)) {
+        const signature = tileSignature(link, current);
+        consider(link, signature, () => readTile(link, current, signature));
+      }
     }
-    for (const [link, tile] of this.tiles) {
-      if (!seen.has(link)) {
+    const row = document.querySelector<HTMLElement>(SUMMARY_ROW);
+    if (row !== null && current !== null) {
+      const signature = summarySignature(row, current);
+      consider(row, signature, () => readSummary(row, current, signature));
+    }
+    for (const [key, tile] of this.tiles) {
+      if (!seen.has(key)) {
         this.remove(tile);
       }
     }
@@ -202,7 +218,7 @@ export class Scanner {
 
   /** Records a thumbnail and marks its cell. */
   private add(tile: Tile): void {
-    this.tiles.set(tile.link, tile);
+    this.tiles.set(tile.key, tile);
     const set = this.byArtwork.get(tile.artworkId) ?? new Set<Tile>();
     set.add(tile);
     this.byArtwork.set(tile.artworkId, set);
@@ -211,7 +227,7 @@ export class Scanner {
 
   /** Forgets a thumbnail and unmarks its cell. */
   private remove(tile: Tile): void {
-    this.tiles.delete(tile.link);
+    this.tiles.delete(tile.key);
     const set = this.byArtwork.get(tile.artworkId);
     set?.delete(tile);
     if (set?.size === 0) {

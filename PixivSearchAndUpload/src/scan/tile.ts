@@ -5,30 +5,38 @@ import {sameBox} from './geometry';
 export const OWN_ATTRIBUTE = 'data-pdsu-own';
 
 /**
- * A thumbnail of an artwork in a list, in any of pixiv's three markups (see
- * the README): a link to the artwork's page that holds its picture.
+ * What a tile is:
+ * - a thumbnail of an artwork in a list, in any of pixiv's three markups
+ *   (see the README): a link to the artwork's page that holds its picture;
+ * - a page of the artwork an artwork page shows, once "See all" lists them;
+ * - the summary of that artwork, above its row of reactions.
  */
+export type TileKind = 'thumbnail' | 'page' | 'summary';
+
+/** Something on the page that shows the state of an artwork. */
 export interface Tile {
-  readonly link: HTMLAnchorElement;
+  readonly kind: TileKind;
+  /**
+   * The element it is found by: the link of a thumbnail or a page, the row
+   * of reactions of a summary.
+   */
+  readonly key: Element;
   readonly artworkId: string;
   /**
-   * The element the thumbnail's state is shown on: a positioned box the
-   * size of the picture.
+   * The element the state is shown on: for a thumbnail or a page, a
+   * positioned box the size of the picture; for a summary, the part of the
+   * details view it goes above, which holds the row of reactions.
    */
   readonly cell: HTMLElement;
-  /** The picture, once loaded; null while a placeholder stands in. */
-  readonly image: HTMLImageElement | null;
-  /** The page shown, from 0, when the picture's address names it. */
-  readonly page: number | null;
   /** The revision's date, when the picture's address names it. */
   readonly date: string | null;
-  readonly ugoira: boolean;
   /** Pages of the work: the number on its badge, or 1 without a badge. */
   readonly pageCount: number;
   /**
-   * The page it stands for, from 0, when it shows one page of a work (the
-   * Next.js home feed shows a work's pages in a row, each with a counter
-   * "2 /3"); null when it stands for the whole work.
+   * The page it stands for, from 0, when it shows one page of a work (a
+   * page after "See all"; the Next.js home feed shows a work's pages in a
+   * row, each with a counter "2 /3"); null when it stands for the whole
+   * work.
    */
   readonly pageOfWork: number | null;
   /** What the tile was read from: a different one means a reused element. */
@@ -36,7 +44,7 @@ export interface Tile {
 }
 
 /** What a cell's badges say about the work's pages. */
-interface PageInfo {
+export interface PageInfo {
   readonly pageCount: number;
   readonly pageOfWork: number | null;
 }
@@ -47,7 +55,7 @@ interface PageInfo {
  * The badge for one page is left out by pixiv. Other texts ("R-18") are
  * passed over. A ranking's rank is outside the cell.
  */
-function readPageInfo(cell: HTMLElement): PageInfo {
+export function readPageInfo(cell: HTMLElement): PageInfo {
   const texts: string[] = [];
   const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
@@ -131,11 +139,45 @@ function findCell(picture: Element, link: HTMLAnchorElement): HTMLElement {
   return cell ?? nearest ?? link;
 }
 
+/** The touch app's pages of the artwork shown, listed by "See all". */
+const PAGE_CELL = '.manga-page';
+
 /**
- * Reads a link as a thumbnail. Null when it is not one: a link to another
- * kind of page, to the artwork shown on this page (the artwork page shows
- * those itself), or with no picture of an artwork (a title, a profile
- * image).
+ * Reads a link to the artwork the page shows, inside the list of its pages
+ * after "See all", as that page. A page not shown yet has a small picture of
+ * itself in place ("c/100x100/…_p2_…"), which names the page too.
+ */
+function readPage(
+  link: HTMLAnchorElement,
+  artworkId: string,
+  signature: string,
+): Tile | null {
+  const picture = link.querySelector('img');
+  const named = parsePixivImage(picture?.getAttribute('src') ?? '');
+  const page = named?.artworkId === artworkId ? named.page : null;
+  if (picture === null || page === null) {
+    return null;
+  }
+  const cell = findCell(picture, link);
+  return {
+    kind: 'page',
+    key: link,
+    artworkId,
+    cell,
+    date: named?.date ?? null,
+    pageCount:
+      cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
+    pageOfWork: page,
+    signature,
+  };
+}
+
+/**
+ * Reads a link as a thumbnail, or as a page of the artwork shown. Null when
+ * it is neither: a link to another kind of page, to the artwork shown
+ * outside its list of pages (the summary shows that), in that list but to
+ * another artwork (the list of the artwork left behind), or with no picture
+ * of an artwork (a title, a profile image).
  *
  * A picture of another artwork is what a reused element shows for a moment,
  * between the touch app changing its link and its picture: the thumbnail is
@@ -147,8 +189,14 @@ export function readTile(
   signature: string,
 ): Tile | null {
   const artworkId = parseArtworkPage(link.href);
-  if (artworkId === null || artworkId === currentArtworkId) {
+  if (artworkId === null) {
     return null;
+  }
+  const isPage = link.closest(PAGE_CELL) !== null;
+  if (isPage || artworkId === currentArtworkId) {
+    return isPage && artworkId === currentArtworkId
+      ? readPage(link, artworkId, signature)
+      : null;
   }
   const images = Array.from(link.querySelectorAll('img'));
   const artworkImages = images.flatMap(img => {
@@ -156,10 +204,8 @@ export function readTile(
     return named === null ? [] : [{img, named}];
   });
   const own = artworkImages.find(({named}) => named.artworkId === artworkId);
-  const image = own?.img ?? null;
-  const named = own?.named ?? null;
   const picture =
-    image ??
+    own?.img ??
     artworkImages[0]?.img ??
     images.find(isPlaceholder) ??
     link.querySelector('figure');
@@ -168,13 +214,11 @@ export function readTile(
   }
   const cell = findCell(picture, link);
   return {
-    link,
+    kind: 'thumbnail',
+    key: link,
     artworkId,
     cell,
-    image,
-    page: named?.page ?? null,
-    date: named?.date ?? null,
-    ugoira: named?.ugoira ?? false,
+    date: own?.named.date ?? null,
     ...readPageInfo(cell),
     signature,
   };

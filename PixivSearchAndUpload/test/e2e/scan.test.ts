@@ -137,29 +137,32 @@ describe('the scan', () => {
     await session.close();
   });
 
-  it('leaves the pages of the artwork shown to the artwork page', async () => {
+  it('tells the pages of the artwork shown from the thumbnails below', async () => {
     const pages = excerpt('touch-artwork-pages', 'the pages');
-    const related = thumbnails(
-      excerpt('touch-list', 'one page, no badge'),
-      400,
-      3,
-    );
+    const one = excerpt('touch-list', 'one page, no badge');
+    const related = thumbnails(one, 400, 3);
+    // The artist's other works list the artwork shown too: that thumbnail
+    // is left alone, as the artwork page shows its state.
+    const itself = thumbnails(one, 100000001, 1);
     const session = await run(
       browser,
-      renderNode(pages) + touchList(related.html),
+      renderNode(pages) + touchList(related.html + itself.html),
       {
         path: '/artworks/100000001',
       },
     );
-    expect(await markedIds(session.page)).toEqual(related.ids);
+    expect(await markedIds(session.page)).toEqual([
+      ...Array<string>(4).fill('100000001'),
+      ...related.ids,
+    ]);
     // The related works sit below the pages, out of range until scrolled to.
-    expect(askedIds(session)).toEqual([]);
+    expect(askedIds(session)).toEqual(['100000001']);
     await session.page.evaluate(() => {
       document.querySelector('.works-grid-list')?.scrollIntoView();
     });
     await session.page.waitForTimeout(800);
     expect(askedIds(session).sort(byText)).toEqual(
-      [...related.ids].sort(byText),
+      ['100000001', ...related.ids].sort(byText),
     );
     await session.close();
   });

@@ -455,6 +455,20 @@ describe('Lookup: when to send', () => {
     expect(r.asked.map(a => a.ids)).toEqual([['222'], ['111']]);
   });
 
+  it('sends a queued artwork when a new thumbnail of it comes in range', async () => {
+    const r = rig();
+    r.distances.set('111', 5000);
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.asked).toEqual([]);
+    // Another thumbnail of the same artwork appears on screen, without a
+    // scroll: an artwork page lists its pages above its summary.
+    r.distances.set('111', 0);
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.asked.map(a => a.ids)).toEqual([['111']]);
+  });
+
   it('drops an artwork that left the page before it was asked for', async () => {
     const r = rig();
     r.distances.set('111', null);

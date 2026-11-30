@@ -19,7 +19,7 @@ Nothing here is cut from the captures of the R-18 list pages. Their markup is de
 | `touch-list-ugoira.json` | Touch app, a ugoira thumbnail |
 | `touch-old-list.json` | Touch app, the old list markup of the R-18 lists. Written by hand from the analysis, not cut from a capture (see its `about`) |
 | `touch-artwork-multi.json` | Touch app, artwork of several pages before "See all" |
-| `touch-artwork-pages.json` | Touch app, the same artwork's pages after "See all" |
+| `touch-artwork-pages.json` | Touch app, the same artwork's pages after "See all", alone and in the details view down to the reactions |
 | `touch-artwork-single.json` | Touch app, one-page artwork (light theme) |
 | `touch-artwork-ugoira.json` | Touch app, ugoira artwork |
 | `touch-viewer-big.json` | Touch app, the zoom viewer (`#big_<page>`) |

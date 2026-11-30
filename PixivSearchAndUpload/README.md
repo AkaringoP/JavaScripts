@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.3.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. The artwork page and the upload button come next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.4.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. The upload button comes next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -23,7 +23,7 @@ npm run build      # check, then bundle
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
-| `src/scan/` | Finds the thumbnails in the page (`scanner.ts`, `tile.ts`) and measures how far they are from the screen (`geometry.ts`) |
+| `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`) and the artwork page's summary (`work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/paint/` | The bars (`bar.ts`) and their colours (`palette.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
@@ -45,7 +45,7 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 
 `src/scan/`. One rule for all three markups, no table of page paths:
 
-- A **thumbnail** is a link to an artwork's page (`/artworks/<id>`) that holds a picture of that artwork, or a placeholder for one (an `img` with a `data:` address, or the Next.js app's `figure`). The ID comes from the link, never from an image file name, which may be a user's. Links to the artwork the page itself shows are left to the artwork page; links without a picture (titles) and links whose only picture is not an artwork (profile images) are not thumbnails.
+- A **thumbnail** is a link to an artwork's page (`/artworks/<id>`) that holds a picture of that artwork, or a placeholder for one (an `img` with a `data:` address, or the Next.js app's `figure`). The ID comes from the link, never from an image file name, which may be a user's. Links to the artwork the page itself shows are left to the artwork page (below); links without a picture (titles) and links whose only picture is not an artwork (profile images) are not thumbnails.
 - Its **cell**, where its state is shown, is of the positioned elements from the picture up to the link's parent the outermost one that covers the picture exactly. It is the same element whether the picture or its placeholder is in place.
 - A link's **signature** (the page's artwork, the link's address, its pictures' addresses, its placeholders) tells when a reused element shows another artwork or its picture arrived: then it is read again. A picture of another artwork in a link is what a reused element shows for a moment; the thumbnail is kept, without that picture's page and date, until the picture follows.
 - A scan runs at start, when elements are added (not the script's own), when `src`, `href`, `data-tx` or `data-ga4-entity-id` change, and every 2 s while the tab is shown. Scrolling and resizing wake the lookups at most every 200 ms; a return to the tab or the network coming back resumes them.
@@ -53,13 +53,18 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 - The cell's page badge gives the work's page count: a number alone ("4"), or none for one page. A counter ("2 /3", "1/4"; the Next.js home shows a work's pages in a row this way) makes the thumbnail stand for that one page.
 - Each cell carries `data-pdsu-artwork`, and its bar.
 
+On an artwork page (touch app), `src/scan/work.ts` and `tile.ts`:
+
+- The **summary** is keyed on the details view's row of reactions (`.illust-details-view .work-interactions`) and goes just above the part of the view that holds it. Its artwork is the address's; it shows only once the main picture's `data-tx`, or after "See all" every page's link, names that artwork, so it goes away while the touch app moves between artworks (the address changes first) and on leaving the page. Its page count is the counter on the main picture ("1/4"), or the number of pages listed after "See all", which removes the counter; one without a counter has one page. The version is the date in the main picture's or the pages' addresses.
+- A **page** is a link to the artwork shown inside `.manga-page`, the list "See all" shows. Its page and version come from its picture's address, which is a small picture of the same page (`c/100x100/…_p2_…`) until the page comes near. Links inside that list to another artwork (the list of the artwork left behind) are nothing. A thumbnail of the artwork shown elsewhere (the artist's other works list it too) is left alone.
+
 ### How a lookup works
 
 `src/lookup/lookup.ts`.
 
 1. Artworks wanted are queued. One request asks for up to 100 of them: `GET /posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<id>,<id>,…`. The posts are filed under their artworks by `pixiv_id`, and each post's page and revision date are read from its source with Danbooru's own rules (`src/pixiv-url.ts`).
 2. A full page (200 posts) is followed by the next one, `page=b<lowest post ID>`. At most ten pages are read for a batch. If they are not enough, the artworks with posts are answered but marked incomplete, and the others are asked for again in batches of ten; one that such a small batch cannot finish either fails as `too-many-posts`.
-3. One request at a time, for the artworks nearest the viewport first, and only for those within range of it; farther ones wait for a scroll. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
+3. One request at a time, for the artworks nearest the viewport first, and only for those within range of it; farther ones wait for a scroll, or for a new thumbnail of them in range (an artwork page lists its pages above its summary). Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 4. Answers are written into the entries taken when the request went out, so an artwork forgotten meanwhile is not touched.
 
 | Answer | What happens |
@@ -93,6 +98,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **Hidden posts.** Deleted or banned posts still count; the words say so. The post a bar stands for is the first active one, else deleted, else banned.
 - **Read in part.** When a work had more posts than were read (see the lookup's page limit), its words say so.
 - The page is written to only when what a bar shows changes, or when the page removed the bar. The style is added with the first bar. A thumbnail that stops being one (in-page navigation to its artwork) loses its bar.
+- **Artwork page.** The summary has a segment for each page of a work of up to 8 pages, each judged like a page of its own, and one segment for a longer work ("12 of 80 pages on Danbooru"), a single page or a ugoira. Its words are those of the whole work. A page after "See all" is judged alone: Missing when only other pages are posted. The summary sits on the same band, inset 12px like the row below it, and is not over a picture.
 
 ### pixiv's mobile markup
 
@@ -123,7 +129,7 @@ From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a brow
 **Artwork page (touch app).**
 
 - Main image: `.work-main-image img.work-thumb[data-tx]` (`img-master/…_p0_master1200.jpg`). A work of several pages has `.work-main-image.isManga`, a counter `.page-count` ("1/4") and a "See all" button.
-- After "See all": `.manga-pages > .manga-page > a > img`, one per page; pages not yet shown start as `c/100x100/…` placeholders.
+- After "See all": `.manga-pages > .manga-page > a > img`, one per page; pages not yet shown start as `c/100x100/…` placeholders. The main picture and its counter are gone; the pages take their place above the row of reactions, which stays.
 - A ugoira's image has no page number (`<id>_master1200.jpg`), with `.illust-details-ugoira-container > canvas` over it; in lists it carries `.ugoira-play-icon`.
 - Reactions row: `.work-interactions` with `.work-interactions-like` and `.works-bookmark-button`.
 - Two viewers, opened by the address's fragment and closed by dropping it: `#manga` (vertical, `img.page` per page) and `#big_<page>` (zoom, `.illust-details-big img.scaled-image`). Both end up showing the **original** file (`img-original/…_p<N>.<ext>`).

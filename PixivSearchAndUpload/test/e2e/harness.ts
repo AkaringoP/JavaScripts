@@ -134,6 +134,11 @@ export interface OpenOptions {
   readonly body?: string;
   /** Answers the script's requests. Every request fails when left out. */
   readonly responder?: Responder;
+  /**
+   * Installs Playwright's clock before the page loads: time runs as usual
+   * until a scenario moves it on with page.clock.
+   */
+  readonly clock?: boolean;
 }
 
 /** An open page and what was seen in it. */
@@ -302,6 +307,9 @@ export async function openPixiv(
       await route.fulfill({status: 204, body: ''});
     }
   });
+  if (options.clock === true) {
+    await context.clock.install();
+  }
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
   page.on('console', message => {

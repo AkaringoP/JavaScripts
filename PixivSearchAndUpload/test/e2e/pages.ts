@@ -38,6 +38,8 @@ export interface RunOptions {
   readonly posts?: readonly StubPost[];
   /** Answers instead of the Danbooru stand-in. */
   readonly responder?: Responder;
+  /** Whether to install Playwright's clock (see OpenOptions). */
+  readonly clock?: boolean;
 }
 
 /** Opens a page, runs the script, and waits for its first lookups. */
@@ -51,6 +53,7 @@ export async function run(
     body,
     path: options.path ?? '/bookmark_new_illust.php',
     profile: options.profile ?? FIREFOX_PHONE,
+    clock: options.clock ?? false,
     responder:
       options.responder ??
       (request => ({kind: 'reply', ...answerDanbooru(request.url, site)})),

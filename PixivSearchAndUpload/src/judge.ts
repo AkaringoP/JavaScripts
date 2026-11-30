@@ -38,6 +38,8 @@ export interface Subject {
 
 /** Works with more pages than this are not listed page by page. */
 const MAX_LISTED_PAGES = 10;
+/** Works with more pages than this get one segment in the summary. */
+const MAX_SEGMENTS = 8;
 
 const FAILURE_TEXT: Readonly<Record<FailureReason, string>> = {
   network: 'Danbooru could not be reached',
@@ -279,4 +281,21 @@ export function judge(
   return currentHere.length === 0 && olderHere.length > 0
     ? judgeOlder(olderHere)
     : judgePage(page, current, entry.complete);
+}
+
+/**
+ * The segments of an artwork page's summary: one for each page of a work of
+ * up to MAX_SEGMENTS pages, one for the whole work otherwise.
+ */
+export function judgeSegments(
+  entry: Readonly<Entry> | undefined,
+  subject: Subject,
+): readonly Judgement[] {
+  const {pageCount} = subject;
+  if (pageCount <= 1 || pageCount > MAX_SEGMENTS) {
+    return [judge(entry, subject)];
+  }
+  return Array.from(Array(pageCount).keys(), page =>
+    judge(entry, {...subject, page}),
+  );
 }
