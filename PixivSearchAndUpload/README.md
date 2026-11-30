@@ -438,7 +438,7 @@ Not seen yet: muted or hidden works.
 | 0.7.0 | `6d96a5b` | Account check and toasts |
 | 0.8.0 | `71e8697` | Menu, legend and tips |
 | 0.9.0 | `aea2df9`, `2242ab2` | Drawing and lookups near the screen only; the cost measured against the Mod |
-| 0.10.0 | | From the first look on a phone: bars over pictures as a strip along the bottom edge; the round button moved from the artwork page to the zoom viewer, for the picture viewed; upload buttons on the pages of the vertical viewer |
+| 0.10.0 | `bdc06bf` | From the first look on a phone: bars over pictures as a strip along the bottom edge; the round button moved from the artwork page to the zoom viewer, for the picture viewed; upload buttons on the pages of the vertical viewer |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
