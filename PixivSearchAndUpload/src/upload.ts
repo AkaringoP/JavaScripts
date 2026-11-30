@@ -38,7 +38,7 @@ export function uploadUrl(
   return url.href;
 }
 
-/** What the fixed button of an artwork page does when tapped. */
+/** What the round button of the zoom viewer does when tapped. */
 export type FixedAction =
   | {readonly kind: 'open'; readonly url: string}
   | {readonly kind: 'upload'; readonly url: string}
@@ -46,25 +46,32 @@ export type FixedAction =
   | {readonly kind: 'wait'};
 
 /**
- * What the fixed button does for the artwork shown: opens its post when it
- * is on Danbooru (a search of its posts when there are several), uploads
- * the whole work when it is missing, partly posted or revised, tries a
- * failed lookup again, and waits for one under way.
+ * What the round button does for the picture viewed: opens its post when it
+ * is on Danbooru, uploads it when it is missing, partly posted or revised,
+ * tries a failed lookup again, and waits for one under way.
+ *
+ * A picture that is one page of a work opens the post of that page. One
+ * that stands for the whole work opens its post, or a search of its posts
+ * when there are several. What is uploaded follows uploadUrl: the picture
+ * when its address names its page, the whole work otherwise.
+ *
+ * `picture` is the address of the picture viewed, and `page` the page it is
+ * of its work, from 0, or null when it stands for the whole work.
  */
 export function fixedAction(
   base: string,
   artworkId: string,
   entry: Readonly<Entry> | undefined,
   judgement: Judgement,
+  picture: string | null,
+  page: number | null,
 ): FixedAction {
   switch (judgement.verdict) {
     case 'found': {
-      const only = entry?.posts.length === 1 ? entry.posts[0] : undefined;
-      if (only !== undefined) {
-        return {
-          kind: 'open',
-          url: new URL(`posts/${String(only.id)}`, base).href,
-        };
+      const only = entry?.posts.length === 1 ? entry.posts[0]?.id : undefined;
+      const one = page === null ? only : (judgement.postId ?? undefined);
+      if (one !== undefined) {
+        return {kind: 'open', url: new URL(`posts/${String(one)}`, base).href};
       }
       const url = new URL('posts', base);
       url.searchParams.set('tags', `pixiv:${artworkId} status:any`);
@@ -73,7 +80,7 @@ export function fixedAction(
     case 'partial':
     case 'revised':
     case 'missing':
-      return {kind: 'upload', url: uploadUrl(base, artworkId, null)};
+      return {kind: 'upload', url: uploadUrl(base, artworkId, picture)};
     case 'failed':
       return {kind: 'retry'};
     case 'checking':

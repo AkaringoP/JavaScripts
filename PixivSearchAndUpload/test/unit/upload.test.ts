@@ -102,9 +102,11 @@ function judged(
 }
 
 describe('fixedAction', () => {
+  const PICTURE = `https://i.pximg.net/img-original/img/${DATE}/123_p1.png`;
+
   it('opens the post of a work found once', () => {
     expect(
-      fixedAction(BASE, '123', done([post(5)]), judged('found', 5)),
+      fixedAction(BASE, '123', done([post(5)]), judged('found', 5), null, null),
     ).toEqual({
       kind: 'open',
       url: `${BASE}posts/5`,
@@ -117,6 +119,8 @@ describe('fixedAction', () => {
       '123',
       done([post(6), post(5)]),
       judged('found', 5),
+      null,
+      null,
     );
     expect(action.kind).toBe('open');
     const url = new URL(action.kind === 'open' ? action.url : '');
@@ -124,25 +128,60 @@ describe('fixedAction', () => {
     expect(url.searchParams.get('tags')).toBe('pixiv:123 status:any');
   });
 
+  it('opens the post of the page viewed, whatever other pages are posted', () => {
+    expect(
+      fixedAction(
+        BASE,
+        '123',
+        done([post(6), post(5)]),
+        judged('found', 6),
+        PICTURE,
+        1,
+      ),
+    ).toEqual({kind: 'open', url: `${BASE}posts/6`});
+  });
+
   it.each(['missing', 'partial', 'revised'] as const)(
-    'uploads the whole work when it is %s',
+    'uploads the picture viewed when it is %s',
     verdict => {
-      const action = fixedAction(BASE, '123', done([]), judged(verdict));
+      const action = fixedAction(
+        BASE,
+        '123',
+        done([]),
+        judged(verdict),
+        PICTURE,
+        1,
+      );
       expect(action).toEqual({
         kind: 'upload',
-        url: uploadUrl(BASE, '123', null),
+        url: uploadUrl(BASE, '123', PICTURE),
+      });
+      expect(paramsOf(action.kind === 'upload' ? action.url : '')).toEqual({
+        url: PICTURE,
+        ref: 'https://www.pixiv.net/artworks/123',
       });
     },
   );
 
+  it('uploads the whole work when the picture viewed names no page', () => {
+    const ugoira = `https://i.pximg.net/img-original/img/${DATE}/123_ugoira0.jpg`;
+    expect(
+      fixedAction(BASE, '123', done([]), judged('missing'), ugoira, null),
+    ).toEqual({kind: 'upload', url: uploadUrl(BASE, '123', null)});
+  });
+
   it('tries a failed lookup again', () => {
-    expect(fixedAction(BASE, '123', undefined, judged('failed'))).toEqual({
+    expect(
+      fixedAction(BASE, '123', undefined, judged('failed'), PICTURE, 1),
+    ).toEqual({
       kind: 'retry',
     });
   });
 
   it('waits while the lookup runs', () => {
-    expect(fixedAction(BASE, '123', undefined, judged('checking'))).toEqual({
+    expect(
+      fixedAction(BASE, '123', undefined, judged('checking'), PICTURE, 1),
+    ).toEqual({
       kind: 'wait',
     });
   });

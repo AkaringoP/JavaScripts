@@ -26,6 +26,7 @@ import {Rechecker, isStale} from './recheck';
 import {readSettings} from './settings';
 import {Scanner} from './scan/scanner';
 import type {Tile} from './scan/tile';
+import {ZOOM_CONTROLS} from './scan/viewer';
 import {LIKE_BUTTON} from './scan/work';
 import {fixedAction, uploadUrl} from './upload';
 
@@ -145,11 +146,27 @@ function main(): void {
     const whole = judge(entry, subject);
     if (tile.kind === 'summary') {
       painter.show(tile, whole, judgeSegments(entry, subject));
-      fixed.show(artworkId, fixedAction(base, artworkId, entry, whole), whole);
       return;
     }
-    // The main picture has no bar: the summary shows its state.
-    if (tile.kind !== 'main') {
+    if (tile.kind === 'zoomed') {
+      fixed.show(
+        artworkId,
+        fixedAction(
+          base,
+          artworkId,
+          entry,
+          whole,
+          tile.picture,
+          tile.pageOfWork,
+        ),
+        whole,
+        document.querySelector(ZOOM_CONTROLS),
+      );
+      return;
+    }
+    // The main picture has no bar: the summary shows its state. Nor has a
+    // page of the vertical viewer: its button's ring does.
+    if (tile.kind === 'thumbnail' || tile.kind === 'page') {
       painter.show(tile, whole);
     }
     if (tile.kind === 'thumbnail' && !settings.listButtons) {
@@ -218,18 +235,16 @@ function main(): void {
       painted.delete(tile);
       painter.hide(tile);
       buttons.hide(tile);
-      if (tile.kind === 'summary') {
+      if (tile.kind === 'zoomed') {
         fixed.hide();
       }
     },
     scanned: () => {
-      // Puts back what the page took away; otherwise touches nothing.
+      // Puts back what the page took away; otherwise touches nothing. The
+      // round button follows the viewer's controls, wherever they are now.
       for (const tile of painted) {
-        const intact =
-          painter.intact(tile) &&
-          buttons.intact(tile) &&
-          (tile.kind !== 'summary' || fixed.intact());
-        if (!intact) {
+        const intact = painter.intact(tile) && buttons.intact(tile);
+        if (!intact || tile.kind === 'zoomed') {
           paint(tile);
         }
       }

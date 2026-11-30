@@ -206,7 +206,7 @@ describe('the pages after "See all"', () => {
     await session.close();
   });
 
-  it('pulse on the summary and the fixed button while the work is looked up, not on each page', async () => {
+  it('pulse on the summary while the work is looked up, not on each page', async () => {
     const session = await run(browser, artworkPage(VIEWS.expanded, 530).body, {
       path: '/artworks/530',
       responder: async () => new Promise<StubReply>(() => undefined),
@@ -215,7 +215,6 @@ describe('the pages after "See all"', () => {
       Object.fromEntries(
         Object.entries({
           summary: '.pdsu-summary > .pdsu-bar-seg',
-          fixed: '.pdsu-fixed',
           pages: '.manga-page > .pdsu-bar > .pdsu-bar-seg',
         }).map(([name, selector]) => [
           name,
@@ -230,7 +229,6 @@ describe('the pages after "See all"', () => {
     );
     expect(pulsing).toEqual({
       summary: Array.from({length: 4}, () => 'checking pdsu-pulse'),
-      fixed: ['checking pdsu-pulse'],
       pages: Array.from({length: 4}, () => 'checking none'),
     });
     await session.close();

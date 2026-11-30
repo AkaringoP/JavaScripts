@@ -70,16 +70,11 @@ function postOf(
 
 describe('the bars', () => {
   it.each(LAYOUTS)(
-    'draws one along the bottom of each cell, clear of the bookmark button: $name',
+    'draws a thin strip along the bottom edge of each cell: $name',
     async layout => {
       const session = await run(browser, layout.body);
       const problems = await session.page.evaluate(() => {
         const found: string[] = [];
-        const bookmarks = [
-          ...document.querySelectorAll(
-            '.works-bookmark-button, [data-ga4-label="bookmark_button"]',
-          ),
-        ].map(b => b.getBoundingClientRect());
         for (const cell of document.querySelectorAll('[data-pdsu-artwork]')) {
           const own = cell.querySelectorAll(':scope > .pdsu-bar');
           if (own.length !== 1) {
@@ -91,28 +86,19 @@ describe('the bars', () => {
             found.push(`${String(own[0]?.children.length)} segments`);
           }
           const bar = own[0]?.getBoundingClientRect();
+          const segment = own[0]?.firstElementChild?.getBoundingClientRect();
           const box = cell.getBoundingClientRect();
-          if (bar === undefined) {
+          if (bar === undefined || segment === undefined) {
             continue;
           }
-          if (
-            bar.left < box.left ||
-            bar.right > box.right ||
-            bar.bottom > box.bottom ||
-            box.bottom - bar.bottom > 12 ||
-            bar.height < 6
-          ) {
+          // Flush with the edge, the cell's whole width, and no more than
+          // 8px of the picture: the strip the old script drew there was 4.
+          const flush =
+            Math.abs(bar.left - box.left) <= 1 &&
+            Math.abs(bar.right - box.right) <= 1 &&
+            Math.abs(bar.bottom - box.bottom) <= 1;
+          if (!flush || box.bottom - bar.top > 8 || segment.height < 4) {
             found.push(`bar ${JSON.stringify(bar)} in ${JSON.stringify(box)}`);
-          }
-          for (const b of bookmarks) {
-            const overlaps =
-              bar.left < b.right &&
-              b.left < bar.right &&
-              bar.top < b.bottom &&
-              b.top < bar.bottom;
-            if (overlaps) {
-              found.push('overlaps a bookmark button');
-            }
           }
         }
         return found;
@@ -184,6 +170,24 @@ describe('the bars', () => {
       }),
     );
     expect(new Set(shapes.slice(0, 4)).size).toBe(4);
+    // In a strip 4px high the outline and the double line are 1px, or
+    // they would fill it and read as solid.
+    const thin = await session.page.$$eval('.pdsu-bar-seg', segments =>
+      segments.map(segment => {
+        const style = getComputedStyle(segment);
+        return {
+          state: segment.getAttribute('data-state'),
+          height: segment.getBoundingClientRect().height,
+          shadow: style.boxShadow,
+          image: style.backgroundImage,
+        };
+      }),
+    );
+    expect(thin.every(segment => segment.height === 4)).toBe(true);
+    expect(thin.find(s => s.state === 'missing')?.shadow).toContain(
+      '1px inset',
+    );
+    expect(thin.find(s => s.state === 'revised')?.image).toContain('1px');
     await session.close();
   });
 

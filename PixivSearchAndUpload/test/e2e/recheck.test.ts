@@ -14,6 +14,7 @@ import {
   run,
   setShown,
   touchList,
+  zoomViewer,
 } from './pages';
 
 let browser: Browser;
@@ -41,18 +42,18 @@ function danbooru(): {
   };
 }
 
-/** What an artwork page shows: summary, main button, fixed button. */
+/** The upload button on an artwork page's picture. */
+const MAIN_BUTTON = '.work-main-image .pdsu-upload';
+
+/** What an artwork page shows: its summary and its picture's button. */
 async function shown(page: Page): Promise<{
   summary: string | null;
   segments: string[];
   rechecking: boolean;
   posted: boolean;
-  fixed: string | null;
-  fixedRechecking: boolean;
 }> {
   return page.evaluate(() => {
     const summary = document.querySelector('.pdsu-summary');
-    const fixed = document.querySelector('.pdsu-fixed');
     return {
       summary: summary?.getAttribute('data-state') ?? null,
       segments: [...(summary?.children ?? [])].map(
@@ -63,8 +64,6 @@ async function shown(page: Page): Promise<{
         document
           .querySelector('.work-main-image .pdsu-upload')
           ?.hasAttribute('data-posted') ?? false,
-      fixed: fixed?.getAttribute('data-action') ?? null,
-      fixedRechecking: fixed?.hasAttribute('data-rechecking') ?? false,
     };
   });
 }
@@ -75,7 +74,7 @@ describe('after an upload', () => {
     const {body, path} = artworkPage(VIEWS.single, 800);
     const session = await run(browser, body, {path, responder: site.answer});
     expect((await shown(session.page)).summary).toBe('missing');
-    await session.page.locator('.pdsu-fixed').tap();
+    await session.page.locator(MAIN_BUTTON).tap();
     // The upload tab opens in front; the user posts the work there.
     await setShown(session.page, false);
     site.posts.push(...postsOf(800, [0]));
@@ -90,8 +89,6 @@ describe('after an upload', () => {
       segments: ['found'],
       rechecking: false,
       posted: true,
-      fixed: 'open',
-      fixedRechecking: false,
     });
     await session.close();
   });
@@ -118,24 +115,18 @@ describe('after an upload', () => {
       segments: ['missing', 'missing', 'missing', 'missing'],
       rechecking: true,
       posted: false,
-      fixed: 'upload',
-      fixedRechecking: true,
     });
-    const pulsing = await session.page.evaluate(() =>
-      ['.pdsu-summary > .pdsu-bar-seg', '.pdsu-fixed'].map(selector => {
-        const element = document.querySelector(selector);
-        return element === null ? '' : getComputedStyle(element).animationName;
-      }),
-    );
-    expect(pulsing).toEqual(['pdsu-pulse', 'pdsu-pulse']);
+    const pulsing = await session.page
+      .locator('.pdsu-summary > .pdsu-bar-seg')
+      .first()
+      .evaluate(segment => getComputedStyle(segment).animationName);
+    expect(pulsing).toBe('pdsu-pulse');
     const release = held as ((reply: StubReply) => void) | null;
     release?.(site.answer(session.requests[1] ?? {url: '', method: 'GET'}));
     await session.page.waitForTimeout(500);
     expect(await shown(session.page)).toMatchObject({
       summary: 'found',
       rechecking: false,
-      fixed: 'open',
-      fixedRechecking: false,
     });
     await session.close();
   });
@@ -147,7 +138,7 @@ describe('after an upload', () => {
       clock: true,
       responder: site.answer,
     });
-    await session.page.locator('.pdsu-fixed').tap();
+    await session.page.locator(MAIN_BUTTON).tap();
     await setShown(session.page, false);
     await setShown(session.page, true);
     await session.page.waitForTimeout(500);
@@ -168,11 +159,46 @@ describe('after an upload', () => {
     await session.close();
   });
 
-  it('drops the fixed button address when a lookup again fails', async () => {
+  it('looks the picture up again after an upload from the zoom viewer, its button pulsing', async () => {
+    const site = danbooru();
+    let held: ((reply: StubReply) => void) | null = null;
+    const {body, path} = zoomViewer(804);
+    const session = await run(browser, body, {
+      path,
+      responder: async request =>
+        held === null && site.posts.length > 0
+          ? new Promise<StubReply>(resolve => {
+              held = resolve;
+            })
+          : site.answer(request),
+    });
+    const fixed = session.page.locator('.pdsu-fixed');
+    expect(await fixed.getAttribute('data-action')).toBe('upload');
+    await fixed.tap();
+    await setShown(session.page, false);
+    site.posts.push(...postsOf(804, [0]));
+    await setShown(session.page, true);
+    await session.page.waitForTimeout(500);
+    // The last answer stays while it is asked again.
+    expect(await fixed.getAttribute('data-action')).toBe('upload');
+    expect(await fixed.getAttribute('data-rechecking')).toBe('');
+    expect(
+      await fixed.evaluate(button => getComputedStyle(button).animationName),
+    ).toBe('pdsu-pulse');
+    const release = held as ((reply: StubReply) => void) | null;
+    release?.(site.answer(session.requests[1] ?? {url: '', method: 'GET'}));
+    await session.page.waitForTimeout(500);
+    expect(await fixed.getAttribute('data-action')).toBe('open');
+    expect(await fixed.getAttribute('data-rechecking')).toBeNull();
+    await session.close();
+  });
+
+  it('drops the round button address when a lookup again fails', async () => {
     let failing = false;
     const site = danbooru();
-    const session = await run(browser, artworkPage(VIEWS.single, 803).body, {
-      path: '/artworks/803',
+    const {body, path} = zoomViewer(803);
+    const session = await run(browser, body, {
+      path,
       responder: request =>
         failing ? {kind: 'reply', status: 404, body: ''} : site.answer(request),
     });

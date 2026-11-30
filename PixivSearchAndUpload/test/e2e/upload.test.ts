@@ -6,7 +6,20 @@ import type {StubPost} from './danbooru-stub';
 import {dateOf, excerpt, thumbnails} from './fixtures';
 import {FIREFOX_DESKTOP, launch} from './harness';
 import type {StubReply} from './harness';
-import {LAYOUTS, VIEWS, artworkPage, postsOf, run, touchList} from './pages';
+import {
+  LAYOUTS,
+  VIEWS,
+  artworkPage,
+  closeZoom,
+  askedIds,
+  openZoom,
+  pagesViewer,
+  postsOf,
+  run,
+  shownDate,
+  touchList,
+  zoomViewer,
+} from './pages';
 
 let browser: Browser;
 
@@ -272,8 +285,8 @@ describe('the upload buttons of an artwork page', () => {
   });
 });
 
-describe('the fixed button of an artwork page', () => {
-  /** What the fixed button shows; null without one. */
+describe('the round button of the zoom viewer', () => {
+  /** What the round button shows; null without one. */
   async function fixed(
     page: Page,
   ): Promise<{state: string; action: string; href: string | null} | null> {
@@ -289,71 +302,164 @@ describe('the fixed button of an artwork page', () => {
     });
   }
 
-  it('sits in the bottom-left corner of the screen, 44px', async () => {
-    const {body, path} = artworkPage(VIEWS.single, 630);
-    const session = await run(browser, body, {path});
-    const box = await session.page.locator('.pdsu-fixed').boundingBox();
-    const viewport = session.page.viewportSize();
-    expect(box?.width).toBeGreaterThanOrEqual(44);
-    expect(box?.height).toBeGreaterThanOrEqual(44);
-    expect(box?.x).toBeLessThan(24);
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeGreaterThan(
-      (viewport?.height ?? 0) - 24,
-    );
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(
-      viewport?.height ?? 0,
-    );
-    await session.close();
-  });
+  /** The original of a page, as the zoom viewer shows it. */
+  function original(id: number, page: number): string {
+    return `https://i.pximg.net/img-original/img/${shownDate(VIEWS.single)}/${String(id)}_p${String(page)}.png`;
+  }
 
-  it('opens the post of a work found once', async () => {
-    const {body, path} = artworkPage(VIEWS.single, 631);
-    const session = await run(browser, body, {path, posts: postsOf(631, [0])});
+  it('is not on the artwork page: it comes with the viewer and goes with it', async () => {
+    const view = artworkPage(VIEWS.single, 630);
+    const session = await run(browser, view.body, {
+      path: view.path,
+      posts: postsOf(630, [0]),
+    });
+    expect(await fixed(session.page)).toBeNull();
+    await openZoom(session.page, 630);
     expect(await fixed(session.page)).toEqual({
       state: 'found',
       action: 'open',
-      href: `${DANBOORU}posts/6310`,
+      href: `${DANBOORU}posts/6300`,
     });
-    await session.page.locator('.pdsu-fixed').tap();
-    expect(await opened(session.page)).toEqual([`${DANBOORU}posts/6310`]);
+    await closeZoom(session.page, view.body);
+    expect(await fixed(session.page)).toBeNull();
+    // The artwork page is as it was: its summary, and no second lookup.
+    expect(
+      await session.page.locator('.pdsu-summary').getAttribute('data-state'),
+    ).toBe('found');
+    expect(session.requests).toHaveLength(1);
+    expect(session.errors).toEqual([]);
     await session.close();
   });
 
-  it('searches the posts of a work found more than once', async () => {
-    const {body, path} = artworkPage(VIEWS.multi, 632);
-    const session = await run(browser, body, {
-      path,
-      posts: postsOf(632, [0, 1, 2, 3]),
+  it('sits in the bottom-left corner, above the zoom controls, 44px', async () => {
+    const {body, path} = zoomViewer(631);
+    const session = await run(browser, body, {path});
+    const box = await session.page.locator('.pdsu-fixed').boundingBox();
+    const controls = await session.page.locator('.zoom-controls').boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+    expect(box?.x).toBeLessThan(24);
+    const bottom = (box?.y ?? 0) + (box?.height ?? 0);
+    expect(bottom).toBeLessThanOrEqual((controls?.y ?? 0) - 8);
+    expect(bottom).toBeGreaterThan((controls?.y ?? 0) - 24);
+    await session.close();
+  });
+
+  it('stays above the zoom controls when they come to take more room', async () => {
+    const {body, path} = zoomViewer(629);
+    const session = await run(browser, body, {path});
+    await session.page.evaluate(() => {
+      const controls = document.querySelector('.zoom-controls');
+      if (controls instanceof HTMLElement) {
+        controls.style.height = '140px';
+      }
     });
-    const href = (await fixed(session.page))?.href ?? '';
-    expect(new URL(href).searchParams.get('tags')).toBe('pixiv:632 status:any');
+    // By the next poll at the latest.
+    await session.page.waitForTimeout(2500);
+    const box = await session.page.locator('.pdsu-fixed').boundingBox();
+    const controls = await session.page.locator('.zoom-controls').boundingBox();
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(
+      (controls?.y ?? 0) - 8,
+    );
+    await session.close();
+  });
+
+  it('shows wherever the viewer lies in the page', async () => {
+    // The viewer covers the screen, whatever place its element has in the
+    // page under it: here six screens down.
+    const {body, path} = zoomViewer(639);
+    const session = await run(
+      browser,
+      `<div style="height:4050px"></div>${body}`,
+      {path, posts: postsOf(639, [0])},
+    );
+    expect((await fixed(session.page))?.state).toBe('found');
+    await session.close();
+  });
+
+  it('opens the post of the picture viewed', async () => {
+    const {body, path} = zoomViewer(632);
+    const session = await run(browser, body, {path, posts: postsOf(632, [0])});
+    expect(await fixed(session.page)).toEqual({
+      state: 'found',
+      action: 'open',
+      href: `${DANBOORU}posts/6320`,
+    });
+    await session.page.locator('.pdsu-fixed').tap();
+    expect(await opened(session.page)).toEqual([`${DANBOORU}posts/6320`]);
+    await session.close();
+  });
+
+  it('uploads the picture viewed, by the address of its original', async () => {
+    const {body, path} = zoomViewer(633);
+    const session = await run(browser, body, {path});
+    const upload = onePicture('633', original(633, 0));
+    expect(await fixed(session.page)).toEqual({
+      state: 'missing',
+      action: 'upload',
+      href: upload,
+    });
+    await session.page.locator('.pdsu-fixed').tap();
+    expect(await opened(session.page)).toEqual([upload]);
     await session.close();
   });
 
   it.each([
-    ['missing', []],
-    ['partial', [0]],
-  ] as const)('uploads the whole work when it is %s', async (state, pages) => {
-    const {body, path} = artworkPage(VIEWS.multi, 633);
-    const session = await run(browser, body, {
-      path,
-      posts: postsOf(633, pages),
+    {name: 'missing while other pages are posted', pages: [0, 1], post: null},
+    {name: 'found by its own post', pages: [0, 2], post: 6342},
+  ])(
+    'judges the page viewed of a work of several pages: $name',
+    async ({pages, post}) => {
+      const view = artworkPage(VIEWS.multi, 634);
+      const session = await run(browser, view.body, {
+        path: view.path,
+        posts: postsOf(634, pages),
+      });
+      // The third page, as after "See all" and a tap on it.
+      await openZoom(session.page, 634, 2);
+      expect(await fixed(session.page)).toEqual(
+        post === null
+          ? {
+              state: 'missing',
+              action: 'upload',
+              href: onePicture('634', original(634, 2)),
+            }
+          : {
+              state: 'found',
+              action: 'open',
+              href: `${DANBOORU}posts/${String(post)}`,
+            },
+      );
+      await session.close();
+    },
+  );
+
+  it('stands for the whole work when the work has one page', async () => {
+    // A post whose source is the artwork page names no page.
+    const view = artworkPage(VIEWS.single, 635);
+    const session = await run(browser, view.body, {
+      path: view.path,
+      posts: [
+        pixivPost(6350, 635, 0, {
+          source: 'https://www.pixiv.net/artworks/635',
+        }),
+      ],
     });
+    await openZoom(session.page, 635);
     expect(await fixed(session.page)).toEqual({
-      state,
-      action: 'upload',
-      href: wholeWork('633'),
+      state: 'found',
+      action: 'open',
+      href: `${DANBOORU}posts/6350`,
     });
-    await session.page.locator('.pdsu-fixed').tap();
-    expect(await opened(session.page)).toEqual([wholeWork('633')]);
     await session.close();
   });
 
   it('tries a failed lookup again', async () => {
-    const posts: StubPost[] = postsOf(634, [0]);
+    const posts: StubPost[] = postsOf(636, [0]);
     let failures = 2;
-    const session = await run(browser, artworkPage(VIEWS.single, 634).body, {
-      path: '/artworks/634',
+    const {body, path} = zoomViewer(636);
+    const session = await run(browser, body, {
+      path,
       responder: (request): StubReply => {
         if (failures > 0) {
           failures -= 1;
@@ -377,8 +483,9 @@ describe('the fixed button of an artwork page', () => {
   });
 
   it('does nothing while the lookup runs', async () => {
-    const session = await run(browser, artworkPage(VIEWS.single, 635).body, {
-      path: '/artworks/635',
+    const {body, path} = zoomViewer(637);
+    const session = await run(browser, body, {
+      path,
       responder: async () => new Promise<StubReply>(() => undefined),
     });
     expect(await fixed(session.page)).toEqual({
@@ -386,36 +493,134 @@ describe('the fixed button of an artwork page', () => {
       action: 'wait',
       href: null,
     });
+    // It pulses while it waits.
+    expect(
+      await session.page
+        .locator('.pdsu-fixed')
+        .evaluate(button => getComputedStyle(button).animationName),
+    ).toBe('pdsu-pulse');
     await session.page.locator('.pdsu-fixed').tap();
     expect(await opened(session.page)).toEqual([]);
     await session.close();
   });
 
-  it('follows the page to the next artwork, and goes when it leaves', async () => {
-    const {body, path} = artworkPage(VIEWS.single, 636);
-    const session = await run(browser, body, {path, posts: postsOf(636, [0])});
-    expect((await fixed(session.page))?.state).toBe('found');
+  it('follows the viewer to another picture', async () => {
+    const view = artworkPage(VIEWS.multi, 638);
+    const session = await run(browser, view.body, {
+      path: view.path,
+      posts: postsOf(638, [1]),
+    });
+    await openZoom(session.page, 638, 0);
+    expect((await fixed(session.page))?.state).toBe('missing');
+    // The viewer moves on to the second page: its picture and the address.
     await session.page.evaluate(() => {
-      history.pushState(null, '', '/artworks/637');
-      const img = document.querySelector('img.work-thumb');
-      img?.setAttribute('data-tx', '637');
+      const img = document.querySelector('img.scaled-image');
       img?.setAttribute(
         'src',
-        img.getAttribute('src')?.replace('/636_p0', '/637_p0') ?? '',
+        img.getAttribute('src')?.replace('_p0', '_p1') ?? '',
       );
+      history.replaceState(null, '', '#big_1');
     });
     await session.page.waitForTimeout(800);
     expect(await fixed(session.page)).toEqual({
-      state: 'missing',
-      action: 'upload',
-      href: wholeWork('637'),
+      state: 'found',
+      action: 'open',
+      href: `${DANBOORU}posts/6381`,
     });
-    expect(await session.page.locator('.pdsu-fixed > svg').count()).toBe(1);
-    await session.page.evaluate(() => {
-      history.pushState(null, '', '/');
-    });
-    await session.page.waitForTimeout(2500);
-    expect(await fixed(session.page)).toBeNull();
+    expect(await session.page.locator('.pdsu-fixed').count()).toBe(1);
+    expect(session.requests).toHaveLength(1);
+    await session.close();
+  });
+});
+
+describe('the pages of the vertical viewer', () => {
+  /** The sample of a page, as the viewer shows it first. */
+  function sample(id: number, page: number): string {
+    return `https://i.pximg.net/img-master/img/${shownDate(VIEWS.single)}/${String(id)}_p${String(page)}_master1200.jpg`;
+  }
+
+  /** What each page's box holds of the script's, in page order. */
+  async function pages(page: Page): Promise<
+    {
+      buttons: number;
+      bars: number;
+      href: string | null;
+      posted: boolean;
+      corner: boolean;
+    }[]
+  > {
+    return page.$$eval('#manga-viewer .page-container', boxes =>
+      boxes.map(box => {
+        const button = box.querySelector(':scope > .pdsu-upload');
+        button?.dispatchEvent(new PointerEvent('pointerdown'));
+        const at = button?.getBoundingClientRect();
+        const within = box.getBoundingClientRect();
+        return {
+          buttons: box.querySelectorAll('.pdsu-upload').length,
+          bars: box.querySelectorAll('.pdsu-bar').length,
+          href: button?.getAttribute('href') ?? null,
+          posted: button?.hasAttribute('data-posted') ?? false,
+          corner:
+            at !== undefined &&
+            Math.abs(at.left - within.left) <= 6 &&
+            Math.abs(at.top - within.top) <= 6,
+        };
+      }),
+    );
+  }
+
+  it('each get an upload button for that page, in their corner, and no bar', async () => {
+    const {body, path} = pagesViewer(640);
+    const session = await run(browser, body, {path, posts: postsOf(640, [1])});
+    expect(await pages(session.page)).toEqual(
+      [0, 1, 2].map(page => ({
+        buttons: 1,
+        bars: 0,
+        href: onePicture('640', sample(640, page)),
+        posted: page === 1,
+        corner: true,
+      })),
+    );
+    // The round button is the zoom viewer's.
+    expect(await session.page.locator('.pdsu-fixed').count()).toBe(0);
+    // One request, for the work and for the artist's others at the end of
+    // the viewer.
+    expect(askedIds(session)).toContain('640');
+    expect(session.requests).toHaveLength(1);
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('upload the original once the viewer has loaded it', async () => {
+    const {body, path} = pagesViewer(641);
+    const session = await run(browser, body, {path});
+    const original =
+      'https://i.pximg.net/img-original/img/2000/01/01/00/00/02/641_p1.png';
+    await session.page.evaluate(address => {
+      document
+        .querySelectorAll('#manga-viewer img.original-page')[1]
+        ?.setAttribute('src', address);
+    }, original);
+    await session.page.waitForTimeout(800);
+    expect((await pages(session.page)).map(shown => shown.href)).toEqual([
+      onePicture('641', sample(641, 0)),
+      onePicture('641', original),
+      onePicture('641', sample(641, 2)),
+    ]);
+    // The same buttons, written to again: none was added.
+    expect(
+      await session.page.locator('.page-container .pdsu-upload').count(),
+    ).toBe(3);
+    await session.close();
+  });
+
+  it('upload the page with a tap, and nothing else happens', async () => {
+    const {body, path} = pagesViewer(642);
+    const session = await run(browser, body, {path});
+    await session.page.locator('.page-container .pdsu-upload').nth(2).tap();
+    expect(await opened(session.page)).toEqual([
+      onePicture('642', sample(642, 2)),
+    ]);
     await session.close();
   });
 });
@@ -432,26 +637,28 @@ describe('keeping the buttons right', () => {
     await session.close();
   });
 
-  it('drops the address of the last artwork when the next one fails', async () => {
+  it('drops the address of the last picture when the next one fails', async () => {
     const posts = postsOf(661, [0]);
-    const session = await run(browser, artworkPage(VIEWS.single, 661).body, {
-      path: '/artworks/661',
+    const {body, path} = zoomViewer(661);
+    const session = await run(browser, body, {
+      path,
       responder: (request): StubReply =>
         request.url.includes('662')
           ? {kind: 'reply', status: 404, body: ''}
           : {kind: 'reply', ...answerDanbooru(request.url, {posts})},
     });
+    const button = session.page.locator('.pdsu-fixed');
+    expect(await button.getAttribute('href')).toBe(`${DANBOORU}posts/6610`);
+    // The touch app moves on to another artwork with the viewer open.
     await session.page.evaluate(() => {
-      history.pushState(null, '', '/artworks/662');
-      const img = document.querySelector('img.work-thumb');
-      img?.setAttribute('data-tx', '662');
+      history.pushState(null, '', '/artworks/662#big_0');
+      const img = document.querySelector('img.scaled-image');
       img?.setAttribute(
         'src',
         img.getAttribute('src')?.replace('/661_p0', '/662_p0') ?? '',
       );
     });
     await session.page.waitForTimeout(800);
-    const button = session.page.locator('.pdsu-fixed');
     expect(await button.getAttribute('data-action')).toBe('retry');
     expect(await button.getAttribute('href')).toBeNull();
     await session.close();

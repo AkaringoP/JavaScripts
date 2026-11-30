@@ -2,13 +2,15 @@ import {BAND_OPACITY, PALETTE} from './palette';
 
 /** The class of every bar. */
 export const BAR_CLASS = 'pdsu-bar';
+/** The class of a bar over a picture: a strip along its bottom edge. */
+export const STRIP_CLASS = 'pdsu-strip';
 /** The class of an artwork page's summary bar, which is not over a picture. */
 export const SUMMARY_CLASS = 'pdsu-summary';
 /** The class of a segment of a bar. */
 export const SEGMENT_CLASS = 'pdsu-bar-seg';
 /** The class of the upload button on a picture. */
 export const UPLOAD_CLASS = 'pdsu-upload';
-/** The class of an artwork page's fixed button. */
+/** The class of the zoom viewer's round button, fixed to the screen. */
 export const FIXED_CLASS = 'pdsu-fixed';
 /** The class of the toast. */
 export const TOAST_CLASS = 'pdsu-toast';
@@ -28,24 +30,26 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * The script's whole style, added to the page once, with the first thing it
  * shows.
  *
- * A bar over a picture lies on the band along its bottom, short of the
- * bottom-right corner where pixiv puts its bookmark button; a summary sits
- * above the row of reactions instead. Bars take no taps: they reach the
- * picture. Each state has its own shape as well as colour, on each segment
- * and on the fixed button's ring.
+ * A bar over a picture is a strip along its bottom edge, the picture's
+ * whole width and 6px of its height with the band, so that it hides as
+ * little of the picture as the 4px line of the script before this one. It
+ * takes no taps: they reach the picture, and pixiv's bookmark button in
+ * the corner. A summary sits above the row of reactions instead, on a band
+ * of its own. Each state has its own shape as well as colour, on each
+ * segment and on the round button's ring, and keeps it in a strip.
  *
- * A work that is looked up pulses on its artwork page: the summary and the
- * fixed button. The bars over pictures show the thin line still: a pulse
+ * A work that is looked up pulses on its artwork page's summary and on the
+ * round button. The bars over pictures show the thin line still: a pulse
  * started on each thumbnail that comes near was the largest single cost of
  * the script on a scrolling list. An answer that is looked up again pulses
  * everywhere.
  *
  * The upload button takes the top-left corner of a picture, 40px to tap,
- * over pixiv's R-18 badge or rank. The fixed button stays in the
- * bottom-left corner of the screen, where pixiv's mobile pages keep
- * nothing.
+ * over pixiv's R-18 badge or rank. The round button of the zoom viewer
+ * stays in the bottom-left corner of the screen; the script lifts it above
+ * the viewer's controls, which lie along the bottom.
  *
- * A toast sits at the bottom centre, above the fixed button. The summary is
+ * A toast sits at the bottom centre, clear of the edge. The summary is
  * the one bar that takes taps: each segment, 6px high, takes them 24px high
  * and shows its words in a tip. The legend draws each state with a sample
  * bar.
@@ -55,11 +59,7 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  */
 export const STYLE = `
   .${BAR_CLASS} {
-    position: absolute;
-    left: 6px;
-    right: 40px;
-    bottom: 6px;
-    z-index: 5;
+    position: relative;
     display: flex;
     gap: 3px;
     box-sizing: content-box;
@@ -69,15 +69,25 @@ export const STYLE = `
     border-radius: 6px;
     background: ${BAND};
     box-shadow: 0 0 0 1px ${EDGE};
+  }
+  .${BAR_CLASS}.${STRIP_CLASS} {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    gap: 2px;
+    height: 4px;
+    padding: 1px 0;
+    border-radius: 0;
+    box-shadow: 0 -1px 0 ${EDGE};
     pointer-events: none;
   }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS} {
+    border-radius: 0;
+  }
   .${BAR_CLASS}.${SUMMARY_CLASS} {
-    position: relative;
-    left: auto;
-    right: auto;
-    bottom: auto;
     margin: 0 12px 8px;
-    pointer-events: auto;
   }
   .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
     position: relative;
@@ -88,10 +98,6 @@ export const STYLE = `
     inset: -12px 0 -6px;
   }
   .${BAR_CLASS}.${SAMPLE_CLASS} {
-    position: relative;
-    left: auto;
-    right: auto;
-    bottom: auto;
     flex: none;
     width: 64px;
     margin: 0 12px 0 0;
@@ -117,6 +123,13 @@ export const STYLE = `
   }
   .${SEGMENT_CLASS}[data-state="missing"] {
     box-shadow: inset 0 0 0 2px ${PALETTE.missing};
+  }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS}[data-state="revised"] {
+    background: linear-gradient(${PALETTE.revised} 0 1px, transparent 1px 3px,
+      ${PALETTE.revised} 3px);
+  }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS}[data-state="missing"] {
+    box-shadow: inset 0 0 0 1px ${PALETTE.missing};
   }
   .${SEGMENT_CLASS}[data-state="failed"] {
     background: repeating-linear-gradient(

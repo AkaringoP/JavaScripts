@@ -1,7 +1,7 @@
 import type {Judgement} from '../judge';
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
-import {BAR_CLASS, SEGMENT_CLASS, SUMMARY_CLASS} from './style';
+import {BAR_CLASS, SEGMENT_CLASS, STRIP_CLASS, SUMMARY_CLASS} from './style';
 
 /** What a bar shows, to tell whether it has to change. */
 function keyOf(judgement: Judgement, segments: readonly Judgement[]): string {
@@ -17,8 +17,7 @@ function keyOf(judgement: Judgement, segments: readonly Judgement[]): string {
 function createBar(tile: Tile): HTMLElement {
   const bar = document.createElement('span');
   bar.setAttribute(OWN_ATTRIBUTE, '');
-  bar.className =
-    tile.kind === 'summary' ? `${BAR_CLASS} ${SUMMARY_CLASS}` : BAR_CLASS;
+  bar.className = `${BAR_CLASS} ${tile.kind === 'summary' ? SUMMARY_CLASS : STRIP_CLASS}`;
   bar.setAttribute('role', 'img');
   return bar;
 }

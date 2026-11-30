@@ -10,23 +10,28 @@ export const OWN_ATTRIBUTE = 'data-pdsu-own';
  *   (see the README): a link to the artwork's page that holds its picture;
  * - the main picture of the artwork an artwork page shows;
  * - a page of that artwork, once "See all" lists them;
- * - the summary of that artwork, above its row of reactions.
+ * - the summary of that artwork, above its row of reactions;
+ * - the picture of that artwork in the zoom viewer;
+ * - a page of that artwork in the vertical viewer.
  */
-export type TileKind = 'thumbnail' | 'main' | 'page' | 'summary';
+export type TileKind =
+  'thumbnail' | 'main' | 'page' | 'summary' | 'zoomed' | 'viewed';
 
 /** Something on the page that shows the state of an artwork. */
 export interface Tile {
   readonly kind: TileKind;
   /**
    * The element it is found by: the link of a thumbnail or a page, the
-   * picture of a main picture, the row of reactions of a summary.
+   * picture of a main picture or of the zoom viewer, the row of reactions
+   * of a summary, the box of a page of the vertical viewer.
    */
   readonly key: Element;
   readonly artworkId: string;
   /**
    * The element the state is shown on: for a thumbnail, a main picture or a
-   * page, a positioned box the size of the picture; for a summary, the part
-   * of the details view it goes above, which holds the row of reactions.
+   * page, a box the size of the picture; for a summary, the part of the
+   * details view it goes above, which holds the row of reactions; for the
+   * zoom viewer's picture, the viewer (its button is fixed to the screen).
    */
   readonly cell: HTMLElement;
   /**

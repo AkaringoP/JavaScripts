@@ -32,7 +32,7 @@ interface Message {
 
 /**
  * Tells what makes the bars untrustworthy, and confirms a change made from
- * the menu, near the bottom of the screen above the fixed button: one toast
+ * the menu, near the bottom of the screen and clear of its edge: one toast
  * at a time, and only while the tab is shown (one that comes while it is
  * hidden waits for the return). Each kind of problem is told once per tab;
  * a tap opens the Danbooru page that helps, in a new tab.

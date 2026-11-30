@@ -23,7 +23,7 @@ const ICONS = {
   wait: 'M5 10.5h3v3H5zm5.5 0h3v3h-3zm5.5 0h3v3h-3z',
 } as const;
 
-/** What the fixed button says it does, before what is known. */
+/** What the round button says it does, before what is known. */
 const ACTION_WORDS: Readonly<Record<FixedAction['kind'], string>> = {
   open: 'Open on Danbooru',
   upload: 'Upload to Danbooru',
@@ -120,6 +120,14 @@ export class Buttons {
     if (placed === undefined) {
       // A button the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
+      // The button goes in a corner of the cell. The box of a page of the
+      // vertical viewer is taken as it is, positioned or not.
+      if (
+        tile.kind === 'viewed' &&
+        getComputedStyle(tile.cell).position === 'static'
+      ) {
+        tile.cell.style.position = 'relative';
+      }
       tile.cell.append(button);
     }
     this.buttons.set(tile.cell, {button, key});
@@ -155,10 +163,13 @@ export class Buttons {
   }
 }
 
+/** How far the round button keeps from the corner and from the controls. */
+const FIXED_GAP_PX = 12;
+
 /**
- * The fixed button of an artwork page, which stands for the whole work: it
- * opens its post, uploads it or looks it up again (see fixedAction). Its
- * ring shows the work's state.
+ * The round button of the zoom viewer, fixed to the bottom-left corner of
+ * the screen. It stands for the picture viewed: it opens its post, uploads
+ * it or looks it up again (see fixedAction), and its ring shows its state.
  */
 export class FixedButton {
   private readonly prepare: () => void;
@@ -168,7 +179,7 @@ export class FixedButton {
   private button: HTMLAnchorElement | null = null;
 
   /**
-   * Adds nothing to the page until an artwork page is shown.
+   * Adds nothing to the page until the zoom viewer is open.
    * @param prepare Adds the script's style to the page, once.
    * @param open Opens a post in a new tab.
    * @param upload Opens an upload in a new tab.
@@ -186,15 +197,34 @@ export class FixedButton {
     this.retry = retry;
   }
 
-  /** Shows what the button does for an artwork, and its state. */
-  show(artworkId: string, action: FixedAction, judgement: Judgement): void {
+  /**
+   * Shows what the button does for the picture viewed, and its state. It
+   * sits above the viewer's controls, which lie along the bottom of the
+   * screen; `controls` is their element, when the viewer has them.
+   */
+  show(
+    artworkId: string,
+    action: FixedAction,
+    judgement: Judgement,
+    controls: Element | null,
+  ): void {
     const url = 'url' in action ? action.url : null;
+    const lift =
+      controls === null
+        ? null
+        : Math.max(
+            0,
+            Math.round(
+              window.innerHeight - controls.getBoundingClientRect().top,
+            ),
+          );
     const key = [
       artworkId,
       action.kind,
       url,
       judgement.label,
       judgement.rechecking,
+      lift,
     ].join('|');
     const current = this.button?.isConnected === true ? this.button : null;
     if (current?.dataset['key'] === key) {
@@ -218,6 +248,9 @@ export class FixedButton {
       `${ACTION_WORDS[action.kind]}: ${judgement.label}`,
     );
     button.replaceChildren(iconOf(ICONS[action.kind]));
+    // Without controls it keeps the place the style gives it.
+    button.style.bottom =
+      lift === null ? '' : `${String(lift + FIXED_GAP_PX)}px`;
     if (current === null) {
       document.body.append(button);
     }

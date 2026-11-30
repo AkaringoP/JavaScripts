@@ -211,6 +211,76 @@ export const VIEWS = {
   ugoira: excerpt('touch-artwork-ugoira', 'details view down to the reactions'),
 } as const;
 
+/** The touch app's two viewers, which open over an artwork page. */
+export const VIEWERS = {
+  /** "#big_<page>": one picture to zoom. It replaces the details view. */
+  zoom: excerpt('touch-viewer-big', 'the viewer'),
+  /** "#manga": the pages of a work, one under the other. */
+  pages: excerpt(
+    'touch-viewer-manga',
+    'the viewer, cut down to its images and controls',
+  ),
+} as const;
+
+/**
+ * Where the zoom viewer keeps its controls: along the bottom of the screen,
+ * about 70px high. This is from a screenshot of the phone: the capture of
+ * the viewer recorded no boxes.
+ */
+const ZOOM_LAYOUT =
+  '<style>.zoom-controls{position:fixed;left:0;right:0;bottom:0;height:70px}</style>';
+
+/** The zoom viewer showing page `page` (from 0) of artwork `id`. */
+export function zoomViewer(id: number, page = 0): {body: string; path: string} {
+  const viewer = renderNode(withArtworkId(VIEWERS.zoom, SHOWN, String(id)));
+  return {
+    body: ZOOM_LAYOUT + viewer.replaceAll('_p0', `_p${String(page)}`),
+    path: `/artworks/${String(id)}#big_${String(page)}`,
+  };
+}
+
+/** The vertical viewer showing the three pages of artwork `id`. */
+export function pagesViewer(id: number): {body: string; path: string} {
+  return {
+    body: renderNode(withArtworkId(VIEWERS.pages, SHOWN, String(id))),
+    path: `/artworks/${String(id)}#manga`,
+  };
+}
+
+/**
+ * Opens the zoom viewer over an artwork page, as a tap on its picture does:
+ * the viewer takes the place of the details view, and the address gets a
+ * fragment.
+ */
+export async function openZoom(
+  page: Page,
+  id: number,
+  pageOfWork = 0,
+): Promise<void> {
+  const viewer = zoomViewer(id, pageOfWork);
+  await page.evaluate(
+    ([html, address]) => {
+      const view = document.querySelector('.illust-details-view');
+      view?.insertAdjacentHTML('afterend', html);
+      view?.remove();
+      history.pushState(null, '', address);
+    },
+    [viewer.body, viewer.path] as const,
+  );
+  await page.waitForTimeout(800);
+}
+
+/** Closes the zoom viewer: the details view is back, the fragment gone. */
+export async function closeZoom(page: Page, view: string): Promise<void> {
+  await page.evaluate(html => {
+    const viewer = document.querySelector('.illust-details-big');
+    viewer?.insertAdjacentHTML('afterend', html);
+    viewer?.remove();
+    history.pushState(null, '', location.pathname);
+  }, view);
+  await page.waitForTimeout(800);
+}
+
 /** The revision the excerpts show. */
 export function shownDate(view: FixtureNode): string {
   const date = dateOf(view);

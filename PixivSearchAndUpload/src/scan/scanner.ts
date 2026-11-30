@@ -4,6 +4,14 @@ import type {Box} from './geometry';
 import {OWN_ATTRIBUTE, readTile, tileSignature} from './tile';
 import type {Tile} from './tile';
 import {
+  VIEWED_PAGES,
+  ZOOMED_PICTURE,
+  readViewed,
+  readZoomed,
+  viewedSignature,
+  zoomedSignature,
+} from './viewer';
+import {
   MAIN_IN_VIEW,
   SUMMARY_ROW,
   mainSignature,
@@ -83,6 +91,14 @@ function linkOf(target: Node): Element | null {
   return target instanceof Element ? target.closest(LINK) : null;
 }
 
+/**
+ * Whether a tile stands for the artwork the page shows as a whole: it is
+ * at no distance, wherever its element is.
+ */
+function isOfThePage(tile: Tile): boolean {
+  return tile.kind === 'summary' || tile.kind === 'zoomed';
+}
+
 /** Adds a value to the set under a key. */
 function addTo<K, V>(sets: Map<K, Set<V>>, key: K, value: V): void {
   const set = sets.get(key);
@@ -135,6 +151,9 @@ export class Scanner {
   private readonly dirty = new Set<Element>();
   /** The artwork the page showed at the last scan. */
   private current: string | null = null;
+  /** How many pages the last summary read said its artwork has. */
+  private pages: {readonly artworkId: string; readonly count: number} | null =
+    null;
   private viewport = {width: 0, height: 0};
   private scanTimer: ReturnType<typeof setTimeout> | null = null;
   private moveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,7 +181,7 @@ export class Scanner {
     }
     let nearest = Number.POSITIVE_INFINITY;
     for (const tile of tiles) {
-      if (tile.kind === 'summary') {
+      if (isOfThePage(tile)) {
         return 0;
       }
       nearest = Math.min(nearest, this.distanceOf(tile));
@@ -258,10 +277,36 @@ export class Scanner {
       const signature = mainSignature(main, current);
       this.consider(main, signature, () => readMain(main, current, signature));
     }
+    // The zoom viewer does not say how many pages its work has: the
+    // artwork page did, before the viewer took its place.
+    const summary = row === null ? undefined : this.tiles.get(row);
+    if (summary !== undefined) {
+      this.pages = {artworkId: summary.artworkId, count: summary.pageCount};
+    }
+    const zoomed =
+      current === null ? null : document.querySelector(ZOOMED_PICTURE);
+    if (zoomed !== null && current !== null) {
+      const pages = this.pages?.artworkId === current ? this.pages.count : null;
+      const signature = zoomedSignature(zoomed, current, pages);
+      this.consider(zoomed, signature, () =>
+        readZoomed(zoomed, current, signature, pages),
+      );
+    }
+    if (current !== null) {
+      for (const box of document.querySelectorAll<HTMLElement>(VIEWED_PAGES)) {
+        const signature = viewedSignature(box, current);
+        this.consider(box, signature, () =>
+          readViewed(box, current, signature),
+        );
+      }
+    }
+    const single = new Set<Element | null>([row, main, zoomed]);
     for (const [key, tile] of this.tiles) {
       const gone =
-        tile.kind === 'summary' || tile.kind === 'main'
-          ? key !== row && key !== main
+        tile.kind === 'summary' ||
+        tile.kind === 'main' ||
+        tile.kind === 'zoomed'
+          ? !single.has(key)
           : !key.isConnected;
       if (gone) {
         this.forget(tile);
@@ -296,7 +341,8 @@ export class Scanner {
   /**
    * Hands the waiting tiles on if one of them came near: that one and all
    * within AHEAD_VIEWPORTS. The artwork page's summary does not wait: it
-   * is drawn wherever it is, and the fixed button with it.
+   * is drawn wherever it is. Nor does the zoom viewer's picture, which the
+   * round button stands for.
    * @param fresh Whether to measure every waiting tile again.
    */
   private handOn(fresh: boolean): void {
@@ -314,7 +360,7 @@ export class Scanner {
             : placed;
         distances.set(
           tile,
-          tile.kind === 'summary'
+          isOfThePage(tile)
             ? 0
             : distanceToViewport(
                 {...box, left: box.left - scrollX, top: box.top - scrollY},

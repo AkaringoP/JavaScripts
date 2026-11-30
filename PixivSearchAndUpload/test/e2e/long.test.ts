@@ -21,6 +21,7 @@ import {
   run,
   setShown,
   touchList,
+  zoomViewer,
 } from './pages';
 
 let browser: Browser;
@@ -505,7 +506,7 @@ describe('a long session', () => {
     const held = new Promise<StubReply>(resolve => {
       release = resolve;
     });
-    const {body, path} = artworkPage(VIEWS.single, 6900);
+    const {body, path} = zoomViewer(6900);
     const session = await run(browser, body, {
       path,
       responder: async () => held,
@@ -519,7 +520,7 @@ describe('a long session', () => {
         return original.call(this, selector);
       };
     })()`);
-    // The answer gives the fixed button an address: a change of "href",
+    // The answer gives the round button an address: a change of "href",
     // which the scanner watches for in pixiv's links.
     release({
       kind: 'reply',

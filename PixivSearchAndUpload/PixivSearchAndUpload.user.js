@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.9.0
+// @version      0.10.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -855,6 +855,7 @@
 	};
 	var BAND_OPACITY = .75;
 	var BAR_CLASS = "pdsu-bar";
+	var STRIP_CLASS = "pdsu-strip";
 	var SUMMARY_CLASS = "pdsu-summary";
 	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var UPLOAD_CLASS = "pdsu-upload";
@@ -867,11 +868,7 @@
 	var EDGE = "rgba(255, 255, 255, 0.35)";
 	var STYLE = `
   .${BAR_CLASS} {
-    position: absolute;
-    left: 6px;
-    right: 40px;
-    bottom: 6px;
-    z-index: 5;
+    position: relative;
     display: flex;
     gap: 3px;
     box-sizing: content-box;
@@ -881,15 +878,25 @@
     border-radius: 6px;
     background: ${BAND};
     box-shadow: 0 0 0 1px ${EDGE};
+  }
+  .${BAR_CLASS}.${STRIP_CLASS} {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+    gap: 2px;
+    height: 4px;
+    padding: 1px 0;
+    border-radius: 0;
+    box-shadow: 0 -1px 0 ${EDGE};
     pointer-events: none;
   }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS} {
+    border-radius: 0;
+  }
   .${BAR_CLASS}.${SUMMARY_CLASS} {
-    position: relative;
-    left: auto;
-    right: auto;
-    bottom: auto;
     margin: 0 12px 8px;
-    pointer-events: auto;
   }
   .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
     position: relative;
@@ -900,10 +907,6 @@
     inset: -12px 0 -6px;
   }
   .${BAR_CLASS}.${SAMPLE_CLASS} {
-    position: relative;
-    left: auto;
-    right: auto;
-    bottom: auto;
     flex: none;
     width: 64px;
     margin: 0 12px 0 0;
@@ -929,6 +932,13 @@
   }
   .${SEGMENT_CLASS}[data-state="missing"] {
     box-shadow: inset 0 0 0 2px ${PALETTE.missing};
+  }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS}[data-state="revised"] {
+    background: linear-gradient(${PALETTE.revised} 0 1px, transparent 1px 3px,
+      ${PALETTE.revised} 3px);
+  }
+  .${STRIP_CLASS} > .${SEGMENT_CLASS}[data-state="missing"] {
+    box-shadow: inset 0 0 0 1px ${PALETTE.missing};
   }
   .${SEGMENT_CLASS}[data-state="failed"] {
     background: repeating-linear-gradient(
@@ -1112,7 +1122,7 @@
 	function createBar(tile) {
 		const bar = document.createElement("span");
 		bar.setAttribute(OWN_ATTRIBUTE, "");
-		bar.className = tile.kind === "summary" ? `${BAR_CLASS} ${SUMMARY_CLASS}` : BAR_CLASS;
+		bar.className = `${BAR_CLASS} ${tile.kind === "summary" ? SUMMARY_CLASS : STRIP_CLASS}`;
 		bar.setAttribute("role", "img");
 		return bar;
 	}
@@ -1230,6 +1240,7 @@
 			button.setAttribute("aria-label", posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru");
 			if (placed === void 0) {
 				this.hide(tile);
+				if (tile.kind === "viewed" && getComputedStyle(tile.cell).position === "static") tile.cell.style.position = "relative";
 				tile.cell.append(button);
 			}
 			this.buttons.set(tile.cell, {
@@ -1258,6 +1269,7 @@
 			return button;
 		}
 	};
+	var FIXED_GAP_PX = 12;
 	var FixedButton = class {
 		prepare;
 		open;
@@ -1270,14 +1282,16 @@
 			this.upload = upload;
 			this.retry = retry;
 		}
-		show(artworkId, action, judgement) {
+		show(artworkId, action, judgement, controls) {
 			const url = "url" in action ? action.url : null;
+			const lift = controls === null ? null : Math.max(0, Math.round(window.innerHeight - controls.getBoundingClientRect().top));
 			const key = [
 				artworkId,
 				action.kind,
 				url,
 				judgement.label,
-				judgement.rechecking
+				judgement.rechecking,
+				lift
 			].join("|");
 			const current = this.button?.isConnected === true ? this.button : null;
 			if (current?.dataset["key"] === key) return;
@@ -1292,6 +1306,7 @@
 			else button.href = url;
 			button.setAttribute("aria-label", `${ACTION_WORDS[action.kind]}: ${judgement.label}`);
 			button.replaceChildren(iconOf(ICONS[action.kind]));
+			button.style.bottom = lift === null ? "" : `${String(lift + FIXED_GAP_PX)}px`;
 			if (current === null) document.body.append(button);
 			this.button = button;
 		}
@@ -1470,7 +1485,7 @@
 		["partial", "Some pages on Danbooru"],
 		["revised", "Only an older version on Danbooru"],
 		["missing", "Not on Danbooru"],
-		["failed", "The lookup failed; the fixed button tries again"],
+		["failed", "The lookup failed; it is tried again by itself"],
 		["checking", "Checking; an answer pulses while it is looked up again"]
 	];
 	function line(tag, text) {
@@ -1498,7 +1513,7 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. On an artwork page, the round button in the corner of the screen opens the post or uploads the work, and a tap on the bar above the likes reads it out."), line("p", "Tap to close."));
+		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -1619,6 +1634,61 @@
 	function isStale(entry, judgement, now) {
 		return entry?.state === "done" && now - entry.checkedAt > 6e5 && (judgement.verdict === "missing" || judgement.verdict === "partial" || judgement.verdict === "revised");
 	}
+	var ZOOM = ".illust-details-big";
+	var ZOOMED_PICTURE = `${ZOOM} img.scaled-image`;
+	var ZOOM_CONTROLS = `${ZOOM} .zoom-controls`;
+	var PAGES = "#manga-viewer";
+	var VIEWED_PAGES = `${PAGES} .page-container`;
+	function zoomedSignature(img, currentArtworkId, pageCount) {
+		return [
+			currentArtworkId,
+			img.getAttribute("src") ?? "",
+			pageCount ?? ""
+		].join("|");
+	}
+	function readZoomed(img, currentArtworkId, signature, pageCount) {
+		const cell = img.closest(ZOOM);
+		const address = img.getAttribute("src") ?? "";
+		const named = parsePixivImage(address);
+		if (cell === null || named?.artworkId !== currentArtworkId) return null;
+		const page = pageCount === 1 ? null : named.page;
+		return {
+			kind: "zoomed",
+			key: img,
+			artworkId: currentArtworkId,
+			cell,
+			picture: address,
+			date: named.date,
+			pageCount: pageCount ?? (page ?? 0) + 1,
+			pageOfWork: page,
+			signature
+		};
+	}
+	function addressesOf(container) {
+		return Array.from(container.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "");
+	}
+	function viewedSignature(container, currentArtworkId) {
+		return [currentArtworkId, ...addressesOf(container)].join("|");
+	}
+	function readViewed(container, currentArtworkId, signature) {
+		const found = addressesOf(container).map((address) => ({
+			address,
+			named: parsePixivImage(address)
+		})).find(({ named }) => named?.artworkId === currentArtworkId);
+		const page = found?.named?.page ?? null;
+		if (found === void 0 || page === null) return null;
+		return {
+			kind: "viewed",
+			key: container,
+			artworkId: currentArtworkId,
+			cell: container,
+			picture: found.address,
+			date: found.named?.date ?? null,
+			pageCount: container.closest(PAGES)?.querySelectorAll("#manga-viewer .page-container").length ?? 1,
+			pageOfWork: page,
+			signature
+		};
+	}
 	var VIEW = ".illust-details-view";
 	var SUMMARY_ROW = `${VIEW} .work-interactions`;
 	var MAIN_PICTURE = "img.work-thumb";
@@ -1701,6 +1771,9 @@
 		if (target instanceof HTMLAnchorElement) return target;
 		return target instanceof Element ? target.closest(LINK) : null;
 	}
+	function isOfThePage(tile) {
+		return tile.kind === "summary" || tile.kind === "zoomed";
+	}
 	function addTo(sets, key, value) {
 		const set = sets.get(key);
 		if (set === void 0) sets.set(key, new Set([value]));
@@ -1720,6 +1793,7 @@
 		seen = new WeakSet();
 		dirty = new Set();
 		current = null;
+		pages = null;
 		viewport = {
 			width: 0,
 			height: 0
@@ -1738,7 +1812,7 @@
 			if (tiles === void 0) return null;
 			let nearest = Number.POSITIVE_INFINITY;
 			for (const tile of tiles) {
-				if (tile.kind === "summary") return 0;
+				if (isOfThePage(tile)) return 0;
 				nearest = Math.min(nearest, this.distanceOf(tile));
 			}
 			return nearest <= this.viewport.height * AHEAD_VIEWPORTS ? nearest : Number.POSITIVE_INFINITY;
@@ -1804,7 +1878,27 @@
 				const signature = mainSignature(main, current);
 				this.consider(main, signature, () => readMain(main, current, signature));
 			}
-			for (const [key, tile] of this.tiles) if (tile.kind === "summary" || tile.kind === "main" ? key !== row && key !== main : !key.isConnected) this.forget(tile);
+			const summary = row === null ? void 0 : this.tiles.get(row);
+			if (summary !== void 0) this.pages = {
+				artworkId: summary.artworkId,
+				count: summary.pageCount
+			};
+			const zoomed = current === null ? null : document.querySelector(ZOOMED_PICTURE);
+			if (zoomed !== null && current !== null) {
+				const pages = this.pages?.artworkId === current ? this.pages.count : null;
+				const signature = zoomedSignature(zoomed, current, pages);
+				this.consider(zoomed, signature, () => readZoomed(zoomed, current, signature, pages));
+			}
+			if (current !== null) for (const box of document.querySelectorAll(VIEWED_PAGES)) {
+				const signature = viewedSignature(box, current);
+				this.consider(box, signature, () => readViewed(box, current, signature));
+			}
+			const single = new Set([
+				row,
+				main,
+				zoomed
+			]);
+			for (const [key, tile] of this.tiles) if (tile.kind === "summary" || tile.kind === "main" || tile.kind === "zoomed" ? !single.has(key) : !key.isConnected) this.forget(tile);
 			this.handOn(false);
 			this.host.scanned();
 		}
@@ -1830,7 +1924,7 @@
 			const measureAll = (again) => {
 				for (const [tile, placed] of this.waiting) {
 					const box = placed === null || again ? this.place(tile, scrollX, scrollY) : placed;
-					distances.set(tile, tile.kind === "summary" ? 0 : distanceToViewport({
+					distances.set(tile, isOfThePage(tile) ? 0 : distanceToViewport({
 						...box,
 						left: box.left - scrollX,
 						top: box.top - scrollY
@@ -1944,13 +2038,14 @@
 		} else url.searchParams.set("url", artworkUrl(artworkId));
 		return url.href;
 	}
-	function fixedAction(base, artworkId, entry, judgement) {
+	function fixedAction(base, artworkId, entry, judgement, picture, page) {
 		switch (judgement.verdict) {
 			case "found": {
-				const only = entry?.posts.length === 1 ? entry.posts[0] : void 0;
-				if (only !== void 0) return {
+				const only = entry?.posts.length === 1 ? entry.posts[0]?.id : void 0;
+				const one = page === null ? only : judgement.postId ?? void 0;
+				if (one !== void 0) return {
 					kind: "open",
-					url: new URL(`posts/${String(only.id)}`, base).href
+					url: new URL(`posts/${String(one)}`, base).href
 				};
 				const url = new URL("posts", base);
 				url.searchParams.set("tags", `pixiv:${artworkId} status:any`);
@@ -1963,7 +2058,7 @@
 			case "revised":
 			case "missing": return {
 				kind: "upload",
-				url: uploadUrl(base, artworkId, null)
+				url: uploadUrl(base, artworkId, picture)
 			};
 			case "failed": return { kind: "retry" };
 			case "checking": return { kind: "wait" };
@@ -1988,11 +2083,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.9.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.10.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.9.0";
-		console.info(`[PDSU] v0.9.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.10.0";
+		console.info(`[PDSU] v0.10.0 loaded`);
 		let settings = readSettings((key) => _GM_getValue(key));
 		const base = settings.danbooruUrl;
 		let styled = false;
@@ -2047,10 +2142,13 @@
 			const whole = judge(entry, subject);
 			if (tile.kind === "summary") {
 				painter.show(tile, whole, judgeSegments(entry, subject));
-				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole), whole);
 				return;
 			}
-			if (tile.kind !== "main") painter.show(tile, whole);
+			if (tile.kind === "zoomed") {
+				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole, tile.picture, tile.pageOfWork), whole, document.querySelector(ZOOM_CONTROLS));
+				return;
+			}
+			if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found");
 		};
@@ -2092,10 +2190,10 @@
 				painted.delete(tile);
 				painter.hide(tile);
 				buttons.hide(tile);
-				if (tile.kind === "summary") fixed.hide();
+				if (tile.kind === "zoomed") fixed.hide();
 			},
 			scanned: () => {
-				for (const tile of painted) if (!(painter.intact(tile) && buttons.intact(tile) && (tile.kind !== "summary" || fixed.intact()))) paint(tile);
+				for (const tile of painted) if (!(painter.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
 			},
 			moved: () => {
 				lookup.wake();

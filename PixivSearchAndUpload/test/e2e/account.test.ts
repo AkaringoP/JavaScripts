@@ -242,7 +242,7 @@ describe('the toasts', () => {
     await session.close();
   });
 
-  it('sit above the fixed button, on the screen', async () => {
+  it('sit near the bottom of the screen, clear of its edge', async () => {
     const session = await run(browser, list(), {
       store: {},
       responder: answering(LOGGED_OUT),
@@ -254,7 +254,7 @@ describe('the toasts', () => {
     expect(box).not.toBeNull();
     expect(box?.x).toBeGreaterThanOrEqual(8);
     expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(width - 8);
-    // The fixed button takes the bottom 60px.
+    // The bottom 60px stay free.
     expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(height - 64);
     await session.close();
   });
