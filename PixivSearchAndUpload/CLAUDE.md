@@ -5,7 +5,8 @@ Danbooru-presence bars and an upload button for pixiv's mobile pages; the
 pixiv counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
 vite-plugin-monkey into `PixivSearchAndUpload.user.js`. `README.md` holds
 what was learned about pixiv's markup and about Danbooru; read its
-maintainer part before changing behaviour.
+maintainer part, "Rules that must keep holding" first, before changing
+behaviour.
 
 ## Commands
 | Command | Does |

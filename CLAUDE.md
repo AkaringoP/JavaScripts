@@ -15,7 +15,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 | MobileNoteAssist | JS | None (single file) | Mobile note assistant *(moved to AkaringoP/Danbooru-Mobile-Note-Assist — `.user.js` retained as transition stub for legacy install URL)* |
 | NextRandomPost | JS | None (single file) | Random post navigation |
 | PersonalFavoritePages | JS | None (single file) | Per-account list of saved Danbooru pages in IndexedDB: memos, pins, custom order, quick panel, export / import (see `PersonalFavoritePages/CLAUDE.md`) |
-| PixivSearchAndUpload | TS | Vite + vite-plugin-monkey | Runs on pixiv's mobile pages; Danbooru-presence bars and an upload button. In development; the built `.user.js` is committed (see `PixivSearchAndUpload/CLAUDE.md`) |
+| PixivSearchAndUpload | TS | Vite + vite-plugin-monkey | Runs on pixiv's mobile pages; Danbooru-presence bars and an upload button. Pre-release (0.9.x) until checked on a phone; the built `.user.js` is committed (see `PixivSearchAndUpload/CLAUDE.md`) |
 | PostTimeline | JS | None (single file) | Post timeline (source publish date, asset upload, post creation) |
 | XSearchAndUpload | JS | None (single file) | Runs on x.com / twitter.com; Danbooru-presence bar under tweet images and one-click upload button |
 

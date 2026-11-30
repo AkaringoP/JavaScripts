@@ -20,6 +20,7 @@ A collection of UserScripts developed by **AkaringoP** (with Claude Code).
 | **[Danbooru Post Timeline](./PostTimeline)** | Displays the upload timeline of a post — source platform publish date, media asset upload, and post creation — in Danbooru's Information section. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) |
 | **[Danbooru Bottom-Up Tag Removal](./BottomUpTagRemoval)** | When you remove a tag on submit, offers to also remove its implied parent tags via a confirmation popover. Walks transitive implication chains. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/BottomUpTagRemoval/BottomUpTagRemoval.user.js) |
 | **[X (Twitter) Danbooru Search and Upload](./XSearchAndUpload)** | Runs on x.com / twitter.com. Shows a Danbooru-presence bar under tweet images and adds a one-click Danbooru upload button. For desktop and mobile. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) |
+| **[Pixiv Danbooru Search and Upload](./PixivSearchAndUpload)** | Runs on pixiv's mobile pages. Shows a Danbooru-presence bar on every thumbnail and artwork and adds a one-tap Danbooru upload button. For phones; pre-release (0.9.x) until it has been checked on one. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) |
 | **[Danbooru Upload Bounty Helper](./UploadBountyHelper)** | Surfaces the Upload Bounty forum thread on the pages where it matters — Danbooru upload form, Pixiv artist pages, and X (Twitter) profiles / timelines — plus a sortable popover on the thread itself. Powered by a GitHub Actions cron that pre-builds a JSON index every 8 hours. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js) |
 | **[Danbooru Personal Favorite Pages](./PersonalFavoritePages)** | Keeps your own list of Danbooru pages — searches, wiki pages, forum topics, reports — per account, with memos, pins, a custom order, a quick panel (`Shift+L`) and export / import between devices. Stored in the browser only. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PersonalFavoritePages/PersonalFavoritePages.user.js) |
 
@@ -42,6 +43,17 @@ npm run build         # runs vitest + tsc + vite build
 ```
 
 The compiled UserScript is output to `dist/*.user.js`.
+
+**PixivSearchAndUpload** needs Node.js 22 or later:
+
+```bash
+cd PixivSearchAndUpload
+npm ci
+npm run build         # lint, type check, unit tests, then the bundle
+npm run test:e2e      # the scenarios in Chromium
+```
+
+Its bundle is also copied to `PixivSearchAndUpload/PixivSearchAndUpload.user.js` and committed with the sources, so the Install link above is that file.
 
 > **Danbooru Insights** has its own repository with its own build setup.
 > See [AkaringoP/Danbooru-Insights](https://github.com/AkaringoP/Danbooru-Insights) for instructions.

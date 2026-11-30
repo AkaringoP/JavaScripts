@@ -1,8 +1,94 @@
 # Pixiv Danbooru Search and Upload
 
-A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
+A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and lets you start an upload with one tap. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-**Status: in development.** Version 0.9.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail, a few screens ahead of the screen at a time. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. It tells when its answers cannot be trusted: logged out, in safe mode, or blocked. The manager's menu sets the Danbooru, shows a legend and switches the list buttons and the like recheck; a tap on an artwork page's summary reads it out. On a desktop it does nothing at all.
+[**Click here to install (v0.9.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+
+**Pre-release.** Everything below is checked in a browser harness built from pixiv's real markup. It has not been tried on a phone yet; that comes before 1.0.0 (see [Open items](#open-items)).
+
+## Quick start
+
+1. Install the script in the phone's browser and open pixiv.
+2. Log in to Danbooru in the same browser. Lookups work logged out too; uploads need an account, and the script tells you when you are logged out.
+3. If *Pixiv Image Searches and Stuff (Mod)* runs on the phone as well, switch it off there: it does the same lookups, and both would mark the same thumbnails. *Upload To Danbooru (Mod)* can stay: its buttons are hidden wherever this script runs. To save it the work too, add `*://www.pixiv.net/*` to its user excludes in the manager on the phone. On a desktop keep both as they are.
+4. Scroll. A thin bar appears along the bottom of each thumbnail, and a small Danbooru button in its top-left corner.
+
+## The status bar
+
+The bar lies along the bottom of a thumbnail and stops short of the corner where pixiv puts its bookmark button. Each state has its own shape as well as its own colour, so it reads in bright light and without colour vision.
+
+| Bar | Meaning |
+| :--- | :--- |
+| Solid green | On Danbooru: every page of the version shown has a post |
+| Green stripes | Some pages are on Danbooru |
+| Amber double line | Revised: Danbooru has only an older version of the artwork |
+| Red outline | Not on Danbooru |
+| Blue dashes | The lookup failed |
+| Thin grey line | Checking |
+
+On a thumbnail the bar only shows the state: a tap goes to the artwork, as it does without the script. The details are on the artwork page (below), and the menu has a legend.
+
+The script finds posts by the artwork's pixiv ID: a work counts as posted when a Danbooru post names it as its source. A few consequences:
+
+- A picture uploaded from another site (X, Fanbox, …) shows as *not on Danbooru*. Danbooru's own duplicate check on the upload page still catches identical files.
+- **Versions.** An artist can replace the pictures of an artwork. The script compares the date in the picture's address with the date in each post's source. When Danbooru has only an older version, the bar is amber: the new one may be worth uploading. The exception is a post tagged `has_bad_revision`, which says the newer version is the worse one; then the bar is green.
+- Deleted and banned posts count as posted.
+
+A work shown as *not on Danbooru*, *partly posted* or *revised* is looked up again when its thumbnail comes back onto a page more than 10 minutes later, in case someone has posted it since.
+
+Bars are drawn, and artworks looked up, five screens ahead of where you are. The rest of a long list waits until you scroll near it.
+
+## On an artwork page
+
+- **The summary bar** sits above the row with the like and bookmark buttons. A work of up to 8 pages has one segment per page; a longer work, a single picture and a ugoira have one. Tap a segment to read it for a moment: `Page 2 is not on Danbooru (other pages are)`, `12 of 80 pages on Danbooru`, `On Danbooru, but an older version (2020-05-05)`, `Lookup failed: Danbooru did not answer in time`.
+- **After "See all"**, every page has a bar of its own, judged for that page alone, and its own upload button.
+- **The round button** in the bottom-left corner of the screen stands for the whole work, and its ring shows the work's state. Tap it to open the post when the work is on Danbooru (a search that lists them when there are several), to upload the whole work when it is missing, partly posted or revised, or to try again after a failed lookup. While the work is checked it does nothing.
+
+## The upload button
+
+The button in the top-left corner of a picture opens Danbooru's upload page in a new tab.
+
+- On a list it uploads the **whole work**: Danbooru's upload page takes every page and marks the ones already posted.
+- On an artwork page it uploads **that page**, with the artwork as its referrer. A ugoira is always uploaded as a whole work.
+- It gets a green ring once what it uploads is known to be on Danbooru.
+- A second tap within 1.5 seconds is ignored, so a double tap does not open two tabs.
+- A long press offers the browser's link menu.
+- It covers pixiv's R-18 badge or ranking number in that corner. The buttons on lists can be switched off in the menu; those on an artwork page stay.
+
+## After you upload
+
+Come back to the pixiv tab and the work is looked up again by itself: at once, then 5, 20 and 60 seconds later while the post is not there yet. The bar and the buttons keep their old state and pulse while this runs. A work stays watched until a post shows up, for up to 30 minutes and 12 lookups, in every pixiv tab.
+
+**Like** on an artwork page also looks that work up again. This can be turned off in the menu.
+
+## Menu commands
+
+Open your userscript manager's menu on pixiv:
+
+| Command | What it does |
+| :--- | :--- |
+| `Danbooru: <host>` | Use another Danbooru. Enter its address; the page reloads after a change |
+| `Legend` | Shows the meaning of the six bar states and of the buttons |
+| `Upload buttons on lists: on / off` | Turns the buttons on list thumbnails on or off. Applies at once |
+| `Like looks the work up again: on / off` | Turns the Like trigger on or off. Applies at once |
+
+## Messages
+
+Three messages may come up at the bottom of the screen, each at most once per tab. A tap opens the page that fixes it.
+
+- **Not logged in to Danbooru: uploads need an account.** Tap it to log in. If you *are* logged in and still see it, your browser is not sending Danbooru's cookie with the script's requests; lookups still work.
+- **Danbooru's safe mode is on: works not rated General show as missing.** This comes from your account's settings; tap it to open them.
+- **Danbooru blocked the lookups.** Usually a browser check on Danbooru's side. Tap it to open Danbooru, pass the check, and come back to pixiv.
+
+A message that comes up while the pixiv tab is in the background waits until you look at the tab. Unlike on X, your account's level makes no difference to the lookups: a search by pixiv ID is not counted against Danbooru's search-term limit.
+
+## What is not covered
+
+- Desktop pixiv. The script does not read or change the page there.
+- Novels, FANBOX, pixiv Sketch and pixivコミック.
+- pixiv's full-screen viewers (a tap on the picture of an artwork): they get no bar or button of their own.
+- Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
+- Lookup results are not kept across a reload or shared between tabs. The uploads being watched and the account check are.
 
 ## For maintainers
 
@@ -127,7 +213,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **Uploads.** An artwork opened for upload with any of the script's buttons is watched. The list is kept in the manager's storage (`GM_setValue`, key `watch`), so every pixiv tab looks up the uploads of all, and it outlives a tab the browser threw away.
 - **On a return.** When the tab is shown again, every watched artwork shown in the page is looked up again at once, then 5, 20 and 60 s later while the tab stays shown. An upload stops being watched once it has more posts than when it was opened, after 30 minutes, or after 12 lookups; a pass that could not look it up (not shown, or being looked up) does not count. Nothing is sent from a hidden tab.
 - **While it is looked up.** The bar, the buttons and the fixed button keep the last answer and pulse (still, at 60%, with reduced motion). When the answer comes, all of them change together. A lookup again that fails turns the fixed button into a retry, without an address.
-- **A like (D5).** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
+- **A like.** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
 - **Old answers.** A thumbnail shown again (new elements, as on a return to a list) whose work was answered missing, partly posted or revised more than 10 minutes ago is looked up again. A work found is not, nor one that failed: failures have their own retries.
 
 ### The account and messages
@@ -146,10 +232,106 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 | :--- | :--- |
 | `Danbooru: <host>` | Asks for the Danbooru to use (`prompt`: the manager's menu has no text field). `https://` is added when left out; the query and fragment are dropped. Stored (key `danbooru`), then the page reloads to use it. Anything but an http(s) address of a named host is refused, and a toast says how to write it. Default `https://danbooru.donmai.us/`. A host outside `donmai.us` is not in `@connect`: depending on the manager, it asks the user first or refuses the requests |
 | `Legend` | A panel over the page: each state drawn with the bars' own style and its meaning, and what the buttons do. A tap closes it |
-| `Upload buttons on lists: on/off` | The list thumbnails' upload buttons (D2). Applies at once, keeps the artwork page's buttons, is stored (`listButtons`) and confirmed by a toast; the entry is relabelled in place |
-| `Like looks the work up again: on/off` | The like recheck (D5). The same way (`likeRechecks`) |
+| `Upload buttons on lists: on/off` | The list thumbnails' upload buttons. Applies at once, keeps the artwork page's buttons, is stored (`listButtons`) and confirmed by a toast; the entry is relabelled in place |
+| `Like looks the work up again: on/off` | The like recheck. The same way (`likeRechecks`) |
 
 - **Tips.** The artwork page's summary is the one bar that takes taps. A tap on a segment shows its words just above it (below when there is no room), inside the screen, for 2.5 s; a tap again starts them over; a scroll or a touch elsewhere takes the tip away. A segment is 6px high but takes taps from 12px above to 6px below.
+
+### Rules that must keep holding
+
+- **Phones only.** `main()` returns before it reads or changes the page unless the browser is a mobile one (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width.
+- **One request at a time**, for the artworks nearest the viewport first and only for those within five screens of it. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
+- **Answers go into the entries taken when the request went out.** An artwork forgotten or looked up again meanwhile is not touched by a late answer.
+- **A link is read once.** It is read again when something inside it changed, when it comes back into the page, or when the page moves to another artwork. A scan with nothing new reads nothing from the layout except the place of the nearest waiting thumbnail.
+- **Five screens at a go.** Every change to a list costs the browser a pass over the whole page, so the script draws on a few screens in one change, and on nothing farther away. Do not draw a row at a time, and do not add elements for thumbnails that are not near.
+- **The page is written to only when what is shown changes**, and a bar or button that changes is updated in place: the same elements, new attributes.
+- **Every element of the script carries `data-pdsu-own`**, and the observer passes over them. Nothing the script draws or changes may set off a scan.
+- **What an element shows is decided by what it points at now.** The artwork's ID comes from the link, never from an image file name. A reused element is told by its signature.
+- **An upload address is built only from known facts.** A picture whose address names its artwork, page and revision date uploads that page; anything else, a ugoira included, uploads the whole work.
+- **A tap on one of the script's buttons stops there**: it reaches neither pixiv's link behind it nor the button's own address. A bar over a picture takes no taps.
+- **No pulse on a picture for a first lookup, and no upload button that is a link before it is touched.** Both were among the largest costs of the script on a scrolling list (see "What it costs").
+- **The two Mods' files are left alone** by work on this script, unless the owner asks. At run time the script hides Upload To Danbooru's buttons only where it runs itself, which is on phones.
+- **What is stored names no account**: the Danbooru address, two switches, the uploads being watched (`watch`) and the last account check (`account`: the host, when, logged out or not, safe mode or not).
+- **The header changes only after the owner confirms**: `@name`, `@match`, `@connect`, `@updateURL` and the like. `@grant` follows the `GM_*` imports and `@version` follows `package.json`.
+- **Real markup only.** Scenario pages are built from the excerpts in `test/fixtures/`. The captures of the R-18 list pages are never committed, and the capture tool's replacement rules are never loosened.
+
+### Danbooru behaviour the script relies on
+
+Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) and, where marked, against the live site on 2026-11-30 while logged out.
+
+| Fact | Where |
+| :--- | :--- |
+| `pixiv:<id>,<id>,…` finds posts by artwork ID. Neither it nor `status:` counts against the search-term limit (2 logged out, 3 for a Member), so one request can ask for many artworks. Live: 147 IDs at once | `app/logical/post_query.rb` (`UNLIMITED_METATAGS`), `app/models/user.rb` (`tag_query_limit`) |
+| A list of more than 1,000 items matches nothing, without an error. Live: the address gets too long first (414 at about 1,000 IDs) | `app/logical/range_parser.rb` (`MAX_ITEMS`), `app/logical/concerns/searchable.rb` (`attribute_matches`) |
+| At most 200 posts per page; `page=b<post id>` gives the next page below that post | `app/logical/post_sets/post.rb` (`MAX_PER_PAGE`), `app/logical/pagination_extension.rb` |
+| `only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta` works, and `has_bad_revision` is a meta tag, so it is in `tag_string_meta`. Live: 39.6 KB became 14.6 KB for 48 artworks against asking for `tag_string` | live |
+| `has_bad_revision` marks a post whose source has since been revised for the worse (cropped, censored, watermarked, …), a revision that "should not be uploaded". The narrower `has_*_revision` tags all imply it (`has_adversarial_noise_revision` through `has_artifacted_revision`), so reading it alone is enough. Live: no post with a narrower tag lacks it | wiki `has_bad_revision`, tag implications, live |
+| A post has a `pixiv_id` when its source is any pixiv address, an artwork page included, so a post found may carry no page number or date | `app/models/post.rb` (`parse_pixiv_id`), `app/logical/source/url/pixiv.rb` |
+| A post uploaded from pixiv has the original image as its source (`…/img-original/img/<date>/<id>_p<N>.<ext>`): page and revision can be read per post. Live: 197 of the 200 newest pixiv posts, the other 3 ugoira archives | `app/models/upload_media_asset.rb` (`canonical_url`) |
+| `posts?tags=pixiv:<id> status:any` lists every post of an artwork, deleted and banned ones too | `app/models/post.rb` (`status_matches`) |
+| `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |
+| A ugoira's sample image address uploads its first frame as a still. A ugoira must be uploaded by its artwork address | `app/logical/source/url/pixiv.rb` (`ugoira_frame_url?`) |
+| Reading `posts.json` is not rate limited by Danbooru itself (only the Atom format is); Cloudflare sits in front | `app/policies/application_policy.rb`, `app/policies/post_policy.rb` |
+| A search without an order is sorted by post ID, newest first, so `page=b<id>` neither skips nor repeats a post | `app/logical/post_query_builder.rb` (`posts`), `app/models/post.rb` (`order_matches`) |
+| Posts the account may not see (banned, restricted) are still listed by `posts.json`, with their source and `pixiv_id`; only the MD5 and file addresses are left out | `app/policies/post_policy.rb` (`api_attributes`) |
+| Too many search terms: HTTP 422 with `{"success": false, "error": "PostQuery::TagLimitError", …}` | `app/controllers/application_controller.rb`, live |
+| Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
+| A request is in safe mode when the account's `enable_safe_mode` is on, or on a safe-mode host or with `safe_mode=1`; the script uses neither of the last two. `/profile.json` gives the asking account's own settings, `enable_safe_mode` among them. Live: with `only=id,enable_safe_mode` the setting is left out, so the whole profile is read (about 1.5 KB) | `app/logical/session_loader.rb` (`set_safe_mode`), `app/policies/user_policy.rb` (`api_attributes`), live |
+| `/login` and `/settings` are the login page and the account's settings | `config/routes.rb` |
+
+### Values worth knowing
+
+| Name | Value | Purpose |
+| :--- | :--- | :--- |
+| `NEAR_VIEWPORTS`, `AHEAD_VIEWPORTS` (`scan/scanner.ts`) | 1, 5 | How near a waiting thumbnail has to come, in screen heights, and how far around it thumbnails are then drawn on and looked up |
+| `SCAN_DELAY_MS`, `POLL_MS`, `MOVE_DELAY_MS` | 100 ms, 2 s, 150 ms | How long changes settle before a scan, the poll, and how often a scrolling page is looked at |
+| `MAX_IDS_PER_REQUEST`, `SMALL_BATCH_IDS` (`lookup/lookup.ts`) | 100, 10 | Artworks in one request, and in the requests that follow a batch with too many posts |
+| `PAGE_SIZE`, `MAX_PAGES` | 200, 10 | Posts in a page of answers, and how many pages are read for a batch |
+| `FLUSH_DELAY_MS` | 250 ms | How long artworks gather before a request goes out |
+| `RETRY_DELAY_MS`, `ERROR_BACKOFF_MS`, `PAUSE_MS` | 1.5 s; 30 s, 2 min, 10 min; 60 s | The one quick retry, the waits after failures, and the pause after a block or a 429 |
+| `FETCH_TIMEOUT_MS` (`lookup/gm-fetch.ts`) | 15 s | When a request counts as timed out |
+| `MAX_ENTRIES` | 2,400 | Artworks remembered in a tab left open |
+| `RECHECK_DELAYS_MS` (`recheck.ts`) | 5 s, 15 s, 40 s | The waits between the lookups that follow a return to the tab |
+| `WATCH_MAX_AGE_MS`, `WATCH_MAX_CHECKS` | 30 min, 12 | How long, and for how many lookups, an upload is watched |
+| `RESULT_MAX_AGE_MS` | 10 min | Age past which a "missing", "partly posted" or "revised" answer is asked again when its thumbnail is shown again |
+| `ACCOUNT_MAX_AGE_MS` (`account.ts`) | 10 min | Age past which the account check is repeated on a return, and up to which another tab's check is taken over |
+| `MAX_SEGMENTS` (`judge.ts`) | 8 | Pages up to which a summary has a segment for each |
+| `TAP_LOCK_MS` (`paint/button.ts`) | 1.5 s | Time within which a second tap on a button is ignored |
+| `TOAST_MS`, `TIP_MS` | 8 s, 2.5 s | How long a message and a tip stay |
+
+Stored with `GM_setValue`, and so shared by every pixiv tab:
+
+- `danbooru` (the address), `listButtons`, `likeRechecks`.
+- `watch`: the uploads awaiting a lookup, each with when it was opened and how many posts were known then. An entry goes when its post count rises, after 12 lookups, or after 30 minutes; the list is cleaned on every return to a tab.
+- `account`: the last account check (host, time, logged out or not, safe mode or not; no ID or name).
+
+### Verifying a change
+
+pixiv (a login) and Danbooru (a browser check) cannot be driven from automation, so changes are verified here:
+
+```bash
+npm run check      # lint, type check, unit tests: under a minute
+npm run test:e2e   # bundle, then every scenario in Chromium: about 90 s
+npm run perf       # what the script costs a long page: about 40 minutes for everything
+```
+
+- **Unit tests** (`test/unit/`) cover what needs no browser: reading pixiv addresses, reading Danbooru's answers, the lookup queue with fake timers, judging, upload addresses, the rechecks, the account check, the settings, the colours' contrast.
+- **Scenarios** (`test/e2e/`) run the built file in Chromium as a phone (378x675, touch, Firefox for Android's user agent), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`, which follows Danbooru's own limits) and pages built from the markup excerpts.
+- **Write the test first**, and after a change to `src/` change a line of it on purpose and see a test fail. A change no test notices is either a scenario that is missing or code nothing needs.
+
+| File | Covers |
+| :--- | :--- |
+| `skeleton.test.ts` | Starting on a phone, idle on a desktop, the harness itself |
+| `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
+| `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
+| `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
+| `upload.test.ts` | Upload buttons and their addresses, the fixed button, Upload To Danbooru's buttons |
+| `recheck.test.ts` | Lookups after an upload, the like, old answers |
+| `account.test.ts` | The account check, the block, the toasts |
+| `menu.test.ts` | The menu, the legend, the tips |
+| `long.test.ts` | Long lists and carousels, what the page does to its links, going back, timers, what sets off a scan |
+
+Only a real phone can show: how well taps land and whether the buttons are in reach, what pixiv's own controls and themes do around the bars, whether the manager sends Danbooru's cookie with the script's requests, and how the page feels after an hour.
 
 ### What it costs
 
@@ -188,7 +370,7 @@ What is left over the Mod's is that pass, 8 times: the script's own work while s
 **Tried or weighed, and left.**
 
 - *Everything drawn at the start, shown when it comes near.* The start went from 167 to 543 ms (CPU slowed) and the 6 s of scrolling from 1,042 to 1,431 ms (the trace): showing a bar is a change to the page like any other, and every button is in the page from the start.
-- *A thumbnail ahead drawn only with its answer*, one change for a burst, not two: 105 ms less in the trace, where the stand-in answers at once. On a network the answer often comes after the thumbnail is on the screen, and each tile would need a third state. Worth another look with numbers from a phone (T12).
+- *A thumbnail ahead drawn only with its answer*, one change for a burst, not two: 105 ms less in the trace, where the stand-in answers at once. On a network the answer often comes after the thumbnail is on the screen, and each tile would need a third state. Worth another look with numbers from a phone.
 - *The poll every 2 s* stays: 5.7 ms a pass, and it finds what no observed change tells.
 - *The `data-pdsu-own` mark* on the script's elements stays: it is how the observer passes over what the script drew itself. Without it each burst of drawing sets off a scan (scenario "does not scan the page again for what it drew itself").
 
@@ -234,26 +416,32 @@ From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a brow
 
 Not seen yet: muted or hidden works.
 
-### Danbooru behaviour the script relies on
+### History
 
-Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) and, where marked, against the live site on 2026-11-30 while logged out.
+| Version | Commit | Change |
+| :--- | :--- | :--- |
+| | `d206fb4`, `1b1751b`, `19fd263` | The DOM capture tool for mobile pixiv, and what its review found |
+| 0.1.0 | `7930495`, `0d6c83f`, `4136164` | The project with its checks, the browser harness, the markup excerpts |
+| 0.1.0 | `9851715` | The lookup pipeline |
+| 0.2.0 | `76e8dca` | Thumbnails found and looked up |
+| 0.3.0 | `c54ffc3` | State bars on list thumbnails |
+| 0.4.0 | `b593d95` | Artwork page: the summary and the bars of the pages |
+| 0.5.0 | `d40d7ce` | Upload buttons and the fixed button; Upload To Danbooru's buttons hidden |
+| 0.6.0 | `57ce23d` | An upload is looked up again on the return |
+| 0.7.0 | `6d96a5b` | Account check and toasts |
+| 0.8.0 | `71e8697` | Menu, legend and tips |
+| 0.9.0 | `aea2df9`, `2242ab2` | Drawing and lookups near the screen only; the cost measured against the Mod |
 
-| Fact | Where |
-| :--- | :--- |
-| `pixiv:<id>,<id>,…` finds posts by artwork ID. Neither it nor `status:` counts against the search-term limit (2 logged out, 3 for a Member), so one request can ask for many artworks. Live: 147 IDs at once | `app/logical/post_query.rb` (`UNLIMITED_METATAGS`), `app/models/user.rb` (`tag_query_limit`) |
-| A list of more than 1,000 items matches nothing, without an error. Live: the address gets too long first (414 at about 1,000 IDs) | `app/logical/range_parser.rb` (`MAX_ITEMS`), `app/logical/concerns/searchable.rb` (`attribute_matches`) |
-| At most 200 posts per page; `page=b<post id>` gives the next page below that post | `app/logical/post_sets/post.rb` (`MAX_PER_PAGE`), `app/logical/pagination_extension.rb` |
-| `only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta` works, and `has_bad_revision` is a meta tag, so it is in `tag_string_meta`. Live: 39.6 KB became 14.6 KB for 48 artworks against asking for `tag_string` | live |
-| `has_bad_revision` marks a post whose source has since been revised for the worse (cropped, censored, watermarked, …), a revision that "should not be uploaded". The narrower `has_*_revision` tags all imply it (`has_adversarial_noise_revision` through `has_artifacted_revision`), so reading it alone is enough. Live: no post with a narrower tag lacks it | wiki `has_bad_revision`, tag implications, live |
-| A post has a `pixiv_id` when its source is any pixiv address, an artwork page included, so a post found may carry no page number or date | `app/models/post.rb` (`parse_pixiv_id`), `app/logical/source/url/pixiv.rb` |
-| A post uploaded from pixiv has the original image as its source (`…/img-original/img/<date>/<id>_p<N>.<ext>`): page and revision can be read per post. Live: 197 of the 200 newest pixiv posts, the other 3 ugoira archives | `app/models/upload_media_asset.rb` (`canonical_url`) |
-| `posts?tags=pixiv:<id> status:any` lists every post of an artwork, deleted and banned ones too | `app/models/post.rb` (`status_matches`) |
-| `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |
-| A ugoira's sample image address uploads its first frame as a still. A ugoira must be uploaded by its artwork address | `app/logical/source/url/pixiv.rb` (`ugoira_frame_url?`) |
-| Reading `posts.json` is not rate limited by Danbooru itself (only the Atom format is); Cloudflare sits in front | `app/policies/application_policy.rb`, `app/policies/post_policy.rb` |
-| A search without an order is sorted by post ID, newest first, so `page=b<id>` neither skips nor repeats a post | `app/logical/post_query_builder.rb` (`posts`), `app/models/post.rb` (`order_matches`) |
-| Posts the account may not see (banned, restricted) are still listed by `posts.json`, with their source and `pixiv_id`; only the MD5 and file addresses are left out | `app/policies/post_policy.rb` (`api_attributes`) |
-| Too many search terms: HTTP 422 with `{"success": false, "error": "PostQuery::TagLimitError", …}` | `app/controllers/application_controller.rb`, live |
-| Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
-| A request is in safe mode when the account's `enable_safe_mode` is on, or on a safe-mode host or with `safe_mode=1`; the script uses neither of the last two. `/profile.json` gives the asking account's own settings, `enable_safe_mode` among them. Live: with `only=id,enable_safe_mode` the setting is left out, so the whole profile is read (about 1.5 KB) | `app/logical/session_loader.rb` (`set_safe_mode`), `app/policies/user_policy.rb` (`api_attributes`), live |
-| `/login` and `/settings` are the login page and the account's settings | `config/routes.rb` |
+The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
+
+### Open items
+
+- **Not tried on a phone.** To check before 1.0.0: whether taps land and the buttons are in reach of a thumb; overlap with pixiv's own controls, and the dark theme; a phone held sideways; whether Danbooru's cookie goes with the script's requests (the logged-out message tells); the lookups after coming back from an upload; an hour of use.
+- **The long press on an upload button.** The button becomes a link when a finger comes down on it. That this is in time for the browser's link menu was checked in Chromium's touch emulation only.
+- **Scrolling fast still costs more than with the Mod** (see "What it costs"). Drawing a thumbnail ahead of the screen only once its answer is there was measured and left for numbers from a phone.
+- **A work of very many pages.** Whether "See all" draws every page of, say, 80 at once was not captured. If it draws only some, the summary counts too few pages after it.
+- **pixiv's viewers** (`#manga`, `#big_<page>`): what the fixed button and the summary do while one is open was not checked.
+- **The old list markup** of the R-18 lists is tested from an excerpt written by hand from the analysis, since those captures are not committed. Muted or hidden works were never captured.
+- **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
+- **Release.** `@updateURL` and `@downloadURL` are not in the header yet; until they are, a manager updates the script from the address it was installed from. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
+- **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, where the two Mods go on serving.
