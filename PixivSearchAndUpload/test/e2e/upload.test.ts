@@ -648,12 +648,23 @@ describe('the pages of the vertical viewer', () => {
       'solid',
     ]);
     expect(new Set(shown.map(ring => ring.ring)).size).toBe(3);
-    // The ring is drawn inside the button: it stays 26px across.
+    // The ring is drawn inside the button, which stays 26px across, and
+    // around an icon as large as without one: 14 of its 24 units on 18px.
     const sizes = await session.page.$$eval(
       '#manga-viewer .page-container > .pdsu-upload > svg',
-      icons => icons.map(icon => icon.getBoundingClientRect().width),
+      icons =>
+        icons.map(icon => ({
+          button: icon.getBoundingClientRect().width,
+          icon:
+            Math.round(
+              (icon.querySelector('path')?.getBoundingClientRect().width ?? 0) *
+                10,
+            ) / 10,
+        })),
     );
-    expect(sizes).toEqual([26, 26, 26]);
+    expect(sizes).toEqual(
+      Array.from({length: 3}, () => ({button: 26, icon: 10.5})),
+    );
     await session.close();
   });
 
