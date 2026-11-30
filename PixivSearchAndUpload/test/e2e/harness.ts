@@ -139,6 +139,8 @@ export interface OpenOptions {
    * until a scenario moves it on with page.clock.
    */
   readonly clock?: boolean;
+  /** What the manager's storage holds at first. Empty when left out. */
+  readonly store?: Readonly<Record<string, unknown>>;
 }
 
 /** An open page and what was seen in it. */
@@ -172,14 +174,25 @@ export async function launch(): Promise<Browser> {
  * state scenarios read. Everything it uses has to be inside it, since only
  * its source text reaches the page.
  */
-function installStandIns(hideUaData: boolean): void {
+function installStandIns({
+  hideUaData,
+  store,
+}: {
+  readonly hideUaData: boolean;
+  readonly store: Readonly<Record<string, unknown>>;
+}): void {
   if (hideUaData) {
     Object.defineProperty(Navigator.prototype, 'userAgentData', {
       get: () => undefined,
       configurable: true,
     });
   }
-  const state: PageState = {mutations: 0, opened: [], menu: [], store: {}};
+  const state: PageState = {
+    mutations: 0,
+    opened: [],
+    menu: [],
+    store: {...store},
+  };
   window.pdsuTest = state;
   new MutationObserver(records => {
     state.mutations += records.length;
@@ -292,7 +305,10 @@ export async function openPixiv(
       return responder(request);
     },
   );
-  await context.addInitScript(installStandIns, profile.hideUaData);
+  await context.addInitScript(installStandIns, {
+    hideUaData: profile.hideUaData,
+    store: options.store ?? {},
+  });
   await context.route('**/*', async route => {
     const request = route.request();
     if (request.resourceType() === 'document') {

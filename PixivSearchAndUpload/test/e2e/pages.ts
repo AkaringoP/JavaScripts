@@ -46,6 +46,24 @@ export interface RunOptions {
   readonly responder?: Responder;
   /** Whether to install Playwright's clock (see OpenOptions). */
   readonly clock?: boolean;
+  /**
+   * What the manager's storage holds at first. Left out, it holds a check of
+   * the account another tab has just made, which found nothing wrong: the
+   * scenarios about lookups need no /profile.json.
+   */
+  readonly store?: Readonly<Record<string, unknown>>;
+}
+
+/** A check of the account just made by another tab, all well. */
+export function freshAccount(): Record<string, unknown> {
+  return {
+    account: JSON.stringify({
+      host: 'https://danbooru.donmai.us/',
+      at: Date.now(),
+      anonymous: false,
+      safeMode: false,
+    }),
+  };
 }
 
 /** Opens a page, runs the script, and waits for its first lookups. */
@@ -60,6 +78,7 @@ export async function run(
     path: options.path ?? '/bookmark_new_illust.php',
     profile: options.profile ?? FIREFOX_PHONE,
     clock: options.clock ?? false,
+    store: options.store ?? freshAccount(),
     responder:
       options.responder ??
       (request => ({kind: 'reply', ...answerDanbooru(request.url, site)})),

@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. The account check and messages come next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. It tells when its answers cannot be trusted: logged out, in safe mode, or blocked. The legend and the menu come next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -27,6 +27,7 @@ npm run build      # check, then bundle
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the fixed button does |
 | `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
+| `src/account.ts` | The check of the account asking Danbooru: logged in, safe mode |
 | `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
@@ -122,6 +123,14 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **A like (D5).** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
 - **Old answers.** A thumbnail shown again (new elements, as on a return to a list) whose work was answered missing, partly posted or revised more than 10 minutes ago is looked up again. A work found is not, nor one that failed: failures have their own retries.
 
+### The account and messages
+
+`src/account.ts`, `src/paint/toast.ts`.
+
+- **The account.** `/profile.json` tells whether the requests are logged in (`id` is null when not) and whether the account's safe mode is on (`enable_safe_mode`). The check starts once the page shows its first artwork, and runs again when the tab is shown if the last one is older than 10 minutes or found a problem; one at a time, never from a hidden tab or offline.
+- **Shared.** A check is stored in the manager's storage (key `account`: the Danbooru, when, and the two answers; nothing that names the account). A tab takes over a check another tab made in the last 10 minutes if it found nothing wrong. One that found a problem is made again, as the user may have fixed it in another tab since.
+- **Toasts.** Three, each at most once per tab: logged out ("uploads need an account", taps to the login page), safe mode ("works not rated General show as missing", taps to the settings) and a block ("open Danbooru once", taps to Danbooru; raised by a lookup that failed as blocked). One at a time, 8 s each, at the bottom centre above the fixed button. One that comes while the tab is hidden waits for the return. A tap opens its page in a new tab and takes it away.
+
 ### pixiv's mobile markup
 
 From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a browser its mobile pages by user agent, not by window width; the script decides the same way (`src/gate.ts`).
@@ -181,3 +190,5 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | Posts the account may not see (banned, restricted) are still listed by `posts.json`, with their source and `pixiv_id`; only the MD5 and file addresses are left out | `app/policies/post_policy.rb` (`api_attributes`) |
 | Too many search terms: HTTP 422 with `{"success": false, "error": "PostQuery::TagLimitError", …}` | `app/controllers/application_controller.rb`, live |
 | Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
+| A request is in safe mode when the account's `enable_safe_mode` is on, or on a safe-mode host or with `safe_mode=1`; the script uses neither of the last two. `/profile.json` gives the asking account's own settings, `enable_safe_mode` among them. Live: with `only=id,enable_safe_mode` the setting is left out, so the whole profile is read (about 1.5 KB) | `app/logical/session_loader.rb` (`set_safe_mode`), `app/policies/user_policy.rb` (`api_attributes`), live |
+| `/login` and `/settings` are the login page and the account's settings | `config/routes.rb` |

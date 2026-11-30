@@ -1,14 +1,17 @@
 import {GM_addStyle, GM_getValue, GM_openInTab, GM_setValue} from '$';
 
+import {AccountCheck} from './account';
 import {isMobileBrowser, readBrowserInfo} from './gate';
 import {judge, judgeSegments} from './judge';
 import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
+import type {FetchResult} from './lookup/response';
 import {Painter} from './paint/bar';
 import {Buttons, FixedButton} from './paint/button';
 import {STYLE} from './paint/style';
+import {Toaster} from './paint/toast';
 import {parseArtworkPage} from './pixiv-url';
 import {Rechecker, isStale} from './recheck';
 import {Scanner} from './scan/scanner';
@@ -20,6 +23,21 @@ import {fixedAction, uploadUrl} from './upload';
 const DANBOORU_URL = 'https://danbooru.donmai.us/';
 /** Where the uploads watched are stored, for every pixiv tab. */
 const WATCH_KEY = 'watch';
+/** Where the last check of the account is stored, for every pixiv tab. */
+const ACCOUNT_KEY = 'account';
+
+/** The manager's storage under a key, which every pixiv tab shares. */
+function storeOf(key: string): {
+  read: () => unknown;
+  write: (value: string) => void;
+} {
+  return {
+    read: () => GM_getValue<unknown>(key),
+    write: value => {
+      GM_setValue(key, value);
+    },
+  };
+}
 
 /** What a tile stands for, to judge it. */
 function subjectOf(tile: Tile): Subject {
@@ -61,6 +79,9 @@ function main(): void {
   let scanner: Scanner | null = null;
   let lookup: Lookup | null = null;
   const isShown = (): boolean => document.visibilityState === 'visible';
+  const isOnline = (): boolean => navigator.onLine;
+  const fetch = async (url: string): Promise<FetchResult> =>
+    gmFetch(managerXhr, url);
   // Looks an artwork shown in the page up again; false when none went out.
   const refresh = (id: string): boolean => lookup?.refresh(id) ?? false;
   const rechecker = new Rechecker(
@@ -69,13 +90,29 @@ function main(): void {
       refresh,
       isVisible: isShown,
     },
+    storeOf(WATCH_KEY),
+  );
+  const toaster = new Toaster(prepare, open, DANBOORU_URL, isShown);
+  const account = new AccountCheck(
     {
-      read: () => GM_getValue<unknown>(WATCH_KEY),
-      write: value => {
-        GM_setValue(WATCH_KEY, value);
+      fetch,
+      isVisible: isShown,
+      isOnline,
+      found: ({anonymous, safeMode}) => {
+        if (anonymous) {
+          toaster.show('anonymous');
+        }
+        if (safeMode) {
+          toaster.show('safe-mode');
+        }
       },
     },
+    storeOf(ACCOUNT_KEY),
+    DANBOORU_URL,
   );
+  // The account matters once the page shows an artwork: a page without one
+  // sends nothing.
+  let accountWanted = false;
   // An upload is watched, to be looked up again on the return to the tab.
   const upload = (url: string, id: string): void => {
     rechecker.watch(id);
@@ -112,14 +149,19 @@ function main(): void {
   };
   lookup = new Lookup(
     {
-      fetch: async url => gmFetch(managerXhr, url),
+      fetch,
       distance: id => scanner?.distance(id) ?? null,
       range: () => window.innerHeight,
       isVisible: isShown,
-      isOnline: () => navigator.onLine,
+      isOnline,
       onChange: ids => {
         for (const id of ids) {
           scanner?.tilesOf(id).forEach(paint);
+        }
+        // An artwork's reason is a block only after a lookup was blocked.
+        const blocked = ids.some(id => lookup?.get(id)?.reason === 'blocked');
+        if (blocked) {
+          toaster.show('blocked');
         }
       },
     },
@@ -128,6 +170,10 @@ function main(): void {
   scanner = new Scanner({
     found: tiles => {
       lookup.want(tiles.map(tile => tile.artworkId));
+      if (!accountWanted) {
+        accountWanted = true;
+        account.returned();
+      }
       // A work missing or partly posted long ago may be posted by now.
       const now = Date.now();
       tiles
@@ -157,6 +203,10 @@ function main(): void {
     returned: () => {
       lookup.resume();
       rechecker.returned();
+      if (accountWanted) {
+        account.returned();
+      }
+      toaster.returned();
     },
   });
   scanner.start();

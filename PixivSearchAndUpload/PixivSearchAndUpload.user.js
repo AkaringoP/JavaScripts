@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.6.0
+// @version      0.7.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -24,6 +24,79 @@
 	var _GM_openInTab = (() => typeof GM_openInTab != "undefined" ? GM_openInTab : void 0)();
 	var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
 	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
+	function readProfile(result) {
+		if (result.kind !== "response" || result.status !== 200) return null;
+		let body;
+		try {
+			body = JSON.parse(result.text);
+		} catch {
+			return null;
+		}
+		if (typeof body !== "object" || body === null || !("id" in body)) return null;
+		return {
+			anonymous: body.id === null,
+			safeMode: "enable_safe_mode" in body && body.enable_safe_mode === true
+		};
+	}
+	function readStored(raw) {
+		let check;
+		try {
+			check = JSON.parse(typeof raw === "string" ? raw : "null");
+		} catch {
+			return null;
+		}
+		return typeof check === "object" && check !== null && "host" in check && typeof check.host === "string" && "at" in check && typeof check.at === "number" && "anonymous" in check && typeof check.anonymous === "boolean" && "safeMode" in check && typeof check.safeMode === "boolean" ? {
+			host: check.host,
+			at: check.at,
+			anonymous: check.anonymous,
+			safeMode: check.safeMode
+		} : null;
+	}
+	var AccountCheck = class {
+		host;
+		store;
+		base;
+		checkedAt = 0;
+		troubled = false;
+		running = false;
+		constructor(host, store, base) {
+			this.host = host;
+			this.store = store;
+			this.base = base;
+		}
+		returned() {
+			this.adopt();
+			if (this.troubled || Date.now() - this.checkedAt > 6e5) this.check();
+		}
+		adopt() {
+			const stored = readStored(this.store.read());
+			if (stored?.host !== this.base) return false;
+			const age = Date.now() - stored.at;
+			if (age < 0 || age > 6e5 || stored.anonymous || stored.safeMode) return false;
+			this.checkedAt = stored.at;
+			this.troubled = false;
+			return true;
+		}
+		async check() {
+			if (this.running || !this.host.isVisible() || !this.host.isOnline()) return;
+			this.running = true;
+			try {
+				const account = readProfile(await this.host.fetch(new URL("profile.json", this.base).href));
+				if (account === null) return;
+				this.checkedAt = Date.now();
+				this.troubled = account.anonymous || account.safeMode;
+				const stored = {
+					host: this.base,
+					at: this.checkedAt,
+					...account
+				};
+				this.store.write(JSON.stringify(stored));
+				this.host.found(account);
+			} finally {
+				this.running = false;
+			}
+		}
+	};
 	function isMobileBrowser(info) {
 		return info.uaDataMobile ?? info.userAgent.includes("Mobi");
 	}
@@ -785,6 +858,7 @@
 	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var UPLOAD_CLASS = "pdsu-upload";
 	var FIXED_CLASS = "pdsu-fixed";
+	var TOAST_CLASS = "pdsu-toast";
 	var BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
 	var EDGE = "rgba(255, 255, 255, 0.35)";
 	var STYLE = `
@@ -920,6 +994,29 @@
   }
   .${FIXED_CLASS}[data-state="checking"] {
     border-width: 2px;
+  }
+  .${TOAST_CLASS} {
+    position: fixed;
+    left: 50%;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 14px/1.4 sans-serif;
+    text-decoration: none;
+    transform: translateX(-50%);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .${TOAST_CLASS}[data-shown] {
+    display: block;
   }
   @keyframes pdsu-pulse {
     from { opacity: 1; }
@@ -1117,6 +1214,82 @@
 				else if (action === "open") this.open(button.href);
 			});
 			return button;
+		}
+	};
+	var TOAST_MS = 8e3;
+	var TOASTS = {
+		anonymous: {
+			text: "Not logged in to Danbooru: uploads need an account. Tap to log in.",
+			path: "login"
+		},
+		"safe-mode": {
+			text: "Danbooru's safe mode is on: works not rated General show as missing. Tap for the settings.",
+			path: "settings"
+		},
+		blocked: {
+			text: "Danbooru blocked the lookups. Tap to open Danbooru once, then come back.",
+			path: ""
+		}
+	};
+	var Toaster = class {
+		prepare;
+		open;
+		base;
+		isVisible;
+		told = new Set();
+		queue = [];
+		element = null;
+		timer = null;
+		constructor(prepare, open, base, isVisible) {
+			this.prepare = prepare;
+			this.open = open;
+			this.base = base;
+			this.isVisible = isVisible;
+		}
+		show(kind) {
+			if (this.told.has(kind)) return;
+			this.told.add(kind);
+			this.queue.push(kind);
+			this.next();
+		}
+		returned() {
+			this.next();
+		}
+		next() {
+			const kind = this.queue[0];
+			if (kind === void 0 || this.timer !== null || !this.isVisible()) return;
+			this.prepare();
+			const element = this.element ?? this.create();
+			element.textContent = TOASTS[kind].text;
+			element.href = new URL(TOASTS[kind].path, this.base).href;
+			element.toggleAttribute("data-shown", true);
+			this.timer = setTimeout(() => {
+				this.done();
+			}, TOAST_MS);
+		}
+		done() {
+			if (this.timer !== null) clearTimeout(this.timer);
+			this.timer = null;
+			this.element?.toggleAttribute("data-shown", false);
+			this.queue.shift();
+			this.next();
+		}
+		create() {
+			const element = document.createElement("a");
+			element.setAttribute(OWN_ATTRIBUTE, "");
+			element.className = TOAST_CLASS;
+			element.target = "_blank";
+			element.rel = "noopener";
+			element.setAttribute("role", "status");
+			element.addEventListener("click", (event) => {
+				event.preventDefault();
+				event.stopPropagation();
+				this.open(element.href);
+				this.done();
+			});
+			document.body.append(element);
+			this.element = element;
+			return element;
 		}
 	};
 	var RECHECK_DELAYS_MS = [
@@ -1437,6 +1610,15 @@
 	}
 	var DANBOORU_URL = "https://danbooru.donmai.us/";
 	var WATCH_KEY = "watch";
+	var ACCOUNT_KEY = "account";
+	function storeOf(key) {
+		return {
+			read: () => _GM_getValue(key),
+			write: (value) => {
+				_GM_setValue(key, value);
+			}
+		};
+	}
 	function subjectOf(tile) {
 		return {
 			pageCount: tile.pageCount,
@@ -1446,11 +1628,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.6.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.7.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.6.0";
-		console.info(`[PDSU] v0.6.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.7.0";
+		console.info(`[PDSU] v0.7.0 loaded`);
 		let styled = false;
 		const prepare = () => {
 			if (!styled) {
@@ -1467,17 +1649,25 @@
 		let scanner = null;
 		let lookup = null;
 		const isShown = () => document.visibilityState === "visible";
+		const isOnline = () => navigator.onLine;
+		const fetch = async (url) => gmFetch(managerXhr, url);
 		const refresh = (id) => lookup?.refresh(id) ?? false;
 		const rechecker = new Rechecker({
 			postCount: (id) => lookup?.get(id)?.posts.length ?? 0,
 			refresh,
 			isVisible: isShown
-		}, {
-			read: () => _GM_getValue(WATCH_KEY),
-			write: (value) => {
-				_GM_setValue(WATCH_KEY, value);
+		}, storeOf(WATCH_KEY));
+		const toaster = new Toaster(prepare, open, DANBOORU_URL, isShown);
+		const account = new AccountCheck({
+			fetch,
+			isVisible: isShown,
+			isOnline,
+			found: ({ anonymous, safeMode }) => {
+				if (anonymous) toaster.show("anonymous");
+				if (safeMode) toaster.show("safe-mode");
 			}
-		});
+		}, storeOf(ACCOUNT_KEY), DANBOORU_URL);
+		let accountWanted = false;
 		const upload = (url, id) => {
 			rechecker.watch(id);
 			open(url);
@@ -1501,18 +1691,23 @@
 			buttons.show(tile, uploadUrl(DANBOORU_URL, artworkId, tile.picture), whole.verdict === "found");
 		};
 		lookup = new Lookup({
-			fetch: async (url) => gmFetch(managerXhr, url),
+			fetch,
 			distance: (id) => scanner?.distance(id) ?? null,
 			range: () => window.innerHeight,
 			isVisible: isShown,
-			isOnline: () => navigator.onLine,
+			isOnline,
 			onChange: (ids) => {
 				for (const id of ids) scanner?.tilesOf(id).forEach(paint);
+				if (ids.some((id) => lookup?.get(id)?.reason === "blocked")) toaster.show("blocked");
 			}
 		}, DANBOORU_URL);
 		scanner = new Scanner({
 			found: (tiles) => {
 				lookup.want(tiles.map((tile) => tile.artworkId));
+				if (!accountWanted) {
+					accountWanted = true;
+					account.returned();
+				}
 				const now = Date.now();
 				tiles.filter((tile) => {
 					const entry = lookup.get(tile.artworkId);
@@ -1533,6 +1728,8 @@
 			returned: () => {
 				lookup.resume();
 				rechecker.returned();
+				if (accountWanted) account.returned();
+				toaster.returned();
 			}
 		});
 		scanner.start();

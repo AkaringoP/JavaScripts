@@ -10,6 +10,8 @@ export const SEGMENT_CLASS = 'pdsu-bar-seg';
 export const UPLOAD_CLASS = 'pdsu-upload';
 /** The class of an artwork page's fixed button. */
 export const FIXED_CLASS = 'pdsu-fixed';
+/** The class of the toast. */
+export const TOAST_CLASS = 'pdsu-toast';
 
 /** The band of black that bars and buttons sit on. */
 const BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
@@ -30,6 +32,8 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * over pixiv's R-18 badge or rank. The fixed button stays in the
  * bottom-left corner of the screen, where pixiv's mobile pages keep
  * nothing.
+ *
+ * A toast sits at the bottom centre, above the fixed button.
  *
  * Upload To Danbooru's buttons are hidden: this script has its own on the
  * same pictures. It runs only on phones, so they stay on a desktop.
@@ -167,6 +171,29 @@ export const STYLE = `
   }
   .${FIXED_CLASS}[data-state="checking"] {
     border-width: 2px;
+  }
+  .${TOAST_CLASS} {
+    position: fixed;
+    left: 50%;
+    bottom: calc(72px + env(safe-area-inset-bottom, 0px));
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    width: max-content;
+    max-width: calc(100% - 32px);
+    margin: 0;
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 14px/1.4 sans-serif;
+    text-decoration: none;
+    transform: translateX(-50%);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .${TOAST_CLASS}[data-shown] {
+    display: block;
   }
   @keyframes pdsu-pulse {
     from { opacity: 1; }
