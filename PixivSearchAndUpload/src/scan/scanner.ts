@@ -18,8 +18,12 @@ const WATCHED_ATTRIBUTES = ['src', 'href', 'data-tx', 'data-ga4-entity-id'];
 
 /** What the scanner hands its findings to. */
 export interface ScanHost {
-  /** Artworks whose thumbnails appeared or changed. */
-  readonly found: (artworkIds: readonly string[]) => void;
+  /** Thumbnails that appeared, or were read again because they changed. */
+  readonly found: (tiles: readonly Tile[]) => void;
+  /** A thumbnail gone from the page, or replaced by a new reading. */
+  readonly lost: (tile: Tile) => void;
+  /** Called after every scan, to check what is shown on every thumbnail. */
+  readonly scanned: () => void;
   /** Called when scrolling or resizing may have brought thumbnails near. */
   readonly moved: () => void;
   /** Called when the tab is shown again, or the browser back online. */
@@ -48,6 +52,11 @@ export class Scanner {
   /** Sets up nothing yet: see start(). */
   constructor(host: ScanHost) {
     this.host = host;
+  }
+
+  /** Every thumbnail in the page. */
+  allTiles(): IterableIterator<Tile> {
+    return this.tiles.values();
   }
 
   /** The thumbnails of an artwork in the page. */
@@ -105,7 +114,7 @@ export class Scanner {
   scan(): void {
     const current = parseArtworkPage(location.href);
     const seen = new Set<HTMLAnchorElement>();
-    const found: string[] = [];
+    const found: Tile[] = [];
     const links = document.querySelectorAll<HTMLAnchorElement>(
       'a[href*="/artworks/"]',
     );
@@ -125,7 +134,7 @@ export class Scanner {
       const tile = readTile(link, current, signature);
       if (tile !== null) {
         this.add(tile);
-        found.push(tile.artworkId);
+        found.push(tile);
       }
     }
     for (const [link, tile] of this.tiles) {
@@ -136,6 +145,7 @@ export class Scanner {
     if (found.length > 0) {
       this.host.found(found);
     }
+    this.host.scanned();
   }
 
   /** Whether a change can concern a thumbnail. */
@@ -209,7 +219,7 @@ export class Scanner {
     }
     if (tile.cell.dataset['pdsuArtwork'] === tile.artworkId) {
       delete tile.cell.dataset['pdsuArtwork'];
-      delete tile.cell.dataset['pdsuState'];
     }
+    this.host.lost(tile);
   }
 }

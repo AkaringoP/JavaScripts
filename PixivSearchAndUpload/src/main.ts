@@ -1,8 +1,13 @@
+import {GM_addStyle} from '$';
+
 import {isMobileBrowser, readBrowserInfo} from './gate';
+import {judge} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
+import {Painter} from './paint/bar';
 import {Scanner} from './scan/scanner';
+import type {Tile} from './scan/tile';
 
 /** Where artworks are looked up. A setting comes with the menu (T9). */
 const DANBOORU_URL = 'https://danbooru.donmai.us/';
@@ -23,10 +28,25 @@ function main(): void {
   document.documentElement.dataset['pdsu'] = PDSU_VERSION;
   console.info(`[PDSU] v${PDSU_VERSION} loaded`);
 
-  // The scanner and the lookup need each other: the lookup asks how far an
-  // artwork's thumbnails are, the scanner hands it the artworks it finds.
+  const painter = new Painter(css => {
+    GM_addStyle(css);
+  });
+  // The scanner, the lookup and the painter need each other: the lookup asks
+  // how far an artwork's thumbnails are, the scanner hands it the artworks
+  // it finds, and both ask for thumbnails to be painted.
   let scanner: Scanner | null = null;
-  const lookup = new Lookup(
+  let lookup: Lookup | null = null;
+  const paint = (tile: Tile): void => {
+    painter.show(
+      tile,
+      judge(lookup?.get(tile.artworkId), {
+        pageCount: tile.pageCount,
+        page: tile.pageOfWork,
+        date: tile.date,
+      }),
+    );
+  };
+  lookup = new Lookup(
     {
       fetch: async url => gmFetch(managerXhr, url),
       distance: id => scanner?.distance(id) ?? null,
@@ -35,29 +55,24 @@ function main(): void {
       isOnline: () => navigator.onLine,
       onChange: ids => {
         for (const id of ids) {
-          const state = lookup.get(id)?.state;
-          for (const tile of scanner?.tilesOf(id) ?? []) {
-            if (state === undefined) {
-              delete tile.cell.dataset['pdsuState'];
-            } else {
-              tile.cell.dataset['pdsuState'] = state;
-            }
-          }
+          scanner?.tilesOf(id).forEach(paint);
         }
       },
     },
     DANBOORU_URL,
   );
   scanner = new Scanner({
-    found: ids => {
-      lookup.want(ids);
-      for (const id of ids) {
-        const state = lookup.get(id)?.state;
-        for (const tile of scanner?.tilesOf(id) ?? []) {
-          if (state !== undefined) {
-            tile.cell.dataset['pdsuState'] = state;
-          }
-        }
+    found: tiles => {
+      lookup.want(tiles.map(tile => tile.artworkId));
+    },
+    lost: tile => {
+      painter.hide(tile);
+    },
+    scanned: () => {
+      // Paints new thumbnails and puts back bars the page removed; otherwise
+      // touches nothing.
+      for (const tile of scanner?.allTiles() ?? []) {
+        paint(tile);
       }
     },
     moved: () => {

@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.2.0 finds the thumbnails on a phone and looks their artworks up on Danbooru, but shows nothing yet: the bars come next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.3.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. The artwork page and the upload button come next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -24,6 +24,8 @@ npm run build      # check, then bundle
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
 | `src/scan/` | Finds the thumbnails in the page (`scanner.ts`, `tile.ts`) and measures how far they are from the screen (`geometry.ts`) |
+| `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
+| `src/paint/` | The bars (`bar.ts`) and their colours (`palette.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
@@ -48,7 +50,8 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 - A link's **signature** (the page's artwork, the link's address, its pictures' addresses, its placeholders) tells when a reused element shows another artwork or its picture arrived: then it is read again. A picture of another artwork in a link is what a reused element shows for a moment; the thumbnail is kept, without that picture's page and date, until the picture follows.
 - A scan runs at start, when elements are added (not the script's own), when `src`, `href`, `data-tx` or `data-ga4-entity-id` change, and every 2 s while the tab is shown. Scrolling and resizing wake the lookups at most every 200 ms; a return to the tab or the network coming back resumes them.
 - The distance of an artwork from the screen is that of its nearest cell, sideways as well (carousels); the range is one screen height.
-- For now each cell carries `data-pdsu-artwork` and `data-pdsu-state` (the lookup's state); the bars build on these.
+- The cell's page badge gives the work's page count: a number alone ("4"), or none for one page. A counter ("2 /3", "1/4"; the Next.js home shows a work's pages in a row this way) makes the thumbnail stand for that one page.
+- Each cell carries `data-pdsu-artwork`, and its bar.
 
 ### How a lookup works
 
@@ -70,6 +73,26 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 | Any other 4xx, the search-term limit | Fails for good |
 
 A return to the tab, or the browser coming back online, lifts a pause and tries every failure except the last row at once.
+
+### What a bar shows
+
+`src/judge.ts` decides, `src/paint/` draws. Every state has a shape of its own as well as a colour, so a bar reads without colour too. The bar lies on a band of black at 75% along the bottom of the cell, stopping short of the bottom-right corner where pixiv puts its bookmark button, and takes no taps: they reach the thumbnail. Each colour stands out from the band by at least 3:1 over a white picture and over a black one (`test/unit/palette.test.ts`). The words go in the bar's `aria-label`; a phone shows no tooltips, so explaining the states on screen comes with the legend.
+
+| State | When | Shape |
+| :--- | :--- | :--- |
+| Found | Every page of the version shown has a post | Green, solid |
+| Partly | Some pages have posts | Green, stripes |
+| Revised | Danbooru has only an older version: the posts' revision dates differ from the picture's | Amber, double line |
+| Missing | No post | Red outline |
+| Failed | The lookup failed; the words say why | Blue, dashes |
+| Checking | Not answered yet | Thin grey line, pulsing |
+
+- **Versions.** A post's version is the date in its source address; the thumbnail's is the date in its picture's. Posts of another version count only to tell that an older one is on Danbooru. If one of them has `has_bad_revision`, the newer version is known to be worse and nothing is left to upload: the bar shows Found, and its words say why.
+- **Unknowns.** A post whose source names no page (an artwork page, a ugoira archive, an old single-image address) counts as some page of the work; one that names no date counts as the version shown. The words say when no source names a page or version. Until a lazy picture arrives, versions are not compared; when it does, the bar is judged again without a new request.
+- **One page.** A thumbnail standing for one page is Found with a post of that page, Revised with a post of that page in an older version only, Partly when the only posts name no page, and Missing otherwise.
+- **Hidden posts.** Deleted or banned posts still count; the words say so. The post a bar stands for is the first active one, else deleted, else banned.
+- **Read in part.** When a work had more posts than were read (see the lookup's page limit), its words say so.
+- The page is written to only when what a bar shows changes, or when the page removed the bar. The style is added with the first bar. A thumbnail that stops being one (in-page navigation to its artwork) loses its bar.
 
 ### pixiv's mobile markup
 
@@ -119,6 +142,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | A list of more than 1,000 items matches nothing, without an error. Live: the address gets too long first (414 at about 1,000 IDs) | `app/logical/range_parser.rb` (`MAX_ITEMS`), `app/logical/concerns/searchable.rb` (`attribute_matches`) |
 | At most 200 posts per page; `page=b<post id>` gives the next page below that post | `app/logical/post_sets/post.rb` (`MAX_PER_PAGE`), `app/logical/pagination_extension.rb` |
 | `only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta` works, and `has_bad_revision` is a meta tag, so it is in `tag_string_meta`. Live: 39.6 KB became 14.6 KB for 48 artworks against asking for `tag_string` | live |
+| `has_bad_revision` marks a post whose source has since been revised for the worse (cropped, censored, watermarked, …), a revision that "should not be uploaded". The narrower `has_*_revision` tags all imply it (`has_adversarial_noise_revision` through `has_artifacted_revision`), so reading it alone is enough. Live: no post with a narrower tag lacks it | wiki `has_bad_revision`, tag implications, live |
 | A post has a `pixiv_id` when its source is any pixiv address, an artwork page included, so a post found may carry no page number or date | `app/models/post.rb` (`parse_pixiv_id`), `app/logical/source/url/pixiv.rb` |
 | A post uploaded from pixiv has the original image as its source (`…/img-original/img/<date>/<id>_p<N>.<ext>`): page and revision can be read per post. Live: 197 of the 200 newest pixiv posts, the other 3 ugoira archives | `app/models/upload_media_asset.rb` (`canonical_url`) |
 | `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |

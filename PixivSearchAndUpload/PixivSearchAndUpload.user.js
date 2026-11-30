@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.0
+// @version      0.3.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -9,12 +9,15 @@
 // @match        *://www.pixiv.net/*
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
+// @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
 
 (function() {
 	"use strict";
+	var _GM_addStyle = (() => typeof GM_addStyle != "undefined" ? GM_addStyle : void 0)();
+	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
 	function isMobileBrowser(info) {
 		return info.uaDataMobile ?? info.userAgent.includes("Mobi");
 	}
@@ -25,6 +28,107 @@
 			userAgent: nav.userAgent,
 			uaDataMobile: typeof mobile === "boolean" ? mobile : void 0
 		};
+	}
+	var MAX_LISTED_PAGES = 10;
+	var FAILURE_TEXT = {
+		network: "Danbooru could not be reached",
+		timeout: "Danbooru did not answer in time",
+		server: "Danbooru had an error",
+		"bad-response": "Danbooru sent an unexpected page",
+		blocked: "Danbooru blocked the request; open Danbooru once",
+		"rate-limited": "Danbooru asked to slow down",
+		client: "Danbooru refused the request",
+		"tag-limit": "Danbooru's search-term limit was reached",
+		"too-many-posts": "Too many posts to read"
+	};
+	function dayOf(date) {
+		return date.split("/").slice(0, 3).join("-");
+	}
+	function representative(posts) {
+		return posts.find((p) => !p.deleted && !p.banned) ?? posts.find((p) => !p.banned) ?? posts[0];
+	}
+	function sourceNotes(posts, pageCount) {
+		if (posts.length > 0 && posts.every((p) => p.page === null && p.date === null)) return ["no source names a page or version"];
+		return pageCount > 1 && posts.some((p) => p.page === null) ? ["some sources name no page"] : [];
+	}
+	function notes(posts, complete, first = []) {
+		const parts = [...first];
+		if (posts.length > 0 && posts.every((p) => p.deleted || p.banned)) {
+			const deleted = posts.some((p) => p.deleted);
+			const banned = posts.some((p) => p.banned);
+			if (deleted && banned) parts.push("deleted or banned");
+			else parts.push(deleted ? "deleted" : "banned");
+		}
+		if (!complete) parts.push("more posts than were read");
+		return parts.length === 0 ? "" : ` (${parts.join("; ")})`;
+	}
+	function verdictOf(verdict, label, posts) {
+		return {
+			verdict,
+			label,
+			postId: representative(posts)?.id ?? null
+		};
+	}
+	function judgeOlder(older) {
+		if (older.some((p) => p.badRevision)) return verdictOf("found", "On Danbooru (the older version, kept: the revision is marked bad)", older);
+		const day = older.find((p) => p.date !== null)?.date ?? null;
+		return verdictOf("revised", `On Danbooru, but an older version${day === null ? "" : ` (${dayOf(day)})`}`, older);
+	}
+	function judgePage(page, current, complete) {
+		const human = String(page + 1);
+		const ofPage = current.filter((p) => p.page === page);
+		if (ofPage.length > 0) return verdictOf("found", `Page ${human} is on Danbooru${notes(ofPage, complete)}`, ofPage);
+		const unnamed = current.filter((p) => p.page === null);
+		if (unnamed.length > 0) return verdictOf("partial", "The work is on Danbooru; its sources name no page", unnamed);
+		return {
+			verdict: "missing",
+			label: `Page ${human} is not on Danbooru (other pages are)`,
+			postId: null
+		};
+	}
+	function judgeWork(subject, current, complete) {
+		const { pageCount } = subject;
+		const note = notes(current, complete, sourceNotes(current, pageCount));
+		if (pageCount <= 1) return verdictOf("found", `On Danbooru${note}`, current);
+		const pages = new Set(current.flatMap((p) => p.page === null || p.page >= pageCount ? [] : [p.page]));
+		const unnamed = current.filter((p) => p.page === null).length;
+		if (pages.size === pageCount) return verdictOf("found", `On Danbooru: all ${String(pageCount)} pages${note}`, current);
+		const covered = pages.size + unnamed;
+		if (covered >= pageCount) return verdictOf("found", `On Danbooru: ${String(covered)} posts for ${String(pageCount)} pages${note}`, current);
+		const listed = unnamed === 0 && pageCount <= MAX_LISTED_PAGES ? `: ${[...pages].sort((a, b) => a - b).map((p) => String(p + 1)).join(", ")}` : "";
+		return verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current);
+	}
+	function judge(entry, subject) {
+		if (entry === void 0) return {
+			verdict: "checking",
+			label: "Checking Danbooru…",
+			postId: null
+		};
+		if (entry.state === "failed") return {
+			verdict: "failed",
+			label: `Lookup failed: ${FAILURE_TEXT[entry.reason ?? "network"]}`,
+			postId: null
+		};
+		if (entry.state === "pending" || entry.state === "loading") return {
+			verdict: "checking",
+			label: "Checking Danbooru…",
+			postId: null
+		};
+		const { posts } = entry;
+		if (posts.length === 0) return {
+			verdict: "missing",
+			label: "Not on Danbooru",
+			postId: null
+		};
+		const shown = subject.date;
+		const isCurrent = (p) => shown === null || p.date === null || p.date === shown;
+		const current = posts.filter(isCurrent);
+		const older = posts.filter((p) => !isCurrent(p));
+		if (subject.page === null) return current.length === 0 ? judgeOlder(older) : judgeWork(subject, current, entry.complete);
+		const { page } = subject;
+		const currentHere = current.filter((p) => p.page === page || p.page === null);
+		const olderHere = older.filter((p) => p.page === page);
+		return currentHere.length === 0 && olderHere.length > 0 ? judgeOlder(olderHere) : judgePage(page, current, entry.complete);
 	}
 	var FETCH_TIMEOUT_MS = 15e3;
 	var WATCHDOG_GRACE_MS = 1e3;
@@ -520,7 +624,6 @@
 			this.host.onChange([...failed]);
 		}
 	};
-	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
 	var managerXhr = (details) => _GM_xmlhttpRequest(details);
 	function distanceToViewport(box, viewportWidth, viewportHeight) {
 		if (box.width === 0 && box.height === 0) return Number.POSITIVE_INFINITY;
@@ -530,6 +633,28 @@
 	}
 	function sameBox(a, b) {
 		return Math.abs(a.left - b.left) <= 1 && Math.abs(a.top - b.top) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+	}
+	var OWN_ATTRIBUTE = "data-pdsu-own";
+	function readPageInfo(cell) {
+		const texts = [];
+		const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+			const text = node.textContent?.trim() ?? "";
+			if (text !== "") texts.push(text);
+		}
+		for (const [i, text] of texts.entries()) {
+			const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ""}` : text;
+			const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
+			if (counter !== null) return {
+				pageCount: Number(counter[2]),
+				pageOfWork: Number(counter[1]) - 1
+			};
+		}
+		const count = texts.find((text) => /^\d+$/.test(text));
+		return {
+			pageCount: count === void 0 ? 1 : Number(count),
+			pageOfWork: null
+		};
 	}
 	function tileSignature(link, currentArtworkId) {
 		const pictures = Array.from(link.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "");
@@ -578,17 +703,126 @@
 		const named = own?.named ?? null;
 		const picture = image ?? artworkImages[0]?.img ?? images.find(isPlaceholder) ?? link.querySelector("figure");
 		if (picture === null) return null;
+		const cell = findCell(picture, link);
 		return {
 			link,
 			artworkId,
-			cell: findCell(picture, link),
+			cell,
 			image,
 			page: named?.page ?? null,
 			date: named?.date ?? null,
 			ugoira: named?.ugoira ?? false,
+			...readPageInfo(cell),
 			signature
 		};
 	}
+	var PALETTE = {
+		found: "#3dd56d",
+		partial: "#3dd56d",
+		revised: "#ffb347",
+		missing: "#ff6b6b",
+		failed: "#8c9bff",
+		checking: "#b3b3b3"
+	};
+	var BAND_OPACITY = .75;
+	var BAR_CLASS = "pdsu-bar";
+	var BAR_CSS = `
+  .${BAR_CLASS} {
+    position: absolute;
+    left: 6px;
+    right: 40px;
+    bottom: 6px;
+    z-index: 5;
+    display: flex;
+    box-sizing: content-box;
+    height: 6px;
+    margin: 0;
+    padding: 3px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, ${String(BAND_OPACITY)});
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35);
+    pointer-events: none;
+  }
+  .${BAR_CLASS} > .pdsu-bar-seg {
+    display: block;
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    height: 100%;
+    border-radius: 3px;
+  }
+  .${BAR_CLASS}[data-state="found"] > .pdsu-bar-seg {
+    background: ${PALETTE.found};
+  }
+  .${BAR_CLASS}[data-state="partial"] > .pdsu-bar-seg {
+    background: repeating-linear-gradient(
+      135deg, ${PALETTE.partial} 0 3px, transparent 3px 6px);
+  }
+  .${BAR_CLASS}[data-state="revised"] > .pdsu-bar-seg {
+    border-radius: 0;
+    background: linear-gradient(${PALETTE.revised} 0 2px, transparent 2px 4px,
+      ${PALETTE.revised} 4px);
+  }
+  .${BAR_CLASS}[data-state="missing"] > .pdsu-bar-seg {
+    box-shadow: inset 0 0 0 2px ${PALETTE.missing};
+  }
+  .${BAR_CLASS}[data-state="failed"] > .pdsu-bar-seg {
+    background: repeating-linear-gradient(
+      90deg, ${PALETTE.failed} 0 4px, transparent 4px 10px);
+  }
+  .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
+    background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
+      center / 100% 2px no-repeat;
+  }
+  .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
+    animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
+  }
+  @keyframes pdsu-pulse {
+    from { opacity: 1; }
+    to { opacity: 0.35; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .${BAR_CLASS}[data-state="checking"] > .pdsu-bar-seg {
+      animation: none;
+    }
+  }
+`;
+	function keyOf(judgement) {
+		return `${judgement.verdict}|${judgement.label}`;
+	}
+	function createBar() {
+		const bar = document.createElement("span");
+		bar.setAttribute(OWN_ATTRIBUTE, "");
+		bar.className = BAR_CLASS;
+		bar.setAttribute("role", "img");
+		const segment = document.createElement("span");
+		segment.className = "pdsu-bar-seg";
+		bar.append(segment);
+		return bar;
+	}
+	var Painter = class {
+		addStyle;
+		styled = false;
+		constructor(addStyle) {
+			this.addStyle = addStyle;
+		}
+		show(tile, judgement) {
+			const key = keyOf(judgement);
+			const existing = tile.cell.querySelector(`:scope > .${BAR_CLASS}`);
+			if (existing?.dataset["key"] === key) return;
+			if (!this.styled) {
+				this.addStyle(BAR_CSS);
+				this.styled = true;
+			}
+			const bar = existing ?? createBar();
+			bar.dataset["key"] = key;
+			bar.dataset["state"] = judgement.verdict;
+			bar.setAttribute("aria-label", judgement.label);
+			if (existing === null) tile.cell.append(bar);
+		}
+		hide(tile) {
+			tile.cell.querySelector(`:scope > .${BAR_CLASS}`)?.remove();
+		}
+	};
 	var SCAN_DELAY_MS = 100;
 	var POLL_MS = 2e3;
 	var SCROLL_WAKE_MS = 200;
@@ -611,6 +845,9 @@
 		pollTimer = null;
 		constructor(host) {
 			this.host = host;
+		}
+		allTiles() {
+			return this.tiles.values();
 		}
 		tilesOf(artworkId) {
 			return [...this.byArtwork.get(artworkId) ?? []];
@@ -664,11 +901,12 @@
 				const tile = readTile(link, current, signature);
 				if (tile !== null) {
 					this.add(tile);
-					found.push(tile.artworkId);
+					found.push(tile);
 				}
 			}
 			for (const [link, tile] of this.tiles) if (!seen.has(link)) this.remove(tile);
 			if (found.length > 0) this.host.found(found);
+			this.host.scanned();
 		}
 		matters(record) {
 			if (isOwn(record.target)) return false;
@@ -715,42 +953,49 @@
 			const set = this.byArtwork.get(tile.artworkId);
 			set?.delete(tile);
 			if (set?.size === 0) this.byArtwork.delete(tile.artworkId);
-			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) {
-				delete tile.cell.dataset["pdsuArtwork"];
-				delete tile.cell.dataset["pdsuState"];
-			}
+			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) delete tile.cell.dataset["pdsuArtwork"];
+			this.host.lost(tile);
 		}
 	};
 	var DANBOORU_URL = "https://danbooru.donmai.us/";
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.2.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.3.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.2.0";
-		console.info(`[PDSU] v0.2.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.3.0";
+		console.info(`[PDSU] v0.3.0 loaded`);
+		const painter = new Painter((css) => {
+			_GM_addStyle(css);
+		});
 		let scanner = null;
-		const lookup = new Lookup({
+		let lookup = null;
+		const paint = (tile) => {
+			painter.show(tile, judge(lookup?.get(tile.artworkId), {
+				pageCount: tile.pageCount,
+				page: tile.pageOfWork,
+				date: tile.date
+			}));
+		};
+		lookup = new Lookup({
 			fetch: async (url) => gmFetch(managerXhr, url),
 			distance: (id) => scanner?.distance(id) ?? null,
 			range: () => window.innerHeight,
 			isVisible: () => document.visibilityState === "visible",
 			isOnline: () => navigator.onLine,
 			onChange: (ids) => {
-				for (const id of ids) {
-					const state = lookup.get(id)?.state;
-					for (const tile of scanner?.tilesOf(id) ?? []) if (state === void 0) delete tile.cell.dataset["pdsuState"];
-					else tile.cell.dataset["pdsuState"] = state;
-				}
+				for (const id of ids) scanner?.tilesOf(id).forEach(paint);
 			}
 		}, DANBOORU_URL);
 		scanner = new Scanner({
-			found: (ids) => {
-				lookup.want(ids);
-				for (const id of ids) {
-					const state = lookup.get(id)?.state;
-					for (const tile of scanner?.tilesOf(id) ?? []) if (state !== void 0) tile.cell.dataset["pdsuState"] = state;
-				}
+			found: (tiles) => {
+				lookup.want(tiles.map((tile) => tile.artworkId));
+			},
+			lost: (tile) => {
+				painter.hide(tile);
+			},
+			scanned: () => {
+				for (const tile of scanner?.allTiles() ?? []) paint(tile);
 			},
 			moved: () => {
 				lookup.wake();

@@ -23,8 +23,51 @@ export interface Tile {
   /** The revision's date, when the picture's address names it. */
   readonly date: string | null;
   readonly ugoira: boolean;
+  /** Pages of the work: the number on its badge, or 1 without a badge. */
+  readonly pageCount: number;
+  /**
+   * The page it stands for, from 0, when it shows one page of a work (the
+   * Next.js home feed shows a work's pages in a row, each with a counter
+   * "2 /3"); null when it stands for the whole work.
+   */
+  readonly pageOfWork: number | null;
   /** What the tile was read from: a different one means a reused element. */
   readonly signature: string;
+}
+
+/** What a cell's badges say about the work's pages. */
+interface PageInfo {
+  readonly pageCount: number;
+  readonly pageOfWork: number | null;
+}
+
+/**
+ * Reads the page badges in a cell: a counter ("2" "/3" or "1/4") makes the
+ * thumbnail one page of a work, a number alone is the work's page count.
+ * The badge for one page is left out by pixiv. Other texts ("R-18") are
+ * passed over. A ranking's rank is outside the cell.
+ */
+function readPageInfo(cell: HTMLElement): PageInfo {
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent?.trim() ?? '';
+    if (text !== '') {
+      texts.push(text);
+    }
+  }
+  for (const [i, text] of texts.entries()) {
+    const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ''}` : text;
+    const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
+    if (counter !== null) {
+      return {
+        pageCount: Number(counter[2]),
+        pageOfWork: Number(counter[1]) - 1,
+      };
+    }
+  }
+  const count = texts.find(text => /^\d+$/.test(text));
+  return {pageCount: count === undefined ? 1 : Number(count), pageOfWork: null};
 }
 
 /**
@@ -123,14 +166,16 @@ export function readTile(
   if (picture === null) {
     return null;
   }
+  const cell = findCell(picture, link);
   return {
     link,
     artworkId,
-    cell: findCell(picture, link),
+    cell,
     image,
     page: named?.page ?? null,
     date: named?.date ?? null,
     ugoira: named?.ugoira ?? false,
+    ...readPageInfo(cell),
     signature,
   };
 }

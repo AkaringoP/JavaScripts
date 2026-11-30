@@ -99,8 +99,10 @@ export type StubReply =
   | {readonly kind: 'error'}
   | {readonly kind: 'timeout'};
 
-/** Decides how a request ends. */
-export type Responder = (request: StubRequest) => StubReply;
+/** Decides how a request ends, at once or when a scenario lets it. */
+export type Responder = (
+  request: StubRequest,
+) => StubReply | Promise<StubReply>;
 
 /** What the stand-ins keep in the page for scenarios to read. */
 export interface PageState {
@@ -279,7 +281,7 @@ export async function openPixiv(
   const requests: StubRequest[] = [];
   await context.exposeFunction(
     'pdsuRequest',
-    (url: string, method: string): StubReply => {
+    async (url: string, method: string): Promise<StubReply> => {
       const request = {url, method};
       requests.push(request);
       return responder(request);

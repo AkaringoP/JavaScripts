@@ -146,6 +146,21 @@ export function answerDanbooru(url: string, data: DanbooruData): StubAnswer {
 }
 
 /**
+ * The address of an original pixiv image, as Danbooru stores it as a post's
+ * source.
+ * @param pixivId The number of the artwork on pixiv.
+ * @param pageIndex The page, from 0.
+ * @param date The revision, "YYYY/MM/DD/hh/mm/ss".
+ */
+export function pixivSource(
+  pixivId: number,
+  pageIndex: number,
+  date: string,
+): string {
+  return `https://i.pximg.net/img-original/img/${date}/${String(pixivId)}_p${String(pageIndex)}.png`;
+}
+
+/**
  * A post as Danbooru stores one uploaded from pixiv: the source is the
  * original image, with the page in its name.
  * @param id The number of the post on Danbooru.
@@ -162,7 +177,7 @@ export function pixivPost(
   return {
     id,
     pixiv_id: pixivId,
-    source: `https://i.pximg.net/img-original/img/2024/01/02/03/04/05/${pixivId}_p${pageIndex}.png`,
+    source: pixivSource(pixivId, pageIndex, '2024/01/02/03/04/05'),
     is_deleted: false,
     is_banned: false,
     tag_string_meta: 'commentary_request highres',

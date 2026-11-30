@@ -180,10 +180,17 @@ export function renderNode(
   const position = node.s?.p;
   const anchor =
     position !== undefined && position !== 'static' ? node : positioned;
-  const children = (node.c ?? []).map(child =>
-    renderNode(asNode(child), anchor),
+  const children = (node.c ?? []).map(asNode);
+  const isText = (child: FixtureNode | undefined): boolean =>
+    child !== undefined && child.t === undefined && '#' in child;
+  const inner = children.map(
+    (child, i) =>
+      // Adjacent texts would be parsed as one; an empty comment keeps them
+      // apart, as React's server rendering does.
+      (isText(child) && isText(children[i - 1]) ? '<!---->' : '') +
+      renderNode(child, anchor),
   );
-  return `${open}${children.join('')}</${node.t}>`;
+  return `${open}${inner.join('')}</${node.t}>`;
 }
 
 /**
@@ -196,6 +203,14 @@ export function withArtworkId(
   to: string,
 ): FixtureNode {
   return asNode(JSON.parse(JSON.stringify(node).replaceAll(from, to)));
+}
+
+/** The revision date in the first artwork image of an excerpt, if any. */
+export function dateOf(node: FixtureNode): string | null {
+  const match = /i\.pximg\.net\/[^"]*?\/img\/(\d{4}(?:\/\d{2}){5})\//.exec(
+    JSON.stringify(node),
+  );
+  return match?.[1] ?? null;
 }
 
 /** The stand-in artwork ID a thumbnail excerpt links to. */
