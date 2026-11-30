@@ -132,7 +132,7 @@ function pageHtml(store) {
         <img src="${booth}" style="width:10px;height:10px">
         <time datetime="2024-05-06T07:08:09">2024/05/06</time>
         <span>ユーザーID: </span><span>55555555</span>
-        <span>2024</span>年<span>5/6 07:08</span>
+        <span>2024</span>年<span>5/6 07:08</span><span>😍😍</span>
         <div data-user-name="akaringo_secret" data-gtm-label="touhou_project"
              data-click-action="follow_akaringo_secret"
              data-ga4-entity-id="illust/123456789"
@@ -306,6 +306,7 @@ const scenarios = {
         entity: /"data-ga4-entity-id":"illust\/1\d{8}"/.test(text),
         idText: /\{"#":"1\d{8}"\}/.test(text),
       },
+      emojiHidden: !text.includes('😍'),
       linkCount: links.length,
       sameIdOnImage: !!firstImg &&
           firstImg.a.src.includes('/' + firstId + '_p0_square1200.jpg'),
@@ -328,7 +329,8 @@ const scenarios = {
       errors,
     };
     out.pass = out.captures === 1 && out.leaks.length === 0 && out.noHashes &&
-        Object.values(out.kept).every(Boolean) && out.linkCount === 3 &&
+        Object.values(out.kept).every(Boolean) && out.emojiHidden &&
+        out.linkCount === 3 &&
         out.sameIdOnImage && out.pageIsArtwork &&
         /^1\d{8}-0{31}1_p0_custom1200\.jpg$/.test(out.hashedFile) &&
         /^2000\/01\/01\/00\/00\/0\d$/.test(out.date) &&
@@ -370,7 +372,7 @@ const scenarios = {
       list.children[0].querySelector('.count span').firstChild.data = '4';
       list.children[1].querySelector('.count span').textContent = '5';
       list.children[2].remove();
-      history.pushState({}, '', '/artworks/444444444');
+      history.pushState({}, '', '/artworks/444444444#big_1');
       window.scrollTo(0, 600);
     });
     // Let a sample see the scroll before the tap scrolls the title back.
@@ -406,7 +408,7 @@ const scenarios = {
         out.chip && out.chipGone && out.leaks.length === 0 &&
         out.srcChangeOnSnapshotImage && out.addHasTree &&
         JSON.stringify(out.text) === '["3","4"]' &&
-        /\/artworks\/1\d{8}$/.test(out.nav) && out.pages === 1 &&
+        /\/artworks\/1\d{8}#big_1$/.test(out.nav) && out.pages === 1 &&
         out.leftover.length === 0 && errors.length === 0;
     await ctx.close();
     return out;

@@ -12,7 +12,7 @@
 // @grant        GM_listValues
 // @grant        GM_download
 // @noframes
-// @version      0.1.0
+// @version      0.1.1
 // ==/UserScript==
 
 /*
@@ -45,7 +45,7 @@
 (function() {
   'use strict';
 
-  const VERSION = '0.1.0';
+  const VERSION = '0.1.1';
   const FORMAT = 'pdsu-capture/1';
 
   // Elements written per snapshot, and in all the "add" events of one
@@ -151,7 +151,7 @@
     ugoira unread update upload user users vertical video view viewer views
     visible wall warning watch watchlist webpack weekly wide widget width
     window work works wrap wrapper yesterday zone zoom emoji sticker stamp
-    reaction regular sent received
+    reaction regular sent received twitter
   `.trim().split(/\s+/));
   // Domains whose names say nothing about the user: kept, with any labels in
   // front of them replaced (a fanbox.cc subdomain is a creator's name).
@@ -448,9 +448,10 @@
     }
 
     /**
-     * Text: kept when it is an interface word, up to three symbols, or a
-     * count made of digits (numbers of four or more digits replaced, dates
-     * and times not kept); otherwise its length, script and a stand-in.
+     * Text: kept when it is an interface word, up to three punctuation marks
+     * or symbols other than emoji, or a count made of digits (numbers of four
+     * or more digits replaced, dates and times not kept); otherwise its
+     * length, script and a stand-in.
      * @param {string} raw
      * @return {string|!Object}
      */
@@ -459,7 +460,8 @@
       if (!s) {
         return '';
       }
-      if (UI_TEXT.has(normalize(s)) || /^[\p{P}\p{S}]{1,3}$/u.test(s)) {
+      if (UI_TEXT.has(normalize(s)) || (/^[\p{P}\p{S}]{1,3}$/u.test(s) &&
+          !/\p{Extended_Pictographic}/u.test(s))) {
         return s;
       }
       if (/^(?=.*\d)[\d\s.,/+%#×-]{1,12}$/.test(s) && !DATE_TEXT.test(s)) {
@@ -511,12 +513,13 @@
       } else {
         path = u.pathname === '/' ? '/' : '/' + this.seg(u.pathname);
       }
-      const query = this.query_(u, s, ownSite);
+      const tail =
+          this.query_(u, s, ownSite) + this.fragment_(u, ownSite);
       if (s[0] === '/' && s[1] !== '/') {
-        return path + query;
+        return path + tail;
       }
       const port = u.port ? ':' + u.port : '';
-      return u.protocol + '//' + this.hostName_(name) + port + path + query;
+      return u.protocol + '//' + this.hostName_(name) + port + path + tail;
     }
 
     /**
@@ -657,6 +660,22 @@
             (bare ? '' : '=' + encodeURIComponent(val)));
       }
       return '?' + parts.join('&');
+    }
+
+    /**
+     * @param {!URL} u
+     * @param {boolean} ownSite Whether the URL is on one of pixiv's sites.
+     * @return {string} The fragment of a pixiv URL as a token (pixiv's
+     *     viewers change only the fragment), or "".
+     * @private
+     */
+    fragment_(u, ownSite) {
+      const frag = u.hash.slice(1);
+      if (!ownSite || !frag) {
+        return '';
+      }
+      return '#' + (/^[\w.:/-]{1,80}$/.test(frag) ? this.token(frag) :
+          this.seg(frag));
     }
 
     /**
