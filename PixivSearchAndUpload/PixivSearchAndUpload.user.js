@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.7.0
+// @version      0.8.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -12,6 +12,7 @@
 // @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_openInTab
+// @grant        GM_registerMenuCommand
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @noframes
@@ -22,6 +23,7 @@
 	var _GM_addStyle = (() => typeof GM_addStyle != "undefined" ? GM_addStyle : void 0)();
 	var _GM_getValue = (() => typeof GM_getValue != "undefined" ? GM_getValue : void 0)();
 	var _GM_openInTab = (() => typeof GM_openInTab != "undefined" ? GM_openInTab : void 0)();
+	var _GM_registerMenuCommand = (() => typeof GM_registerMenuCommand != "undefined" ? GM_registerMenuCommand : void 0)();
 	var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
 	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
 	function readProfile(result) {
@@ -859,6 +861,9 @@
 	var UPLOAD_CLASS = "pdsu-upload";
 	var FIXED_CLASS = "pdsu-fixed";
 	var TOAST_CLASS = "pdsu-toast";
+	var TIP_CLASS = "pdsu-tip";
+	var LEGEND_CLASS = "pdsu-legend";
+	var SAMPLE_CLASS = "pdsu-sample";
 	var BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
 	var EDGE = "rgba(255, 255, 255, 0.35)";
 	var STYLE = `
@@ -885,6 +890,24 @@
     right: auto;
     bottom: auto;
     margin: 0 12px 8px;
+    pointer-events: auto;
+  }
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
+    position: relative;
+  }
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS}::after {
+    content: "";
+    position: absolute;
+    inset: -12px 0 -6px;
+  }
+  .${BAR_CLASS}.${SAMPLE_CLASS} {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex: none;
+    width: 64px;
+    margin: 0 12px 0 0;
   }
   .${SEGMENT_CLASS} {
     display: block;
@@ -1018,6 +1041,47 @@
   .${TOAST_CLASS}[data-shown] {
     display: block;
   }
+  .${TIP_CLASS} {
+    position: fixed;
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 13px/1.4 sans-serif;
+    pointer-events: none;
+  }
+  .${TIP_CLASS}[data-shown] {
+    display: block;
+  }
+  .${LEGEND_CLASS} {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    z-index: 2147483000;
+    box-sizing: border-box;
+    width: calc(100% - 32px);
+    max-width: 420px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.9);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 14px/1.5 sans-serif;
+    transform: translate(-50%, -50%);
+  }
+  .${LEGEND_CLASS} > div {
+    display: flex;
+    align-items: center;
+    margin: 8px 0;
+  }
+  .${LEGEND_CLASS} > p {
+    margin: 8px 0;
+  }
   @keyframes pdsu-pulse {
     from { opacity: 1; }
     to { opacity: 0.35; }
@@ -1043,7 +1107,7 @@
 			judgement.verdict,
 			judgement.label,
 			judgement.rechecking,
-			...segments.map((segment) => segment.verdict)
+			...segments.map((segment) => `${segment.verdict}:${segment.label}`)
 		].join("|");
 	}
 	function createBar(tile) {
@@ -1057,6 +1121,7 @@
 		const segment = document.createElement("span");
 		segment.className = SEGMENT_CLASS;
 		segment.dataset["state"] = judgement.verdict;
+		segment.dataset["label"] = judgement.label;
 		return segment;
 	}
 	function barOf(tile) {
@@ -1249,19 +1314,30 @@
 		show(kind) {
 			if (this.told.has(kind)) return;
 			this.told.add(kind);
-			this.queue.push(kind);
+			this.queue.push({
+				text: TOASTS[kind].text,
+				url: new URL(TOASTS[kind].path, this.base).href
+			});
+			this.next();
+		}
+		say(text) {
+			this.queue.push({
+				text,
+				url: null
+			});
 			this.next();
 		}
 		returned() {
 			this.next();
 		}
 		next() {
-			const kind = this.queue[0];
-			if (kind === void 0 || this.timer !== null || !this.isVisible()) return;
+			const message = this.queue[0];
+			if (message === void 0 || this.timer !== null || !this.isVisible()) return;
 			this.prepare();
 			const element = this.element ?? this.create();
-			element.textContent = TOASTS[kind].text;
-			element.href = new URL(TOASTS[kind].path, this.base).href;
+			element.textContent = message.text;
+			if (message.url === null) element.removeAttribute("href");
+			else element.href = message.url;
 			element.toggleAttribute("data-shown", true);
 			this.timer = setTimeout(() => {
 				this.done();
@@ -1284,9 +1360,155 @@
 			element.addEventListener("click", (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				this.open(element.href);
+				if (element.hasAttribute("href")) this.open(element.href);
 				this.done();
 			});
+			document.body.append(element);
+			this.element = element;
+			return element;
+		}
+	};
+	var SETTING_KEYS = {
+		danbooruUrl: "danbooru",
+		listButtons: "listButtons",
+		likeRechecks: "likeRechecks"
+	};
+	function normalizeDanbooruUrl(value) {
+		if (typeof value !== "string") return null;
+		const typed = value.trim();
+		let url;
+		try {
+			url = new URL(/^[a-z][a-z\d+.-]*:/i.test(typed) ? typed : `https://${typed}`);
+		} catch {
+			return null;
+		}
+		const named = url.hostname === "localhost" || /^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(url.hostname);
+		if (url.protocol !== "https:" && url.protocol !== "http:" || !named) return null;
+		return `${url.origin}${url.pathname.replace(/\/+$/, "")}/`;
+	}
+	function readSettings(read) {
+		const flag = (key) => read(key) !== false;
+		return {
+			danbooruUrl: normalizeDanbooruUrl(read(SETTING_KEYS.danbooruUrl)) ?? "https://danbooru.donmai.us/",
+			listButtons: flag(SETTING_KEYS.listButtons),
+			likeRechecks: flag(SETTING_KEYS.likeRechecks)
+		};
+	}
+	var SWITCHES = [{
+		key: "listButtons",
+		label: "Upload buttons on lists",
+		id: "pdsu-lists"
+	}, {
+		key: "likeRechecks",
+		label: "Like looks the work up again",
+		id: "pdsu-like"
+	}];
+	function registerMenu(initial, host) {
+		let settings = initial;
+		host.register(`Danbooru: ${new URL(settings.danbooruUrl).host}`, () => {
+			const typed = host.prompt("Danbooru address", settings.danbooruUrl);
+			if (typed === null) return;
+			const url = normalizeDanbooruUrl(typed);
+			if (url === null) {
+				host.say("Not changed: enter an address such as https://danbooru.donmai.us");
+				return;
+			}
+			host.write(SETTING_KEYS.danbooruUrl, url);
+			host.reload();
+		}, "pdsu-danbooru");
+		host.register("Legend", host.legend, "pdsu-legend");
+		SWITCHES.forEach(({ key, label, id }) => {
+			const labelled = () => `${label}: ${settings[key] ? "on" : "off"}`;
+			const flip = () => {
+				settings = {
+					...settings,
+					[key]: !settings[key]
+				};
+				host.write(SETTING_KEYS[key], settings[key]);
+				host.register(labelled(), flip, id);
+				host.say(labelled());
+				host.changed(settings);
+			};
+			host.register(labelled(), flip, id);
+		});
+	}
+	var ROWS = [
+		["found", "On Danbooru"],
+		["partial", "Some pages on Danbooru"],
+		["revised", "Only an older version on Danbooru"],
+		["missing", "Not on Danbooru"],
+		["failed", "The lookup failed; the fixed button tries again"],
+		["checking", "Checking; an answer pulses while it is looked up again"]
+	];
+	function line(tag, text) {
+		const element = document.createElement(tag);
+		element.textContent = text;
+		return element;
+	}
+	function row([verdict, words]) {
+		const sample = document.createElement("span");
+		sample.className = `${BAR_CLASS} ${SAMPLE_CLASS}`;
+		sample.setAttribute("aria-hidden", "true");
+		const segment = document.createElement("span");
+		segment.className = SEGMENT_CLASS;
+		segment.dataset["state"] = verdict;
+		sample.append(segment);
+		const element = line("div", "");
+		element.append(sample, words);
+		return element;
+	}
+	function showLegend(prepare) {
+		if (document.querySelector(`.pdsu-legend`) !== null) return;
+		prepare();
+		const panel = document.createElement("div");
+		panel.setAttribute(OWN_ATTRIBUTE, "");
+		panel.className = LEGEND_CLASS;
+		panel.setAttribute("role", "dialog");
+		panel.setAttribute("aria-label", "Legend");
+		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. On an artwork page, the round button in the corner of the screen opens the post or uploads the work, and a tap on the bar above the likes reads it out."), line("p", "Tap to close."));
+		panel.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			panel.remove();
+		});
+		document.body.append(panel);
+	}
+	var TIP_MS = 2500;
+	var GAP_PX = 6;
+	var Tips = class {
+		prepare;
+		element = null;
+		timer = null;
+		constructor(prepare) {
+			this.prepare = prepare;
+		}
+		show(segment) {
+			this.prepare();
+			const element = this.element ?? this.create();
+			element.textContent = segment.getAttribute("data-label");
+			element.toggleAttribute("data-shown", true);
+			const at = segment.getBoundingClientRect();
+			const box = element.getBoundingClientRect();
+			const centred = at.left + at.width / 2 - box.width / 2;
+			const room = document.documentElement.clientWidth - box.width - GAP_PX;
+			const above = at.top - box.height - GAP_PX;
+			element.style.left = `${String(Math.max(GAP_PX, Math.min(centred, room)))}px`;
+			element.style.top = `${String(above >= GAP_PX ? above : at.bottom + GAP_PX)}px`;
+			if (this.timer !== null) clearTimeout(this.timer);
+			this.timer = setTimeout(() => {
+				this.hide();
+			}, TIP_MS);
+		}
+		hide() {
+			if (this.timer !== null) clearTimeout(this.timer);
+			this.timer = null;
+			this.element?.toggleAttribute("data-shown", false);
+		}
+		create() {
+			const element = document.createElement("div");
+			element.setAttribute(OWN_ATTRIBUTE, "");
+			element.className = TIP_CLASS;
+			element.setAttribute("aria-hidden", "true");
 			document.body.append(element);
 			this.element = element;
 			return element;
@@ -1608,7 +1830,6 @@
 			case "checking": return { kind: "wait" };
 		}
 	}
-	var DANBOORU_URL = "https://danbooru.donmai.us/";
 	var WATCH_KEY = "watch";
 	var ACCOUNT_KEY = "account";
 	function storeOf(key) {
@@ -1628,11 +1849,13 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.7.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.8.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.7.0";
-		console.info(`[PDSU] v0.7.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.8.0";
+		console.info(`[PDSU] v0.8.0 loaded`);
+		let settings = readSettings((key) => _GM_getValue(key));
+		const base = settings.danbooruUrl;
 		let styled = false;
 		const prepare = () => {
 			if (!styled) {
@@ -1657,7 +1880,7 @@
 			refresh,
 			isVisible: isShown
 		}, storeOf(WATCH_KEY));
-		const toaster = new Toaster(prepare, open, DANBOORU_URL, isShown);
+		const toaster = new Toaster(prepare, open, base, isShown);
 		const account = new AccountCheck({
 			fetch,
 			isVisible: isShown,
@@ -1666,7 +1889,7 @@
 				if (anonymous) toaster.show("anonymous");
 				if (safeMode) toaster.show("safe-mode");
 			}
-		}, storeOf(ACCOUNT_KEY), DANBOORU_URL);
+		}, storeOf(ACCOUNT_KEY), base);
 		let accountWanted = false;
 		const upload = (url, id) => {
 			rechecker.watch(id);
@@ -1684,11 +1907,12 @@
 			const whole = judge(entry, subject);
 			if (tile.kind === "summary") {
 				painter.show(tile, whole, judgeSegments(entry, subject));
-				fixed.show(artworkId, fixedAction(DANBOORU_URL, artworkId, entry, whole), whole);
+				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole), whole);
 				return;
 			}
 			if (tile.kind !== "main") painter.show(tile, whole);
-			buttons.show(tile, uploadUrl(DANBOORU_URL, artworkId, tile.picture), whole.verdict === "found");
+			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
+			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found");
 		};
 		lookup = new Lookup({
 			fetch,
@@ -1700,7 +1924,7 @@
 				for (const id of ids) scanner?.tilesOf(id).forEach(paint);
 				if (ids.some((id) => lookup?.get(id)?.reason === "blocked")) toaster.show("blocked");
 			}
-		}, DANBOORU_URL);
+		}, base);
 		scanner = new Scanner({
 			found: (tiles) => {
 				lookup.want(tiles.map((tile) => tile.artworkId));
@@ -1733,9 +1957,47 @@
 			}
 		});
 		scanner.start();
+		registerMenu(settings, {
+			register: (label, run, id) => {
+				_GM_registerMenuCommand(label, run, { id });
+			},
+			prompt: (message, value) => window.prompt(message, value),
+			write: (key, value) => {
+				_GM_setValue(key, value);
+			},
+			reload: () => {
+				location.reload();
+			},
+			legend: () => {
+				showLegend(prepare);
+			},
+			say: (text) => {
+				toaster.say(text);
+			},
+			changed: (next) => {
+				settings = next;
+				for (const tile of scanner.allTiles()) paint(tile);
+			}
+		});
+		const tips = new Tips(prepare);
+		const segmentOf = (target) => target instanceof Element ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`) : null;
 		document.addEventListener("click", (event) => {
+			const segment = segmentOf(event.target);
+			if (segment !== null) {
+				tips.show(segment);
+				return;
+			}
 			const id = parseArtworkPage(location.href);
-			if (id !== null && event.target instanceof Element && event.target.closest(".illust-details-view .work-interactions-like") !== null) refresh(id);
+			if (settings.likeRechecks && id !== null && event.target instanceof Element && event.target.closest(".illust-details-view .work-interactions-like") !== null) refresh(id);
+		}, { capture: true });
+		window.addEventListener("scroll", () => {
+			tips.hide();
+		}, {
+			capture: true,
+			passive: true
+		});
+		document.addEventListener("pointerdown", (event) => {
+			if (segmentOf(event.target) === null) tips.hide();
 		}, { capture: true });
 	}
 	main();

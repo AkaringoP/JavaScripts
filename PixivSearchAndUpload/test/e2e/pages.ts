@@ -254,3 +254,34 @@ export async function setShown(page: Page, shown: boolean): Promise<void> {
     document.dispatchEvent(new Event('visibilitychange'));
   }, shown);
 }
+
+/**
+ * Reloads the page and runs the script again, as the manager does; the
+ * manager's storage stays.
+ */
+export async function reload(session: Session): Promise<void> {
+  await session.page.reload();
+  await runUserscript(session);
+  await session.page.waitForTimeout(800);
+}
+
+/**
+ * Chooses a menu entry that reloads the page, and runs the script again on
+ * the page that loads.
+ */
+export async function chooseAndReload(
+  session: Session,
+  label: string,
+): Promise<void> {
+  await Promise.all([
+    session.page.waitForEvent('load'),
+    session.page
+      .evaluate(chosen => {
+        window.pdsuTest.choose(chosen);
+      }, label)
+      // The page goes away under the call.
+      .catch(() => undefined),
+  ]);
+  await runUserscript(session);
+  await session.page.waitForTimeout(800);
+}

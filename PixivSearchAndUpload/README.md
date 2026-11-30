@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. It tells when its answers cannot be trusted: logged out, in safe mode, or blocked. The legend and the menu come next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. It tells when its answers cannot be trusted: logged out, in safe mode, or blocked. The manager's menu sets the Danbooru, shows a legend and switches the list buttons and the like recheck; a tap on an artwork page's summary reads it out. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -28,7 +28,8 @@ npm run build      # check, then bundle
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the fixed button does |
 | `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
 | `src/account.ts` | The check of the account asking Danbooru: logged in, safe mode |
-| `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
+| `src/settings.ts`, `src/menu.ts` | The settings kept in the manager's storage, and the menu that changes them |
+| `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), the toasts (`toast.ts`), the tips (`tip.ts`), the legend (`legend.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
@@ -130,6 +131,19 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **The account.** `/profile.json` tells whether the requests are logged in (`id` is null when not) and whether the account's safe mode is on (`enable_safe_mode`). The check starts once the page shows its first artwork, and runs again when the tab is shown if the last one is older than 10 minutes or found a problem; one at a time, never from a hidden tab or offline.
 - **Shared.** A check is stored in the manager's storage (key `account`: the Danbooru, when, and the two answers; nothing that names the account). A tab takes over a check another tab made in the last 10 minutes if it found nothing wrong. One that found a problem is made again, as the user may have fixed it in another tab since.
 - **Toasts.** Three, each at most once per tab: logged out ("uploads need an account", taps to the login page), safe mode ("works not rated General show as missing", taps to the settings) and a block ("open Danbooru once", taps to Danbooru; raised by a lookup that failed as blocked). One at a time, 8 s each, at the bottom centre above the fixed button. One that comes while the tab is hidden waits for the return. A tap opens its page in a new tab and takes it away.
+
+### Menu, legend and tips
+
+`src/menu.ts`, `src/settings.ts`, `src/paint/legend.ts`, `src/paint/tip.ts`.
+
+| Entry | Does |
+| :--- | :--- |
+| `Danbooru: <host>` | Asks for the Danbooru to use (`prompt`: the manager's menu has no text field). `https://` is added when left out; the query and fragment are dropped. Stored (key `danbooru`), then the page reloads to use it. Anything but an http(s) address of a named host is refused, and a toast says how to write it. Default `https://danbooru.donmai.us/`. A host outside `donmai.us` is not in `@connect`: depending on the manager, it asks the user first or refuses the requests |
+| `Legend` | A panel over the page: each state drawn with the bars' own style and its meaning, and what the buttons do. A tap closes it |
+| `Upload buttons on lists: on/off` | The list thumbnails' upload buttons (D2). Applies at once, keeps the artwork page's buttons, is stored (`listButtons`) and confirmed by a toast; the entry is relabelled in place |
+| `Like looks the work up again: on/off` | The like recheck (D5). The same way (`likeRechecks`) |
+
+- **Tips.** The artwork page's summary is the one bar that takes taps. A tap on a segment shows its words just above it (below when there is no room), inside the screen, for 2.5 s; a tap again starts them over; a scroll or a touch elsewhere takes the tip away. A segment is 6px high but takes taps from 12px above to 6px below.
 
 ### pixiv's mobile markup
 

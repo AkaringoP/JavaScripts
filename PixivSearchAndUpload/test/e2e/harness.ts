@@ -110,10 +110,15 @@ export interface PageState {
   mutations: number;
   /** Addresses passed to GM_openInTab. */
   readonly opened: string[];
-  /** Labels passed to GM_registerMenuCommand. */
+  /**
+   * The menu's labels, in order. An entry registered again with the same
+   * id is replaced in place, as Tampermonkey does.
+   */
   readonly menu: string[];
-  /** The values of GM_setValue. */
+  /** The values of GM_setValue. Kept across a reload, as a manager does. */
   readonly store: Record<string, unknown>;
+  /** Chooses a menu entry by its label, as a tap on it does. */
+  readonly choose: (label: string) => void;
 }
 
 declare global {
@@ -187,11 +192,23 @@ function installStandIns({
       configurable: true,
     });
   }
+  // The manager's storage outlives the page: a reload finds it in the tab's
+  // session storage.
+  const kept = sessionStorage.getItem('pdsuStore');
+  const commands = new Map<string, {label: string; run: () => void}>();
   const state: PageState = {
     mutations: 0,
     opened: [],
     menu: [],
-    store: {...store},
+    store:
+      kept === null
+        ? {...store}
+        : // Written below from the same object.
+          // eslint-disable-next-line @typescript-eslint/no-unsafe-type-assertion
+          (JSON.parse(kept) as Record<string, unknown>),
+    choose: label => {
+      [...commands.values()].find(command => command.label === label)?.run();
+    },
   };
   window.pdsuTest = state;
   new MutationObserver(records => {
@@ -221,6 +238,7 @@ function installStandIns({
       key in state.store ? state.store[key] : fallback,
     GM_setValue: (key: string, value: unknown): void => {
       state.store[key] = value;
+      sessionStorage.setItem('pdsuStore', JSON.stringify(state.store));
     },
     GM_deleteValue: (key: string): void => {
       // The store is a plain dictionary.
@@ -236,9 +254,19 @@ function installStandIns({
     GM_openInTab: (url: string): void => {
       state.opened.push(url);
     },
-    GM_registerMenuCommand: (label: string): string => {
-      state.menu.push(label);
-      return label;
+    GM_registerMenuCommand: (
+      label: string,
+      run: () => void,
+      options?: {readonly id?: string},
+    ): string => {
+      const id = options?.id ?? label;
+      commands.set(id, {label, run});
+      state.menu.splice(
+        0,
+        state.menu.length,
+        ...[...commands.values()].map(command => command.label),
+      );
+      return id;
     },
     GM_xmlhttpRequest: (details: Details): {abort: () => void} => {
       let aborted = false;

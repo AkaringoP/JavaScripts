@@ -12,6 +12,12 @@ export const UPLOAD_CLASS = 'pdsu-upload';
 export const FIXED_CLASS = 'pdsu-fixed';
 /** The class of the toast. */
 export const TOAST_CLASS = 'pdsu-toast';
+/** The class of the tip that reads out a summary's segment. */
+export const TIP_CLASS = 'pdsu-tip';
+/** The class of the legend. */
+export const LEGEND_CLASS = 'pdsu-legend';
+/** The class of a sample bar in the legend. */
+export const SAMPLE_CLASS = 'pdsu-sample';
 
 /** The band of black that bars and buttons sit on. */
 const BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
@@ -33,7 +39,10 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * bottom-left corner of the screen, where pixiv's mobile pages keep
  * nothing.
  *
- * A toast sits at the bottom centre, above the fixed button.
+ * A toast sits at the bottom centre, above the fixed button. The summary is
+ * the one bar that takes taps: each segment, 6px high, takes them 24px high
+ * and shows its words in a tip. The legend draws each state with a sample
+ * bar.
  *
  * Upload To Danbooru's buttons are hidden: this script has its own on the
  * same pictures. It runs only on phones, so they stay on a desktop.
@@ -62,6 +71,24 @@ export const STYLE = `
     right: auto;
     bottom: auto;
     margin: 0 12px 8px;
+    pointer-events: auto;
+  }
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
+    position: relative;
+  }
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS}::after {
+    content: "";
+    position: absolute;
+    inset: -12px 0 -6px;
+  }
+  .${BAR_CLASS}.${SAMPLE_CLASS} {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    flex: none;
+    width: 64px;
+    margin: 0 12px 0 0;
   }
   .${SEGMENT_CLASS} {
     display: block;
@@ -194,6 +221,47 @@ export const STYLE = `
   }
   .${TOAST_CLASS}[data-shown] {
     display: block;
+  }
+  .${TIP_CLASS} {
+    position: fixed;
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    max-width: calc(100% - 12px);
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.85);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 13px/1.4 sans-serif;
+    pointer-events: none;
+  }
+  .${TIP_CLASS}[data-shown] {
+    display: block;
+  }
+  .${LEGEND_CLASS} {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    z-index: 2147483000;
+    box-sizing: border-box;
+    width: calc(100% - 32px);
+    max-width: 420px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.9);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 14px/1.5 sans-serif;
+    transform: translate(-50%, -50%);
+  }
+  .${LEGEND_CLASS} > div {
+    display: flex;
+    align-items: center;
+    margin: 8px 0;
+  }
+  .${LEGEND_CLASS} > p {
+    margin: 8px 0;
   }
   @keyframes pdsu-pulse {
     from { opacity: 1; }

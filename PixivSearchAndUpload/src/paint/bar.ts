@@ -9,7 +9,7 @@ function keyOf(judgement: Judgement, segments: readonly Judgement[]): string {
     judgement.verdict,
     judgement.label,
     judgement.rechecking,
-    ...segments.map(segment => segment.verdict),
+    ...segments.map(segment => `${segment.verdict}:${segment.label}`),
   ].join('|');
 }
 
@@ -28,6 +28,8 @@ function createSegment(judgement: Judgement): HTMLElement {
   const segment = document.createElement('span');
   segment.className = SEGMENT_CLASS;
   segment.dataset['state'] = judgement.verdict;
+  // Read out by a tap on an artwork page's summary.
+  segment.dataset['label'] = judgement.label;
   return segment;
 }
 

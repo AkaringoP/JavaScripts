@@ -24,11 +24,18 @@ const TOASTS: Readonly<Record<ToastKind, {text: string; path: string}>> = {
   },
 };
 
+/** A toast to show: its words, and the page a tap opens, if any. */
+interface Message {
+  readonly text: string;
+  readonly url: string | null;
+}
+
 /**
- * Tells what makes the bars untrustworthy, near the bottom of the screen
- * above the fixed button: one toast at a time, each kind once per tab, and
- * only while the tab is shown (one that comes while it is hidden waits for
- * the return). A tap opens the Danbooru page that helps, in a new tab.
+ * Tells what makes the bars untrustworthy, and confirms a change made from
+ * the menu, near the bottom of the screen above the fixed button: one toast
+ * at a time, and only while the tab is shown (one that comes while it is
+ * hidden waits for the return). Each kind of problem is told once per tab;
+ * a tap opens the Danbooru page that helps, in a new tab.
  */
 export class Toaster {
   private readonly prepare: () => void;
@@ -36,7 +43,7 @@ export class Toaster {
   private readonly base: string;
   private readonly isVisible: () => boolean;
   private readonly told = new Set<ToastKind>();
-  private readonly queue: ToastKind[] = [];
+  private readonly queue: Message[] = [];
   private element: HTMLAnchorElement | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -65,7 +72,16 @@ export class Toaster {
       return;
     }
     this.told.add(kind);
-    this.queue.push(kind);
+    this.queue.push({
+      text: TOASTS[kind].text,
+      url: new URL(TOASTS[kind].path, this.base).href,
+    });
+    this.next();
+  }
+
+  /** Says something that needs no page, such as a change made. */
+  say(text: string): void {
+    this.queue.push({text, url: null});
     this.next();
   }
 
@@ -76,14 +92,18 @@ export class Toaster {
 
   /** Shows the first toast waiting, unless one is shown or the tab hidden. */
   private next(): void {
-    const kind = this.queue[0];
-    if (kind === undefined || this.timer !== null || !this.isVisible()) {
+    const message = this.queue[0];
+    if (message === undefined || this.timer !== null || !this.isVisible()) {
       return;
     }
     this.prepare();
     const element = this.element ?? this.create();
-    element.textContent = TOASTS[kind].text;
-    element.href = new URL(TOASTS[kind].path, this.base).href;
+    element.textContent = message.text;
+    if (message.url === null) {
+      element.removeAttribute('href');
+    } else {
+      element.href = message.url;
+    }
     element.toggleAttribute('data-shown', true);
     this.timer = setTimeout(() => {
       this.done();
@@ -112,7 +132,9 @@ export class Toaster {
     element.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      this.open(element.href);
+      if (element.hasAttribute('href')) {
+        this.open(element.href);
+      }
       this.done();
     });
     document.body.append(element);

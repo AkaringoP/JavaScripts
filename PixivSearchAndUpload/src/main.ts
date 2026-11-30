@@ -1,4 +1,10 @@
-import {GM_addStyle, GM_getValue, GM_openInTab, GM_setValue} from '$';
+import {
+  GM_addStyle,
+  GM_getValue,
+  GM_openInTab,
+  GM_registerMenuCommand,
+  GM_setValue,
+} from '$';
 
 import {AccountCheck} from './account';
 import {isMobileBrowser, readBrowserInfo} from './gate';
@@ -10,17 +16,19 @@ import {managerXhr} from './lookup/manager-xhr';
 import type {FetchResult} from './lookup/response';
 import {Painter} from './paint/bar';
 import {Buttons, FixedButton} from './paint/button';
-import {STYLE} from './paint/style';
+import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
 import {parseArtworkPage} from './pixiv-url';
+import {registerMenu} from './menu';
+import {showLegend} from './paint/legend';
+import {Tips} from './paint/tip';
 import {Rechecker, isStale} from './recheck';
+import {readSettings} from './settings';
 import {Scanner} from './scan/scanner';
 import type {Tile} from './scan/tile';
 import {LIKE_BUTTON} from './scan/work';
 import {fixedAction, uploadUrl} from './upload';
 
-/** Where artworks are looked up. A setting comes with the menu (T9). */
-const DANBOORU_URL = 'https://danbooru.donmai.us/';
 /** Where the uploads watched are stored, for every pixiv tab. */
 const WATCH_KEY = 'watch';
 /** Where the last check of the account is stored, for every pixiv tab. */
@@ -59,6 +67,10 @@ function main(): void {
   // Tells other scripts, and the tests, which version runs in the page.
   document.documentElement.dataset['pdsu'] = PDSU_VERSION;
   console.info(`[PDSU] v${PDSU_VERSION} loaded`);
+  // The Danbooru set in the menu takes effect on a reload; the switches at
+  // once.
+  let settings = readSettings(key => GM_getValue<unknown>(key));
+  const base = settings.danbooruUrl;
 
   // The style goes in with the first thing shown, through the manager,
   // which a page's content security policy does not stop.
@@ -92,7 +104,7 @@ function main(): void {
     },
     storeOf(WATCH_KEY),
   );
-  const toaster = new Toaster(prepare, open, DANBOORU_URL, isShown);
+  const toaster = new Toaster(prepare, open, base, isShown);
   const account = new AccountCheck(
     {
       fetch,
@@ -108,7 +120,7 @@ function main(): void {
       },
     },
     storeOf(ACCOUNT_KEY),
-    DANBOORU_URL,
+    base,
   );
   // The account matters once the page shows an artwork: a page without one
   // sends nothing.
@@ -130,22 +142,22 @@ function main(): void {
     const whole = judge(entry, subject);
     if (tile.kind === 'summary') {
       painter.show(tile, whole, judgeSegments(entry, subject));
-      fixed.show(
-        artworkId,
-        fixedAction(DANBOORU_URL, artworkId, entry, whole),
-        whole,
-      );
+      fixed.show(artworkId, fixedAction(base, artworkId, entry, whole), whole);
       return;
     }
     // The main picture has no bar: the summary shows its state.
     if (tile.kind !== 'main') {
       painter.show(tile, whole);
     }
-    buttons.show(
-      tile,
-      uploadUrl(DANBOORU_URL, artworkId, tile.picture),
-      whole.verdict === 'found',
-    );
+    if (tile.kind === 'thumbnail' && !settings.listButtons) {
+      buttons.hide(tile);
+    } else {
+      buttons.show(
+        tile,
+        uploadUrl(base, artworkId, tile.picture),
+        whole.verdict === 'found',
+      );
+    }
   };
   lookup = new Lookup(
     {
@@ -165,7 +177,7 @@ function main(): void {
         }
       },
     },
-    DANBOORU_URL,
+    base,
   );
   scanner = new Scanner({
     found: tiles => {
@@ -210,17 +222,72 @@ function main(): void {
     },
   });
   scanner.start();
-  // D5: a like on the artwork page looks the work up again.
+  registerMenu(settings, {
+    register: (label, run, id) => {
+      GM_registerMenuCommand(label, run, {id});
+    },
+    // The manager's menu has no text field: a prompt is the one way to
+    // ask for an address from it.
+    // eslint-disable-next-line no-alert
+    prompt: (message, value) => window.prompt(message, value),
+    write: (key, value) => {
+      GM_setValue(key, value);
+    },
+    reload: () => {
+      location.reload();
+    },
+    legend: () => {
+      showLegend(prepare);
+    },
+    say: text => {
+      toaster.say(text);
+    },
+    changed: next => {
+      settings = next;
+      for (const tile of scanner.allTiles()) {
+        paint(tile);
+      }
+    },
+  });
+  const tips = new Tips(prepare);
+  const segmentOf = (target: EventTarget | null): Element | null =>
+    target instanceof Element
+      ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`)
+      : null;
   document.addEventListener(
     'click',
     event => {
+      const segment = segmentOf(event.target);
+      if (segment !== null) {
+        tips.show(segment);
+        return;
+      }
+      // D5: a like on the artwork page looks the work up again.
       const id = parseArtworkPage(location.href);
       if (
+        settings.likeRechecks &&
         id !== null &&
         event.target instanceof Element &&
         event.target.closest(LIKE_BUTTON) !== null
       ) {
         refresh(id);
+      }
+    },
+    {capture: true},
+  );
+  // A tip goes when the page scrolls or something else is touched.
+  window.addEventListener(
+    'scroll',
+    () => {
+      tips.hide();
+    },
+    {capture: true, passive: true},
+  );
+  document.addEventListener(
+    'pointerdown',
+    event => {
+      if (segmentOf(event.target) === null) {
+        tips.hide();
       }
     },
     {capture: true},
