@@ -8,7 +8,7 @@ They were cut from two DOM captures made with [`../capture.user.js`](../capture.
 - `data-gtm-vis-*` attributes,
 - emoji-only texts, which tool 0.1.0 still kept.
 
-Nothing here comes from the R-18 list pages. Their markup is described in the project README instead.
+Nothing here is cut from the captures of the R-18 list pages. Their markup is described in the project README, and `touch-old-list.json` was written by hand from that description.
 
 ## Files
 
@@ -17,6 +17,7 @@ Nothing here comes from the R-18 list pages. Their markup is described in the pr
 | `touch-list.json` | Touch app, three-column list (following feed): plain, R-18 with several pages, custom thumbnail |
 | `touch-list-ranking.json` | Touch app, two-column list (ranking): a loaded thumbnail and one still a placeholder |
 | `touch-list-ugoira.json` | Touch app, a ugoira thumbnail |
+| `touch-old-list.json` | Touch app, the old list markup of the R-18 lists. Written by hand from the analysis, not cut from a capture (see its `about`) |
 | `touch-artwork-multi.json` | Touch app, artwork of several pages before "See all" |
 | `touch-artwork-pages.json` | Touch app, the same artwork's pages after "See all" |
 | `touch-artwork-single.json` | Touch app, one-page artwork (light theme) |

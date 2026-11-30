@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.1.0 is the project skeleton: on a phone it marks the page with its version and does nothing else, and on a desktop it does nothing at all. There is nothing to use yet.
+**Status: in development.** Version 0.2.0 finds the thumbnails on a phone and looks their artworks up on Danbooru, but shows nothing yet: the bars come next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -23,6 +23,7 @@ npm run build      # check, then bundle
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
+| `src/scan/` | Finds the thumbnails in the page (`scanner.ts`, `tile.ts`) and measures how far they are from the screen (`geometry.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
@@ -38,9 +39,20 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 - **Lint** (`eslint.config.js`): gts, typescript-eslint's `strict-type-checked` and `stylistic-type-checked`, and more: explicit return types, no `any`, no `!`, no unchecked `as`, only booleans in conditions, exhaustive `switch`, GTS naming, JSDoc on every declaration, and in `src/` no HTML built from strings.
 - A rule is switched off, or a line exempted, only with a comment that says why.
 
+### How thumbnails are found
+
+`src/scan/`. One rule for all three markups, no table of page paths:
+
+- A **thumbnail** is a link to an artwork's page (`/artworks/<id>`) that holds a picture of that artwork, or a placeholder for one (an `img` with a `data:` address, or the Next.js app's `figure`). The ID comes from the link, never from an image file name, which may be a user's. Links to the artwork the page itself shows are left to the artwork page; links without a picture (titles) and links whose only picture is not an artwork (profile images) are not thumbnails.
+- Its **cell**, where its state is shown, is of the positioned elements from the picture up to the link's parent the outermost one that covers the picture exactly. It is the same element whether the picture or its placeholder is in place.
+- A link's **signature** (the page's artwork, the link's address, its pictures' addresses, its placeholders) tells when a reused element shows another artwork or its picture arrived: then it is read again. A picture of another artwork in a link is what a reused element shows for a moment; the thumbnail is kept, without that picture's page and date, until the picture follows.
+- A scan runs at start, when elements are added (not the script's own), when `src`, `href`, `data-tx` or `data-ga4-entity-id` change, and every 2 s while the tab is shown. Scrolling and resizing wake the lookups at most every 200 ms; a return to the tab or the network coming back resumes them.
+- The distance of an artwork from the screen is that of its nearest cell, sideways as well (carousels); the range is one screen height.
+- For now each cell carries `data-pdsu-artwork` and `data-pdsu-state` (the lookup's state); the bars build on these.
+
 ### How a lookup works
 
-`src/lookup/lookup.ts`. Not connected to the page yet: the scan that feeds it artwork IDs comes next.
+`src/lookup/lookup.ts`.
 
 1. Artworks wanted are queued. One request asks for up to 100 of them: `GET /posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<id>,<id>,…`. The posts are filed under their artworks by `pixiv_id`, and each post's page and revision date are read from its source with Danbooru's own rules (`src/pixiv-url.ts`).
 2. A full page (200 posts) is followed by the next one, `page=b<lowest post ID>`. At most ten pages are read for a batch. If they are not enough, the artworks with posts are answered but marked incomplete, and the others are asked for again in batches of ten; one that such a small batch cannot finish either fails as `too-many-posts`.

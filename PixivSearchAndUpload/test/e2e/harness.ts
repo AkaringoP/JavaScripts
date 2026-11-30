@@ -257,7 +257,8 @@ function documentHtml(body: string): string {
   return (
     '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    `<title>pixiv</title></head><body>${body}</body></html>`
+    // pixiv's style sheets take the body's margin away.
+    `<title>pixiv</title></head><body style="margin:0">${body}</body></html>`
   );
 }
 

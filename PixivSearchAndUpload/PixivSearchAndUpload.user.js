@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.1.0
+// @version      0.2.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -9,6 +9,7 @@
 // @match        *://www.pixiv.net/*
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
+// @grant        GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
 
@@ -25,13 +26,740 @@
 			uaDataMobile: typeof mobile === "boolean" ? mobile : void 0
 		};
 	}
-	function main() {
-		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.1.0 idle: not a mobile browser`);
+	var FETCH_TIMEOUT_MS = 15e3;
+	var WATCHDOG_GRACE_MS = 1e3;
+	async function gmFetch(xhr, url, timeoutMs = FETCH_TIMEOUT_MS) {
+		return new Promise((resolve) => {
+			let settled = false;
+			let handle;
+			const watchdog = setTimeout(() => {
+				settle({ kind: "timeout" });
+				handle?.abort();
+			}, timeoutMs + WATCHDOG_GRACE_MS);
+			function settle(result) {
+				if (settled) return;
+				settled = true;
+				clearTimeout(watchdog);
+				resolve(result);
+			}
+			try {
+				handle = xhr({
+					url,
+					method: "GET",
+					timeout: timeoutMs,
+					onload: (response) => {
+						settle({
+							kind: "response",
+							status: response.status,
+							text: response.responseText
+						});
+					},
+					onerror: () => {
+						settle({ kind: "network" });
+					},
+					ontimeout: () => {
+						settle({ kind: "timeout" });
+					},
+					onabort: () => {
+						settle({ kind: "network" });
+					}
+				});
+			} catch {
+				settle({ kind: "network" });
+			}
+		});
+	}
+	var DATED_IMAGE_TYPES = new Set([
+		"img-original",
+		"img-master",
+		"img-zip-ugoira",
+		"img-inf",
+		"custom-thumb"
+	]);
+	function isImageHost(host) {
+		return host === "i.pximg.net" || host === "i-f.pximg.net" || /^(?:i|img)\d+\.pixiv\.net$/.test(host);
+	}
+	function isPageHost(host) {
+		return /(?:^|\.)(?:pixiv|phixiv)\.net$/.test(host) && !isImageHost(host);
+	}
+	function parseUrl(address) {
+		return URL.canParse(address) ? new URL(address) : null;
+	}
+	function segmentsOf(url) {
+		return url.pathname.split("/").filter((segment) => segment !== "");
+	}
+	function parseFileName(basename) {
+		const name = /^(.*)\./.exec(basename)?.[1];
+		if (name === void 0) return null;
+		const parts = name.split("_");
+		const id = /^(\d+)(?:-[0-9a-f]{32})?$/.exec(parts[0] ?? "")?.[1];
+		if (id === void 0) return null;
+		const second = parts[1] ?? "";
+		const pageText = (/^p(\d+)$/.exec(second) ?? (second === "big" && parts.length === 3 ? /^p(\d+)$/.exec(parts[2] ?? "") : null))?.[1];
+		return {
+			artworkId: id,
+			page: pageText === void 0 ? null : Number(pageText),
+			ugoiraName: second.startsWith("ugoira")
+		};
+	}
+	function parsePixivImage(address) {
+		const url = parseUrl(address);
+		if (url === null || !isImageHost(url.hostname)) return null;
+		const segments = segmentsOf(url);
+		const count = segments.length;
+		const basename = segments[count - 1] ?? "";
+		const type = segments[count - 9] ?? "";
+		const date = segments.slice(count - 7, count - 1);
+		if (DATED_IMAGE_TYPES.has(type) && segments[count - 8] === "img" && date.length === 6 && date.every((part) => /^\d+$/.test(part))) {
+			const file = parseFileName(basename);
+			if (file === null) return null;
+			const ugoira = type === "img-zip-ugoira" || file.ugoiraName || (type === "img-original" || type === "img-master") && file.page === null;
+			return {
+				artworkId: file.artworkId,
+				page: ugoira ? null : file.page,
+				date: date.join("/"),
+				ugoira
+			};
+		}
+		if (segments[count - 3] === "img") {
+			const file = parseFileName(basename);
+			return file === null ? null : {
+				artworkId: file.artworkId,
+				page: file.page,
+				date: null,
+				ugoira: false
+			};
+		}
+		return null;
+	}
+	function parseArtworkPage(address) {
+		const url = parseUrl(address);
+		if (url === null || !isPageHost(url.hostname)) return null;
+		const segments = segmentsOf(url);
+		const count = segments.length;
+		const last = segments[count - 1] ?? "";
+		const before = segments[count - 2];
+		if (before === "artworks" && /^\d+$/.test(last)) return last;
+		if (count === 2 && before === "i" && /^\d+$/.test(last)) return last;
+		const illustId = url.searchParams.get("illust_id");
+		if (last === "member_illust.php" && illustId !== null && /^\d+$/.test(illustId)) return illustId;
+		return null;
+	}
+	var TRANSIENT = new Set([
+		"network",
+		"timeout",
+		"server",
+		"bad-response"
+	]);
+	function isTransient(reason) {
+		return TRANSIENT.has(reason);
+	}
+	function field(value, name) {
+		return Object.prototype.hasOwnProperty.call(value, name) ? Reflect.get(value, name) : void 0;
+	}
+	function idOf(item) {
+		if (typeof item !== "object" || item === null) return null;
+		const id = field(item, "id");
+		return typeof id === "number" && Number.isInteger(id) ? id : null;
+	}
+	function readPost(item) {
+		const id = idOf(item);
+		if (id === null || typeof item !== "object" || item === null) return null;
+		const pixivId = field(item, "pixiv_id");
+		const source = field(item, "source");
+		if (typeof pixivId !== "number" || typeof source !== "string") return null;
+		const meta = field(item, "tag_string_meta");
+		const image = parsePixivImage(source);
+		return {
+			artworkId: String(pixivId),
+			post: {
+				id,
+				page: image?.page ?? null,
+				date: image?.date ?? null,
+				ugoira: image?.ugoira ?? false,
+				deleted: field(item, "is_deleted") === true,
+				banned: field(item, "is_banned") === true,
+				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision")
+			}
+		};
+	}
+	function readPage(items) {
+		const ids = items.map(idOf).filter((id) => id !== null);
+		return {
+			count: items.length,
+			lowestId: ids.length === 0 ? null : Math.min(...ids),
+			found: items.map(readPost).filter((post) => post !== null)
+		};
+	}
+	function parseJson(text) {
+		try {
+			return JSON.parse(text);
+		} catch {
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.1.0";
-		console.info(`[PDSU] v0.1.0 loaded`);
+	}
+	function classifyResponse(result) {
+		if (result.kind === "network" || result.kind === "timeout") return {
+			kind: "failure",
+			reason: result.kind,
+			retryNow: true
+		};
+		const { status } = result;
+		const body = parseJson(result.text);
+		if (status === 0) return {
+			kind: "failure",
+			reason: "network",
+			retryNow: true
+		};
+		if (status >= 200 && status < 300) return Array.isArray(body) ? {
+			kind: "posts",
+			page: readPage(body)
+		} : {
+			kind: "failure",
+			reason: "bad-response",
+			retryNow: false
+		};
+		if (status >= 500) return {
+			kind: "failure",
+			reason: "server",
+			retryNow: true
+		};
+		if (status === 401 || status === 403) return {
+			kind: "failure",
+			reason: "blocked",
+			retryNow: false
+		};
+		if (status === 429) return {
+			kind: "failure",
+			reason: "rate-limited",
+			retryNow: false
+		};
+		if (status >= 400) return {
+			kind: "failure",
+			reason: (typeof body === "object" && body !== null ? field(body, "error") : void 0) === "PostQuery::TagLimitError" ? "tag-limit" : "client",
+			retryNow: false
+		};
+		return {
+			kind: "failure",
+			reason: "bad-response",
+			retryNow: false
+		};
+	}
+	var LOOKUP_FIELDS = "id,pixiv_id,source,is_deleted,is_banned,tag_string_meta";
+	var RETRY_DELAY_MS = 1500;
+	var PAUSE_MS = 6e4;
+	var ERROR_BACKOFF_MS = [
+		3e4,
+		12e4,
+		6e5
+	];
+	var RESUMABLE = new Set([
+		"network",
+		"timeout",
+		"server",
+		"bad-response",
+		"blocked",
+		"rate-limited"
+	]);
+	function newEntry() {
+		return {
+			state: "pending",
+			posts: [],
+			complete: true,
+			checkedAt: 0,
+			tries: 0,
+			reason: null,
+			small: false
+		};
+	}
+	function backoffAfter(tries) {
+		return ERROR_BACKOFF_MS[Math.min(Math.max(tries, 1), ERROR_BACKOFF_MS.length) - 1] ?? ERROR_BACKOFF_MS[0];
+	}
+	function lookupUrl(base, artworkIds, below) {
+		const params = new URLSearchParams({
+			limit: String(200),
+			only: LOOKUP_FIELDS,
+			tags: `status:any pixiv:${artworkIds.join(",")}`
+		});
+		if (below !== null) params.set("page", `b${String(below)}`);
+		return `${base}posts.json?${params.toString()}`;
+	}
+	async function sleep(ms) {
+		await new Promise((resolve) => {
+			setTimeout(resolve, ms);
+		});
+	}
+	var Lookup = class {
+		host;
+		base;
+		cache = new Map();
+		timer = null;
+		timerAt = 0;
+		running = false;
+		pausedUntil = 0;
+		failedBatches = 0;
+		constructor(host, base) {
+			this.host = host;
+			this.base = base;
+		}
+		get(artworkId) {
+			return this.cache.get(artworkId);
+		}
+		want(artworkIds) {
+			let added = false;
+			for (const id of artworkIds) if (!this.cache.has(id)) {
+				this.cache.set(id, newEntry());
+				added = true;
+			}
+			if (added) this.schedule();
+		}
+		forget(artworkId) {
+			this.cache.delete(artworkId);
+		}
+		wake() {
+			this.schedule();
+		}
+		resume() {
+			this.pausedUntil = 0;
+			this.failedBatches = 0;
+			const retried = [];
+			for (const [id, entry] of this.cache) if (entry.state === "failed" && entry.reason !== null && RESUMABLE.has(entry.reason)) {
+				entry.state = "pending";
+				retried.push(id);
+			}
+			if (retried.length > 0) this.host.onChange(retried);
+			this.schedule();
+		}
+		maySend(now) {
+			return this.host.isVisible() && this.host.isOnline() && now >= this.pausedUntil;
+		}
+		nextWait(now) {
+			if (!this.host.isVisible() || !this.host.isOnline()) return null;
+			const range = this.host.range();
+			let soonest = Number.POSITIVE_INFINITY;
+			for (const [id, entry] of this.cache) if (entry.state === "pending") {
+				const distance = this.host.distance(id);
+				if (distance !== null && distance <= range) soonest = 0;
+			} else if (entry.state === "failed" && entry.reason !== null && isTransient(entry.reason)) soonest = Math.min(soonest, entry.checkedAt + backoffAfter(entry.tries) - now);
+			if (soonest === Number.POSITIVE_INFINITY) return null;
+			return Math.max(soonest, this.pausedUntil - now, 0);
+		}
+		schedule() {
+			if (this.running) return;
+			const now = Date.now();
+			const wait = this.nextWait(now);
+			if (wait === null) {
+				this.clearTimer();
+				return;
+			}
+			const at = now + Math.max(wait, 250);
+			if (this.timer !== null && this.timerAt <= at) return;
+			this.clearTimer();
+			this.timerAt = at;
+			this.timer = setTimeout(() => {
+				this.timer = null;
+				this.flush();
+			}, at - now);
+		}
+		clearTimer() {
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+		}
+		async flush() {
+			this.running = true;
+			try {
+				while (this.maySend(Date.now())) {
+					this.requeueDueFailures(Date.now());
+					const batch = this.takeBatch();
+					if (batch.length === 0) break;
+					await this.runBatch(batch);
+				}
+			} catch (error) {
+				console.error("[PDSU] lookup failed", error);
+			} finally {
+				this.running = false;
+			}
+			this.schedule();
+		}
+		requeueDueFailures(now) {
+			for (const [id, entry] of this.cache) {
+				if (entry.state !== "failed" || entry.reason === null || !isTransient(entry.reason) || now < entry.checkedAt + backoffAfter(entry.tries)) continue;
+				if (this.host.distance(id) === null) this.cache.delete(id);
+				else entry.state = "pending";
+			}
+		}
+		takeBatch() {
+			const range = this.host.range();
+			const candidates = [];
+			let order = 0;
+			for (const [id, entry] of this.cache) {
+				order += 1;
+				if (entry.state !== "pending") continue;
+				const distance = this.host.distance(id);
+				if (distance === null) this.cache.delete(id);
+				else if (distance <= range) candidates.push({
+					id,
+					distance,
+					small: entry.small,
+					order
+				});
+			}
+			candidates.sort((a, b) => a.distance === b.distance ? b.order - a.order : a.distance - b.distance);
+			const first = candidates[0];
+			if (first === void 0) return [];
+			const size = first.small ? 10 : 100;
+			return candidates.filter((candidate) => candidate.small === first.small).slice(0, size).map((candidate) => candidate.id);
+		}
+		async ask(url) {
+			const first = classifyResponse(await this.host.fetch(url));
+			if (first.kind === "posts" || !first.retryNow) return first;
+			await sleep(RETRY_DELAY_MS);
+			return classifyResponse(await this.host.fetch(url));
+		}
+		async runBatch(ids) {
+			const entries = ids.map((id) => this.cache.get(id));
+			for (const entry of entries) if (entry !== void 0) entry.state = "loading";
+			this.host.onChange(ids);
+			const found = new Map(ids.map((id) => [id, []]));
+			let below = null;
+			for (let page = 1; page <= 10; page += 1) {
+				const outcome = await this.ask(lookupUrl(this.base, ids, below));
+				if (outcome.kind === "failure") {
+					this.fail(ids, entries, outcome.reason);
+					return;
+				}
+				for (const { artworkId, post } of outcome.page.found) found.get(artworkId)?.push(post);
+				if (outcome.page.count < 200 || outcome.page.lowestId === null) {
+					this.answer(ids, entries, found, true);
+					return;
+				}
+				below = outcome.page.lowestId;
+			}
+			this.answerCapped(ids, entries, found);
+		}
+		forEachEntry(ids, entries, fn) {
+			ids.forEach((id, i) => {
+				const entry = entries[i];
+				if (entry !== void 0) fn(entry, id);
+			});
+		}
+		answer(ids, entries, found, complete) {
+			const now = Date.now();
+			this.failedBatches = 0;
+			this.forEachEntry(ids, entries, (entry, id) => {
+				entry.state = "done";
+				entry.posts = found.get(id) ?? [];
+				entry.complete = complete;
+				entry.checkedAt = now;
+				entry.tries = 0;
+				entry.reason = null;
+			});
+			this.host.onChange(ids);
+		}
+		answerCapped(ids, entries, found) {
+			const now = Date.now();
+			this.failedBatches = 0;
+			this.forEachEntry(ids, entries, (entry, id) => {
+				const posts = found.get(id) ?? [];
+				if (posts.length > 0) Object.assign(entry, {
+					state: "done",
+					posts,
+					complete: false,
+					checkedAt: now,
+					tries: 0,
+					reason: null
+				});
+				else if (entry.small) Object.assign(entry, {
+					state: "failed",
+					checkedAt: now,
+					tries: entry.tries + 1,
+					reason: "too-many-posts"
+				});
+				else Object.assign(entry, {
+					state: "pending",
+					small: true
+				});
+			});
+			this.host.onChange(ids);
+		}
+		fail(ids, entries, reason) {
+			const now = Date.now();
+			if (reason === "rate-limited") {
+				this.forEachEntry(ids, entries, (entry) => {
+					entry.state = "pending";
+				});
+				this.pausedUntil = now + PAUSE_MS;
+				this.host.onChange(ids);
+				return;
+			}
+			const failed = new Set(ids);
+			const markFailed = (entry) => {
+				Object.assign(entry, {
+					state: "failed",
+					checkedAt: now,
+					tries: entry.tries + 1,
+					reason
+				});
+			};
+			this.forEachEntry(ids, entries, markFailed);
+			if (reason === "blocked") {
+				for (const [id, entry] of this.cache) if (entry.state === "pending") {
+					markFailed(entry);
+					failed.add(id);
+				}
+				this.pausedUntil = now + PAUSE_MS;
+			} else if (isTransient(reason)) {
+				this.failedBatches += 1;
+				if (this.failedBatches >= 2) {
+					this.failedBatches = 0;
+					this.pausedUntil = now + PAUSE_MS;
+				}
+			}
+			this.host.onChange([...failed]);
+		}
+	};
+	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
+	var managerXhr = (details) => _GM_xmlhttpRequest(details);
+	function distanceToViewport(box, viewportWidth, viewportHeight) {
+		if (box.width === 0 && box.height === 0) return Number.POSITIVE_INFINITY;
+		const vertical = Math.max(0, -(box.top + box.height), box.top - viewportHeight);
+		const horizontal = Math.max(0, -(box.left + box.width), box.left - viewportWidth);
+		return Math.max(vertical, horizontal);
+	}
+	function sameBox(a, b) {
+		return Math.abs(a.left - b.left) <= 1 && Math.abs(a.top - b.top) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
+	}
+	function tileSignature(link, currentArtworkId) {
+		const pictures = Array.from(link.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "");
+		const placeholders = link.querySelectorAll("figure").length;
+		return [
+			currentArtworkId ?? "",
+			link.href,
+			pictures.join(" "),
+			String(placeholders)
+		].join("|");
+	}
+	function isPlaceholder(img) {
+		const src = img.getAttribute("src") ?? "";
+		return src === "" || src.startsWith("data:") || src.startsWith("blob:");
+	}
+	function isPositioned(element) {
+		return getComputedStyle(element).position !== "static";
+	}
+	function findCell(picture, link) {
+		const target = picture.getBoundingClientRect();
+		const stop = link.parentElement;
+		let cell = null;
+		let nearest = null;
+		for (let element = picture.parentElement; element !== null; element = element.parentElement) {
+			if (isPositioned(element)) {
+				nearest ??= element;
+				if (sameBox(element.getBoundingClientRect(), target)) cell = element;
+			}
+			if (element === stop) break;
+		}
+		return cell ?? nearest ?? link;
+	}
+	function readTile(link, currentArtworkId, signature) {
+		const artworkId = parseArtworkPage(link.href);
+		if (artworkId === null || artworkId === currentArtworkId) return null;
+		const images = Array.from(link.querySelectorAll("img"));
+		const artworkImages = images.flatMap((img) => {
+			const named = parsePixivImage(img.getAttribute("src") ?? "");
+			return named === null ? [] : [{
+				img,
+				named
+			}];
+		});
+		const own = artworkImages.find(({ named }) => named.artworkId === artworkId);
+		const image = own?.img ?? null;
+		const named = own?.named ?? null;
+		const picture = image ?? artworkImages[0]?.img ?? images.find(isPlaceholder) ?? link.querySelector("figure");
+		if (picture === null) return null;
+		return {
+			link,
+			artworkId,
+			cell: findCell(picture, link),
+			image,
+			page: named?.page ?? null,
+			date: named?.date ?? null,
+			ugoira: named?.ugoira ?? false,
+			signature
+		};
+	}
+	var SCAN_DELAY_MS = 100;
+	var POLL_MS = 2e3;
+	var SCROLL_WAKE_MS = 200;
+	var WATCHED_ATTRIBUTES = [
+		"src",
+		"href",
+		"data-tx",
+		"data-ga4-entity-id"
+	];
+	function isOwn(node) {
+		const element = node instanceof Element ? node : node.parentElement;
+		return element?.closest(`[data-pdsu-own]`) !== null && element !== null;
+	}
+	var Scanner = class {
+		host;
+		tiles = new Map();
+		byArtwork = new Map();
+		scanTimer = null;
+		wakeTimer = null;
+		pollTimer = null;
+		constructor(host) {
+			this.host = host;
+		}
+		tilesOf(artworkId) {
+			return [...this.byArtwork.get(artworkId) ?? []];
+		}
+		distance(artworkId) {
+			let nearest = null;
+			for (const tile of this.byArtwork.get(artworkId) ?? []) if (tile.cell.isConnected) {
+				const distance = distanceToViewport(tile.cell.getBoundingClientRect(), window.innerWidth, window.innerHeight);
+				nearest = nearest === null ? distance : Math.min(nearest, distance);
+			}
+			return nearest;
+		}
+		start() {
+			new MutationObserver((records) => {
+				if (records.some((record) => this.matters(record))) this.scheduleScan();
+			}).observe(document.documentElement, {
+				childList: true,
+				subtree: true,
+				attributes: true,
+				attributeFilter: WATCHED_ATTRIBUTES
+			});
+			const onMove = () => {
+				this.scheduleWake();
+			};
+			document.addEventListener("scroll", onMove, {
+				capture: true,
+				passive: true
+			});
+			window.addEventListener("resize", onMove, { passive: true });
+			document.addEventListener("visibilitychange", () => {
+				this.onVisibility();
+			});
+			window.addEventListener("online", () => {
+				this.host.returned();
+			});
+			this.onVisibility();
+			this.scan();
+		}
+		scan() {
+			const current = parseArtworkPage(location.href);
+			const seen = new Set();
+			const found = [];
+			const links = document.querySelectorAll("a[href*=\"/artworks/\"]");
+			for (const link of links) {
+				if (isOwn(link)) continue;
+				seen.add(link);
+				const signature = tileSignature(link, current);
+				const known = this.tiles.get(link);
+				if (known?.signature === signature) continue;
+				if (known !== void 0) this.remove(known);
+				const tile = readTile(link, current, signature);
+				if (tile !== null) {
+					this.add(tile);
+					found.push(tile.artworkId);
+				}
+			}
+			for (const [link, tile] of this.tiles) if (!seen.has(link)) this.remove(tile);
+			if (found.length > 0) this.host.found(found);
+		}
+		matters(record) {
+			if (isOwn(record.target)) return false;
+			if (record.type === "attributes") return true;
+			return Array.from(record.addedNodes).some((node) => node instanceof Element && !isOwn(node));
+		}
+		onVisibility() {
+			const shown = document.visibilityState === "visible";
+			if (shown && this.pollTimer === null) this.pollTimer = setInterval(() => {
+				this.scan();
+			}, POLL_MS);
+			else if (!shown && this.pollTimer !== null) {
+				clearInterval(this.pollTimer);
+				this.pollTimer = null;
+			}
+			if (shown) {
+				this.scan();
+				this.host.returned();
+			}
+		}
+		scheduleScan() {
+			if (this.scanTimer !== null) return;
+			this.scanTimer = setTimeout(() => {
+				this.scanTimer = null;
+				this.scan();
+			}, SCAN_DELAY_MS);
+		}
+		scheduleWake() {
+			if (this.wakeTimer !== null) return;
+			this.wakeTimer = setTimeout(() => {
+				this.wakeTimer = null;
+				this.host.moved();
+			}, SCROLL_WAKE_MS);
+		}
+		add(tile) {
+			this.tiles.set(tile.link, tile);
+			const set = this.byArtwork.get(tile.artworkId) ?? new Set();
+			set.add(tile);
+			this.byArtwork.set(tile.artworkId, set);
+			tile.cell.dataset["pdsuArtwork"] = tile.artworkId;
+		}
+		remove(tile) {
+			this.tiles.delete(tile.link);
+			const set = this.byArtwork.get(tile.artworkId);
+			set?.delete(tile);
+			if (set?.size === 0) this.byArtwork.delete(tile.artworkId);
+			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) {
+				delete tile.cell.dataset["pdsuArtwork"];
+				delete tile.cell.dataset["pdsuState"];
+			}
+		}
+	};
+	var DANBOORU_URL = "https://danbooru.donmai.us/";
+	function main() {
+		if (!isMobileBrowser(readBrowserInfo(navigator))) {
+			console.info(`[PDSU] v0.2.0 idle: not a mobile browser`);
+			return;
+		}
+		document.documentElement.dataset["pdsu"] = "0.2.0";
+		console.info(`[PDSU] v0.2.0 loaded`);
+		let scanner = null;
+		const lookup = new Lookup({
+			fetch: async (url) => gmFetch(managerXhr, url),
+			distance: (id) => scanner?.distance(id) ?? null,
+			range: () => window.innerHeight,
+			isVisible: () => document.visibilityState === "visible",
+			isOnline: () => navigator.onLine,
+			onChange: (ids) => {
+				for (const id of ids) {
+					const state = lookup.get(id)?.state;
+					for (const tile of scanner?.tilesOf(id) ?? []) if (state === void 0) delete tile.cell.dataset["pdsuState"];
+					else tile.cell.dataset["pdsuState"] = state;
+				}
+			}
+		}, DANBOORU_URL);
+		scanner = new Scanner({
+			found: (ids) => {
+				lookup.want(ids);
+				for (const id of ids) {
+					const state = lookup.get(id)?.state;
+					for (const tile of scanner?.tilesOf(id) ?? []) if (state !== void 0) tile.cell.dataset["pdsuState"] = state;
+				}
+			},
+			moved: () => {
+				lookup.wake();
+			},
+			returned: () => {
+				lookup.resume();
+			}
+		});
+		scanner.start();
 	}
 	main();
 })();
