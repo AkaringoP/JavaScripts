@@ -293,22 +293,24 @@ describe('keeping the bars right', () => {
     await session.close();
   });
 
-  it('takes the bar off a thumbnail of the artwork the page moves to', async () => {
+  it('keeps the bar on a thumbnail of the artwork the page moves to', async () => {
     const one = excerpt('touch-list', 'one page, no badge');
     const session = await run(
       browser,
       touchList(as(one, 811).html + as(one, 812).html),
     );
     // The touch app moves between artworks in the page; a thumbnail of the
-    // artwork it moves to is left to the artwork page.
+    // artwork it moves to is still one (the artist's other works list the
+    // work shown as well).
     await session.page.evaluate(() => {
       history.pushState(null, '', '/artworks/811');
     });
     await session.page.waitForTimeout(2500);
-    expect(await markedIds(session.page)).toEqual(['812']);
+    expect(await markedIds(session.page)).toEqual(['811', '812']);
     expect(await session.page.$$eval('.pdsu-bar', found => found.length)).toBe(
-      1,
+      2,
     );
+    expect(session.requests).toHaveLength(1);
     await session.close();
   });
 

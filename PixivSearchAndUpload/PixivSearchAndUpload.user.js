@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.11.0
+// @version      0.12.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -820,8 +820,7 @@
 		const artworkId = parseArtworkPage(link.href);
 		if (artworkId === null) return null;
 		if (link.closest(".work-main-image") !== null) return null;
-		const isPage = link.closest(PAGE_CELL) !== null;
-		if (isPage || artworkId === currentArtworkId) return isPage && artworkId === currentArtworkId ? readPage(link, artworkId, signature) : null;
+		if (link.closest(PAGE_CELL) !== null) return artworkId === currentArtworkId ? readPage(link, artworkId, signature) : null;
 		const images = Array.from(link.querySelectorAll("img"));
 		const artworkImages = images.flatMap((img) => {
 			const named = parsePixivImage(img.getAttribute("src") ?? "");
@@ -2119,11 +2118,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.11.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.12.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.11.0";
-		console.info(`[PDSU] v0.11.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.12.0";
+		console.info(`[PDSU] v0.12.0 loaded`);
 		let settings = readSettings((key) => _GM_getValue(key));
 		const base = settings.danbooruUrl;
 		let styled = false;

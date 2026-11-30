@@ -764,7 +764,7 @@ describe('keeping the buttons right', () => {
     await session.close();
   });
 
-  it('takes the button off a thumbnail that stops being one', async () => {
+  it('keeps the button on a thumbnail of the artwork the page moves to', async () => {
     const {html} = thumbnails(
       excerpt('touch-list', 'one page, no badge'),
       670,
@@ -775,7 +775,7 @@ describe('keeping the buttons right', () => {
       history.pushState(null, '', '/artworks/670');
     });
     await session.page.waitForTimeout(2500);
-    expect(await session.page.locator('.pdsu-upload').count()).toBe(1);
+    expect(await session.page.locator('.pdsu-upload').count()).toBe(2);
     await session.close();
   });
 });

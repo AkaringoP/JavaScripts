@@ -142,7 +142,7 @@ describe('the scan', () => {
     const one = excerpt('touch-list', 'one page, no badge');
     const related = thumbnails(one, 400, 3);
     // The artist's other works list the artwork shown too: that thumbnail
-    // is left alone, as the artwork page shows its state.
+    // is one like the others, and stands for the whole work.
     const itself = thumbnails(one, 100000001, 1);
     const session = await run(
       browser,
@@ -154,7 +154,30 @@ describe('the scan', () => {
     expect(await markedIds(session.page)).toEqual([
       ...Array<string>(4).fill('100000001'),
       ...related.ids,
+      '100000001',
     ]);
+    const own = await session.page.evaluate(() => {
+      const cell = document.querySelector(
+        '.works-grid-list [data-pdsu-artwork="100000001"]',
+      );
+      const button = cell?.querySelector(':scope > .pdsu-upload');
+      button?.dispatchEvent(new PointerEvent('pointerdown'));
+      return {
+        bar: cell
+          ?.querySelector(':scope > .pdsu-bar')
+          ?.getAttribute('aria-label'),
+        segments: cell?.querySelectorAll(':scope > .pdsu-bar > .pdsu-bar-seg')
+          .length,
+        uploads: new URL(button?.getAttribute('href') ?? 'x:').searchParams.get(
+          'url',
+        ),
+      };
+    });
+    expect(own).toEqual({
+      bar: 'Not on Danbooru',
+      segments: 1,
+      uploads: 'https://www.pixiv.net/artworks/100000001',
+    });
     // The related works sit under the pages, two screens down: looked up
     // with the artwork, in one request.
     expect(askedIds(session).sort(byText)).toEqual(

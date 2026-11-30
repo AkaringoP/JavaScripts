@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and lets you start an upload with one tap. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v0.11.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v0.12.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 **Pre-release.** Everything below is checked in a browser harness built from pixiv's real markup, and it is being tried on a phone now; 1.0.0 follows that (see [Open items](#open-items)).
 
@@ -42,6 +42,7 @@ Bars are drawn, and artworks looked up, five screens ahead of where you are. The
 
 - **The summary bar** sits above the row with the like and bookmark buttons. A work of up to 8 pages has one segment per page; a longer work, a single picture and a ugoira have one. Tap a segment to read it for a moment: `Page 2 is not on Danbooru (other pages are)`, `12 of 80 pages on Danbooru`, `On Danbooru, but an older version (2020-05-05)`, `Lookup failed: Danbooru did not answer in time`.
 - **After "See all"**, every page has a bar of its own, judged for that page alone, and its own upload button.
+- **The artist's other works** under the picture list the work you are looking at as well. Its thumbnail there has a bar and an upload button like the rest; the button uploads the whole work.
 
 ## In pixiv's viewers
 
@@ -142,7 +143,7 @@ Google TypeScript Style through [gts](https://github.com/google/gts), made as st
 
 `src/scan/`. One rule for all three markups, no table of page paths:
 
-- A **thumbnail** is a link to an artwork's page (`/artworks/<id>`) that holds a picture of that artwork, or a placeholder for one (an `img` with a `data:` address, or the Next.js app's `figure`). The ID comes from the link, never from an image file name, which may be a user's. Links to the artwork the page itself shows are left to the artwork page (below); links without a picture (titles) and links whose only picture is not an artwork (profile images) are not thumbnails.
+- A **thumbnail** is a link to an artwork's page (`/artworks/<id>`) that holds a picture of that artwork, or a placeholder for one (an `img` with a `data:` address, or the Next.js app's `figure`). The ID comes from the link, never from an image file name, which may be a user's. A link to the artwork the page itself shows is a thumbnail like any other (the artist's other works, under the picture, list the work itself), except on the main picture and in the list of pages, which the artwork page reads its own way (below). Links without a picture (titles) and links whose only picture is not an artwork (profile images) are not thumbnails.
 - Its **cell**, where its state is shown, is of the positioned elements from the picture up to the link's parent the outermost one that covers the picture exactly. It is the same element whether the picture or its placeholder is in place.
 - A link's **signature** (the page's artwork, the link's address, its pictures' addresses, its placeholders) tells when a reused element shows another artwork or its picture arrived: then it is read again. A picture of another artwork in a link is what a reused element shows for a moment; the thumbnail is kept, without that picture's page and date, until the picture follows.
 - A scan runs at start, when elements are added or removed (not the script's own coming), when `src`, `href`, `data-tx` or `data-ga4-entity-id` change, and every 2 s while the tab is shown, for what no change of those kinds tells (a section shown by a class, the address changing first). A link is read once; it is read again when something inside it changed, when it comes back into the page, or when the page moves to another artwork. A scan with nothing new is one query for the links and a look at each thumbnail known.
@@ -156,7 +157,7 @@ On an artwork page (touch app), `src/scan/work.ts` and `tile.ts`:
 - The **summary** is keyed on the details view's row of reactions (`.illust-details-view .work-interactions`) and goes just above the part of the view that holds it. Its artwork is the address's; it shows only once the main picture's `data-tx`, or after "See all" every page's link, names that artwork, so it goes away while the touch app moves between artworks (the address changes first) and on leaving the page. Its page count is the counter on the main picture ("1/4"), or the number of pages listed after "See all", which removes the counter; one without a counter has one page. The version is the date in the main picture's or the pages' addresses.
 - The **zoom viewer** (`.illust-details-big`, the address's fragment `#big_<page>`) takes the place of the details view, so the summary goes while it is open. Its picture (`img.scaled-image`, by the address of the original) is what the round button stands for; like the summary it is at no distance, wherever its element lies in the page. It stands for its page of the work, or for the whole work when the work has one page. The viewer does not say how many there are: the scanner remembers what the last summary read said.
 - A **page of the vertical viewer** (`#manga-viewer .page-container`) holds that page's sample and, once loaded, its original; the first picture in the box that names the artwork is the one uploaded. It gets an upload button and no bar. Its box is made a positioned one when it is not (the capture recorded no styles there).
-- A **page** is a link to the artwork shown inside `.manga-page`, the list "See all" shows. Its page and version come from its picture's address, which is a small picture of the same page (`c/100x100/…_p2_…`) until the page comes near. Links inside that list to another artwork (the list of the artwork left behind) are nothing. A thumbnail of the artwork shown elsewhere (the artist's other works list it too) is left alone.
+- A **page** is a link to the artwork shown inside `.manga-page`, the list "See all" shows. Its page and version come from its picture's address, which is a small picture of the same page (`c/100x100/…_p2_…`) until the page comes near. Links inside that list to another artwork (the list of the artwork left behind) are nothing. A thumbnail of the artwork shown elsewhere (the artist's other works list it too) is a thumbnail like the others, with a bar and a button for the whole work.
 
 ### How a lookup works
 
@@ -198,7 +199,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **One page.** A thumbnail standing for one page is Found with a post of that page, Revised with a post of that page in an older version only, Partly when the only posts name no page, and Missing otherwise.
 - **Hidden posts.** Deleted or banned posts still count; the words say so. The post a bar stands for is the first active one, else deleted, else banned.
 - **Read in part.** When a work had more posts than were read (see the lookup's page limit), its words say so.
-- The page is written to only when what a bar shows changes, or when the page removed the bar; a bar that changes is updated in place. The style is added with the first bar. A thumbnail that stops being one (in-page navigation to its artwork) loses its bar.
+- The page is written to only when what a bar shows changes, or when the page removed the bar; a bar that changes is updated in place. The style is added with the first bar. A link that stops being a thumbnail (it comes to point somewhere else) loses its bar.
 - **No pulse on pictures.** A bar over a picture shows Checking still. A pulse started on each thumbnail that came near was the largest single cost of the script on a scrolling list (see "What it costs"). The summary and the fixed button pulse, and an answer looked up again pulses everywhere.
 - **Artwork page.** The summary has a segment for each page of a work of up to 8 pages, each judged like a page of its own, and one segment for a longer work ("12 of 80 pages on Danbooru"), a single page or a ugoira. Its words are those of the whole work. A page after "See all" is judged alone: Missing when only other pages are posted. The summary is not over a picture: it keeps the full band, 6px of state and 12px in all, inset 12px like the row below it.
 
@@ -440,6 +441,7 @@ Not seen yet: muted or hidden works.
 | 0.9.0 | `aea2df9`, `2242ab2` | Drawing and lookups near the screen only; the cost measured against the Mod |
 | 0.10.0 | `bdc06bf` | From the first look on a phone: bars over pictures as a strip along the bottom edge; the round button moved from the artwork page to the zoom viewer, for the picture viewed; upload buttons on the pages of the vertical viewer |
 | 0.11.0 | `ae05387` | The buttons on the vertical viewer's pages show each page's state on their ring |
+| 0.12.0 | | A thumbnail of the artwork shown gets its bar and button like any other |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

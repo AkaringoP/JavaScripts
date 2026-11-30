@@ -92,9 +92,10 @@ export function readPageInfo(cell: HTMLElement): PageInfo {
 /**
  * What a link shows now. The touch app keeps elements and changes their
  * addresses when it moves between artworks; the Next.js app swaps a
- * placeholder for the picture once it comes near the screen. What a link
- * to the artwork the page shows is depends on that artwork, so the
- * signature of a link whose address has its number names it.
+ * placeholder for the picture once it comes near the screen. Whether a
+ * link in the list of pages is a page depends on the artwork the page
+ * shows, so the signature of a link whose address has that artwork's
+ * number names it.
  */
 export function tileSignature(
   link: HTMLAnchorElement,
@@ -191,11 +192,14 @@ function readPage(
 
 /**
  * Reads a link as a thumbnail, or as a page of the artwork shown. Null when
- * it is neither: a link to another kind of page, to the artwork shown
- * outside its list of pages (the summary shows that), in that list or on
- * the main picture but to another artwork (the artwork page left behind,
- * while the touch app catches up with the address), or with no picture of
- * an artwork (a title, a profile image).
+ * it is neither: a link to another kind of page, a link on the main picture
+ * (the artwork page reads that itself), a link in the list of pages to
+ * another artwork (the artwork page left behind, while the touch app
+ * catches up with the address), or one with no picture of an artwork (a
+ * title, a profile image).
+ *
+ * A thumbnail of the artwork shown is one like any other: the artist's
+ * other works, under the picture, list the work itself too.
  *
  * A picture of another artwork is what a reused element shows for a moment,
  * between the touch app changing its link and its picture: the thumbnail is
@@ -213,9 +217,8 @@ export function readTile(
   if (link.closest(MAIN_BOX) !== null) {
     return null;
   }
-  const isPage = link.closest(PAGE_CELL) !== null;
-  if (isPage || artworkId === currentArtworkId) {
-    return isPage && artworkId === currentArtworkId
+  if (link.closest(PAGE_CELL) !== null) {
+    return artworkId === currentArtworkId
       ? readPage(link, artworkId, signature)
       : null;
   }
