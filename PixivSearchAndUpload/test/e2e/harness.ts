@@ -1,0 +1,326 @@
+// Runs the built userscript in a browser, as a userscript manager would on
+// www.pixiv.net: Playwright Chromium, a page served by the test, stand-ins
+// for the GM_* functions, and every request the script makes answered by
+// the scenario.
+import {existsSync, readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+
+import {chromium} from 'playwright-core';
+import type {Browser, BrowserContextOptions, Page} from 'playwright-core';
+
+/** The bundle "npm run bundle" writes. */
+const BUNDLE = fileURLToPath(
+  new URL('../../PixivSearchAndUpload.user.js', import.meta.url),
+);
+
+/** The browser installed in the cloud environment, when there. */
+const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
+
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAC' +
+    'hwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** A browser to run scenarios as. */
+export interface Profile {
+  readonly name: string;
+  readonly context: BrowserContextOptions;
+  /**
+   * Firefox and Safari have no navigator.userAgentData. Chromium, which runs
+   * the scenarios, does, so it is taken away for their profiles.
+   */
+  readonly hideUaData: boolean;
+}
+
+/** The phone the DOM captures were made on. */
+export const FIREFOX_PHONE: Profile = {
+  name: 'Firefox for Android',
+  context: {
+    viewport: {width: 378, height: 675},
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (Android 17; Mobile; rv:160.0) Gecko/160.0 Firefox/160.0',
+  },
+  hideUaData: true,
+};
+
+/** A phone whose browser has userAgentData. */
+export const CHROME_PHONE: Profile = {
+  name: 'Chrome for Android',
+  context: {
+    viewport: {width: 412, height: 915},
+    deviceScaleFactor: 2.625,
+    hasTouch: true,
+    isMobile: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
+  },
+  hideUaData: false,
+};
+
+/** A desktop browser without userAgentData. */
+export const FIREFOX_DESKTOP: Profile = {
+  name: 'Firefox on a desktop',
+  context: {
+    viewport: {width: 1280, height: 800},
+    hasTouch: false,
+    isMobile: false,
+    userAgent:
+      'Mozilla/5.0 (X11; Linux x86_64; rv:160.0) Gecko/20100101 Firefox/160.0',
+  },
+  hideUaData: true,
+};
+
+/** A desktop browser with userAgentData. */
+export const CHROME_DESKTOP: Profile = {
+  name: 'Chrome on a desktop',
+  context: {
+    viewport: {width: 1280, height: 800},
+    hasTouch: false,
+    isMobile: false,
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+  },
+  hideUaData: false,
+};
+
+/** A request the userscript made through GM_xmlhttpRequest. */
+export interface StubRequest {
+  readonly url: string;
+  readonly method: string;
+}
+
+/** What a scenario lets a request end in. */
+export type StubReply =
+  | {readonly kind: 'reply'; readonly status: number; readonly body: string}
+  | {readonly kind: 'error'}
+  | {readonly kind: 'timeout'};
+
+/** Decides how a request ends. */
+export type Responder = (request: StubRequest) => StubReply;
+
+/** What the stand-ins keep in the page for scenarios to read. */
+export interface PageState {
+  /** DOM mutation records since the page loaded. */
+  mutations: number;
+  /** Addresses passed to GM_openInTab. */
+  readonly opened: string[];
+  /** Labels passed to GM_registerMenuCommand. */
+  readonly menu: string[];
+  /** The values of GM_setValue. */
+  readonly store: Record<string, unknown>;
+}
+
+declare global {
+  /** What installStandIns() adds to the page's window. */
+  interface Window {
+    pdsuTest: PageState;
+    pdsuRequest: (url: string, method: string) => Promise<StubReply>;
+  }
+}
+
+/** How to open a page. */
+export interface OpenOptions {
+  /** The path on www.pixiv.net. "/" when left out. */
+  readonly path?: string;
+  /** FIREFOX_PHONE when left out. */
+  readonly profile?: Profile;
+  /** The page's <body> content. An empty React-style root when left out. */
+  readonly body?: string;
+  /** Answers the script's requests. Every request fails when left out. */
+  readonly responder?: Responder;
+}
+
+/** An open page and what was seen in it. */
+export interface Session {
+  readonly page: Page;
+  /** Uncaught errors and console.error lines. */
+  readonly errors: string[];
+  /** Other console lines. */
+  readonly logs: string[];
+  /** The requests made through GM_xmlhttpRequest. */
+  readonly requests: StubRequest[];
+  /** Closes the page and its browser context. */
+  readonly close: () => Promise<void>;
+}
+
+/** Starts the browser the scenarios run in. */
+export async function launch(): Promise<Browser> {
+  const fromEnv = process.env['PDSU_CHROMIUM'];
+  if (fromEnv !== undefined && fromEnv !== '') {
+    return chromium.launch({executablePath: fromEnv});
+  }
+  if (existsSync(PREINSTALLED_CHROMIUM)) {
+    return chromium.launch({executablePath: PREINSTALLED_CHROMIUM});
+  }
+  // The browser of "npx playwright-core install chromium".
+  return chromium.launch();
+}
+
+/**
+ * Runs in the page before any of its scripts: the GM_* stand-ins and the
+ * state scenarios read. Everything it uses has to be inside it, since only
+ * its source text reaches the page.
+ */
+function installStandIns(hideUaData: boolean): void {
+  if (hideUaData) {
+    Object.defineProperty(Navigator.prototype, 'userAgentData', {
+      get: () => undefined,
+      configurable: true,
+    });
+  }
+  const state: PageState = {mutations: 0, opened: [], menu: [], store: {}};
+  window.pdsuTest = state;
+  new MutationObserver(records => {
+    state.mutations += records.length;
+  }).observe(document, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    characterData: true,
+  });
+
+  /** The part of GM_xmlhttpRequest's argument the stand-in honours. */
+  interface Details {
+    readonly url: string;
+    readonly method?: string;
+    readonly onload?: (response: {
+      status: number;
+      responseText: string;
+    }) => void;
+    readonly onerror?: (response: {status: number}) => void;
+    readonly ontimeout?: () => void;
+  }
+
+  Object.assign(window, {
+    GM_info: {scriptHandler: 'Tampermonkey', version: '5.5.0'},
+    GM_getValue: (key: string, fallback: unknown): unknown =>
+      key in state.store ? state.store[key] : fallback,
+    GM_setValue: (key: string, value: unknown): void => {
+      state.store[key] = value;
+    },
+    GM_deleteValue: (key: string): void => {
+      // The store is a plain dictionary.
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete state.store[key];
+    },
+    GM_addStyle: (css: string): HTMLStyleElement => {
+      const style = document.createElement('style');
+      style.textContent = css;
+      document.head.append(style);
+      return style;
+    },
+    GM_openInTab: (url: string): void => {
+      state.opened.push(url);
+    },
+    GM_registerMenuCommand: (label: string): string => {
+      state.menu.push(label);
+      return label;
+    },
+    GM_xmlhttpRequest: (details: Details): {abort: () => void} => {
+      let aborted = false;
+      void window
+        .pdsuRequest(details.url, details.method ?? 'GET')
+        .then(reply => {
+          if (aborted) {
+            return;
+          }
+          switch (reply.kind) {
+            case 'reply':
+              details.onload?.({
+                status: reply.status,
+                responseText: reply.body,
+              });
+              break;
+            case 'error':
+              details.onerror?.({status: 0});
+              break;
+            case 'timeout':
+              details.ontimeout?.();
+              break;
+          }
+        });
+      return {
+        abort: (): void => {
+          aborted = true;
+        },
+      };
+    },
+  });
+}
+
+/** The page pixiv is replaced with. */
+function documentHtml(body: string): string {
+  return (
+    '<!doctype html><html lang="ko"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    `<title>pixiv</title></head><body>${body}</body></html>`
+  );
+}
+
+/**
+ * Opens a page of www.pixiv.net. The userscript is not running yet: see
+ * runUserscript().
+ */
+export async function openPixiv(
+  browser: Browser,
+  options: OpenOptions = {},
+): Promise<Session> {
+  const profile = options.profile ?? FIREFOX_PHONE;
+  const body = options.body ?? '<div id="root"></div>';
+  const responder = options.responder ?? ((): StubReply => ({kind: 'error'}));
+  const context = await browser.newContext(profile.context);
+  const errors: string[] = [];
+  const logs: string[] = [];
+  const requests: StubRequest[] = [];
+  await context.exposeFunction(
+    'pdsuRequest',
+    (url: string, method: string): StubReply => {
+      const request = {url, method};
+      requests.push(request);
+      return responder(request);
+    },
+  );
+  await context.addInitScript(installStandIns, profile.hideUaData);
+  await context.route('**/*', async route => {
+    const request = route.request();
+    if (request.resourceType() === 'document') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: documentHtml(body),
+      });
+    } else if (request.resourceType() === 'image') {
+      await route.fulfill({status: 200, contentType: 'image/png', body: PNG});
+    } else {
+      await route.fulfill({status: 204, body: ''});
+    }
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(`pageerror: ${error.message}`));
+  page.on('console', message => {
+    (message.type() === 'error' ? errors : logs).push(message.text());
+  });
+  await page.goto(`https://www.pixiv.net${options.path ?? '/'}`);
+  return {
+    page,
+    errors,
+    logs,
+    requests,
+    close: async () => {
+      await context.close();
+    },
+  };
+}
+
+/**
+ * Runs the built userscript in the page, as a manager does once the page
+ * has loaded. It is evaluated, not added as a <script>, so that it changes
+ * nothing in the page by itself.
+ */
+export async function runUserscript(session: Session): Promise<void> {
+  await session.page.evaluate(readFileSync(BUNDLE, 'utf8'));
+}
