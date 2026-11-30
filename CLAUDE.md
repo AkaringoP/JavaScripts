@@ -34,6 +34,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 - **Report changed files after each task**: Clearly state which files were changed and how
 - **One task at a time**: Do not mix multiple tasks in a single session
 - **Preserve UserScript headers**: Do not arbitrarily modify metadata blocks such as `@version`, `@match`, `@grant`
+- **Check the Danbooru source**: Every script here builds on Danbooru. Before relying on how Danbooru behaves (search syntax and limits, API fields, upload URLs, source parsing, rate limits), look it up in the `danbooru/danbooru` codebase (in cloud sessions the `AkaringoP/danbooru` fork is checked out next to this repository) and record the commit checked. Confirm on the live site what the source cannot show (tag data, limits in front of the app)
 
 ## Multi-Model Workflow
 When multiple tasks are queued, use a two-model pipeline:
