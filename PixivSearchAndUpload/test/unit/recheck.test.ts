@@ -158,6 +158,21 @@ describe('Rechecker: after a return to the tab', () => {
     expect(storedIds(r)).toEqual([]);
   });
 
+  it('counts afresh for an upload another tab watches after this one gave up', async () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    for (let i = 0; i < 5; i++) {
+      r.rechecker.returned();
+      await wait(60_000);
+    }
+    expect(storedIds(r)).toEqual([]);
+    // Opened for upload again, from another tab.
+    r.store.value = JSON.stringify([['111', {t0: Date.now(), n0: 0}]]);
+    r.rechecker.returned();
+    expect(r.refreshed).toHaveLength(WATCH_MAX_CHECKS + 1);
+    expect(storedIds(r)).toEqual(['111']);
+  });
+
   it('does not count a pass that could not look the upload up', async () => {
     const r = rig();
     r.rechecker.watch('333');

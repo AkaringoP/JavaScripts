@@ -206,6 +206,36 @@ describe('the pages after "See all"', () => {
     await session.close();
   });
 
+  it('pulse on the summary and the fixed button while the work is looked up, not on each page', async () => {
+    const session = await run(browser, artworkPage(VIEWS.expanded, 530).body, {
+      path: '/artworks/530',
+      responder: async () => new Promise<StubReply>(() => undefined),
+    });
+    const pulsing = await session.page.evaluate(() =>
+      Object.fromEntries(
+        Object.entries({
+          summary: '.pdsu-summary > .pdsu-bar-seg',
+          fixed: '.pdsu-fixed',
+          pages: '.manga-page > .pdsu-bar > .pdsu-bar-seg',
+        }).map(([name, selector]) => [
+          name,
+          [...document.querySelectorAll(selector)].map(element =>
+            [
+              element.getAttribute('data-state'),
+              getComputedStyle(element).animationName,
+            ].join(' '),
+          ),
+        ]),
+      ),
+    );
+    expect(pulsing).toEqual({
+      summary: Array.from({length: 4}, () => 'checking pdsu-pulse'),
+      fixed: ['checking pdsu-pulse'],
+      pages: Array.from({length: 4}, () => 'checking none'),
+    });
+    await session.close();
+  });
+
   it('are counted once "See all" lists them, even when the picture goes first', async () => {
     const id = 716;
     const before = artworkPage(VIEWS.multi, id);

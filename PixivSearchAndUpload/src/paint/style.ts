@@ -34,6 +34,12 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * picture. Each state has its own shape as well as colour, on each segment
  * and on the fixed button's ring.
  *
+ * A work that is looked up pulses on its artwork page: the summary and the
+ * fixed button. The bars over pictures show the thin line still: a pulse
+ * started on each thumbnail that comes near was the largest single cost of
+ * the script on a scrolling list. An answer that is looked up again pulses
+ * everywhere.
+ *
  * The upload button takes the top-left corner of a picture, 40px to tap,
  * over pixiv's R-18 badge or rank. The fixed button stays in the
  * bottom-left corner of the screen, where pixiv's mobile pages keep
@@ -120,7 +126,7 @@ export const STYLE = `
     background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
       center / 100% 2px no-repeat;
   }
-  .${SEGMENT_CLASS}[data-state="checking"],
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS}[data-state="checking"],
   .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
   .${FIXED_CLASS}[data-state="checking"],
   .${FIXED_CLASS}[data-rechecking] {
@@ -268,7 +274,7 @@ export const STYLE = `
     to { opacity: 0.35; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .${SEGMENT_CLASS}[data-state="checking"],
+    .${SUMMARY_CLASS} > .${SEGMENT_CLASS}[data-state="checking"],
     .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
     .${FIXED_CLASS}[data-state="checking"],
     .${FIXED_CLASS}[data-rechecking] {

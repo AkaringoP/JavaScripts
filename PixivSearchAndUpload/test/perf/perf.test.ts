@@ -6,7 +6,7 @@
 //
 //   PDSU_PERF_SIZES=100,600    thumbnails per page (default 100,600,1500)
 //   PDSU_PERF_LAYOUTS=touch    layouts, by the start of their name
-//   PDSU_PERF_SUBJECTS=new     scripts: new, mod, base
+//   PDSU_PERF_SUBJECTS=new     scripts: new, mod, base, none (the page alone)
 //   PDSU_PERF_BASE=<file>      an earlier build of the userscript, as "base"
 //   PDSU_PERF_OUT=<file>       also writes the tables there
 import {existsSync, readFileSync, writeFileSync} from 'node:fs';
@@ -111,6 +111,8 @@ const SUBJECTS: readonly Subject[] = [
         },
       ]
     : []),
+  // What the page costs by itself: the rest is read against it.
+  {name: 'none', start: async () => Promise.resolve(), pass: 'undefined'},
 ];
 
 /** A kind of page to measure on. */

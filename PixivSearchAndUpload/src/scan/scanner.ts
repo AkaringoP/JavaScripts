@@ -33,11 +33,15 @@ const LINK = 'a[href*="/artworks/"]';
 const NEAR_VIEWPORTS = 1;
 /**
  * When a tile is near, every tile within this many viewport heights is
- * handed on with it. Each time the script draws on a list the browser lays
- * the whole list out again (pixiv's lists are one run of inline boxes), so
- * it draws on a few screens at a go, not on a row at a time.
+ * handed on with it. Each time the script changes a list the browser lays
+ * it out and paints it again, the whole of it (pixiv's lists are one run
+ * of inline boxes), at a cost that follows the length of the page: so it
+ * draws on a few screens at a go, not on a row at a time. Five, not three,
+ * took a fifth off the main thread's time on a scrolling list of 1,500
+ * thumbnails; eight took no more off. On a phone, six screens of a list of
+ * three columns are under the 100 artworks of one request.
  */
-const AHEAD_VIEWPORTS = 3;
+const AHEAD_VIEWPORTS = 5;
 
 /** What the scanner hands its findings to. */
 export interface ScanHost {
@@ -227,12 +231,8 @@ export class Scanner {
     }
     const look = (link: HTMLAnchorElement): void => {
       this.seen.add(link);
-      if (!isOwn(link)) {
-        const signature = tileSignature(link, current);
-        this.consider(link, signature, () =>
-          readTile(link, current, signature),
-        );
-      }
+      const signature = tileSignature(link, current);
+      this.consider(link, signature, () => readTile(link, current, signature));
     };
     for (const link of this.dirty) {
       if (link instanceof HTMLAnchorElement && link.isConnected) {
@@ -395,8 +395,6 @@ export class Scanner {
   /** Forgets a tile, and tells the host if it was handed on. */
   private forget(tile: Tile): void {
     this.tiles.delete(tile.key);
-    // Read again if it comes back (a list the page kept and puts back).
-    this.seen.delete(tile.key);
     takeFrom(this.byArtwork, tile.artworkId, tile);
     if (tile.cell.dataset['pdsuArtwork'] === tile.artworkId) {
       delete tile.cell.dataset['pdsuArtwork'];

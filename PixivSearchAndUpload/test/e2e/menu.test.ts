@@ -87,10 +87,9 @@ describe('the menu', () => {
       'danbooru.donmai.us',
       'testbooru.donmai.us',
     ]);
-    const href = await session.page
-      .locator('.pdsu-upload')
-      .first()
-      .getAttribute('href');
+    const button = session.page.locator('.pdsu-upload').first();
+    await button.dispatchEvent('pointerdown');
+    const href = await button.getAttribute('href');
     expect(href?.startsWith('https://testbooru.donmai.us/uploads/new')).toBe(
       true,
     );

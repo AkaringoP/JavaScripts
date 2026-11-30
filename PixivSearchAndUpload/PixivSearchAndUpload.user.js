@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.8.0
+// @version      0.9.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -938,7 +938,7 @@
     background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
       center / 100% 2px no-repeat;
   }
-  .${SEGMENT_CLASS}[data-state="checking"],
+  .${SUMMARY_CLASS} > .${SEGMENT_CLASS}[data-state="checking"],
   .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
   .${FIXED_CLASS}[data-state="checking"],
   .${FIXED_CLASS}[data-rechecking] {
@@ -1086,7 +1086,7 @@
     to { opacity: 0.35; }
   }
   @media (prefers-reduced-motion: reduce) {
-    .${SEGMENT_CLASS}[data-state="checking"],
+    .${SUMMARY_CLASS} > .${SEGMENT_CLASS}[data-state="checking"],
     .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
     .${FIXED_CLASS}[data-state="checking"],
     .${FIXED_CLASS}[data-rechecking] {
@@ -1224,7 +1224,8 @@
 			this.prepare();
 			const button = placed?.button ?? this.create();
 			button.dataset["artwork"] = tile.artworkId;
-			button.href = url;
+			button.dataset["url"] = url;
+			if (button.hasAttribute("href")) button.href = url;
 			button.toggleAttribute("data-posted", posted);
 			button.setAttribute("aria-label", posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru");
 			if (placed === void 0) {
@@ -1246,9 +1247,13 @@
 		}
 		create() {
 			const button = createLink(UPLOAD_CLASS);
+			button.setAttribute("role", "link");
 			button.append(iconOf(ICONS.upload));
+			button.addEventListener("pointerdown", () => {
+				button.href = button.dataset["url"] ?? "";
+			});
 			onTap(button, () => {
-				this.upload(button.href, button.dataset["artwork"] ?? "");
+				this.upload(button.dataset["url"] ?? "", button.dataset["artwork"] ?? "");
 			});
 			return button;
 		}
@@ -1605,6 +1610,7 @@
 				this.checks.set(id, checks);
 				return checks >= 12;
 			}).forEach(([id]) => watched.delete(id));
+			[...this.checks.keys()].filter((id) => !watched.has(id)).forEach((id) => this.checks.delete(id));
 			const value = JSON.stringify([...watched]);
 			if (raw !== void 0 && value !== raw) this.store.write(value);
 			return watched.size;
@@ -1686,7 +1692,7 @@
 	];
 	var LINK = "a[href*=\"/artworks/\"]";
 	var NEAR_VIEWPORTS = 1;
-	var AHEAD_VIEWPORTS = 3;
+	var AHEAD_VIEWPORTS = 5;
 	function isOwn(node) {
 		const element = node instanceof Element ? node : node.parentElement;
 		return element?.closest(`[data-pdsu-own]`) !== null && element !== null;
@@ -1782,10 +1788,8 @@
 			}
 			const look = (link) => {
 				this.seen.add(link);
-				if (!isOwn(link)) {
-					const signature = tileSignature(link, current);
-					this.consider(link, signature, () => readTile(link, current, signature));
-				}
+				const signature = tileSignature(link, current);
+				this.consider(link, signature, () => readTile(link, current, signature));
 			};
 			for (const link of this.dirty) if (link instanceof HTMLAnchorElement && link.isConnected) look(link);
 			this.dirty.clear();
@@ -1869,7 +1873,6 @@
 		}
 		forget(tile) {
 			this.tiles.delete(tile.key);
-			this.seen.delete(tile.key);
 			takeFrom(this.byArtwork, tile.artworkId, tile);
 			if (tile.cell.dataset["pdsuArtwork"] === tile.artworkId) delete tile.cell.dataset["pdsuArtwork"];
 			if (!this.waiting.delete(tile)) this.host.lost(tile);
@@ -1985,11 +1988,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.8.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.9.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.8.0";
-		console.info(`[PDSU] v0.8.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.9.0";
+		console.info(`[PDSU] v0.9.0 loaded`);
 		let settings = readSettings((key) => _GM_getValue(key));
 		const base = settings.danbooruUrl;
 		let styled = false;

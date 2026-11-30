@@ -73,9 +73,11 @@ function onTap(element: HTMLElement, act: () => void): void {
 
 /**
  * Upload buttons on pictures: list thumbnails, an artwork page's main
- * picture and its pages. A button's address is a real link, so a long
- * press offers the browser's link menu. The page is touched only when what
- * a button shows changes.
+ * picture and its pages. A button becomes a real link when a finger comes
+ * down on it, so a long press offers the browser's link menu; until then it
+ * has no address, because Chromium follows every link of a page across the
+ * screen as the page scrolls. The page is touched only when what a button
+ * shows changes.
  */
 export class Buttons {
   private readonly prepare: () => void;
@@ -106,7 +108,10 @@ export class Buttons {
     this.prepare();
     const button = placed?.button ?? this.create();
     button.dataset['artwork'] = tile.artworkId;
-    button.href = url;
+    button.dataset['url'] = url;
+    if (button.hasAttribute('href')) {
+      button.href = url;
+    }
     button.toggleAttribute('data-posted', posted);
     button.setAttribute(
       'aria-label',
@@ -135,12 +140,16 @@ export class Buttons {
     this.buttons.delete(tile.cell);
   }
 
-  /** A button that opens its own address when tapped. */
+  /** A button that opens its address when tapped. */
   private create(): HTMLAnchorElement {
     const button = createLink(UPLOAD_CLASS);
+    button.setAttribute('role', 'link');
     button.append(iconOf(ICONS.upload));
+    button.addEventListener('pointerdown', () => {
+      button.href = button.dataset['url'] ?? '';
+    });
     onTap(button, () => {
-      this.upload(button.href, button.dataset['artwork'] ?? '');
+      this.upload(button.dataset['url'] ?? '', button.dataset['artwork'] ?? '');
     });
     return button;
   }

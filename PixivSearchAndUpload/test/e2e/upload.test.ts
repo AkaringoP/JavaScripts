@@ -35,13 +35,18 @@ function onePicture(id: string, picture: string): string {
   return url.href;
 }
 
-/** What each image button shows, in page order. */
+/**
+ * What each image button shows with a finger on it, in page order: a button
+ * has its address from the moment it is touched.
+ */
 async function buttons(
   page: Page,
 ): Promise<{href: string | null; posted: boolean; picture: string | null}[]> {
   return page.$$eval('.pdsu-upload', found =>
     found.map(button => ({
-      href: button.getAttribute('href'),
+      href: button.dispatchEvent(new PointerEvent('pointerdown'))
+        ? button.getAttribute('href')
+        : null,
       posted: button.hasAttribute('data-posted'),
       picture:
         button.parentElement?.querySelector('img')?.getAttribute('src') ?? null,
@@ -119,6 +124,70 @@ describe('the upload buttons of list thumbnails', () => {
     ).toBeUndefined();
     expect(session.page.context().pages()).toHaveLength(1);
     expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('become links when a finger comes down, in time for a long press', async () => {
+    const {html, ids} = thumbnails(
+      excerpt('touch-list', 'one page, no badge'),
+      640,
+      3,
+    );
+    const session = await run(browser, touchList(html));
+    const all = session.page.locator('.pdsu-upload');
+    const links = session.page.locator('.pdsu-upload[href]');
+    // Chromium follows every link of a page across the screen: buttons that
+    // are links cost a long list as much again as pixiv's own links do.
+    expect(await all.count()).toBe(3);
+    expect(await links.count()).toBe(0);
+    // Without an address an "a" is no link to a screen reader: it is told.
+    expect(await all.first().getAttribute('role')).toBe('link');
+    const box = await all.nth(1).boundingBox();
+    const client = await session.page.context().newCDPSession(session.page);
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{x: (box?.x ?? 0) + 20, y: (box?.y ?? 0) + 20}],
+    });
+    expect(await all.nth(1).getAttribute('href')).toBe(wholeWork(ids[1] ?? ''));
+    expect(await links.count()).toBe(1);
+    await client.send('Input.dispatchTouchEvent', {
+      type: 'touchCancel',
+      touchPoints: [],
+    });
+    expect(await opened(session.page)).toEqual([]);
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('upload the work their thumbnail comes to show, touched before or not', async () => {
+    const {html} = thumbnails(
+      excerpt('touch-list', 'one page, no badge'),
+      650,
+      2,
+    );
+    const session = await run(browser, touchList(html));
+    const all = session.page.locator('.pdsu-upload');
+    await all.first().dispatchEvent('pointerdown');
+    expect(await all.first().getAttribute('href')).toBe(wholeWork('650'));
+    await session.page.evaluate(() => {
+      for (const link of document.querySelectorAll('a.thumbnail-link')) {
+        const href = link.getAttribute('href') ?? '';
+        link.setAttribute('href', href.replace('/artworks/', '/artworks/9'));
+      }
+    });
+    await session.page.waitForFunction(
+      () =>
+        document
+          .querySelector('.pdsu-upload')
+          ?.getAttribute('href')
+          ?.includes('9650') === true,
+    );
+    // The one that was a link is one to the new work; the other is still
+    // none, and uploads the new work as well.
+    expect(await all.first().getAttribute('href')).toBe(wholeWork('9650'));
+    expect(await all.nth(1).getAttribute('href')).toBeNull();
+    await all.nth(1).tap();
+    expect(await opened(session.page)).toEqual([wholeWork('9651')]);
     await session.close();
   });
 

@@ -198,6 +198,10 @@ describe('the bars', () => {
       responder: async () => held,
     });
     expect((await bars(session))[0]?.state).toBe('checking');
+    // Marks the bar's segment, to tell it from a new one later.
+    await session.page.evaluate(() => {
+      document.querySelector('.pdsu-bar-seg')?.setAttribute('data-kept', '');
+    });
     release({
       kind: 'reply',
       ...answerDanbooru(
@@ -207,6 +211,13 @@ describe('the bars', () => {
     });
     await session.page.waitForTimeout(300);
     expect((await bars(session))[0]?.state).toBe('found');
+    // The answer is written into the segment that was there: a repaint,
+    // not a new layout.
+    expect(
+      await session.page
+        .locator('.pdsu-bar-seg[data-kept]')
+        .getAttribute('data-state'),
+    ).toBe('found');
     await session.close();
   });
 

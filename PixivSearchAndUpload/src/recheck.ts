@@ -153,6 +153,11 @@ export class Rechecker {
       return checks >= WATCH_MAX_CHECKS;
     });
     done.forEach(([id]) => watched.delete(id));
+    // A count ends with its watch: an upload watched again, from any tab,
+    // starts afresh.
+    [...this.checks.keys()]
+      .filter(id => !watched.has(id))
+      .forEach(id => this.checks.delete(id));
     const value = JSON.stringify([...watched]);
     if (raw !== undefined && value !== raw) {
       this.store.write(value);

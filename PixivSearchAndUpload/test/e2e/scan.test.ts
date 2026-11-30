@@ -295,11 +295,11 @@ describe('what is looked up when', () => {
       120,
     );
     const session = await run(browser, touchList(html));
-    // The screen and three more below it.
+    // The screen and five more below it.
     const near = await session.page.$$eval('[data-pdsu-artwork]', cells =>
       cells
         .filter(
-          cell => cell.getBoundingClientRect().top < 4 * window.innerHeight,
+          cell => cell.getBoundingClientRect().top < 6 * window.innerHeight,
         )
         .map(cell => cell.getAttribute('data-pdsu-artwork') ?? ''),
     );

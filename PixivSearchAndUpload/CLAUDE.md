@@ -14,6 +14,7 @@ maintainer part before changing behaviour.
 | `npm run check` | Lint with no warnings allowed, type check, unit tests |
 | `npm run bundle` | Build `src/` into `PixivSearchAndUpload.user.js` |
 | `npm run test:e2e` | Bundle, then run the scenarios in Chromium |
+| `npm run perf` | Bundle, then measure what the script costs a long page, next to the Mod and the page alone (README, "What it costs"). About 40 minutes for everything; narrow it with `PDSU_PERF_SIZES`, `PDSU_PERF_LAYOUTS`, `PDSU_PERF_SUBJECTS` |
 | `npm run fix` | Apply formatting and auto-fixes |
 | `node test/run_capture.js` | Scenarios of the DOM capture tool |
 

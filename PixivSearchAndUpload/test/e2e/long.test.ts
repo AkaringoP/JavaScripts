@@ -17,7 +17,9 @@ import {
   askedIds,
   freshAccount,
   nextGrid,
+  postsOf,
   run,
+  setShown,
   touchList,
 } from './pages';
 
@@ -39,14 +41,14 @@ function longList(first: number, count: number): string {
 }
 
 /**
- * How many cells start within three screens below the screen, or above
+ * How many cells start within five screens below the screen, or above
  * that: those the script draws on when one comes near.
  */
 async function withinReach(page: Page): Promise<number> {
   return page.evaluate(
     () =>
       [...document.querySelectorAll('[data-pdsu-artwork]')].filter(
-        cell => cell.getBoundingClientRect().top <= 4 * window.innerHeight,
+        cell => cell.getBoundingClientRect().top <= 6 * window.innerHeight,
       ).length,
   );
 }
@@ -61,12 +63,12 @@ async function drawn(page: Page): Promise<{cells: number; bars: number}> {
 
 describe('a long list', () => {
   it('gets bars and buttons a few screens ahead only, the rest as they come near', async () => {
-    // 60 rows: 7,560 px on a screen of 675.
-    const session = await run(browser, longList(1000, 180));
+    // 100 rows of 131 px on a screen of 675.
+    const session = await run(browser, longList(1000, 300));
     const atFirst = await drawn(session.page);
-    expect(atFirst.cells).toBe(180);
-    // The screen and three more below it: 21 rows of the 60.
-    expect(atFirst.bars).toBe(63);
+    expect(atFirst.cells).toBe(300);
+    // The screen and five more below it: 31 rows of the 100.
+    expect(atFirst.bars).toBe(93);
     expect(atFirst.bars).toBe(await withinReach(session.page));
     expect(await session.page.locator('.pdsu-upload').count()).toBe(
       atFirst.bars,
@@ -87,21 +89,25 @@ describe('a long list', () => {
     // Those passed far above keep what they had; the middle was never near.
     const atLast = await drawn(session.page);
     expect(atLast.bars).toBeGreaterThan(atFirst.bars);
-    expect(atLast.bars).toBeLessThan(180);
+    expect(atLast.bars).toBeLessThan(300);
     await session.close();
   });
 
-  it('runs no animation farther away', async () => {
-    // Danbooru never answers: everything asked for stays "checking".
+  it('runs no animation while it waits for Danbooru', async () => {
+    // Danbooru never answers: everything asked for stays "checking". A
+    // pulse started on each thumbnail that comes near was the largest
+    // single cost of the script on a scrolling list.
     const session = await run(browser, longList(2000, 180), {
       responder: async () => new Promise<StubReply>(() => undefined),
     });
-    const pulsing = await session.page.evaluate(
-      () => document.getAnimations().length,
-    );
-    const bars = (await drawn(session.page)).bars;
-    expect(pulsing).toBe(bars);
-    expect(pulsing).toBe(await withinReach(session.page));
+    const waiting = await session.page.evaluate(() => ({
+      checking: document.querySelectorAll(
+        '.pdsu-bar > .pdsu-bar-seg[data-state="checking"]',
+      ).length,
+      animations: document.getAnimations().length,
+    }));
+    expect(waiting.checking).toBe(await withinReach(session.page));
+    expect(waiting.animations).toBe(0);
     await session.close();
   });
 
@@ -133,12 +139,97 @@ describe('a long list', () => {
     await scrollTo(next - 2 * screen - 20);
     expect((await drawn(session.page)).bars).toBe(atFirst);
     expect(session.requests).toHaveLength(1);
-    // Within a screen: everything down to three screens below is drawn on.
+    // Within a screen: everything down to five screens below is drawn on.
     await scrollTo(next - 2 * screen + 20);
     const now = await drawn(session.page);
     expect(now.bars).toBeGreaterThan(atFirst);
     expect(now.bars).toBe(await withinReach(session.page));
     expect(session.requests).toHaveLength(2);
+    await session.close();
+  });
+
+  it('draws on thumbnails that move up when what was above them goes', async () => {
+    // Six screens of something else above the list: no thumbnail is near.
+    const session = await run(
+      browser,
+      `<div data-above style="height:4050px"></div>${longList(6500, 300)}`,
+    );
+    expect((await drawn(session.page)).bars).toBe(0);
+    expect(session.requests).toHaveLength(0);
+    // The list moves up under the places the script remembers.
+    await session.page.evaluate(() => {
+      document.querySelector('[data-above]')?.remove();
+    });
+    await session.page.waitForTimeout(600);
+    const now = await drawn(session.page);
+    expect(now.bars).toBe(93);
+    expect(now.bars).toBe(await withinReach(session.page));
+    await session.close();
+  });
+
+  it('leaves a thumbnail far down alone when its artwork is answered for one near the screen', async () => {
+    // The first artwork again at the end of 100 rows.
+    const node = excerpt('touch-list', 'one page, no badge');
+    const again = renderNode(withArtworkId(node, artworkIdOf(node), '6700'));
+    const session = await run(
+      browser,
+      touchList(thumbnails(node, 6700, 299).html + again),
+    );
+    const states = async (): Promise<(string | null)[]> =>
+      session.page.$$eval('[data-pdsu-artwork="6700"]', cells =>
+        cells.map(
+          cell =>
+            cell
+              .querySelector(':scope > .pdsu-bar')
+              ?.getAttribute('data-state') ?? null,
+        ),
+      );
+    expect(await states()).toEqual(['missing', null]);
+    await session.page.evaluate(() => {
+      window.scrollTo(0, document.body.scrollHeight);
+    });
+    await session.page.waitForTimeout(800);
+    // Drawn from what is known: the artwork is not asked for again.
+    expect(await states()).toEqual(['missing', 'missing']);
+    expect(askedIds(session).filter(id => id === '6700')).toHaveLength(1);
+    await session.close();
+  });
+
+  it('looks up what was flung past once the page is back at it', async () => {
+    const session = await openPixiv(browser, {
+      path: '/bookmark_new_illust.php',
+      body: longList(6800, 300),
+      store: freshAccount(),
+      responder: request => ({
+        kind: 'reply',
+        ...answerDanbooru(request.url, {posts: []}),
+      }),
+    });
+    // The page jumps to its end as soon as the script has drawn, before
+    // the lookup goes out: by then the first rows are out of range.
+    await session.page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        if (document.querySelector('.pdsu-bar') !== null) {
+          observer.disconnect();
+          window.scrollTo(0, document.body.scrollHeight);
+        }
+      });
+      observer.observe(document.body, {childList: true, subtree: true});
+    });
+    await runUserscript(session);
+    await session.page.waitForTimeout(1_000);
+    const first = async (): Promise<string | null> =>
+      session.page
+        .locator('[data-pdsu-artwork="6800"] > .pdsu-bar')
+        .getAttribute('data-state');
+    expect(await first()).toBe('checking');
+    expect(askedIds(session)).not.toContain('6800');
+    await session.page.evaluate(() => {
+      window.scrollTo(0, 0);
+    });
+    await session.page.waitForTimeout(800);
+    expect(await first()).toBe('missing');
+    expect(askedIds(session)).toContain('6800');
     await session.close();
   });
 
@@ -173,9 +264,9 @@ describe('a long list', () => {
       });
       return count;
     });
-    // 8,000 px in steps of two screens or more.
-    expect(bursts).toBeGreaterThanOrEqual(3);
-    expect(bursts).toBeLessThanOrEqual(8);
+    // 8,000 px in steps of four screens or more.
+    expect(bursts).toBeGreaterThanOrEqual(2);
+    expect(bursts).toBeLessThanOrEqual(4);
     await session.close();
   });
 });
@@ -193,14 +284,62 @@ describe('a carousel', () => {
       '<style>[data-item]{flex:none}</style>' +
         `<ul style="display:flex;overflow-x:auto;margin:0;padding:0;width:378px">${items}</ul>`,
     );
-    // Those that start within 2,025 px of the screen's edge: 15.
-    expect(askedIds(session)).toHaveLength(15);
-    expect((await drawn(session.page)).bars).toBe(15);
+    // Those that start within 3,375 px of the screen's edge: 23.
+    expect(askedIds(session)).toHaveLength(23);
+    expect((await drawn(session.page)).bars).toBe(23);
     await session.page.evaluate(() => {
-      document.querySelector('ul')?.scrollBy(1_500, 0);
+      document.querySelector('ul')?.scrollBy(3_000, 0);
     });
     await session.page.waitForTimeout(800);
-    expect((await drawn(session.page)).bars).toBeGreaterThan(15);
+    expect((await drawn(session.page)).bars).toBeGreaterThan(23);
+    await session.close();
+  });
+});
+
+describe('a carousel above a list', () => {
+  it('is followed as it scrolls, though thumbnails of the list are nearer than its next ones', async () => {
+    const items = thumbnails(
+      excerpt('next-home', 'carousel item, loaded'),
+      7100,
+      30,
+    ).html.replaceAll('<li ', '<li data-item ');
+    const session = await run(
+      browser,
+      '<style>[data-item]{flex:none}</style>' +
+        `<ul data-carousel style="display:flex;overflow-x:auto;margin:0;padding:0 0 0 34px;width:344px">${items}</ul>${longList(
+          7200,
+          150,
+        )}`,
+    );
+    // How far the nearest cell not drawn on is: in the carousel, to the
+    // side of the screen, and in the list, below it.
+    const nearest = await session.page.evaluate(() => {
+      const waiting = [
+        ...document.querySelectorAll('[data-pdsu-artwork]'),
+      ].filter(cell => cell.querySelector(':scope > .pdsu-bar') === null);
+      const gaps = (inside: boolean): number[] =>
+        waiting
+          .filter(cell => (cell.closest('[data-carousel]') !== null) === inside)
+          .map(cell => {
+            const box = cell.getBoundingClientRect();
+            return inside
+              ? box.left - window.innerWidth
+              : box.top - window.innerHeight;
+          });
+      return {
+        carousel: Math.min(...gaps(true)),
+        list: Math.min(...gaps(false)),
+      };
+    });
+    expect(nearest.list).toBeLessThan(nearest.carousel);
+    const inCarousel = session.page.locator('[data-carousel] .pdsu-bar');
+    const before = await inCarousel.count();
+    expect(before).toBeLessThan(30);
+    await session.page.evaluate(() => {
+      document.querySelector('[data-carousel]')?.scrollBy(3_000, 0);
+    });
+    await session.page.waitForTimeout(800);
+    expect(await inCarousel.count()).toBeGreaterThan(before);
     await session.close();
   });
 });
@@ -334,6 +473,65 @@ describe('a long session', () => {
       bars => bars.map(bar => bar.getAttribute('data-state')),
     );
     expect(states).toEqual(Array<string>(6).fill('missing'));
+    await session.close();
+  });
+
+  it('does not scan the page again for what it drew itself', async () => {
+    // 100 rows: the script drew on the first 31.
+    const session = await run(browser, longList(6200, 300));
+    const before = (await drawn(session.page)).bars;
+    // A hidden tab has no poll: a scan from here on is one the script's
+    // own bars and buttons set off.
+    await setShown(session.page, false);
+    await session.page.evaluate(`(() => {
+      const original = Document.prototype.querySelectorAll;
+      window.pdsuScans = 0;
+      Document.prototype.querySelectorAll = function (selector) {
+        window.pdsuScans += String(selector).includes('/artworks/') ? 1 : 0;
+        return original.call(this, selector);
+      };
+    })()`);
+    await session.page.evaluate(() => {
+      window.scrollTo(0, 3_500);
+    });
+    await session.page.waitForTimeout(600);
+    expect((await drawn(session.page)).bars).toBeGreaterThan(before);
+    expect(await session.page.evaluate('window.pdsuScans')).toBe(0);
+    await session.close();
+  });
+
+  it('does not scan the page again for what it changes in its own elements', async () => {
+    let release: (reply: StubReply) => void = () => undefined;
+    const held = new Promise<StubReply>(resolve => {
+      release = resolve;
+    });
+    const {body, path} = artworkPage(VIEWS.single, 6900);
+    const session = await run(browser, body, {
+      path,
+      responder: async () => held,
+    });
+    await setShown(session.page, false);
+    await session.page.evaluate(`(() => {
+      const original = Document.prototype.querySelectorAll;
+      window.pdsuScans = 0;
+      Document.prototype.querySelectorAll = function (selector) {
+        window.pdsuScans += String(selector).includes('/artworks/') ? 1 : 0;
+        return original.call(this, selector);
+      };
+    })()`);
+    // The answer gives the fixed button an address: a change of "href",
+    // which the scanner watches for in pixiv's links.
+    release({
+      kind: 'reply',
+      ...answerDanbooru(session.requests[0]?.url ?? '', {
+        posts: postsOf(6900, [0]),
+      }),
+    });
+    await session.page.waitForTimeout(500);
+    expect(
+      await session.page.locator('.pdsu-fixed').getAttribute('href'),
+    ).toContain('/posts/');
+    expect(await session.page.evaluate('window.pdsuScans')).toBe(0);
     await session.close();
   });
 
