@@ -2,7 +2,14 @@ import {parseArtworkPage} from '../pixiv-url';
 import {distanceToViewport} from './geometry';
 import {OWN_ATTRIBUTE, readTile, tileSignature} from './tile';
 import type {Tile} from './tile';
-import {SUMMARY_ROW, readSummary, summarySignature} from './work';
+import {
+  MAIN_IN_VIEW,
+  SUMMARY_ROW,
+  mainSignature,
+  readMain,
+  readSummary,
+  summarySignature,
+} from './work';
 
 /** How long changes to the page settle before they are scanned. */
 const SCAN_DELAY_MS = 100;
@@ -152,6 +159,11 @@ export class Scanner {
     if (row !== null && current !== null) {
       const signature = summarySignature(row, current);
       consider(row, signature, () => readSummary(row, current, signature));
+    }
+    const main = document.querySelector(MAIN_IN_VIEW);
+    if (main !== null && current !== null) {
+      const signature = mainSignature(main, current);
+      consider(main, signature, () => readMain(main, current, signature));
     }
     for (const [key, tile] of this.tiles) {
       if (!seen.has(key)) {

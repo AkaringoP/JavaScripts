@@ -1,0 +1,211 @@
+import type {Judgement} from '../judge';
+import {OWN_ATTRIBUTE} from '../scan/tile';
+import type {Tile} from '../scan/tile';
+import type {FixedAction} from '../upload';
+import {FIXED_CLASS, UPLOAD_CLASS} from './style';
+
+/** A second tap within this time is taken as the same one. */
+export const TAP_LOCK_MS = 1_500;
+
+/** Opens an address in a new tab. */
+export type Opener = (url: string) => void;
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** The buttons' icons, as SVG paths on a 24-unit square. */
+const ICONS = {
+  upload: 'M12 4l-6 6h4v6h4v-6h4zM5 18h14v2H5z',
+  open: 'M13 4h7v7h-2V7.4l-7.3 7.3-1.4-1.4L16.6 6H13zM4 6h7v2H6v10h10v-5h2v7H4z',
+  retry: 'M12 5V2L7 6.5 12 11V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z',
+  wait: 'M5 10.5h3v3H5zm5.5 0h3v3h-3zm5.5 0h3v3h-3z',
+} as const;
+
+/** What the fixed button says it does, before what is known. */
+const ACTION_WORDS: Readonly<Record<FixedAction['kind'], string>> = {
+  open: 'Open on Danbooru',
+  upload: 'Upload to Danbooru',
+  retry: 'Look up again',
+  wait: 'Checking Danbooru',
+};
+
+/** An icon, hidden from screen readers: the button's label speaks. */
+function iconOf(path: string): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const shape = document.createElementNS(SVG_NS, 'path');
+  shape.setAttribute('d', path);
+  svg.append(shape);
+  return svg;
+}
+
+/** A link of the script's own that opens a new tab, as a button. */
+function createLink(className: string): HTMLAnchorElement {
+  const link = document.createElement('a');
+  link.setAttribute(OWN_ATTRIBUTE, '');
+  link.className = className;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  return link;
+}
+
+/**
+ * Makes a tap on an element act once per TAP_LOCK_MS. Every tap, a locked
+ * one too, stops there: none reaches pixiv's link behind it, nor opens the
+ * element's own address a second time.
+ */
+function onTap(element: HTMLElement, act: () => void): void {
+  let lastAt = -Infinity;
+  element.addEventListener('click', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const now = Date.now();
+    if (now - lastAt < TAP_LOCK_MS) {
+      return;
+    }
+    lastAt = now;
+    act();
+  });
+}
+
+/** The upload button of a tile, if it has one. */
+function buttonOf(tile: Tile): HTMLAnchorElement | null {
+  return tile.cell.querySelector<HTMLAnchorElement>(
+    `:scope > .${UPLOAD_CLASS}`,
+  );
+}
+
+/**
+ * Upload buttons on pictures: list thumbnails, an artwork page's main
+ * picture and its pages. A button's address is a real link, so a long
+ * press offers the browser's link menu. The page is touched only when what
+ * a button shows changes.
+ */
+export class Buttons {
+  private readonly prepare: () => void;
+  private readonly open: Opener;
+
+  /**
+   * Adds nothing to the page until the first button.
+   * @param prepare Adds the script's style to the page, once.
+   * @param open Opens an upload in a new tab.
+   */
+  constructor(prepare: () => void, open: Opener) {
+    this.prepare = prepare;
+    this.open = open;
+  }
+
+  /** Shows a tile's button, ringed when its picture is on Danbooru. */
+  show(tile: Tile, url: string, posted: boolean): void {
+    const key = `${url}|${String(posted)}`;
+    const existing = buttonOf(tile);
+    if (existing?.dataset['key'] === key) {
+      return;
+    }
+    this.prepare();
+    const button = existing ?? this.create();
+    button.dataset['key'] = key;
+    button.href = url;
+    button.toggleAttribute('data-posted', posted);
+    button.setAttribute(
+      'aria-label',
+      posted ? 'Upload to Danbooru (it is there)' : 'Upload to Danbooru',
+    );
+    if (existing === null) {
+      tile.cell.append(button);
+    }
+  }
+
+  /** Takes a tile's button away. */
+  hide(tile: Tile): void {
+    buttonOf(tile)?.remove();
+  }
+
+  /** A button that opens its own address when tapped. */
+  private create(): HTMLAnchorElement {
+    const button = createLink(UPLOAD_CLASS);
+    button.append(iconOf(ICONS.upload));
+    onTap(button, () => {
+      this.open(button.href);
+    });
+    return button;
+  }
+}
+
+/**
+ * The fixed button of an artwork page, which stands for the whole work: it
+ * opens its post, uploads it or looks it up again (see fixedAction). Its
+ * ring shows the work's state.
+ */
+export class FixedButton {
+  private readonly prepare: () => void;
+  private readonly open: Opener;
+  private readonly retry: (artworkId: string) => void;
+  private button: HTMLAnchorElement | null = null;
+
+  /**
+   * Adds nothing to the page until an artwork page is shown.
+   * @param prepare Adds the script's style to the page, once.
+   * @param open Opens a post or an upload in a new tab.
+   * @param retry Looks an artwork up again.
+   */
+  constructor(
+    prepare: () => void,
+    open: Opener,
+    retry: (artworkId: string) => void,
+  ) {
+    this.prepare = prepare;
+    this.open = open;
+    this.retry = retry;
+  }
+
+  /** Shows what the button does for an artwork, and its state. */
+  show(artworkId: string, action: FixedAction, judgement: Judgement): void {
+    const url = 'url' in action ? action.url : null;
+    const key = [artworkId, action.kind, url, judgement.label].join('|');
+    const current = this.button?.isConnected === true ? this.button : null;
+    if (current?.dataset['key'] === key) {
+      return;
+    }
+    this.prepare();
+    const button = current ?? this.create();
+    button.dataset['key'] = key;
+    button.dataset['artwork'] = artworkId;
+    button.dataset['action'] = action.kind;
+    button.dataset['state'] = judgement.verdict;
+    // A button never loses its address: a new artwork gets a new button,
+    // and an artwork answered is not looked up again yet (T7).
+    if (url !== null) {
+      button.href = url;
+    }
+    button.setAttribute(
+      'aria-label',
+      `${ACTION_WORDS[action.kind]}: ${judgement.label}`,
+    );
+    button.replaceChildren(iconOf(ICONS[action.kind]));
+    if (current === null) {
+      document.body.append(button);
+    }
+    this.button = button;
+  }
+
+  /** Takes the button away. */
+  hide(): void {
+    this.button?.remove();
+    this.button = null;
+  }
+
+  /** A button that does what it shows when tapped. */
+  private create(): HTMLAnchorElement {
+    const button = createLink(FIXED_CLASS);
+    onTap(button, () => {
+      const {action, artwork} = button.dataset;
+      if (action === 'retry' && artwork !== undefined) {
+        this.retry(artwork);
+      } else if (action === 'open' || action === 'upload') {
+        this.open(button.href);
+      }
+    });
+    return button;
+  }
+}

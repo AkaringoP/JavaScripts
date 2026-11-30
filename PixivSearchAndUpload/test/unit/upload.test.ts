@@ -1,0 +1,149 @@
+import {describe, expect, it} from 'vitest';
+
+import type {Judgement} from '../../src/judge';
+import type {Entry} from '../../src/lookup/lookup';
+import type {PostSummary} from '../../src/lookup/response';
+import {artworkUrl, fixedAction, uploadUrl} from '../../src/upload';
+
+const BASE = 'https://danbooru.donmai.us/';
+const DATE = '2024/05/06/07/08/09';
+
+/** The parameters of an address on Danbooru. */
+function paramsOf(address: string): Record<string, string> {
+  const url = new URL(address);
+  expect(`${url.origin}/`).toBe(BASE);
+  expect(url.pathname).toBe('/uploads/new');
+  return Object.fromEntries(url.searchParams);
+}
+
+describe('uploadUrl', () => {
+  it('uploads a page by its picture, with the artwork as the referrer', () => {
+    const picture = `https://i.pximg.net/img-master/img/${DATE}/123_p2_master1200.jpg`;
+    expect(paramsOf(uploadUrl(BASE, '123', picture))).toEqual({
+      url: picture,
+      ref: 'https://www.pixiv.net/artworks/123',
+    });
+  });
+
+  it('takes a small picture of the page as well: Danbooru finds the original', () => {
+    const picture = `https://i.pximg.net/c/100x100/img-master/img/${DATE}/123_p3_master1200.jpg`;
+    expect(paramsOf(uploadUrl(BASE, '123', picture))['url']).toBe(picture);
+  });
+
+  it.each(
+    [
+      ['no picture', null],
+      ['a placeholder', 'data:image/png;base64,AAAA'],
+      ['a blob', 'blob:https://www.pixiv.net/1234'],
+      [
+        'a ugoira',
+        `https://i.pximg.net/img-master/img/${DATE}/123_master1200.jpg`,
+      ],
+      [
+        "another artwork's picture",
+        `https://i.pximg.net/img-master/img/${DATE}/999_p0_master1200.jpg`,
+      ],
+      [
+        'a picture that names no page',
+        `https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/${DATE}/123_custom1200.jpg`,
+      ],
+      [
+        'a picture without a date',
+        'https://i.pximg.net/img01/img/name/123_p0.jpg',
+      ],
+      [
+        'a profile image',
+        `https://i.pximg.net/user-profile/img/${DATE}/1_abc.jpg`,
+      ],
+    ].map(([what, picture]) => ({what, picture: picture ?? null})),
+  )('uploads the whole artwork for $what', ({picture}) => {
+    expect(paramsOf(uploadUrl(BASE, '123', picture))).toEqual({
+      url: 'https://www.pixiv.net/artworks/123',
+    });
+  });
+
+  it('names the artwork page as Danbooru takes it', () => {
+    expect(artworkUrl('123')).toBe('https://www.pixiv.net/artworks/123');
+  });
+});
+
+/** A post of the artwork. */
+function post(id: number): PostSummary {
+  return {
+    id,
+    page: 0,
+    date: DATE,
+    ugoira: false,
+    deleted: false,
+    banned: false,
+    badRevision: false,
+  };
+}
+
+/** An answered entry. */
+function done(posts: readonly PostSummary[]): Entry {
+  return {
+    state: 'done',
+    posts,
+    complete: true,
+    checkedAt: 1,
+    tries: 0,
+    reason: null,
+    small: false,
+  };
+}
+
+/** A judgement of the whole artwork. */
+function judged(
+  verdict: Judgement['verdict'],
+  postId: number | null = null,
+): Judgement {
+  return {verdict, label: verdict, postId};
+}
+
+describe('fixedAction', () => {
+  it('opens the post of a work found once', () => {
+    expect(
+      fixedAction(BASE, '123', done([post(5)]), judged('found', 5)),
+    ).toEqual({
+      kind: 'open',
+      url: `${BASE}posts/5`,
+    });
+  });
+
+  it('searches the posts of a work found more than once', () => {
+    const action = fixedAction(
+      BASE,
+      '123',
+      done([post(6), post(5)]),
+      judged('found', 5),
+    );
+    expect(action.kind).toBe('open');
+    const url = new URL(action.kind === 'open' ? action.url : '');
+    expect(url.pathname).toBe('/posts');
+    expect(url.searchParams.get('tags')).toBe('pixiv:123 status:any');
+  });
+
+  it.each(['missing', 'partial', 'revised'] as const)(
+    'uploads the whole work when it is %s',
+    verdict => {
+      const action = fixedAction(BASE, '123', done([]), judged(verdict));
+      expect(action).toEqual({
+        kind: 'upload',
+        url: uploadUrl(BASE, '123', null),
+      });
+    },
+  );
+
+  it('tries a failed lookup again', () => {
+    expect(fixedAction(BASE, '123', undefined, judged('failed'))).toEqual({
+      kind: 'retry',
+    });
+  });
+
+  it('waits while the lookup runs', () => {
+    expect(fixedAction(BASE, '123', undefined, judged('checking'))).toEqual({
+      kind: 'wait',
+    });
+  });
+});

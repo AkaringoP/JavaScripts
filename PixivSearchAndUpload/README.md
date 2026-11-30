@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.4.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. The upload button comes next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Rechecking after an upload comes next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -25,7 +25,8 @@ npm run build      # check, then bundle
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
 | `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`) and the artwork page's summary (`work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
-| `src/paint/` | The bars (`bar.ts`) and their colours (`palette.ts`) |
+| `src/upload.ts` | The addresses that start an upload or open a post, and what the fixed button does |
+| `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/fixtures/` | Excerpts of pixiv's real markup. See its README |
@@ -100,6 +101,16 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - The page is written to only when what a bar shows changes, or when the page removed the bar. The style is added with the first bar. A thumbnail that stops being one (in-page navigation to its artwork) loses its bar.
 - **Artwork page.** The summary has a segment for each page of a work of up to 8 pages, each judged like a page of its own, and one segment for a longer work ("12 of 80 pages on Danbooru"), a single page or a ugoira. Its words are those of the whole work. A page after "See all" is judged alone: Missing when only other pages are posted. The summary sits on the same band, inset 12px like the row below it, and is not over a picture.
 
+### Buttons
+
+`src/paint/button.ts`, `src/upload.ts`.
+
+- **Upload button.** In the top-left corner of every picture: list thumbnails, an artwork page's main picture, and its pages after "See all". It is 40px to tap and covers pixiv's R-18 badge or rank there (the other corners hold the page count and the bookmark button). It has a green ring when what it uploads is on Danbooru: the work for a thumbnail, its page for a picture of one page.
+- **What it uploads.** A picture whose address names its page and revision date uploads that page (`uploads/new?url=<picture>&ref=<artwork page>`); Danbooru finds the original from any size, the 100px placeholder of a page not shown yet included. Anything else uploads the whole work (`uploads/new?url=<artwork page>`): a list thumbnail, a ugoira, a placeholder, an old address without a date.
+- **Fixed button.** On an artwork page, in the bottom-left corner of the screen, 48px. Its ring shows the work's state, by shape as well as colour (solid, dashed, double, red, dotted, thin and pulsing). A tap opens the work's post when it is on Danbooru (a search for `pixiv:<id> status:any` when there are several posts), uploads the whole work when it is missing, partly posted or revised, looks it up again after a failure (lifting a pause), and does nothing while it is checked. It follows the page from artwork to artwork and goes when it leaves.
+- **Taps.** Each button is a real link, so a long press offers the browser's link menu. A tap opens a new tab in front through the manager (`GM_openInTab`) and goes no further: not to pixiv's link behind the button, nor to the link itself. A second tap within 1.5 s does nothing.
+- **Upload To Danbooru.** While this script runs (on a phone), the buttons of Upload To Danbooru (`.ex-utb-upload-button`) are hidden: this script has its own on the same pictures. On a desktop they stay.
+
 ### pixiv's mobile markup
 
 From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a browser its mobile pages by user agent, not by window width; the script decides the same way (`src/gate.ts`).
@@ -151,6 +162,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `has_bad_revision` marks a post whose source has since been revised for the worse (cropped, censored, watermarked, …), a revision that "should not be uploaded". The narrower `has_*_revision` tags all imply it (`has_adversarial_noise_revision` through `has_artifacted_revision`), so reading it alone is enough. Live: no post with a narrower tag lacks it | wiki `has_bad_revision`, tag implications, live |
 | A post has a `pixiv_id` when its source is any pixiv address, an artwork page included, so a post found may carry no page number or date | `app/models/post.rb` (`parse_pixiv_id`), `app/logical/source/url/pixiv.rb` |
 | A post uploaded from pixiv has the original image as its source (`…/img-original/img/<date>/<id>_p<N>.<ext>`): page and revision can be read per post. Live: 197 of the 200 newest pixiv posts, the other 3 ugoira archives | `app/models/upload_media_asset.rb` (`canonical_url`) |
+| `posts?tags=pixiv:<id> status:any` lists every post of an artwork, deleted and banned ones too | `app/models/post.rb` (`status_matches`) |
 | `uploads/new?url=<address>&ref=<referrer>` starts an upload. Given a sample image address with a date and a page number, Danbooru finds the original itself (jpg, png, gif in turn). Given an artwork address it takes every page, and marks the pages already posted | `app/controllers/uploads_controller.rb`, `app/logical/source/extractor/pixiv.rb` (`image_urls`), `app/logical/source/url/pixiv.rb` (`candidate_full_image_urls`), `app/views/upload_media_assets/_preview.html.erb` |
 | A ugoira's sample image address uploads its first frame as a still. A ugoira must be uploaded by its artwork address | `app/logical/source/url/pixiv.rb` (`ugoira_frame_url?`) |
 | Reading `posts.json` is not rate limited by Danbooru itself (only the Atom format is); Cloudflare sits in front | `app/policies/application_policy.rb`, `app/policies/post_policy.rb` |

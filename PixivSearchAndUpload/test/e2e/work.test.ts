@@ -3,11 +3,18 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
 import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
-import {dateOf, excerpt, renderNode, withArtworkId} from './fixtures';
-import type {FixtureNode} from './fixtures';
+import {excerpt, renderNode, withArtworkId} from './fixtures';
 import {launch} from './harness';
 import type {StubReply} from './harness';
-import {askedIds, run} from './pages';
+import {
+  SHOWN,
+  VIEWS,
+  artworkPage,
+  askedIds,
+  postsOf,
+  run,
+  shownDate,
+} from './pages';
 
 let browser: Browser;
 
@@ -18,50 +25,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await browser.close();
 });
-
-/** The stand-in ID of the artwork the artwork page excerpts show. */
-const SHOWN = '100000001';
-
-/** The artwork page excerpts, by what they show. */
-const VIEWS = {
-  single: excerpt('touch-artwork-single', 'details view down to the reactions'),
-  multi: excerpt('touch-artwork-multi', 'details view down to the reactions'),
-  expanded: excerpt(
-    'touch-artwork-pages',
-    'details view after "See all", down to the reactions',
-  ),
-  ugoira: excerpt('touch-artwork-ugoira', 'details view down to the reactions'),
-} as const;
-
-/** The revision the excerpts show. */
-function shownDate(view: FixtureNode): string {
-  const date = dateOf(view);
-  if (date === null) {
-    throw new Error('the excerpt shows no dated picture');
-  }
-  return date;
-}
-
-/** An artwork page excerpt as artwork `id`, with its path. */
-function artworkPage(
-  view: FixtureNode,
-  id: number,
-): {body: string; path: string} {
-  return {
-    body: renderNode(withArtworkId(view, SHOWN, String(id))),
-    path: `/artworks/${String(id)}`,
-  };
-}
-
-/** Posts of pages of artwork `id`, in the version the excerpts show. */
-function postsOf(id: number, pages: readonly number[]): StubPost[] {
-  const date = shownDate(VIEWS.single);
-  return pages.map(page =>
-    pixivPost(id * 10 + page, id, page, {
-      source: pixivSource(id, page, date),
-    }),
-  );
-}
 
 /** What the summary bar shows; null without one. */
 interface Summary {
@@ -337,13 +300,25 @@ describe('moving between artworks', () => {
       }),
     ];
     const session = await run(browser, body, {path, posts});
+    const mainButton = async (): Promise<boolean | null> =>
+      session.page.evaluate(() => {
+        const button = document.querySelector('.work-main-image .pdsu-upload');
+        return button === null ? null : button.hasAttribute('data-posted');
+      });
+    // The address goes first: the main picture is still the last artwork's,
+    // and gets no button for the next one.
     await session.page.evaluate(() => {
       history.pushState(null, '', '/artworks/715');
+    });
+    await session.page.waitForTimeout(2500);
+    expect(await mainButton()).toBeNull();
+    await session.page.evaluate(() => {
       document.querySelector('img.work-thumb')?.setAttribute('data-tx', '715');
     });
     await session.page.waitForTimeout(800);
     // The picture is still the last artwork's: versions are not compared.
     expect((await summaries(session.page))[0]?.state).toBe('found');
+    expect(await mainButton()).toBe(true);
     await session.page.evaluate(() => {
       const img = document.querySelector('img.work-thumb');
       img?.setAttribute(
@@ -353,6 +328,7 @@ describe('moving between artworks', () => {
     });
     await session.page.waitForTimeout(800);
     expect((await summaries(session.page))[0]?.state).toBe('revised');
+    expect(await mainButton()).toBe(false);
     await session.close();
   });
 

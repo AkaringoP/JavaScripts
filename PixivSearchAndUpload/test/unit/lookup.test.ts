@@ -367,6 +367,46 @@ describe('Lookup: failures', () => {
     });
   });
 
+  it('asks again at once when the user retries an artwork, even in a pause', async () => {
+    const r = rig();
+    r.ctl.override = () => status(403);
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.lookup.get('111')?.reason).toBe('blocked');
+    r.ctl.override = null;
+    r.changed.length = 0;
+    r.lookup.retry('111');
+    // Shown as checking again at once.
+    expect(r.lookup.get('111')?.state).toBe('pending');
+    expect(r.changed).toEqual(['111']);
+    await wait(1000);
+    expect(r.asked).toHaveLength(2);
+    expect(r.lookup.get('111')?.state).toBe('done');
+  });
+
+  it('retries a refused lookup too when the user asks', async () => {
+    const r = rig();
+    r.ctl.override = () => status(404);
+    r.lookup.want(['111']);
+    await wait(1000);
+    r.ctl.override = null;
+    r.lookup.retry('111');
+    await wait(1000);
+    expect(r.asked).toHaveLength(2);
+    expect(r.lookup.get('111')?.state).toBe('done');
+  });
+
+  it('asks nothing when the user retries an artwork that did not fail', async () => {
+    const r = rig();
+    r.lookup.want(['111']);
+    await wait(1000);
+    r.lookup.retry('111');
+    r.lookup.retry('222');
+    await wait(1000);
+    expect(r.asked).toHaveLength(1);
+    expect(r.lookup.get('222')).toBeUndefined();
+  });
+
   it('takes a page that is not a list as a failure to try later', async () => {
     const r = rig();
     r.ctl.override = () => ({

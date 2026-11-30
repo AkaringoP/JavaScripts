@@ -1,0 +1,180 @@
+import {BAND_OPACITY, PALETTE} from './palette';
+
+/** The class of every bar. */
+export const BAR_CLASS = 'pdsu-bar';
+/** The class of an artwork page's summary bar, which is not over a picture. */
+export const SUMMARY_CLASS = 'pdsu-summary';
+/** The class of a segment of a bar. */
+export const SEGMENT_CLASS = 'pdsu-bar-seg';
+/** The class of the upload button on a picture. */
+export const UPLOAD_CLASS = 'pdsu-upload';
+/** The class of an artwork page's fixed button. */
+export const FIXED_CLASS = 'pdsu-fixed';
+
+/** The band of black that bars and buttons sit on. */
+const BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
+/** The thin light edge around the band, for dark pictures. */
+const EDGE = 'rgba(255, 255, 255, 0.35)';
+
+/**
+ * The script's whole style, added to the page once, with the first thing it
+ * shows.
+ *
+ * A bar over a picture lies on the band along its bottom, short of the
+ * bottom-right corner where pixiv puts its bookmark button; a summary sits
+ * above the row of reactions instead. Bars take no taps: they reach the
+ * picture. Each state has its own shape as well as colour, on each segment
+ * and on the fixed button's ring.
+ *
+ * The upload button takes the top-left corner of a picture, 40px to tap,
+ * over pixiv's R-18 badge or rank. The fixed button stays in the
+ * bottom-left corner of the screen, where pixiv's mobile pages keep
+ * nothing.
+ *
+ * Upload To Danbooru's buttons are hidden: this script has its own on the
+ * same pictures. It runs only on phones, so they stay on a desktop.
+ */
+export const STYLE = `
+  .${BAR_CLASS} {
+    position: absolute;
+    left: 6px;
+    right: 40px;
+    bottom: 6px;
+    z-index: 5;
+    display: flex;
+    gap: 3px;
+    box-sizing: content-box;
+    height: 6px;
+    margin: 0;
+    padding: 3px;
+    border-radius: 6px;
+    background: ${BAND};
+    box-shadow: 0 0 0 1px ${EDGE};
+    pointer-events: none;
+  }
+  .${BAR_CLASS}.${SUMMARY_CLASS} {
+    position: relative;
+    left: auto;
+    right: auto;
+    bottom: auto;
+    margin: 0 12px 8px;
+  }
+  .${SEGMENT_CLASS} {
+    display: block;
+    flex: 1 1 auto;
+    box-sizing: border-box;
+    height: 100%;
+    border-radius: 3px;
+  }
+  .${SEGMENT_CLASS}[data-state="found"] {
+    background: ${PALETTE.found};
+  }
+  .${SEGMENT_CLASS}[data-state="partial"] {
+    background: repeating-linear-gradient(
+      135deg, ${PALETTE.partial} 0 3px, transparent 3px 6px);
+  }
+  .${SEGMENT_CLASS}[data-state="revised"] {
+    border-radius: 0;
+    background: linear-gradient(${PALETTE.revised} 0 2px, transparent 2px 4px,
+      ${PALETTE.revised} 4px);
+  }
+  .${SEGMENT_CLASS}[data-state="missing"] {
+    box-shadow: inset 0 0 0 2px ${PALETTE.missing};
+  }
+  .${SEGMENT_CLASS}[data-state="failed"] {
+    background: repeating-linear-gradient(
+      90deg, ${PALETTE.failed} 0 4px, transparent 4px 10px);
+  }
+  .${SEGMENT_CLASS}[data-state="checking"] {
+    background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
+      center / 100% 2px no-repeat;
+    animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
+  }
+  .${UPLOAD_CLASS} {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 40px;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .${UPLOAD_CLASS} > svg {
+    box-sizing: border-box;
+    width: 26px;
+    height: 26px;
+    padding: 4px;
+    border-radius: 50%;
+    background: ${BAND};
+    box-shadow: 0 0 0 1px ${EDGE};
+    fill: #fff;
+  }
+  .${UPLOAD_CLASS}[data-posted] > svg {
+    box-shadow: 0 0 0 2px ${PALETTE.found};
+  }
+  .${FIXED_CLASS} {
+    position: fixed;
+    left: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    z-index: 2147483000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    width: 48px;
+    height: 48px;
+    margin: 0;
+    border: 3px solid ${PALETTE.checking};
+    border-radius: 50%;
+    background: ${BAND};
+    box-shadow: 0 0 0 1px ${EDGE};
+    -webkit-tap-highlight-color: transparent;
+  }
+  .${FIXED_CLASS} > svg {
+    width: 22px;
+    height: 22px;
+    fill: #fff;
+  }
+  .${FIXED_CLASS}[data-state="found"] {
+    border-color: ${PALETTE.found};
+  }
+  .${FIXED_CLASS}[data-state="partial"] {
+    border-style: dashed;
+    border-color: ${PALETTE.partial};
+  }
+  .${FIXED_CLASS}[data-state="revised"] {
+    border-style: double;
+    border-width: 5px;
+    border-color: ${PALETTE.revised};
+  }
+  .${FIXED_CLASS}[data-state="missing"] {
+    border-color: ${PALETTE.missing};
+  }
+  .${FIXED_CLASS}[data-state="failed"] {
+    border-style: dotted;
+    border-color: ${PALETTE.failed};
+  }
+  .${FIXED_CLASS}[data-state="checking"] {
+    border-width: 2px;
+    animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
+  }
+  @keyframes pdsu-pulse {
+    from { opacity: 1; }
+    to { opacity: 0.35; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .${SEGMENT_CLASS}[data-state="checking"],
+    .${FIXED_CLASS}[data-state="checking"] {
+      animation: none;
+    }
+  }
+  .ex-utb-upload-button {
+    display: none !important;
+  }
+`;

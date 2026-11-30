@@ -1,5 +1,5 @@
 import {parseArtworkPage, parsePixivImage} from '../pixiv-url';
-import {readPageInfo} from './tile';
+import {MAIN_BOX, readPageInfo} from './tile';
 import type {Tile} from './tile';
 
 /** The touch app's details view of the artwork an artwork page shows. */
@@ -11,8 +11,8 @@ const VIEW = '.illust-details-view';
 export const SUMMARY_ROW = `${VIEW} .work-interactions`;
 /** Its main picture, until "See all" replaces it with the pages. */
 const MAIN_PICTURE = 'img.work-thumb';
-/** The box of the main picture, which holds the page counter ("1/4"). */
-const MAIN_BOX = '.work-main-image';
+/** The main picture of the details view. */
+export const MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
 /** The pictures of the pages after "See all". */
 const PAGE_PICTURES = '.manga-page img';
 
@@ -73,9 +73,54 @@ export function readSummary(
     key: row,
     artworkId: currentArtworkId,
     cell,
+    picture: null,
     date: named?.date ?? null,
     pageCount: box === null ? pages.length : readPageInfo(box).pageCount,
     pageOfWork: null,
+    signature,
+  };
+}
+
+/**
+ * What the main picture shows now: the artwork of the address and of the
+ * picture, and the picture's address.
+ */
+export function mainSignature(img: Element, currentArtworkId: string): string {
+  return [
+    currentArtworkId,
+    img.getAttribute('data-tx') ?? '',
+    img.getAttribute('src') ?? '',
+  ].join('|');
+}
+
+/**
+ * Reads the main picture of the artwork an artwork page shows, which gets
+ * an upload button but no bar: the summary shows its state. It stands for
+ * the page it shows (the first) when the work has several, and for the
+ * work otherwise. Null until it shows that artwork.
+ */
+export function readMain(
+  img: Element,
+  currentArtworkId: string,
+  signature: string,
+): Tile | null {
+  const cell = img.closest<HTMLElement>(MAIN_BOX);
+  if (img.getAttribute('data-tx') !== currentArtworkId || cell === null) {
+    return null;
+  }
+  const address = img.getAttribute('src') ?? '';
+  const named = parsePixivImage(address);
+  const own = named?.artworkId === currentArtworkId ? named : null;
+  const {pageCount} = readPageInfo(cell);
+  return {
+    kind: 'main',
+    key: img,
+    artworkId: currentArtworkId,
+    cell,
+    picture: address,
+    date: own?.date ?? null,
+    pageCount,
+    pageOfWork: pageCount > 1 ? (own?.page ?? null) : null,
     signature,
   };
 }

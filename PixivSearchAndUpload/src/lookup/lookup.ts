@@ -192,6 +192,21 @@ export class Lookup {
   }
 
   /**
+   * The user asked to try a failed artwork again: lifts a pause and asks
+   * for it at once, whatever the failure was. Anything else is left alone.
+   */
+  retry(artworkId: string): void {
+    const entry = this.cache.get(artworkId);
+    if (entry?.state !== 'failed') {
+      return;
+    }
+    this.pausedUntil = 0;
+    entry.state = 'pending';
+    this.host.onChange([artworkId]);
+    this.schedule();
+  }
+
+  /**
    * The user came back to the tab, or the browser back online: lifts a
    * pause and tries every failure that may have passed, at once.
    */

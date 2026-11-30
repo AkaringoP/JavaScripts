@@ -2,9 +2,15 @@
 // them, shared by the scenarios.
 import type {Browser, Page} from 'playwright-core';
 
-import {answerDanbooru} from './danbooru-stub';
+import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
-import {excerpt, thumbnails} from './fixtures';
+import {
+  dateOf,
+  excerpt,
+  renderNode,
+  thumbnails,
+  withArtworkId,
+} from './fixtures';
 import type {FixtureNode} from './fixtures';
 import {FIREFOX_PHONE, openPixiv, runUserscript} from './harness';
 import type {Profile, Responder, Session} from './harness';
@@ -171,3 +177,47 @@ export const LAYOUTS: readonly Layout[] = [
     3,
   ),
 ];
+
+/** The stand-in ID of the artwork the artwork page excerpts show. */
+export const SHOWN = '100000001';
+
+/** The artwork page excerpts, by what they show. */
+export const VIEWS = {
+  single: excerpt('touch-artwork-single', 'details view down to the reactions'),
+  multi: excerpt('touch-artwork-multi', 'details view down to the reactions'),
+  expanded: excerpt(
+    'touch-artwork-pages',
+    'details view after "See all", down to the reactions',
+  ),
+  ugoira: excerpt('touch-artwork-ugoira', 'details view down to the reactions'),
+} as const;
+
+/** The revision the excerpts show. */
+export function shownDate(view: FixtureNode): string {
+  const date = dateOf(view);
+  if (date === null) {
+    throw new Error('the excerpt shows no dated picture');
+  }
+  return date;
+}
+
+/** An artwork page excerpt as artwork `id`, with its path. */
+export function artworkPage(
+  view: FixtureNode,
+  id: number,
+): {body: string; path: string} {
+  return {
+    body: renderNode(withArtworkId(view, SHOWN, String(id))),
+    path: `/artworks/${String(id)}`,
+  };
+}
+
+/** Posts of pages of artwork `id`, in the version the excerpts show. */
+export function postsOf(id: number, pages: readonly number[]): StubPost[] {
+  const date = shownDate(VIEWS.single);
+  return pages.map(page =>
+    pixivPost(id * 10 + page, id, page, {
+      source: pixivSource(id, page, date),
+    }),
+  );
+}

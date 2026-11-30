@@ -8,26 +8,32 @@ export const OWN_ATTRIBUTE = 'data-pdsu-own';
  * What a tile is:
  * - a thumbnail of an artwork in a list, in any of pixiv's three markups
  *   (see the README): a link to the artwork's page that holds its picture;
- * - a page of the artwork an artwork page shows, once "See all" lists them;
+ * - the main picture of the artwork an artwork page shows;
+ * - a page of that artwork, once "See all" lists them;
  * - the summary of that artwork, above its row of reactions.
  */
-export type TileKind = 'thumbnail' | 'page' | 'summary';
+export type TileKind = 'thumbnail' | 'main' | 'page' | 'summary';
 
 /** Something on the page that shows the state of an artwork. */
 export interface Tile {
   readonly kind: TileKind;
   /**
-   * The element it is found by: the link of a thumbnail or a page, the row
-   * of reactions of a summary.
+   * The element it is found by: the link of a thumbnail or a page, the
+   * picture of a main picture, the row of reactions of a summary.
    */
   readonly key: Element;
   readonly artworkId: string;
   /**
-   * The element the state is shown on: for a thumbnail or a page, a
-   * positioned box the size of the picture; for a summary, the part of the
-   * details view it goes above, which holds the row of reactions.
+   * The element the state is shown on: for a thumbnail, a main picture or a
+   * page, a positioned box the size of the picture; for a summary, the part
+   * of the details view it goes above, which holds the row of reactions.
    */
   readonly cell: HTMLElement;
+  /**
+   * The address of the picture its upload button uploads; null for the
+   * whole work (a list thumbnail stands for it).
+   */
+  readonly picture: string | null;
   /** The revision's date, when the picture's address names it. */
   readonly date: string | null;
   /** Pages of the work: the number on its badge, or 1 without a badge. */
@@ -141,6 +147,8 @@ function findCell(picture: Element, link: HTMLAnchorElement): HTMLElement {
 
 /** The touch app's pages of the artwork shown, listed by "See all". */
 const PAGE_CELL = '.manga-page';
+/** The box of an artwork page's main picture, which may hold a link. */
+export const MAIN_BOX = '.work-main-image';
 
 /**
  * Reads a link to the artwork the page shows, inside the list of its pages
@@ -153,7 +161,8 @@ function readPage(
   signature: string,
 ): Tile | null {
   const picture = link.querySelector('img');
-  const named = parsePixivImage(picture?.getAttribute('src') ?? '');
+  const address = picture?.getAttribute('src') ?? '';
+  const named = parsePixivImage(address);
   const page = named?.artworkId === artworkId ? named.page : null;
   if (picture === null || page === null) {
     return null;
@@ -164,6 +173,7 @@ function readPage(
     key: link,
     artworkId,
     cell,
+    picture: address,
     date: named?.date ?? null,
     pageCount:
       cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
@@ -175,9 +185,10 @@ function readPage(
 /**
  * Reads a link as a thumbnail, or as a page of the artwork shown. Null when
  * it is neither: a link to another kind of page, to the artwork shown
- * outside its list of pages (the summary shows that), in that list but to
- * another artwork (the list of the artwork left behind), or with no picture
- * of an artwork (a title, a profile image).
+ * outside its list of pages (the summary shows that), in that list or on
+ * the main picture but to another artwork (the artwork page left behind,
+ * while the touch app catches up with the address), or with no picture of
+ * an artwork (a title, a profile image).
  *
  * A picture of another artwork is what a reused element shows for a moment,
  * between the touch app changing its link and its picture: the thumbnail is
@@ -190,6 +201,9 @@ export function readTile(
 ): Tile | null {
   const artworkId = parseArtworkPage(link.href);
   if (artworkId === null) {
+    return null;
+  }
+  if (link.closest(MAIN_BOX) !== null) {
     return null;
   }
   const isPage = link.closest(PAGE_CELL) !== null;
@@ -218,6 +232,7 @@ export function readTile(
     key: link,
     artworkId,
     cell,
+    picture: null,
     date: own?.named.date ?? null,
     ...readPageInfo(cell),
     signature,
