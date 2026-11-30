@@ -215,6 +215,11 @@ describe('the upload buttons of list thumbnails', () => {
       false,
       true,
     ]);
+    // On a list the bar shows the state: the button has the ring of a
+    // posted work and no other.
+    expect(await session.page.locator('.pdsu-upload[data-state]').count()).toBe(
+      0,
+    );
     await session.close();
   });
 });
@@ -588,6 +593,90 @@ describe('the pages of the vertical viewer', () => {
     expect(askedIds(session)).toContain('640');
     expect(session.requests).toHaveLength(1);
     expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  /** The state each page's button shows, its words, and how its ring is drawn. */
+  async function rings(
+    page: Page,
+  ): Promise<{state: string | null; label: string | null; ring: string}[]> {
+    return page.$$eval('#manga-viewer .page-container > .pdsu-upload', found =>
+      found.map(button => {
+        const icon = button.querySelector('svg');
+        const style = icon === null ? null : getComputedStyle(icon);
+        return {
+          state: button.getAttribute('data-state'),
+          label: button.getAttribute('aria-label'),
+          ring:
+            style === null
+              ? ''
+              : `${style.borderTopStyle} ${style.borderTopWidth} ${style.borderTopColor}`,
+        };
+      }),
+    );
+  }
+
+  it('show the state of their page on the ring of their button', async () => {
+    // The first page posted, the second in an older version only, the
+    // third not at all.
+    const {body, path} = pagesViewer(643);
+    const session = await run(browser, body, {
+      path,
+      posts: [
+        ...postsOf(643, [0]),
+        pixivPost(6431, 643, 1, {
+          source: pixivSource(643, 1, '2010/01/02/03/04/05'),
+        }),
+      ],
+    });
+    const shown = await rings(session.page);
+    expect(shown.map(ring => ring.state)).toEqual([
+      'found',
+      'revised',
+      'missing',
+    ]);
+    expect(shown.map(ring => ring.label)).toEqual([
+      'Upload to Danbooru: Page 1 is on Danbooru',
+      'Upload to Danbooru: On Danbooru, but an older version (2010-01-02)',
+      'Upload to Danbooru: Page 3 is not on Danbooru (other pages are)',
+    ]);
+    // By shape as well as colour, as on the round button: solid, double,
+    // solid in another colour.
+    expect(shown.map(ring => ring.ring.split(' ')[0])).toEqual([
+      'solid',
+      'double',
+      'solid',
+    ]);
+    expect(new Set(shown.map(ring => ring.ring)).size).toBe(3);
+    // The ring is drawn inside the button: it stays 26px across.
+    const sizes = await session.page.$$eval(
+      '#manga-viewer .page-container > .pdsu-upload > svg',
+      icons => icons.map(icon => icon.getBoundingClientRect().width),
+    );
+    expect(sizes).toEqual([26, 26, 26]);
+    await session.close();
+  });
+
+  it.each([
+    {
+      name: 'a lookup under way',
+      state: 'checking',
+      shape: 'solid 1px',
+      responder: async (): Promise<StubReply> =>
+        new Promise<StubReply>(() => undefined),
+    },
+    {
+      name: 'a lookup that failed',
+      state: 'failed',
+      shape: 'dotted 2px',
+      responder: (): StubReply => ({kind: 'reply', status: 404, body: ''}),
+    },
+  ])('show $name on the ring as well', async ({state, shape, responder}) => {
+    const {body, path} = pagesViewer(644);
+    const session = await run(browser, body, {path, responder});
+    const shown = await rings(session.page);
+    expect(shown.map(ring => ring.state)).toEqual([state, state, state]);
+    expect(shown[0]?.ring.startsWith(shape)).toBe(true);
     await session.close();
   });
 

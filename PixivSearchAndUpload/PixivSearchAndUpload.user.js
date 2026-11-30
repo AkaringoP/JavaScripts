@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.10.0
+// @version      0.11.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -982,6 +982,33 @@
   .${UPLOAD_CLASS}[data-posted] > svg {
     box-shadow: 0 0 0 2px ${PALETTE.found};
   }
+  .${UPLOAD_CLASS}[data-state] > svg {
+    padding: 2px;
+    border: 2px solid ${PALETTE.checking};
+    box-shadow: 0 0 0 1px ${EDGE};
+  }
+  .${UPLOAD_CLASS}[data-state="found"] > svg {
+    border-color: ${PALETTE.found};
+  }
+  .${UPLOAD_CLASS}[data-state="partial"] > svg {
+    border-style: dashed;
+    border-color: ${PALETTE.partial};
+  }
+  .${UPLOAD_CLASS}[data-state="revised"] > svg {
+    padding: 0;
+    border: 4px double ${PALETTE.revised};
+  }
+  .${UPLOAD_CLASS}[data-state="missing"] > svg {
+    border-color: ${PALETTE.missing};
+  }
+  .${UPLOAD_CLASS}[data-state="failed"] > svg {
+    border-style: dotted;
+    border-color: ${PALETTE.failed};
+  }
+  .${UPLOAD_CLASS}[data-state="checking"] > svg {
+    padding: 3px;
+    border-width: 1px;
+  }
   .${FIXED_CLASS} {
     position: fixed;
     left: 12px;
@@ -1227,8 +1254,15 @@
 			this.prepare = prepare;
 			this.upload = upload;
 		}
-		show(tile, url, posted) {
-			const key = `${tile.artworkId}|${url}|${String(posted)}`;
+		show(tile, url, posted, state = null) {
+			const label = state === null ? posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru" : `Upload to Danbooru: ${state.label}`;
+			const key = [
+				tile.artworkId,
+				url,
+				posted,
+				state?.verdict,
+				label
+			].join("|");
 			const placed = this.intact(tile) ? this.buttons.get(tile.cell) : void 0;
 			if (placed?.key === key) return;
 			this.prepare();
@@ -1237,7 +1271,9 @@
 			button.dataset["url"] = url;
 			if (button.hasAttribute("href")) button.href = url;
 			button.toggleAttribute("data-posted", posted);
-			button.setAttribute("aria-label", posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru");
+			if (state === null) delete button.dataset["state"];
+			else button.dataset["state"] = state.verdict;
+			button.setAttribute("aria-label", label);
 			if (placed === void 0) {
 				this.hide(tile);
 				if (tile.kind === "viewed" && getComputedStyle(tile.cell).position === "static") tile.cell.style.position = "relative";
@@ -1513,7 +1549,7 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -2083,11 +2119,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.10.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.11.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.10.0";
-		console.info(`[PDSU] v0.10.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.11.0";
+		console.info(`[PDSU] v0.11.0 loaded`);
 		let settings = readSettings((key) => _GM_getValue(key));
 		const base = settings.danbooruUrl;
 		let styled = false;
@@ -2150,7 +2186,7 @@
 			}
 			if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
-			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found");
+			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};
 		lookup = new Lookup({
 			fetch,

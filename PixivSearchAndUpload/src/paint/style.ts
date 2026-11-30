@@ -45,7 +45,10 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * everywhere.
  *
  * The upload button takes the top-left corner of a picture, 40px to tap,
- * over pixiv's R-18 badge or rank. The round button of the zoom viewer
+ * over pixiv's R-18 badge or rank. Its ring is green when the picture is
+ * on Danbooru. On a picture without a bar (a page of the vertical viewer)
+ * the ring shows the state instead, drawn like the round button's and
+ * inside the button's 26px. The round button of the zoom viewer
  * stays in the bottom-left corner of the screen; the script lifts it above
  * the viewer's controls, which lie along the bottom.
  *
@@ -172,6 +175,33 @@ export const STYLE = `
   }
   .${UPLOAD_CLASS}[data-posted] > svg {
     box-shadow: 0 0 0 2px ${PALETTE.found};
+  }
+  .${UPLOAD_CLASS}[data-state] > svg {
+    padding: 2px;
+    border: 2px solid ${PALETTE.checking};
+    box-shadow: 0 0 0 1px ${EDGE};
+  }
+  .${UPLOAD_CLASS}[data-state="found"] > svg {
+    border-color: ${PALETTE.found};
+  }
+  .${UPLOAD_CLASS}[data-state="partial"] > svg {
+    border-style: dashed;
+    border-color: ${PALETTE.partial};
+  }
+  .${UPLOAD_CLASS}[data-state="revised"] > svg {
+    padding: 0;
+    border: 4px double ${PALETTE.revised};
+  }
+  .${UPLOAD_CLASS}[data-state="missing"] > svg {
+    border-color: ${PALETTE.missing};
+  }
+  .${UPLOAD_CLASS}[data-state="failed"] > svg {
+    border-style: dotted;
+    border-color: ${PALETTE.failed};
+  }
+  .${UPLOAD_CLASS}[data-state="checking"] > svg {
+    padding: 3px;
+    border-width: 1px;
   }
   .${FIXED_CLASS} {
     position: fixed;

@@ -176,6 +176,7 @@ function main(): void {
         tile,
         uploadUrl(base, artworkId, tile.picture),
         whole.verdict === 'found',
+        tile.kind === 'viewed' ? whole : null,
       );
     }
   };

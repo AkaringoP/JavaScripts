@@ -98,9 +98,22 @@ export class Buttons {
     this.upload = upload;
   }
 
-  /** Shows a tile's button, ringed when its picture is on Danbooru. */
-  show(tile: Tile, url: string, posted: boolean): void {
-    const key = `${tile.artworkId}|${url}|${String(posted)}`;
+  /**
+   * Shows a tile's button, ringed when its picture is on Danbooru. Given a
+   * judgement, the ring shows that state and the button says it: for a
+   * picture that has no bar to show it.
+   */
+  show(
+    tile: Tile,
+    url: string,
+    posted: boolean,
+    state: Judgement | null = null,
+  ): void {
+    const words = posted
+      ? 'Upload to Danbooru (it is there)'
+      : 'Upload to Danbooru';
+    const label = state === null ? words : `Upload to Danbooru: ${state.label}`;
+    const key = [tile.artworkId, url, posted, state?.verdict, label].join('|');
     const placed = this.intact(tile) ? this.buttons.get(tile.cell) : undefined;
     if (placed?.key === key) {
       return;
@@ -113,10 +126,12 @@ export class Buttons {
       button.href = url;
     }
     button.toggleAttribute('data-posted', posted);
-    button.setAttribute(
-      'aria-label',
-      posted ? 'Upload to Danbooru (it is there)' : 'Upload to Danbooru',
-    );
+    if (state === null) {
+      delete button.dataset['state'];
+    } else {
+      button.dataset['state'] = state.verdict;
+    }
+    button.setAttribute('aria-label', label);
     if (placed === undefined) {
       // A button the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
