@@ -192,6 +192,26 @@ export class Lookup {
   }
 
   /**
+   * Looks an artwork shown in the page up again, answered or failed,
+   * keeping what is known shown meanwhile (someone may have posted it
+   * since). False when nothing was queued: the artwork is not known, not in
+   * the page any more, or being looked up.
+   */
+  refresh(artworkId: string): boolean {
+    const entry = this.cache.get(artworkId);
+    if (
+      (entry?.state !== 'done' && entry?.state !== 'failed') ||
+      this.host.distance(artworkId) === null
+    ) {
+      return false;
+    }
+    entry.state = 'pending';
+    this.host.onChange([artworkId]);
+    this.schedule();
+    return true;
+  }
+
+  /**
    * The user asked to try a failed artwork again: lifts a pause and asks
    * for it at once, whatever the failure was. Anything else is left alone.
    */

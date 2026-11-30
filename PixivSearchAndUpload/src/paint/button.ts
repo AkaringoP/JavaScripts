@@ -10,6 +10,9 @@ export const TAP_LOCK_MS = 1_500;
 /** Opens an address in a new tab. */
 export type Opener = (url: string) => void;
 
+/** Opens an upload of an artwork in a new tab. */
+export type Uploader = (url: string, artworkId: string) => void;
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /** The buttons' icons, as SVG paths on a 24-unit square. */
@@ -83,21 +86,21 @@ function buttonOf(tile: Tile): HTMLAnchorElement | null {
  */
 export class Buttons {
   private readonly prepare: () => void;
-  private readonly open: Opener;
+  private readonly upload: Uploader;
 
   /**
    * Adds nothing to the page until the first button.
    * @param prepare Adds the script's style to the page, once.
-   * @param open Opens an upload in a new tab.
+   * @param upload Opens an upload in a new tab.
    */
-  constructor(prepare: () => void, open: Opener) {
+  constructor(prepare: () => void, upload: Uploader) {
     this.prepare = prepare;
-    this.open = open;
+    this.upload = upload;
   }
 
   /** Shows a tile's button, ringed when its picture is on Danbooru. */
   show(tile: Tile, url: string, posted: boolean): void {
-    const key = `${url}|${String(posted)}`;
+    const key = `${tile.artworkId}|${url}|${String(posted)}`;
     const existing = buttonOf(tile);
     if (existing?.dataset['key'] === key) {
       return;
@@ -105,6 +108,7 @@ export class Buttons {
     this.prepare();
     const button = existing ?? this.create();
     button.dataset['key'] = key;
+    button.dataset['artwork'] = tile.artworkId;
     button.href = url;
     button.toggleAttribute('data-posted', posted);
     button.setAttribute(
@@ -126,7 +130,7 @@ export class Buttons {
     const button = createLink(UPLOAD_CLASS);
     button.append(iconOf(ICONS.upload));
     onTap(button, () => {
-      this.open(button.href);
+      this.upload(button.href, button.dataset['artwork'] ?? '');
     });
     return button;
   }
@@ -140,29 +144,39 @@ export class Buttons {
 export class FixedButton {
   private readonly prepare: () => void;
   private readonly open: Opener;
+  private readonly upload: Uploader;
   private readonly retry: (artworkId: string) => void;
   private button: HTMLAnchorElement | null = null;
 
   /**
    * Adds nothing to the page until an artwork page is shown.
    * @param prepare Adds the script's style to the page, once.
-   * @param open Opens a post or an upload in a new tab.
+   * @param open Opens a post in a new tab.
+   * @param upload Opens an upload in a new tab.
    * @param retry Looks an artwork up again.
    */
   constructor(
     prepare: () => void,
     open: Opener,
+    upload: Uploader,
     retry: (artworkId: string) => void,
   ) {
     this.prepare = prepare;
     this.open = open;
+    this.upload = upload;
     this.retry = retry;
   }
 
   /** Shows what the button does for an artwork, and its state. */
   show(artworkId: string, action: FixedAction, judgement: Judgement): void {
     const url = 'url' in action ? action.url : null;
-    const key = [artworkId, action.kind, url, judgement.label].join('|');
+    const key = [
+      artworkId,
+      action.kind,
+      url,
+      judgement.label,
+      judgement.rechecking,
+    ].join('|');
     const current = this.button?.isConnected === true ? this.button : null;
     if (current?.dataset['key'] === key) {
       return;
@@ -173,9 +187,11 @@ export class FixedButton {
     button.dataset['artwork'] = artworkId;
     button.dataset['action'] = action.kind;
     button.dataset['state'] = judgement.verdict;
-    // A button never loses its address: a new artwork gets a new button,
-    // and an artwork answered is not looked up again yet (T7).
-    if (url !== null) {
+    button.toggleAttribute('data-rechecking', judgement.rechecking);
+    // A lookup again that fails leaves nothing to open.
+    if (url === null) {
+      button.removeAttribute('href');
+    } else {
       button.href = url;
     }
     button.setAttribute(
@@ -200,9 +216,14 @@ export class FixedButton {
     const button = createLink(FIXED_CLASS);
     onTap(button, () => {
       const {action, artwork} = button.dataset;
-      if (action === 'retry' && artwork !== undefined) {
+      if (artwork === undefined) {
+        return;
+      }
+      if (action === 'retry') {
         this.retry(artwork);
-      } else if (action === 'open' || action === 'upload') {
+      } else if (action === 'upload') {
+        this.upload(button.href, artwork);
+      } else if (action === 'open') {
         this.open(button.href);
       }
     });

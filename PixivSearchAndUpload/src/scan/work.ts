@@ -13,6 +13,8 @@ export const SUMMARY_ROW = `${VIEW} .work-interactions`;
 const MAIN_PICTURE = 'img.work-thumb';
 /** The main picture of the details view. */
 export const MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
+/** The like button in its row of reactions (D5: a like looks it up again). */
+export const LIKE_BUTTON = `${VIEW} .work-interactions-like`;
 /** The pictures of the pages after "See all". */
 const PAGE_PICTURES = '.manga-page img';
 

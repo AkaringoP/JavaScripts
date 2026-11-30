@@ -98,7 +98,7 @@ function judged(
   verdict: Judgement['verdict'],
   postId: number | null = null,
 ): Judgement {
-  return {verdict, label: verdict, postId};
+  return {verdict, label: verdict, postId, rechecking: false};
 }
 
 describe('fixedAction', () => {

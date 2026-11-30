@@ -88,6 +88,11 @@ export const STYLE = `
   .${SEGMENT_CLASS}[data-state="checking"] {
     background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
       center / 100% 2px no-repeat;
+  }
+  .${SEGMENT_CLASS}[data-state="checking"],
+  .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+  .${FIXED_CLASS}[data-state="checking"],
+  .${FIXED_CLASS}[data-rechecking] {
     animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
   }
   .${UPLOAD_CLASS} {
@@ -162,7 +167,6 @@ export const STYLE = `
   }
   .${FIXED_CLASS}[data-state="checking"] {
     border-width: 2px;
-    animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
   }
   @keyframes pdsu-pulse {
     from { opacity: 1; }
@@ -170,8 +174,14 @@ export const STYLE = `
   }
   @media (prefers-reduced-motion: reduce) {
     .${SEGMENT_CLASS}[data-state="checking"],
-    .${FIXED_CLASS}[data-state="checking"] {
+    .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+    .${FIXED_CLASS}[data-state="checking"],
+    .${FIXED_CLASS}[data-rechecking] {
       animation: none;
+    }
+    .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+    .${FIXED_CLASS}[data-rechecking] {
+      opacity: 0.6;
     }
   }
   .ex-utb-upload-button {

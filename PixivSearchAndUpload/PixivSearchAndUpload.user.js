@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.5.0
+// @version      0.6.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -10,7 +10,9 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @grant        GM_addStyle
+// @grant        GM_getValue
 // @grant        GM_openInTab
+// @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // @noframes
 // ==/UserScript==
@@ -18,7 +20,9 @@
 (function() {
 	"use strict";
 	var _GM_addStyle = (() => typeof GM_addStyle != "undefined" ? GM_addStyle : void 0)();
+	var _GM_getValue = (() => typeof GM_getValue != "undefined" ? GM_getValue : void 0)();
 	var _GM_openInTab = (() => typeof GM_openInTab != "undefined" ? GM_openInTab : void 0)();
+	var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
 	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
 	function isMobileBrowser(info) {
 		return info.uaDataMobile ?? info.userAgent.includes("Mobi");
@@ -31,6 +35,12 @@
 			uaDataMobile: typeof mobile === "boolean" ? mobile : void 0
 		};
 	}
+	var CHECKING = {
+		verdict: "checking",
+		label: "Checking Danbooru…",
+		postId: null,
+		rechecking: false
+	};
 	var MAX_LISTED_PAGES = 10;
 	var MAX_SEGMENTS = 8;
 	var FAILURE_TEXT = {
@@ -102,21 +112,22 @@
 		return verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current);
 	}
 	function judge(entry, subject) {
-		if (entry === void 0) return {
-			verdict: "checking",
-			label: "Checking Danbooru…",
-			postId: null
-		};
+		if (entry === void 0) return CHECKING;
 		if (entry.state === "failed") return {
 			verdict: "failed",
 			label: `Lookup failed: ${FAILURE_TEXT[entry.reason ?? "network"]}`,
-			postId: null
+			postId: null,
+			rechecking: false
 		};
-		if (entry.state === "pending" || entry.state === "loading") return {
-			verdict: "checking",
-			label: "Checking Danbooru…",
-			postId: null
+		const waiting = entry.state === "pending" || entry.state === "loading";
+		const answered = entry.checkedAt > 0 && entry.reason === null;
+		if (waiting && !answered) return CHECKING;
+		return {
+			...answerOf(entry, subject),
+			rechecking: waiting
 		};
+	}
+	function answerOf(entry, subject) {
 		const { posts } = entry;
 		if (posts.length === 0) return {
 			verdict: "missing",
@@ -429,6 +440,14 @@
 		}
 		wake() {
 			this.schedule();
+		}
+		refresh(artworkId) {
+			const entry = this.cache.get(artworkId);
+			if (entry?.state !== "done" && entry?.state !== "failed" || this.host.distance(artworkId) === null) return false;
+			entry.state = "pending";
+			this.host.onChange([artworkId]);
+			this.schedule();
+			return true;
 		}
 		retry(artworkId) {
 			const entry = this.cache.get(artworkId);
@@ -822,6 +841,11 @@
   .${SEGMENT_CLASS}[data-state="checking"] {
     background: linear-gradient(${PALETTE.checking}, ${PALETTE.checking})
       center / 100% 2px no-repeat;
+  }
+  .${SEGMENT_CLASS}[data-state="checking"],
+  .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+  .${FIXED_CLASS}[data-state="checking"],
+  .${FIXED_CLASS}[data-rechecking] {
     animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
   }
   .${UPLOAD_CLASS} {
@@ -896,7 +920,6 @@
   }
   .${FIXED_CLASS}[data-state="checking"] {
     border-width: 2px;
-    animation: pdsu-pulse 0.8s ease-in-out infinite alternate;
   }
   @keyframes pdsu-pulse {
     from { opacity: 1; }
@@ -904,8 +927,14 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .${SEGMENT_CLASS}[data-state="checking"],
-    .${FIXED_CLASS}[data-state="checking"] {
+    .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+    .${FIXED_CLASS}[data-state="checking"],
+    .${FIXED_CLASS}[data-rechecking] {
       animation: none;
+    }
+    .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
+    .${FIXED_CLASS}[data-rechecking] {
+      opacity: 0.6;
     }
   }
   .ex-utb-upload-button {
@@ -916,6 +945,7 @@
 		return [
 			judgement.verdict,
 			judgement.label,
+			judgement.rechecking,
 			...segments.map((segment) => segment.verdict)
 		].join("|");
 	}
@@ -948,6 +978,7 @@
 			const bar = existing ?? createBar(tile);
 			bar.dataset["key"] = key;
 			bar.dataset["state"] = judgement.verdict;
+			bar.toggleAttribute("data-rechecking", judgement.rechecking);
 			bar.setAttribute("aria-label", judgement.label);
 			bar.replaceChildren(...segments.map(createSegment));
 			if (existing === null) {
@@ -1005,18 +1036,19 @@
 	}
 	var Buttons = class {
 		prepare;
-		open;
-		constructor(prepare, open) {
+		upload;
+		constructor(prepare, upload) {
 			this.prepare = prepare;
-			this.open = open;
+			this.upload = upload;
 		}
 		show(tile, url, posted) {
-			const key = `${url}|${String(posted)}`;
+			const key = `${tile.artworkId}|${url}|${String(posted)}`;
 			const existing = buttonOf(tile);
 			if (existing?.dataset["key"] === key) return;
 			this.prepare();
 			const button = existing ?? this.create();
 			button.dataset["key"] = key;
+			button.dataset["artwork"] = tile.artworkId;
 			button.href = url;
 			button.toggleAttribute("data-posted", posted);
 			button.setAttribute("aria-label", posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru");
@@ -1029,7 +1061,7 @@
 			const button = createLink(UPLOAD_CLASS);
 			button.append(iconOf(ICONS.upload));
 			onTap(button, () => {
-				this.open(button.href);
+				this.upload(button.href, button.dataset["artwork"] ?? "");
 			});
 			return button;
 		}
@@ -1037,11 +1069,13 @@
 	var FixedButton = class {
 		prepare;
 		open;
+		upload;
 		retry;
 		button = null;
-		constructor(prepare, open, retry) {
+		constructor(prepare, open, upload, retry) {
 			this.prepare = prepare;
 			this.open = open;
+			this.upload = upload;
 			this.retry = retry;
 		}
 		show(artworkId, action, judgement) {
@@ -1050,7 +1084,8 @@
 				artworkId,
 				action.kind,
 				url,
-				judgement.label
+				judgement.label,
+				judgement.rechecking
 			].join("|");
 			const current = this.button?.isConnected === true ? this.button : null;
 			if (current?.dataset["key"] === key) return;
@@ -1060,7 +1095,9 @@
 			button.dataset["artwork"] = artworkId;
 			button.dataset["action"] = action.kind;
 			button.dataset["state"] = judgement.verdict;
-			if (url !== null) button.href = url;
+			button.toggleAttribute("data-rechecking", judgement.rechecking);
+			if (url === null) button.removeAttribute("href");
+			else button.href = url;
 			button.setAttribute("aria-label", `${ACTION_WORDS[action.kind]}: ${judgement.label}`);
 			button.replaceChildren(iconOf(ICONS[action.kind]));
 			if (current === null) document.body.append(button);
@@ -1074,16 +1111,90 @@
 			const button = createLink(FIXED_CLASS);
 			onTap(button, () => {
 				const { action, artwork } = button.dataset;
-				if (action === "retry" && artwork !== void 0) this.retry(artwork);
-				else if (action === "open" || action === "upload") this.open(button.href);
+				if (artwork === void 0) return;
+				if (action === "retry") this.retry(artwork);
+				else if (action === "upload") this.upload(button.href, artwork);
+				else if (action === "open") this.open(button.href);
 			});
 			return button;
 		}
 	};
+	var RECHECK_DELAYS_MS = [
+		5e3,
+		15e3,
+		4e4
+	];
+	function isWatched(value) {
+		return typeof value === "object" && value !== null && "t0" in value && "n0" in value && Number.isFinite(value.t0) && Number.isFinite(value.n0);
+	}
+	function readWatched(raw, now) {
+		let parsed;
+		try {
+			parsed = JSON.parse(typeof raw === "string" ? raw : "[]");
+		} catch {
+			return new Map();
+		}
+		return new Map((Array.isArray(parsed) ? parsed : []).flatMap((item) => {
+			if (!Array.isArray(item)) return [];
+			const [id, watched] = item;
+			return typeof id === "string" && isWatched(watched) && now - watched.t0 <= 18e5 ? [[id, watched]] : [];
+		}));
+	}
+	var Rechecker = class {
+		host;
+		store;
+		checks = new Map();
+		timer = null;
+		constructor(host, store) {
+			this.host = host;
+			this.store = store;
+		}
+		watch(artworkId) {
+			const now = Date.now();
+			const watched = readWatched(this.store.read(), now);
+			watched.set(artworkId, {
+				t0: now,
+				n0: this.host.postCount(artworkId)
+			});
+			this.store.write(JSON.stringify([...watched]));
+			this.checks.set(artworkId, 0);
+		}
+		returned() {
+			if (this.timer !== null) clearTimeout(this.timer);
+			this.step(0);
+		}
+		step(index) {
+			this.timer = null;
+			if (!this.host.isVisible()) return;
+			const left = this.pass();
+			const delay = RECHECK_DELAYS_MS[index];
+			if (left > 0 && delay !== void 0) this.timer = setTimeout(() => {
+				this.step(index + 1);
+			}, delay);
+		}
+		pass() {
+			const raw = this.store.read();
+			const watched = readWatched(raw, Date.now());
+			[...watched].filter(([id, { n0 }]) => {
+				if (this.host.postCount(id) > n0) return true;
+				if (!this.host.refresh(id)) return false;
+				const checks = (this.checks.get(id) ?? 0) + 1;
+				this.checks.set(id, checks);
+				return checks >= 12;
+			}).forEach(([id]) => watched.delete(id));
+			const value = JSON.stringify([...watched]);
+			if (raw !== void 0 && value !== raw) this.store.write(value);
+			return watched.size;
+		}
+	};
+	function isStale(entry, judgement, now) {
+		return entry?.state === "done" && now - entry.checkedAt > 6e5 && (judgement.verdict === "missing" || judgement.verdict === "partial" || judgement.verdict === "revised");
+	}
 	var VIEW = ".illust-details-view";
 	var SUMMARY_ROW = `${VIEW} .work-interactions`;
 	var MAIN_PICTURE = "img.work-thumb";
 	var MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
+	`${VIEW}`;
 	var PAGE_PICTURES = ".manga-page img";
 	function summarySignature(row, currentArtworkId) {
 		const main = row.closest(VIEW)?.querySelector(MAIN_PICTURE);
@@ -1325,13 +1436,21 @@
 		}
 	}
 	var DANBOORU_URL = "https://danbooru.donmai.us/";
+	var WATCH_KEY = "watch";
+	function subjectOf(tile) {
+		return {
+			pageCount: tile.pageCount,
+			page: tile.pageOfWork,
+			date: tile.date
+		};
+	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.5.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.6.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.5.0";
-		console.info(`[PDSU] v0.5.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.6.0";
+		console.info(`[PDSU] v0.6.0 loaded`);
 		let styled = false;
 		const prepare = () => {
 			if (!styled) {
@@ -1347,19 +1466,31 @@
 		};
 		let scanner = null;
 		let lookup = null;
+		const isShown = () => document.visibilityState === "visible";
+		const refresh = (id) => lookup?.refresh(id) ?? false;
+		const rechecker = new Rechecker({
+			postCount: (id) => lookup?.get(id)?.posts.length ?? 0,
+			refresh,
+			isVisible: isShown
+		}, {
+			read: () => _GM_getValue(WATCH_KEY),
+			write: (value) => {
+				_GM_setValue(WATCH_KEY, value);
+			}
+		});
+		const upload = (url, id) => {
+			rechecker.watch(id);
+			open(url);
+		};
 		const painter = new Painter(prepare);
-		const buttons = new Buttons(prepare, open);
-		const fixed = new FixedButton(prepare, open, (id) => {
+		const buttons = new Buttons(prepare, upload);
+		const fixed = new FixedButton(prepare, open, upload, (id) => {
 			lookup?.retry(id);
 		});
 		const paint = (tile) => {
 			const { artworkId } = tile;
 			const entry = lookup?.get(artworkId);
-			const subject = {
-				pageCount: tile.pageCount,
-				page: tile.pageOfWork,
-				date: tile.date
-			};
+			const subject = subjectOf(tile);
 			const whole = judge(entry, subject);
 			if (tile.kind === "summary") {
 				painter.show(tile, whole, judgeSegments(entry, subject));
@@ -1373,7 +1504,7 @@
 			fetch: async (url) => gmFetch(managerXhr, url),
 			distance: (id) => scanner?.distance(id) ?? null,
 			range: () => window.innerHeight,
-			isVisible: () => document.visibilityState === "visible",
+			isVisible: isShown,
 			isOnline: () => navigator.onLine,
 			onChange: (ids) => {
 				for (const id of ids) scanner?.tilesOf(id).forEach(paint);
@@ -1382,6 +1513,11 @@
 		scanner = new Scanner({
 			found: (tiles) => {
 				lookup.want(tiles.map((tile) => tile.artworkId));
+				const now = Date.now();
+				tiles.filter((tile) => {
+					const entry = lookup.get(tile.artworkId);
+					return isStale(entry, judge(entry, subjectOf(tile)), now);
+				}).forEach((tile) => lookup.refresh(tile.artworkId));
 			},
 			lost: (tile) => {
 				painter.hide(tile);
@@ -1396,9 +1532,14 @@
 			},
 			returned: () => {
 				lookup.resume();
+				rechecker.returned();
 			}
 		});
 		scanner.start();
+		document.addEventListener("click", (event) => {
+			const id = parseArtworkPage(location.href);
+			if (id !== null && event.target instanceof Element && event.target.closest(".illust-details-view .work-interactions-like") !== null) refresh(id);
+		}, { capture: true });
 	}
 	main();
 })();

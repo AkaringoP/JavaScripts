@@ -52,7 +52,22 @@ describe('judge: before an answer', () => {
     expect(judge(undefined, artwork(1))).toMatchObject({
       verdict: 'checking',
       postId: null,
+      rechecking: false,
     });
+  });
+
+  it('keeps the last answer while it is looked up again', () => {
+    const entry = done([post(5, 0)], {state: 'loading'});
+    expect(judge(entry, artwork(1))).toMatchObject({
+      verdict: 'found',
+      postId: 5,
+      rechecking: true,
+    });
+    expect(judge(done([], {state: 'pending'}), artwork(1))).toMatchObject({
+      verdict: 'missing',
+      rechecking: true,
+    });
+    expect(judge(done([post(5, 0)]), artwork(1)).rechecking).toBe(false);
   });
 
   it('is checking while pending or loading', () => {
@@ -66,7 +81,10 @@ describe('judge: before an answer', () => {
 
   it('is checking again when a failed lookup is tried again', () => {
     const entry = done([], {state: 'pending', reason: 'network', tries: 1});
-    expect(judge(entry, artwork(1)).verdict).toBe('checking');
+    expect(judge(entry, artwork(1))).toMatchObject({
+      verdict: 'checking',
+      rechecking: false,
+    });
   });
 });
 

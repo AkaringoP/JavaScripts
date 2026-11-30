@@ -21,7 +21,20 @@ export interface Judgement {
   readonly label: string;
   /** The post to open, when there is one: active before deleted before banned. */
   readonly postId: number | null;
+  /** A known answer shown while it is looked up again. */
+  readonly rechecking: boolean;
 }
+
+/** A judgement of posts, before it is known whether they are asked again. */
+type Answer = Omit<Judgement, 'rechecking'>;
+
+/** The judgement while nothing is known yet. */
+const CHECKING: Judgement = {
+  verdict: 'checking',
+  label: 'Checking Danbooru…',
+  postId: null,
+  rechecking: false,
+};
 
 /** What a thumbnail stands for. */
 export interface Subject {
@@ -119,7 +132,7 @@ function verdictOf(
   verdict: Verdict,
   label: string,
   posts: readonly PostSummary[],
-): Judgement {
+): Answer {
   return {
     verdict,
     label,
@@ -131,7 +144,7 @@ function verdictOf(
  * Posts of an older version only: revised, unless that version was kept on
  * purpose because the revision is marked bad.
  */
-function judgeOlder(older: readonly PostSummary[]): Judgement {
+function judgeOlder(older: readonly PostSummary[]): Answer {
   if (older.some(p => p.badRevision)) {
     return verdictOf(
       'found',
@@ -152,7 +165,7 @@ function judgePage(
   page: number,
   current: readonly PostSummary[],
   complete: boolean,
-): Judgement {
+): Answer {
   const human = String(page + 1);
   const ofPage = current.filter(p => p.page === page);
   if (ofPage.length > 0) {
@@ -182,7 +195,7 @@ function judgeWork(
   subject: Subject,
   current: readonly PostSummary[],
   complete: boolean,
-): Judgement {
+): Answer {
   const {pageCount} = subject;
   const note = notes(current, complete, sourceNotes(current, pageCount));
   if (pageCount <= 1) {
@@ -236,11 +249,7 @@ export function judge(
   subject: Subject,
 ): Judgement {
   if (entry === undefined) {
-    return {
-      verdict: 'checking',
-      label: 'Checking Danbooru…',
-      postId: null,
-    };
+    return CHECKING;
   }
   if (entry.state === 'failed') {
     const reason = entry.reason ?? 'network';
@@ -248,15 +257,19 @@ export function judge(
       verdict: 'failed',
       label: `Lookup failed: ${FAILURE_TEXT[reason]}`,
       postId: null,
+      rechecking: false,
     };
   }
-  if (entry.state === 'pending' || entry.state === 'loading') {
-    return {
-      verdict: 'checking',
-      label: 'Checking Danbooru…',
-      postId: null,
-    };
+  const waiting = entry.state === 'pending' || entry.state === 'loading';
+  const answered = entry.checkedAt > 0 && entry.reason === null;
+  if (waiting && !answered) {
+    return CHECKING;
   }
+  return {...answerOf(entry, subject), rechecking: waiting};
+}
+
+/** Judges the posts of an answered artwork. */
+function answerOf(entry: Readonly<Entry>, subject: Subject): Answer {
   const {posts} = entry;
   if (posts.length === 0) {
     return {

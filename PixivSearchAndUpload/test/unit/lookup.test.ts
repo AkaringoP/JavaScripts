@@ -155,6 +155,54 @@ describe('Lookup: batches', () => {
     expect(r.asked).toHaveLength(1);
   });
 
+  it('looks an answered artwork up again, keeping its answer meanwhile', async () => {
+    const r = rig();
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.lookup.get('111')?.posts).toEqual([]);
+    r.posts.push(pixivPost(1, 111));
+    r.changed.length = 0;
+    expect(r.lookup.refresh('111')).toBe(true);
+    expect(r.lookup.get('111')).toMatchObject({state: 'pending', posts: []});
+    expect(r.changed).toEqual(['111']);
+    await wait(1000);
+    expect(r.asked).toHaveLength(2);
+    expect(r.lookup.get('111')?.posts.map(p => p.id)).toEqual([1]);
+  });
+
+  it('refreshes nothing that is unknown or already being looked up', async () => {
+    const r = rig();
+    expect(r.lookup.refresh('111')).toBe(false);
+    r.lookup.want(['111']);
+    expect(r.lookup.refresh('111')).toBe(false);
+    await wait(1000);
+    expect(r.asked).toHaveLength(1);
+    expect(r.lookup.get('222')).toBeUndefined();
+  });
+
+  it('refreshes nothing that has left the page, and keeps its answer', async () => {
+    const r = rig();
+    r.lookup.want(['111']);
+    await wait(1000);
+    r.distances.set('111', null);
+    expect(r.lookup.refresh('111')).toBe(false);
+    await wait(1000);
+    expect(r.asked).toHaveLength(1);
+    expect(r.lookup.get('111')?.state).toBe('done');
+  });
+
+  it('refreshes a failed artwork as well', async () => {
+    const r = rig();
+    r.ctl.override = () => status(500);
+    r.lookup.want(['111']);
+    await wait(5000);
+    expect(r.lookup.get('111')?.state).toBe('failed');
+    r.ctl.override = null;
+    expect(r.lookup.refresh('111')).toBe(true);
+    await wait(1000);
+    expect(r.lookup.get('111')?.state).toBe('done');
+  });
+
   it('files the posts found under their artworks', async () => {
     const r = rig();
     r.posts.push(

@@ -8,6 +8,7 @@ function keyOf(judgement: Judgement, segments: readonly Judgement[]): string {
   return [
     judgement.verdict,
     judgement.label,
+    judgement.rechecking,
     ...segments.map(segment => segment.verdict),
   ].join('|');
 }
@@ -75,6 +76,7 @@ export class Painter {
     const bar = existing ?? createBar(tile);
     bar.dataset['key'] = key;
     bar.dataset['state'] = judgement.verdict;
+    bar.toggleAttribute('data-rechecking', judgement.rechecking);
     bar.setAttribute('aria-label', judgement.label);
     bar.replaceChildren(...segments.map(createSegment));
     if (existing === null) {

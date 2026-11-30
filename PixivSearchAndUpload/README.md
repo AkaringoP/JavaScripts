@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that will show, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and start an upload with one tap. It is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload).
 
-**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Rechecking after an upload comes next. On a desktop it does nothing at all.
+**Status: in development.** Version 0.5.0 finds the thumbnails on a phone, looks their artworks up on Danbooru and shows the answer as a bar along the bottom of each thumbnail. On an artwork page a summary bar sits above the row of reactions, and after "See all" each page has its own bar. Every picture has an upload button in its top-left corner, and an artwork page a fixed button that opens the post or uploads the work. Back from an upload, the work is looked up again by itself. The account check and messages come next. On a desktop it does nothing at all.
 
 ## For maintainers
 
@@ -26,6 +26,7 @@ npm run build      # check, then bundle
 | `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`) and the artwork page's summary (`work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the fixed button does |
+| `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
 | `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
@@ -110,6 +111,16 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **Fixed button.** On an artwork page, in the bottom-left corner of the screen, 48px. Its ring shows the work's state, by shape as well as colour (solid, dashed, double, red, dotted, thin and pulsing). A tap opens the work's post when it is on Danbooru (a search for `pixiv:<id> status:any` when there are several posts), uploads the whole work when it is missing, partly posted or revised, looks it up again after a failure (lifting a pause), and does nothing while it is checked. It follows the page from artwork to artwork and goes when it leaves.
 - **Taps.** Each button is a real link, so a long press offers the browser's link menu. A tap opens a new tab in front through the manager (`GM_openInTab`) and goes no further: not to pixiv's link behind the button, nor to the link itself. A second tap within 1.5 s does nothing.
 - **Upload To Danbooru.** While this script runs (on a phone), the buttons of Upload To Danbooru (`.ex-utb-upload-button`) are hidden: this script has its own on the same pictures. On a desktop they stay.
+
+### Looking up again
+
+`src/recheck.ts`, with `Lookup.refresh` in `src/lookup/lookup.ts`.
+
+- **Uploads.** An artwork opened for upload with any of the script's buttons is watched. The list is kept in the manager's storage (`GM_setValue`, key `watch`), so every pixiv tab looks up the uploads of all, and it outlives a tab the browser threw away.
+- **On a return.** When the tab is shown again, every watched artwork shown in the page is looked up again at once, then 5, 20 and 60 s later while the tab stays shown. An upload stops being watched once it has more posts than when it was opened, after 30 minutes, or after 12 lookups; a pass that could not look it up (not shown, or being looked up) does not count. Nothing is sent from a hidden tab.
+- **While it is looked up.** The bar, the buttons and the fixed button keep the last answer and pulse (still, at 60%, with reduced motion). When the answer comes, all of them change together. A lookup again that fails turns the fixed button into a retry, without an address.
+- **A like (D5).** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
+- **Old answers.** A thumbnail shown again (new elements, as on a return to a list) whose work was answered missing, partly posted or revised more than 10 minutes ago is looked up again. A work found is not, nor one that failed: failures have their own retries.
 
 ### pixiv's mobile markup
 

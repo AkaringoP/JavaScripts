@@ -221,3 +221,17 @@ export function postsOf(id: number, pages: readonly number[]): StubPost[] {
     }),
   );
 }
+
+/**
+ * Shows or hides the tab, as a switch to another tab does: the page sees
+ * its visibility change.
+ */
+export async function setShown(page: Page, shown: boolean): Promise<void> {
+  await page.evaluate(visible => {
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (visible ? 'visible' : 'hidden'),
+    });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, shown);
+}
