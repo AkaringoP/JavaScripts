@@ -470,7 +470,7 @@ Not seen yet: muted or hidden works.
 | 0.13.0 | `7308ee3` | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
 | 0.13.1 | `52d7e6c` | Buttons and toasts act on the user's own tap only, and open the address the script holds: a script in the page could write its own address on a button and click it |
 | 1.0.0 | `405e9bd` | Release: `@updateURL` and `@downloadURL` point at the bundle on `main` |
-| 1.0.1 | `HASH` | From the phone: the pages after "See all" get their buttons and strips again; the button on the picture of a work of several pages, before "See all", uploads the whole work |
+| 1.0.1 | `e693179` | From the phone: the pages after "See all" get their buttons and strips again; the button on the picture of a work of several pages, before "See all", uploads the whole work |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
