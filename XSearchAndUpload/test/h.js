@@ -58,9 +58,18 @@ async function newPage(browser, {urlPath = '/home', store = {}, ctxOpts = {}, or
     }
     return route.fulfill({status: 404, body: ''});
   });
+  // A click the browser takes for the user's own (event.isTrusted), for a page script that needs
+  // one: the script acts on no other where a tab would open. A tap where the context has touch.
+  await page.exposeFunction('__userClickAt',
+      (x, y) => (opts.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)));
   await page.goto(origin + urlPath);
   await page.evaluate((store) => {
     window.__store = Object.assign({}, store);
+    // Resolves once the click was made, at the centre of the element where it is now.
+    window.userClick = (el) => {
+      const b = el.getBoundingClientRect();
+      return window.__userClickAt(b.left + b.width / 2, b.top + b.height / 2);
+    };
     window.__reqs = [];
     window.GM_getValue = (k, d) => (k in window.__store ? window.__store[k] : d);
     window.GM_setValue = (k, v) => {

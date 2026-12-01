@@ -89,6 +89,19 @@ async function tapBtn(page, id, n = 1) {
   const p = await btnCenter(page, id, n);
   await page.touchscreen.tap(p.x, p.y);
 }
+// Taps every upload button of the page, in page order.
+async function tapAllBtns(page) {
+  const n = await page.evaluate(() => document.querySelectorAll('.xdsu-upload-btn').length);
+  for (let i = 0; i < n; i++) {
+    const p = await page.evaluate((i) => {
+      const b = document.querySelectorAll('.xdsu-upload-btn')[i];
+      b.scrollIntoView({block: 'center'});
+      const r = b.getBoundingClientRect();
+      return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+    }, i);
+    await page.touchscreen.tap(p.x, p.y);
+  }
+}
 const dec = (u) => decodeURIComponent((u || '').replace(/^.*uploads\/new\?/, ''));
 const tweetPost = (id, extra = '') => JSON.stringify([{id: 500, source: `https://x.com/u/status/${id}${extra}`}]);
 
@@ -587,7 +600,7 @@ const S = {
     await inject(r.page, v);
     await sleep(1200);
     await tapBtn(r.page, '1401', 3);
-    await r.page.evaluate(() => document.querySelectorAll('#t1401 .xdsu-upload-btn')[3].click());
+    await tapBtn(r.page, '1401', 4);
     await sleep(300);
     const s = await r.page.evaluate(() => ({opened: window.__opened,
       hrefs: [...document.querySelectorAll('#t1401 .xdsu-upload-btn')].map((b) => b.href)}));
@@ -614,7 +627,7 @@ const S = {
     });
     await inject(r.page, v);
     await sleep(1200);
-    await r.page.evaluate(() => document.querySelectorAll('.xdsu-upload-btn').forEach((b) => b.click()));
+    await tapAllBtns(r.page);
     await sleep(300);
     const got = (await r.page.evaluate(() => window.__opened)).map(dec);
     const T = 'url=https://x.com/u/status/1402';
@@ -687,6 +700,66 @@ const S = {
     } catch {}
     return fin(r, s.opened === 1 && ids === '1502' && r.popups.length === 0,
         `GM_openInTab=${s.opened} newPages=${r.popups.length} stored watch ids=${ids || s.watch}`);
+  },
+
+  // ---------- T24: only the user's own tap opens a tab ----------
+  // A page script writes its own address on the upload button and clicks it: nothing opens,
+  // nothing is watched, and the click does not count as a tap (no lock, no "sent" mark). The
+  // user's tap right after opens the upload of the button's own picture.
+  async t24_forged_button(browser, v) {
+    const r = await setup(browser);
+    await r.page.evaluate(() => window.add({id: '1601', hashes: ['V1']}));
+    await inject(r.page, v);
+    await sleep(1500);
+    const forged = await r.page.evaluate(() => {
+      const b = document.querySelector('#t1601 .xdsu-upload-btn');
+      b.href = 'https://elsewhere.example/a';
+      b.click();
+      b.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+      b.dispatchEvent(new MouseEvent('auxclick', {bubbles: true, cancelable: true, button: 1}));
+      return {opened: window.__opened.slice(), watched: JSON.parse(window.__store.watch || '[]').length,
+        sent: b.classList.contains('xdsu-sent'), reached: window.__clicks.slice()};
+    });
+    await sleep(300);
+    const popups = r.popups.length;
+    await tapBtn(r.page, '1601');
+    await sleep(300);
+    const got = (await r.page.evaluate(() => window.__opened)).map(dec);
+    const want = 'url=https://pbs.twimg.com/media/V1?format=jpg&name=orig&ref=https://x.com/u/status/1601';
+    return fin(r, forged.opened.length === 0 && forged.watched === 0 && !forged.sent && forged.reached.length === 0
+        && popups === 0 && got.length === 1 && got[0] === want,
+    `forged=${JSON.stringify(forged)} newPages=${popups} tap opened=${JSON.stringify(got)}`);
+  },
+  // The same for a toast with a page: a page script's click neither opens anything nor takes
+  // the toast away; the user's tap opens the toast's own page, whatever address is on it.
+  async t24_forged_toast(browser, v) {
+    const r = await setup(browser);
+    await r.page.evaluate(() => {
+      window.__profile = {id: null, tag_query_limit: 2, enable_safe_mode: false};
+      window.add({id: '1602', hashes: ['V2']});
+    });
+    await inject(r.page, v);
+    await sleep(1500);
+    const forged = await r.page.evaluate(() => {
+      const t = document.querySelector('.xdsu-toast.xdsu-show');
+      if (!t) {
+        return null;
+      }
+      const own = t.href;
+      t.href = 'https://elsewhere.example/b';
+      t.click();
+      return {own, opened: window.__opened.slice(), shown: t.classList.contains('xdsu-show')};
+    });
+    await sleep(300);
+    const popups = r.popups.length;
+    await r.page.locator('.xdsu-toast').tap();
+    await sleep(200);
+    const s = await r.page.evaluate(() => ({opened: window.__opened.slice(),
+      shown: document.querySelector('.xdsu-toast').classList.contains('xdsu-show')}));
+    const login = 'https://danbooru.donmai.us/login';
+    return fin(r, !!forged && forged.own === login && forged.opened.length === 0 && forged.shown && popups === 0
+        && s.opened.length === 1 && s.opened[0] === login && !s.shown,
+    `forged=${JSON.stringify(forged)} newPages=${popups} tap=${JSON.stringify(s)}`);
   },
 };
 

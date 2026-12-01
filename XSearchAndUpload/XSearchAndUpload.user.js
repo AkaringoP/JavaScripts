@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.2.0
+// @version      2.2.1
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.2.0';
+  const VERSION = '2.2.1';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -86,6 +86,12 @@
   /**
    * Shows that someone else posted the file, until the user answers: a tap
    * on the link opens the post in a new tab, the cross only closes.
+   *
+   * Taps, here and on X: what opens a tab acts on the user's own tap only
+   * (isTrusted), and opens an address the script holds, never the one on
+   * its element. A script in the page can click the script's elements and
+   * write on them, and a tab the manager opens is not held back by the
+   * browser as a page's own would be.
    * @param {number} postId
    */
   function showSniped(postId) {
@@ -101,6 +107,10 @@
     link.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      // Only the user's own tap: see the note on taps below.
+      if (!ev.isTrusted) {
+        return;
+      }
       try {
         GM_openInTab(url, {active: true, setParent: true});
       } catch (e) {
@@ -116,6 +126,9 @@
     close.addEventListener('click', (ev) => {
       ev.preventDefault();
       ev.stopPropagation();
+      if (!ev.isTrusted) {
+        return;
+      }
       el.remove();
     });
     el.append(link, close);
@@ -995,14 +1008,17 @@
       toastEl.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        if (!toastEl.href) {
+        // Only the user's own tap, and the page of the toast shown, not the
+        // address on the element (see showSniped).
+        const url = toastShown && toastQueue[0] ? toastQueue[0].url : null;
+        if (!ev.isTrusted || !url) {
           return;
         }
         try {
-          GM_openInTab(toastEl.href, {active: true, setParent: true});
+          GM_openInTab(url, {active: true, setParent: true});
         } catch (e) {
           console.error('[XDSU] open tab failed', e);
-          window.open(toastEl.href, '_blank', 'noopener');
+          window.open(url, '_blank', 'noopener');
         }
         toastEl.classList.remove('xdsu-show');
       });
@@ -1552,6 +1568,10 @@
       // behind the button.
       ev.preventDefault();
       ev.stopPropagation();
+      // Only the user's own tap opens a tab (see showSniped).
+      if (!ev.isTrusted) {
+        return;
+      }
       const now = Date.now();
       if (now - lastOpenAt < UPLOAD_LOCK_MS) {
         return;
@@ -2827,6 +2847,13 @@
   let pillSrc = null;
   // [ref, key] of the last render.
   let pillShown = [null, ''];
+  /**
+   * What a tap on the viewer button does now: 'open' with the post's
+   * address, 'upload', 'retry', or nothing. Held here, not read back from
+   * the element (see showSniped).
+   * @type {{action: ?string, href: ?string}}
+   */
+  let pillDoes = {action: null, href: null};
   let pillPath = '';
   let pillTimer = null;
   let pillUploadAt = 0;
@@ -2894,6 +2921,7 @@
     pillEl = null;
     pillSrc = null;
     pillShown = [null, ''];
+    pillDoes = {action: null, href: null};
     pillPath = '';
     if (toastEl) {
       toastEl.classList.remove('xdsu-above-pill');
@@ -3043,6 +3071,7 @@
       return;
     }
     pillShown = [ref, key];
+    pillDoes = {action, href};
     pillEl.dataset.state = state;
     pillEl.title = label;
     pillEl.setAttribute('aria-label', label);
@@ -3084,12 +3113,13 @@
     ev.preventDefault();
     ev.stopPropagation();
     const ref = pillShown[0];
-    const action = pillEl.dataset.action;
-    if (!ref) {
+    const {action, href} = pillDoes;
+    // Only the user's own tap acts (see showSniped).
+    if (!ref || !ev.isTrusted) {
       return;
     }
     if (action === 'open') {
-      openPost(ev, ref, pillEl.getAttribute('href'));
+      openPost(ev, ref, href);
     } else if (action === 'upload') {
       const now = Date.now();
       if (now - pillUploadAt < UPLOAD_LOCK_MS) {

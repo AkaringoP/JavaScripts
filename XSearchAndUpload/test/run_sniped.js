@@ -110,6 +110,35 @@ const S = {
         && url === `${DANBOORU}/uploads/4321`,
     `still=${JSON.stringify(still)} after=${JSON.stringify(after)} opened=${JSON.stringify(opened)} url=${url}`);
   },
+  // A page script's click on the link, with its own address written on it, opens nothing and
+  // leaves the notice; nor does one on the cross close it. The user's tap opens the post.
+  async sn14_forged_click(browser, v) {
+    const r = await open(browser, v, FROM_X);
+    await r.page.evaluate(() => {
+      window.__post = 9014;
+    });
+    await sleep(2500);
+    const forged = await r.page.evaluate(() => {
+      const a = document.querySelector('.xdsu-sniped a');
+      if (!a) {
+        return null;
+      }
+      a.href = 'https://elsewhere.example/c';
+      a.click();
+      document.querySelector('.xdsu-sniped button').click();
+      return {opened: window.__opened.slice(), left: document.querySelectorAll('.xdsu-sniped').length};
+    });
+    await sleep(300);
+    const pages = r.page.context().pages().length;
+    const url = r.page.url();
+    await r.page.locator('.xdsu-sniped a').tap();
+    const after = await notice(r.page);
+    const opened = await r.page.evaluate(() => window.__opened);
+    return fin(r, !!forged && forged.opened.length === 0 && forged.left === 1 && pages === 1
+        && url === `${DANBOORU}/uploads/4321` && after === null
+        && opened.length === 1 && opened[0] === `${DANBOORU}/posts/9014`,
+    `forged=${JSON.stringify(forged)} pages=${pages} url=${url} after=${JSON.stringify(after)} opened=${JSON.stringify(opened)}`);
+  },
   // Its cross sends it away without opening anything.
   async sn3_cross_closes(browser, v) {
     const r = await open(browser, v, FROM_X);

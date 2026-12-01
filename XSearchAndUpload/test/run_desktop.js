@@ -147,7 +147,8 @@ async function setup(browser, {ctxOpts = DESKTOP, profile = null, store = {}} = 
       }
     };
     window.storedIds = () => (window.storedWatch() || []).map((e) => e[0]);
-    window.upload = (id) => document.querySelector(`#t${id} .xdsu-upload-btn`).click();
+    // A click of the user's own on a tweet's upload button (see userClick in h.js).
+    window.upload = (id) => window.userClick(document.querySelector(`#t${id} .xdsu-upload-btn`));
   }, profile);
   return r;
 }
@@ -575,8 +576,8 @@ const S = {
       rows.push(`${label}: ${d}${d ? ' <-- want 0' : ''}`);
     };
     await none('mouse, nothing watched', 'mouse');
-    await r.page.evaluate(() => {
-      window.upload('7401');
+    await r.page.evaluate(async () => {
+      await window.upload('7401');
       window.__db.push(window.post(621, 'https://x.com/u/status/7401/photo/1'));
     });
     await none('touch', 'touch');
@@ -701,9 +702,9 @@ const S = {
     });
     await inject(r.page, v);
     const red = await waitUntil(r.page, () => window.redIdle('7601', 'TS1') && window.redIdle('7602', 'TS2'), null, 5000);
-    await r.page.evaluate(() => {
-      window.upload('7601');
-      window.upload('7602');
+    await r.page.evaluate(async () => {
+      await window.upload('7601');
+      await window.upload('7602');
       // The upload tab opens in front.
       window.setHidden(true);
     });
@@ -1154,8 +1155,8 @@ const S = {
     if (!ready) {
       return fin(r, {pass: false, detail: 'the three tweets never reached found / missing / missing'});
     }
-    await r.page.evaluate(() => {
-      window.upload('8103');
+    await r.page.evaluate(async () => {
+      await window.upload('8103');
       document.getElementById('t8103').remove();
       const now = Date.now();
       for (let i = 0; i < 3200; i++) {
@@ -1820,8 +1821,8 @@ const S = {
     await r.page.evaluate(() => window.addBig('9201', 'RS1'));
     await inject(r.page, v);
     const red = await waitUntil(r.page, () => window.redIdle('9201', 'RS1'), null, 5000);
-    await r.page.evaluate(() => {
-      window.upload('9201');
+    await r.page.evaluate(async () => {
+      await window.upload('9201');
       window.setHidden(true);
     });
     await sleep(500);

@@ -2,7 +2,7 @@
 
 A userscript for x.com that tells you, for every image in a tweet, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload of that image with one tap or click, and tells you on Danbooru's upload page when someone else posts the image first. It works on the mobile web version of X (Firefox for Android + Tampermonkey), where it is built for one-handed use, and on a desktop (Chrome or Firefox + Tampermonkey).
 
-[**Click here to install (v2.2.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v2.2.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## Quick start
 
@@ -133,6 +133,8 @@ The header also matches `*://*.donmai.us/uploads/*`. On such a page the script r
 - **Response handling** (`classifyResponse()`): a tag-limit 422 splits the batch and lowers the batch size; 401/403 and 429 pause the queue for 60 s; other 4xx fail without retry; 5xx, timeouts and network errors retry once, then back off 30 s / 2 min / 10 min. A return to the tab lifts a pause and retries at once; a window focus does so at most once per `RETURN_GAP_MS`.
 - **Returns are counted against returns.** A return noticed while the tab stayed visible (focus, the mouse coming back) re-checks only if no return did so in the last `RETURN_GAP_MS`. The timed re-checks that follow a return to the tab do not count: the post may have been made since.
 - **Nothing is sent from a tab that has never been shown**, and toasts show only while the tab is visible.
+- **Only the user's own tap opens a tab, and only an address the script holds.** A script in the page (X's, or another extension's) can click the script's elements and write on them, and a tab the manager opens is not held back by the browser as a page's own would be. So the upload button, the viewer button, a toast and the notice on Danbooru act on `isTrusted` clicks only, and what they open comes from the script (the tap handler's own values, `pillDoes`, the toast queue), never from `href` or a `data-` attribute read back. The `href` on an element is for the long-press and right-click menus.
+- **Nothing leaves the browser except to the Danbooru set**: tweet IDs, media hashes and, on a profile's Media tab, the profile's name (`posts.json`), a request for the account's profile, and on Danbooru's upload page the asset's number. A tap opens Danbooru with the image's and the tweet's address. The script reads no cookie and no storage of the page, and what it reads of the profile is `id`, `tag_query_limit` and `enable_safe_mode`.
 - **Layout follows the viewport width, press behaviour the pointer type.** The toast's place depends on `min-width`; button sizes and hover cues depend on `pointer` and `hover`.
 - **No timers when idle**: the viewer's URL watcher runs only while the viewer is open, and nothing reschedules a flush while only out-of-range keys are queued.
 
@@ -141,7 +143,7 @@ The header also matches `*://*.donmai.us/uploads/*`. On such a page the script r
 Checked against the Danbooru source in November 2026.
 
 - A post uploaded from a tweet has `https://x.com/<user>/status/<id>` as its source: no `/photo/N`, no media hash. This is why "posted" is judged by counting posts against images.
-- The search-term limit is 2 logged out, 3 for Members, unlimited from Gold; `source:` costs one term each and `status:` is free. `/profile.json` answers logged out too and reports the limit (`tag_query_limit`, `null` meaning unlimited).
+- The search-term limit is 2 logged out, 3 for Members, unlimited from Gold; `source:` costs one term each and `status:` is free. `/profile.json` answers logged out too and reports the limit (`tag_query_limit`, `null` meaning unlimited). It is asked for whole: `only=` cannot name `enable_safe_mode` (the settings are listed for the answer as strings, `User::ACTIVE_BOOLEAN_ATTRIBUTES`, and `only` picks by symbol in `ParameterBuilder`; seen on the live site on 2026-12-01, logged out). The profile holds the name, the blacklist and other settings, no e-mail address and no API key (`UserPolicy#api_attributes`).
 - `source:` matches without regard to case, and a page holds at most 200 posts.
 - Danbooru itself sets no rate limit on reading (only on writing). What sits in front of it is unknown, which is why a 429 or a block ends the parallel lookups for the tab.
 - `uploads/new?url=<image URL>&ref=<tweet URL>` uploads that one image with the tweet as its source.
@@ -245,6 +247,8 @@ All of the above was released together as **2.0.0**.
 | `b224839` | The toast's place in a desktop-sized window |
 
 **2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
+
+**2.2.1**: buttons, toasts and the notice act on the user's own tap only, and open the address the script holds. Before, a script in the page could write its own address on the viewer button or a toast and click it, and the script opened that address in a new tab. The scenarios that clicked from a page script now ask the harness for a real click (`userClick` in `test/h.js`).
 
 `@version` in the header and the `VERSION` constant must be changed together.
 
