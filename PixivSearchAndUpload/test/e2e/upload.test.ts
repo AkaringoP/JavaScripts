@@ -274,24 +274,71 @@ describe('the upload buttons of an artwork page', () => {
   });
 
   it.each([
-    [[1], false],
-    [[0], true],
+    [[0], false],
+    [[1, 3], false],
+    [[0, 1, 2, 3], true],
   ] as const)(
-    'upload the first page shown of a work of several pages (posted: %j)',
+    'upload the whole work from the picture shown of a work of several pages, before "See all" (posted: %j)',
     async (pages, posted) => {
       const {body, path} = artworkPage(VIEWS.multi, 621);
       const session = await run(browser, body, {
         path,
         posts: postsOf(621, pages),
       });
-      const [button] = await buttons(session.page);
+      const [button, ...rest] = await buttons(session.page);
+      expect(rest).toEqual([]);
       expect(button?.picture).toContain('/621_p0_');
-      expect(button?.href).toBe(onePicture('621', button?.picture ?? ''));
-      // The ring is for page 1, whatever other pages are posted.
+      expect(button?.href).toBe(wholeWork('621'));
+      // The ring is for the whole work: every page posted.
       expect(button?.posted).toBe(posted);
       await session.close();
     },
   );
+
+  it('sit in the corner of each page after "See all", whatever room the page leaves under its picture', async () => {
+    // A page lays its picture out inline, on a line: the page's box can be
+    // a few pixels taller than the picture. The capture's were the same.
+    const view = artworkPage(VIEWS.expanded, 624);
+    const body = view.body.replace(
+      /(<div [^>]*class="manga-page[^"]*"[^>]*style="[^"]*height:)378px/g,
+      '$1382px',
+    );
+    expect(body.match(/height:382px/g)).toHaveLength(4);
+    const session = await run(browser, body, {
+      path: view.path,
+      posts: postsOf(624, [0]),
+    });
+    const placed = await session.page.$$eval('.manga-page', cells =>
+      cells.map(cell => {
+        const box = cell.getBoundingClientRect();
+        const button = cell.querySelector(':scope > .pdsu-upload');
+        const strip = cell.querySelector(':scope > .pdsu-strip');
+        const at = (element: Element | null): number[] | null => {
+          if (element === null) {
+            return null;
+          }
+          const r = element.getBoundingClientRect();
+          return [
+            Math.round(r.left - box.left),
+            Math.round(r.top - box.top),
+            Math.round(box.right - r.right),
+            Math.round(box.bottom - r.bottom),
+          ];
+        };
+        return {button: at(button), strip: at(strip)};
+      }),
+    );
+    expect(placed).toHaveLength(4);
+    for (const {button, strip} of placed) {
+      // Top-left corner, and along the whole bottom edge.
+      expect(button?.slice(0, 2)).toEqual([0, 0]);
+      expect(strip === null ? null : [strip[0], strip[2], strip[3]]).toEqual([
+        0, 0, 0,
+      ]);
+    }
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
 
   it('upload a ugoira as a whole work', async () => {
     const {body, path} = artworkPage(VIEWS.ugoira, 622);

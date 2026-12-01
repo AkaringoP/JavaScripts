@@ -52,7 +52,7 @@ export function showLegend(prepare: () => void): void {
     ...ROWS.map(row),
     line(
       'p',
-      'The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again.',
+      'The button in the top-left corner uploads the picture, or on a list and on a work of several pages before "See all" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again.',
     ),
     line('p', 'Tap to close.'),
   );

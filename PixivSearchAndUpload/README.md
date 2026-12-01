@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.0.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.0.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -41,7 +41,8 @@ Bars are drawn, and artworks looked up, five screens ahead of where you are. The
 ## On an artwork page
 
 - **The summary bar** sits above the row with the like and bookmark buttons. A work of up to 8 pages has one segment per page; a longer work, a single picture and a ugoira have one. Tap a segment to read it for a moment: `Page 2 is not on Danbooru (other pages are)`, `12 of 80 pages on Danbooru`, `On Danbooru, but an older version (2020-05-05)`, `Lookup failed: Danbooru did not answer in time`.
-- **After "See all"**, every page has a bar of its own, judged for that page alone, and its own upload button.
+- **The upload button on the picture** uploads the whole work, every page of it, until "See all" is tapped. Its green ring means every page is on Danbooru.
+- **After "See all"**, every page has a bar of its own, judged for that page alone, and its own upload button, which uploads that page.
 - **The artist's other works** under the picture list the work you are looking at as well. Its thumbnail there has a bar and an upload button like the rest; the button uploads the whole work.
 
 ## In pixiv's viewers
@@ -56,7 +57,7 @@ Tap the picture of an artwork and pixiv shows it full screen.
 The button in the top-left corner of a picture opens Danbooru's upload page in a new tab.
 
 - On a list it uploads the **whole work**: Danbooru's upload page takes every page and marks the ones already posted.
-- On an artwork page and in pixiv's viewers it uploads **that page**, with the artwork as its referrer. A ugoira is always uploaded as a whole work.
+- On an artwork page, on the picture shown before "See all", it uploads the **whole work** too. After "See all", on each page, and in pixiv's viewers it uploads **that page**, with the artwork as its referrer. A ugoira is always uploaded as a whole work.
 - It gets a green ring once what it uploads is known to be on Danbooru.
 - A second tap within 1.5 seconds is ignored, so a double tap does not open two tabs.
 - A long press offers the browser's link menu.
@@ -215,8 +216,8 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 `src/paint/button.ts`, `src/upload.ts`.
 
-- **Upload button.** In the top-left corner of every picture: list thumbnails, an artwork page's main picture, its pages after "See all", and the pages of the vertical viewer. It is 40px to tap and covers pixiv's R-18 badge or rank there (the other corners hold the page count and the bookmark button). It has a green ring when what it uploads is on Danbooru: the work for a thumbnail, its page for a picture of one page. On a page of the vertical viewer, which has no bar, the ring shows the page's state instead, by shape as well as colour like the round button's (solid, dashed, double, red, dotted, thin), drawn inside the button's 26px; the button's words say it too.
-- **What it uploads.** A picture whose address names its page and revision date uploads that page (`uploads/new?url=<picture>&ref=<artwork page>`); Danbooru finds the original from any size, the 100px placeholder of a page not shown yet included. Anything else uploads the whole work (`uploads/new?url=<artwork page>`): a list thumbnail, a ugoira, a placeholder, an old address without a date.
+- **Upload button.** In the top-left corner of every picture: list thumbnails, an artwork page's main picture, its pages after "See all", and the pages of the vertical viewer. It is 40px to tap and covers pixiv's R-18 badge or rank there (the other corners hold the page count and the bookmark button). It has a green ring when what it uploads is on Danbooru: the work for a thumbnail and for an artwork page's main picture, its page for a picture of one page. Each page after "See all" is drawn in its own box (`.manga-page`), not in a box matched to the picture's size: the picture lies inline on a line, so the page can be a few pixels taller than it, and the box that matched was then the inline link, where the button did not show and the strip shrank to a dot (seen on a phone, 1.0.1). On a page of the vertical viewer, which has no bar, the ring shows the page's state instead, by shape as well as colour like the round button's (solid, dashed, double, red, dotted, thin), drawn inside the button's 26px; the button's words say it too.
+- **What it uploads.** A picture whose address names its page and revision date uploads that page (`uploads/new?url=<picture>&ref=<artwork page>`); Danbooru finds the original from any size, the 100px placeholder of a page not shown yet included. Anything else uploads the whole work (`uploads/new?url=<artwork page>`): a list thumbnail, the main picture of a work of several pages (until "See all", the one button for the work), a ugoira, a placeholder, an old address without a date.
 - **Round button.** In the zoom viewer only, in the bottom-left corner of the screen, 48px, lifted to 12px above the viewer's controls (`.zoom-controls`, which lie along the bottom; their place is read when the button is drawn and at every scan). It stands for the picture viewed. Its ring shows that picture's state, by shape as well as colour (solid, dashed, double, red, dotted, thin and pulsing). A tap opens the post judged for its page, or for a work of one page its post (a search for `pixiv:<id> status:any` when there are several); uploads that picture, by the original's address, when it is missing, partly posted or revised; looks it up again after a failure (lifting a pause); and does nothing while it is checked. It follows the viewer from picture to picture and goes when the viewer closes. An artwork page has none: its summary shows the state, and each picture has its upload button.
 - **Taps.** A tap opens a new tab in front through the manager (`GM_openInTab`) and goes no further: not to pixiv's link behind the button, nor to the button's own. A second tap within 1.5 s does nothing.
 - **Links.** The round button is a real link. An upload button becomes one when a finger comes down on it (`pointerdown`), in time for a long press to offer the browser's link menu; until then it has no address. Chromium follows every link of a page across the screen while the page scrolls, so 1,500 buttons that are links cost a list as much again as pixiv's own 1,500 links (see "What it costs").
@@ -469,6 +470,7 @@ Not seen yet: muted or hidden works.
 | 0.13.0 | `7308ee3` | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
 | 0.13.1 | `52d7e6c` | Buttons and toasts act on the user's own tap only, and open the address the script holds: a script in the page could write its own address on a button and click it |
 | 1.0.0 | `405e9bd` | Release: `@updateURL` and `@downloadURL` point at the bundle on `main` |
+| 1.0.1 | `HASH` | From the phone: the pages after "See all" get their buttons and strips again; the button on the picture of a work of several pages, before "See all", uploads the whole work |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

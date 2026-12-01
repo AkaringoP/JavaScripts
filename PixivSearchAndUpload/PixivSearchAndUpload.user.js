@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.0.1
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -806,7 +806,7 @@
 		const named = parsePixivImage(address);
 		const page = named?.artworkId === artworkId ? named.page : null;
 		if (picture === null || page === null) return null;
-		const cell = findCell(picture, link);
+		const cell = link.closest(PAGE_CELL) ?? findCell(picture, link);
 		return {
 			kind: "page",
 			key: link,
@@ -1605,7 +1605,7 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -1836,10 +1836,10 @@
 			key: img,
 			artworkId: currentArtworkId,
 			cell,
-			picture: address,
+			picture: pageCount > 1 ? null : address,
 			date: own?.date ?? null,
 			pageCount,
-			pageOfWork: pageCount > 1 ? own?.page ?? null : null,
+			pageOfWork: null,
 			signature
 		};
 	}
@@ -2282,11 +2282,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v1.0.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v1.0.1 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.0.0";
-		console.info(`[PDSU] v1.0.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.0.1";
+		console.info(`[PDSU] v1.0.1 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

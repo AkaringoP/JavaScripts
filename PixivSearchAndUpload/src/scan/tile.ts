@@ -175,7 +175,10 @@ function readPage(
   if (picture === null || page === null) {
     return null;
   }
-  const cell = findCell(picture, link);
+  // The page's own box, not one matched by size: the picture lies inline on
+  // a line, so the page can be a few pixels taller, and the box that matched
+  // would be the link, which is inline and has no room to draw in.
+  const cell = link.closest<HTMLElement>(PAGE_CELL) ?? findCell(picture, link);
   return {
     kind: 'page',
     key: link,

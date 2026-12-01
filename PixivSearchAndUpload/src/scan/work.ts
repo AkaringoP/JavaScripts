@@ -98,8 +98,9 @@ export function mainSignature(img: Element, currentArtworkId: string): string {
 /**
  * Reads the main picture of the artwork an artwork page shows, which gets
  * an upload button but no bar: the summary shows its state. It stands for
- * the page it shows (the first) when the work has several, and for the
- * work otherwise. Null until it shows that artwork.
+ * the whole work, of one page or of several: until "See all" lists the
+ * pages, each with a button of its own, it is the one way to upload the
+ * work. Null until it shows that artwork.
  */
 export function readMain(
   img: Element,
@@ -114,15 +115,17 @@ export function readMain(
   const named = parsePixivImage(address);
   const own = named?.artworkId === currentArtworkId ? named : null;
   const {pageCount} = readPageInfo(cell);
+  // A work of one page is uploaded by its picture, which names the page and
+  // its revision; a work of several by its artwork page, all its pages.
   return {
     kind: 'main',
     key: img,
     artworkId: currentArtworkId,
     cell,
-    picture: address,
+    picture: pageCount > 1 ? null : address,
     date: own?.date ?? null,
     pageCount,
-    pageOfWork: pageCount > 1 ? (own?.page ?? null) : null,
+    pageOfWork: null,
     signature,
   };
 }
