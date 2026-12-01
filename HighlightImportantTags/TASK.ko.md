@@ -679,6 +679,9 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   아니라 Workers에서 오는 요청을 겨냥한 것. 다음: 배포된 Worker에서 `cf-ray`와 `cf-mitigated`를 읽어
   관리자에게 문의. Worker가 보내는 요청에는 서브도메인을 담은 `CF-Worker` 헤더가 붙으므로, 관리자가
   허용 규칙을 좁게 걸 수 있음. 확인 페이지를 다른 방법으로 우회하려 하지 말 것.
+
+  배포된 Worker, 2026-12-01 23:18–23:19 UTC, 3회: 모두 `403`, `cf-mitigated: challenge`, ray
+  `a635d060ff3ae9dd-LAX`, `a635d0d9c89b0d8e-LAX`, `a635d1212e3a2a89-LAX`. 관리자 문의: 대기 중.
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
