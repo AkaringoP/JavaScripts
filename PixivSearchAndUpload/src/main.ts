@@ -28,8 +28,12 @@ import {Scanner} from './scan/scanner';
 import type {Tile} from './scan/tile';
 import {ZOOM_CONTROLS} from './scan/viewer';
 import {LIKE_BUTTON} from './scan/work';
+import {SnipeWatch, isPixivSource, readAssetPost} from './snipe';
 import {fixedAction, uploadUrl} from './upload';
+import {UPLOAD_FORM, readUploadPage} from './upload-page';
 
+/** The site whose pages the bars and buttons are for. */
+const PIXIV_HOST = 'www.pixiv.net';
 /** Where the uploads watched are stored, for every pixiv tab. */
 const WATCH_KEY = 'watch';
 /** Where the last check of the account is stored, for every pixiv tab. */
@@ -53,12 +57,74 @@ function subjectOf(tile: Tile): Subject {
   return {pageCount: tile.pageCount, page: tile.pageOfWork, date: tile.date};
 }
 
+/** Opens a page in a new tab, in front. */
+function open(url: string): void {
+  GM_openInTab(url, {active: true, setParent: true});
+}
+
 /**
- * Starts the script in a page of www.pixiv.net.
+ * On Danbooru's page for posting an uploaded file: tells when someone else
+ * posts the file while the form is open (see SnipeWatch). Only for a file
+ * from pixiv: other sites' uploads are other scripts'. The page is neither
+ * asked about nor changed otherwise.
+ */
+function watchUpload(): void {
+  const page = readUploadPage(document);
+  if (page === null || !isPixivSource(page.source)) {
+    return;
+  }
+  // At once, not with the first toast: the style also hides the notice
+  // Upload To Danbooru gives of the same.
+  GM_addStyle(STYLE);
+  const isShown = (): boolean => document.visibilityState === 'visible';
+  const toaster = new Toaster(
+    () => undefined,
+    open,
+    `${location.origin}/`,
+    isShown,
+  );
+  const asset = new URL(
+    `media_assets/${page.assetId}.json?only=id,post[id]`,
+    `${location.origin}/`,
+  ).href;
+  const watch = new SnipeWatch({
+    postOf: async () => readAssetPost(await gmFetch(managerXhr, asset)),
+    isVisible: isShown,
+    sniped: postId => {
+      toaster.alert(
+        `Sniped just now: post #${String(postId)}`,
+        new URL(`posts/${String(postId)}`, `${location.origin}/`).href,
+      );
+    },
+  });
+  document.addEventListener(
+    'submit',
+    event => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches(UPLOAD_FORM)
+      ) {
+        watch.submitted();
+      }
+    },
+    {capture: true},
+  );
+  document.addEventListener('visibilitychange', () => {
+    if (isShown()) {
+      watch.returned();
+      toaster.returned();
+    }
+  });
+  watch.start();
+}
+
+/**
+ * Starts the script in a page of www.pixiv.net, or on Danbooru's page for
+ * posting an uploaded file.
  *
- * Until the desktop pages are supported the script does nothing there: it
- * neither reads nor changes the page, so it can stay installed next to the
- * scripts used on a desktop.
+ * Until the desktop pages are supported the script does nothing on a
+ * desktop: it neither reads nor changes the page, so it can stay installed
+ * next to the scripts used there.
  */
 function main(): void {
   if (!isMobileBrowser(readBrowserInfo(navigator))) {
@@ -68,6 +134,10 @@ function main(): void {
   // Tells other scripts, and the tests, which version runs in the page.
   document.documentElement.dataset['pdsu'] = PDSU_VERSION;
   console.info(`[PDSU] v${PDSU_VERSION} loaded`);
+  if (location.hostname !== PIXIV_HOST) {
+    watchUpload();
+    return;
+  }
   // The Danbooru set in the menu takes effect on a reload; the switches at
   // once.
   let settings = readSettings(key => GM_getValue<unknown>(key));
@@ -81,9 +151,6 @@ function main(): void {
       GM_addStyle(STYLE);
       styled = true;
     }
-  };
-  const open = (url: string): void => {
-    GM_openInTab(url, {active: true, setParent: true});
   };
   // The scanner, the lookup and the painters need each other: the lookup
   // asks how far an artwork's tiles are, the scanner hands it the artworks

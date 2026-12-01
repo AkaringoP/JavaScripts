@@ -1,6 +1,6 @@
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Opener} from './button';
-import {TOAST_CLASS} from './style';
+import {TOAST_CLASS, TOAST_CLOSE_CLASS} from './style';
 
 /** What a toast tells. */
 export type ToastKind = 'anonymous' | 'safe-mode' | 'blocked';
@@ -28,6 +28,8 @@ const TOASTS: Readonly<Record<ToastKind, {text: string; path: string}>> = {
 interface Message {
   readonly text: string;
   readonly url: string | null;
+  /** Whether it stays until it is tapped, with a cross to send it away. */
+  readonly sticky: boolean;
 }
 
 /**
@@ -35,7 +37,8 @@ interface Message {
  * the menu, near the bottom of the screen and clear of its edge: one toast
  * at a time, and only while the tab is shown (one that comes while it is
  * hidden waits for the return). Each kind of problem is told once per tab;
- * a tap opens the Danbooru page that helps, in a new tab.
+ * a tap opens the Danbooru page that helps, in a new tab. A toast goes
+ * after TOAST_MS, except an alert, which stays until it is tapped.
  */
 export class Toaster {
   private readonly prepare: () => void;
@@ -45,6 +48,8 @@ export class Toaster {
   private readonly told = new Set<ToastKind>();
   private readonly queue: Message[] = [];
   private element: HTMLAnchorElement | null = null;
+  /** Whether a toast is shown now. */
+  private showing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -75,13 +80,23 @@ export class Toaster {
     this.queue.push({
       text: TOASTS[kind].text,
       url: new URL(TOASTS[kind].path, this.base).href,
+      sticky: false,
     });
     this.next();
   }
 
   /** Says something that needs no page, such as a change made. */
   say(text: string): void {
-    this.queue.push({text, url: null});
+    this.queue.push({text, url: null, sticky: false});
+    this.next();
+  }
+
+  /**
+   * Tells something the user must not miss: it stays until it is tapped,
+   * which opens its page, or sent away by its cross.
+   */
+  alert(text: string, url: string): void {
+    this.queue.push({text, url, sticky: true});
     this.next();
   }
 
@@ -93,7 +108,7 @@ export class Toaster {
   /** Shows the first toast waiting, unless one is shown or the tab hidden. */
   private next(): void {
     const message = this.queue[0];
-    if (message === undefined || this.timer !== null || !this.isVisible()) {
+    if (message === undefined || this.showing || !this.isVisible()) {
       return;
     }
     this.prepare();
@@ -104,7 +119,18 @@ export class Toaster {
     } else {
       element.href = message.url;
     }
+    element.toggleAttribute('data-sticky', message.sticky);
     element.toggleAttribute('data-shown', true);
+    this.showing = true;
+    if (message.sticky) {
+      const cross = document.createElement('span');
+      cross.className = TOAST_CLOSE_CLASS;
+      cross.setAttribute('role', 'button');
+      cross.setAttribute('aria-label', 'Close');
+      cross.textContent = '×';
+      element.append(cross);
+      return;
+    }
     this.timer = setTimeout(() => {
       this.done();
     }, TOAST_MS);
@@ -116,6 +142,7 @@ export class Toaster {
       clearTimeout(this.timer);
     }
     this.timer = null;
+    this.showing = false;
     this.element?.toggleAttribute('data-shown', false);
     this.queue.shift();
     this.next();
@@ -132,7 +159,10 @@ export class Toaster {
     element.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
-      if (element.hasAttribute('href')) {
+      const crossed =
+        event.target instanceof Element &&
+        event.target.closest(`.${TOAST_CLOSE_CLASS}`) !== null;
+      if (!crossed && element.hasAttribute('href')) {
         this.open(element.href);
       }
       this.done();

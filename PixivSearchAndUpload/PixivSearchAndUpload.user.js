@@ -1,12 +1,13 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.0
+// @version      0.13.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @match        *://www.pixiv.net/*
+// @match        *://*.donmai.us/uploads/*
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @grant        GM_addStyle
@@ -860,6 +861,7 @@
 	var UPLOAD_CLASS = "pdsu-upload";
 	var FIXED_CLASS = "pdsu-fixed";
 	var TOAST_CLASS = "pdsu-toast";
+	var TOAST_CLOSE_CLASS = "pdsu-toast-close";
 	var TIP_CLASS = "pdsu-tip";
 	var LEGEND_CLASS = "pdsu-legend";
 	var SAMPLE_CLASS = "pdsu-sample";
@@ -1076,6 +1078,20 @@
   .${TOAST_CLASS}[data-shown] {
     display: block;
   }
+  .${TOAST_CLASS}[data-sticky] {
+    padding-right: 8px;
+    box-shadow: 0 0 0 2px ${PALETTE.missing};
+  }
+  .${TOAST_CLOSE_CLASS} {
+    display: inline-block;
+    width: 24px;
+    height: 24px;
+    margin-left: 10px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    line-height: 24px;
+    text-align: center;
+  }
   .${TIP_CLASS} {
     position: fixed;
     z-index: 2147483000;
@@ -1133,7 +1149,8 @@
       opacity: 0.6;
     }
   }
-  .ex-utb-upload-button {
+  .ex-utb-upload-button,
+  .ex-utb-posted-toast {
     display: none !important;
   }
 `;
@@ -1387,6 +1404,7 @@
 		told = new Set();
 		queue = [];
 		element = null;
+		showing = false;
 		timer = null;
 		constructor(prepare, open, base, isVisible) {
 			this.prepare = prepare;
@@ -1399,14 +1417,24 @@
 			this.told.add(kind);
 			this.queue.push({
 				text: TOASTS[kind].text,
-				url: new URL(TOASTS[kind].path, this.base).href
+				url: new URL(TOASTS[kind].path, this.base).href,
+				sticky: false
 			});
 			this.next();
 		}
 		say(text) {
 			this.queue.push({
 				text,
-				url: null
+				url: null,
+				sticky: false
+			});
+			this.next();
+		}
+		alert(text, url) {
+			this.queue.push({
+				text,
+				url,
+				sticky: true
 			});
 			this.next();
 		}
@@ -1415,13 +1443,24 @@
 		}
 		next() {
 			const message = this.queue[0];
-			if (message === void 0 || this.timer !== null || !this.isVisible()) return;
+			if (message === void 0 || this.showing || !this.isVisible()) return;
 			this.prepare();
 			const element = this.element ?? this.create();
 			element.textContent = message.text;
 			if (message.url === null) element.removeAttribute("href");
 			else element.href = message.url;
+			element.toggleAttribute("data-sticky", message.sticky);
 			element.toggleAttribute("data-shown", true);
+			this.showing = true;
+			if (message.sticky) {
+				const cross = document.createElement("span");
+				cross.className = TOAST_CLOSE_CLASS;
+				cross.setAttribute("role", "button");
+				cross.setAttribute("aria-label", "Close");
+				cross.textContent = "×";
+				element.append(cross);
+				return;
+			}
 			this.timer = setTimeout(() => {
 				this.done();
 			}, TOAST_MS);
@@ -1429,6 +1468,7 @@
 		done() {
 			if (this.timer !== null) clearTimeout(this.timer);
 			this.timer = null;
+			this.showing = false;
 			this.element?.toggleAttribute("data-shown", false);
 			this.queue.shift();
 			this.next();
@@ -1443,7 +1483,7 @@
 			element.addEventListener("click", (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				if (element.hasAttribute("href")) this.open(element.href);
+				if (!(event.target instanceof Element && event.target.closest(`.pdsu-toast-close`) !== null) && element.hasAttribute("href")) this.open(element.href);
 				this.done();
 			});
 			document.body.append(element);
@@ -2061,6 +2101,69 @@
 			}, MOVE_DELAY_MS);
 		}
 	};
+	var SNIPE_CHECK_MS = 2e3;
+	function isPixivSource(source) {
+		return parsePixivImage(source) !== null || parseArtworkPage(source) !== null;
+	}
+	function readAssetPost(result) {
+		if (result.kind !== "response" || result.status !== 200) return;
+		let body;
+		try {
+			body = JSON.parse(result.text);
+		} catch {
+			return;
+		}
+		if (typeof body !== "object" || body === null || !("id" in body)) return;
+		if (!("post" in body) || body.post === null) return null;
+		const { post } = body;
+		return typeof post === "object" && "id" in post && typeof post.id === "number" ? post.id : void 0;
+	}
+	var SnipeWatch = class {
+		host;
+		seenUnposted = false;
+		settled = false;
+		asking = false;
+		timer = null;
+		constructor(host) {
+			this.host = host;
+		}
+		start() {
+			this.check();
+		}
+		submitted() {
+			this.settle();
+		}
+		returned() {
+			if (this.timer === null) this.check();
+		}
+		isSettled() {
+			return this.settled;
+		}
+		settle() {
+			this.settled = true;
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+		}
+		async check() {
+			this.timer = null;
+			if (this.isSettled() || this.asking || !this.host.isVisible()) return;
+			this.asking = true;
+			const post = await this.host.postOf();
+			this.asking = false;
+			if (this.isSettled()) return;
+			if (typeof post === "number") {
+				this.settle();
+				if (this.seenUnposted) this.host.sniped(post);
+				return;
+			}
+			this.seenUnposted ||= post === null;
+			this.timer = setTimeout(() => {
+				this.check();
+			}, SNIPE_CHECK_MS);
+		}
+	};
 	function artworkUrl(artworkId) {
 		return `https://www.pixiv.net/artworks/${artworkId}`;
 	}
@@ -2099,6 +2202,19 @@
 			case "checking": return { kind: "wait" };
 		}
 	}
+	var CONTAINER = ".upload-container[data-media-asset-id]";
+	var SOURCE = "#post_source";
+	function readUploadPage(page) {
+		const container = page.querySelector(CONTAINER);
+		const assetId = container?.getAttribute("data-media-asset-id") ?? "";
+		if (container === null || !/^\d+$/.test(assetId)) return null;
+		const source = container.querySelector(SOURCE);
+		return {
+			assetId,
+			source: source instanceof HTMLInputElement ? source.value : ""
+		};
+	}
+	var PIXIV_HOST = "www.pixiv.net";
 	var WATCH_KEY = "watch";
 	var ACCOUNT_KEY = "account";
 	function storeOf(key) {
@@ -2116,13 +2232,48 @@
 			date: tile.date
 		};
 	}
+	function open(url) {
+		_GM_openInTab(url, {
+			active: true,
+			setParent: true
+		});
+	}
+	function watchUpload() {
+		const page = readUploadPage(document);
+		if (page === null || !isPixivSource(page.source)) return;
+		_GM_addStyle(STYLE);
+		const isShown = () => document.visibilityState === "visible";
+		const toaster = new Toaster(() => void 0, open, `${location.origin}/`, isShown);
+		const asset = new URL(`media_assets/${page.assetId}.json?only=id,post[id]`, `${location.origin}/`).href;
+		const watch = new SnipeWatch({
+			postOf: async () => readAssetPost(await gmFetch(managerXhr, asset)),
+			isVisible: isShown,
+			sniped: (postId) => {
+				toaster.alert(`Sniped just now: post #${String(postId)}`, new URL(`posts/${String(postId)}`, `${location.origin}/`).href);
+			}
+		});
+		document.addEventListener("submit", (event) => {
+			if (event.target instanceof Element && event.target.matches(".upload-form")) watch.submitted();
+		}, { capture: true });
+		document.addEventListener("visibilitychange", () => {
+			if (isShown()) {
+				watch.returned();
+				toaster.returned();
+			}
+		});
+		watch.start();
+	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.12.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.13.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.12.0";
-		console.info(`[PDSU] v0.12.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.13.0";
+		console.info(`[PDSU] v0.13.0 loaded`);
+		if (location.hostname !== PIXIV_HOST) {
+			watchUpload();
+			return;
+		}
 		let settings = readSettings((key) => _GM_getValue(key));
 		const base = settings.danbooruUrl;
 		let styled = false;
@@ -2131,12 +2282,6 @@
 				_GM_addStyle(STYLE);
 				styled = true;
 			}
-		};
-		const open = (url) => {
-			_GM_openInTab(url, {
-				active: true,
-				setParent: true
-			});
 		};
 		let scanner = null;
 		let lookup = null;

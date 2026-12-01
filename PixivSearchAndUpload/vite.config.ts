@@ -49,7 +49,9 @@ export default defineConfig({
           'Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).',
         author: 'AkaringoP',
         license: 'MIT',
-        match: ['*://www.pixiv.net/*'],
+        // Danbooru's upload pages: there the script tells when someone
+        // else posts the file first (confirmed by the owner, 2026-12-01).
+        match: ['*://www.pixiv.net/*', '*://*.donmai.us/uploads/*'],
         icon: 'https://danbooru.donmai.us/favicon.ico',
         connect: ['danbooru.donmai.us', 'donmai.us'],
         noframes: true,

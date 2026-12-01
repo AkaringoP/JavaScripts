@@ -14,6 +14,8 @@ export const UPLOAD_CLASS = 'pdsu-upload';
 export const FIXED_CLASS = 'pdsu-fixed';
 /** The class of the toast. */
 export const TOAST_CLASS = 'pdsu-toast';
+/** The class of the cross on a toast that stays. */
+export const TOAST_CLOSE_CLASS = 'pdsu-toast-close';
 /** The class of the tip that reads out a summary's segment. */
 export const TIP_CLASS = 'pdsu-tip';
 /** The class of the legend. */
@@ -57,8 +59,12 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * and shows its words in a tip. The legend draws each state with a sample
  * bar.
  *
+ * A toast that stays (see Toaster.alert) has a red edge and a cross.
+ *
  * Upload To Danbooru's buttons are hidden: this script has its own on the
- * same pictures. It runs only on phones, so they stay on a desktop.
+ * same pictures. So is its notice on Danbooru's upload page, where this
+ * script tells the same. It runs only on phones, so they stay on a
+ * desktop.
  */
 export const STYLE = `
   .${BAR_CLASS} {
@@ -271,6 +277,20 @@ export const STYLE = `
   .${TOAST_CLASS}[data-shown] {
     display: block;
   }
+  .${TOAST_CLASS}[data-sticky] {
+    padding-right: 8px;
+    box-shadow: 0 0 0 2px ${PALETTE.missing};
+  }
+  .${TOAST_CLOSE_CLASS} {
+    display: inline-block;
+    width: 24px;
+    height: 24px;
+    margin-left: 10px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    line-height: 24px;
+    text-align: center;
+  }
   .${TIP_CLASS} {
     position: fixed;
     z-index: 2147483000;
@@ -328,7 +348,8 @@ export const STYLE = `
       opacity: 0.6;
     }
   }
-  .ex-utb-upload-button {
+  .ex-utb-upload-button,
+  .ex-utb-posted-toast {
     display: none !important;
   }
 `;

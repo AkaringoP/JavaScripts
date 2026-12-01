@@ -131,7 +131,9 @@ declare global {
 
 /** How to open a page. */
 export interface OpenOptions {
-  /** The path on www.pixiv.net. "/" when left out. */
+  /** The site. "https://www.pixiv.net" when left out. */
+  readonly origin?: string;
+  /** The path on the site. "/" when left out. */
   readonly path?: string;
   /** FIREFOX_PHONE when left out. */
   readonly profile?: Profile;
@@ -311,8 +313,8 @@ function documentHtml(body: string): string {
 }
 
 /**
- * Opens a page of www.pixiv.net. The userscript is not running yet: see
- * runUserscript().
+ * Opens a page of www.pixiv.net, or of the site named. The userscript is
+ * not running yet: see runUserscript().
  */
 export async function openPixiv(
   browser: Browser,
@@ -359,7 +361,9 @@ export async function openPixiv(
   page.on('console', message => {
     (message.type() === 'error' ? errors : logs).push(message.text());
   });
-  await page.goto(`https://www.pixiv.net${options.path ?? '/'}`);
+  await page.goto(
+    `${options.origin ?? 'https://www.pixiv.net'}${options.path ?? '/'}`,
+  );
   return {
     page,
     errors,

@@ -1,8 +1,8 @@
 # Pixiv Danbooru Search and Upload
 
-A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), and lets you start an upload with one tap. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
+A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v0.12.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v0.13.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 **Pre-release.** Everything below is checked in a browser harness built from pixiv's real markup, and it is being tried on a phone now; 1.0.0 follows that (see [Open items](#open-items)).
 
@@ -10,7 +10,7 @@ A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells y
 
 1. Install the script in the phone's browser and open pixiv.
 2. Log in to Danbooru in the same browser. Lookups work logged out too; uploads need an account, and the script tells you when you are logged out.
-3. If *Pixiv Image Searches and Stuff (Mod)* runs on the phone as well, switch it off there: it does the same lookups, and both would mark the same thumbnails. *Upload To Danbooru (Mod)* can stay: its buttons are hidden wherever this script runs. To save it the work too, add `*://www.pixiv.net/*` to its user excludes in the manager on the phone. On a desktop keep both as they are.
+3. If *Pixiv Image Searches and Stuff (Mod)* runs on the phone as well, switch it off there: it does the same lookups, and both would mark the same thumbnails. *Upload To Danbooru (Mod)* is not needed for pixiv on the phone any more: this script has the upload buttons, and on Danbooru's upload page the notice when an upload is sniped. Add `*://www.pixiv.net/*` to its user excludes in the manager on the phone, and keep it for the other sites you use it on. Where both run, this script hides the Mod's buttons and its notice, so nothing shows twice. On a desktop keep both Mods as they are.
 4. Scroll. A thin strip appears along the bottom edge of each thumbnail, and a small Danbooru button in its top-left corner.
 
 ## The status bar
@@ -62,6 +62,13 @@ The button in the top-left corner of a picture opens Danbooru's upload page in a
 - A long press offers the browser's link menu.
 - It covers pixiv's R-18 badge or ranking number in that corner. The buttons on lists can be switched off in the menu; those on an artwork page stay.
 
+## While you upload
+
+On Danbooru's upload page the script keeps asking, every 2 seconds while the tab is shown, whether the picture you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap it, which opens that post, or send it away with its cross.
+
+- Nothing is said of a picture that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
+- Only for uploads from pixiv, and only on a phone.
+
 ## After you upload
 
 Come back to the pixiv tab and the work is looked up again by itself: at once, then 5, 20 and 60 seconds later while the post is not there yet. The bar and the buttons keep their old state and pulse while this runs. A work stays watched until a post shows up, for up to 30 minutes and 12 lookups, in every pixiv tab.
@@ -91,7 +98,7 @@ A message that comes up while the pixiv tab is in the background waits until you
 
 ## What is not covered
 
-- Desktop pixiv. The script does not read or change the page there.
+- Desktop pixiv, and Danbooru's upload page on a desktop. The script does not read or change the page there.
 - Novels, FANBOX, pixiv Sketch and pixivコミック.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
 - Lookup results are not kept across a reload or shared between tabs. The uploads being watched and the account check are.
@@ -119,6 +126,7 @@ npm run build      # check, then bundle
 | `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`), the artwork page's summary (`work.ts`) and the pictures in pixiv's two viewers (`viewer.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the round button does |
+| `src/snipe.ts`, `src/upload-page.ts` | On Danbooru's upload page: reading the form, and the watch that tells when someone else posts the file first |
 | `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
 | `src/account.ts` | The check of the account asking Danbooru: logged in, safe mode |
 | `src/settings.ts`, `src/menu.ts` | The settings kept in the manager's storage, and the menu that changes them |
@@ -245,9 +253,19 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 - **Tips.** The artwork page's summary is the one bar that takes taps. A tap on a segment shows its words just above it (below when there is no room), inside the screen, for 2.5 s; a tap again starts them over; a scroll or a touch elsewhere takes the tip away. A segment is 6px high but takes taps from 12px above to 6px below.
 
+### On Danbooru's upload page
+
+`src/snipe.ts`, `src/upload-page.ts`; the header matches `*://*.donmai.us/uploads/*` for it.
+
+- The page is read once, when the script starts: the media asset of the form (`.upload-container[data-media-asset-id]`) and the post's source (`#post_source`). Without a form (an upload still being fetched, one of several files, another page under `/uploads/`) or with a source that is not on pixiv, the script does nothing: no request, no style, no listener.
+- `SnipeWatch` asks `GET /media_assets/<id>.json?only=id,post[id]` at once and 2 s after each answer, through the manager like the lookups. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one toast, and no more requests. Once the form is submitted (`submit` on `.upload-form`) the post that appears is the user's own. An answer that cannot be read counts as nothing.
+- The toast is an alert: it stays until tapped (the post opens in a new tab) or sent away by its cross. The style goes in when the watch starts, since it also hides the notice of Upload To Danbooru (`.ex-utb-posted-toast`), which tells the same.
+- No menu and no settings there: the Danbooru asked is the one the page is on.
+
 ### Rules that must keep holding
 
 - **Phones only.** `main()` returns before it reads or changes the page unless the browser is a mobile one (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width.
+- **On Danbooru the script only watches.** On an upload page it reads the media asset's number and the post's source, asks about that asset (one request at a time, none from a hidden tab), and shows one toast. It does nothing at all for a file that is not from pixiv, and the number is the only thing of the page that goes into an address.
 - **One request at a time**, for the artworks nearest the viewport first and only for those within five screens of it. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 - **Answers go into the entries taken when the request went out.** An artwork forgotten or looked up again meanwhile is not touched by a late answer.
 - **A link is read once.** It is read again when something inside it changed, when it comes back into the page, or when the page moves to another artwork. A scan with nothing new reads nothing from the layout except the place of the nearest waiting thumbnail and, with the zoom viewer open, of its controls.
@@ -286,6 +304,8 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | Safe mode adds `rating:g` to every search. `/profile.json` answers when logged out too (`id: null`) | `app/logical/post_query.rb` (`implicit_metatags`), `app/controllers/users_controller.rb` |
 | A request is in safe mode when the account's `enable_safe_mode` is on, or on a safe-mode host or with `safe_mode=1`; the script uses neither of the last two. `/profile.json` gives the asking account's own settings, `enable_safe_mode` among them. Live: with `only=id,enable_safe_mode` the setting is left out, so the whole profile is read (about 1.5 KB) | `app/logical/session_loader.rb` (`set_safe_mode`), `app/policies/user_policy.rb` (`api_attributes`), live |
 | `/login` and `/settings` are the login page and the account's settings | `config/routes.rb` |
+| The page for posting one uploaded file is `UploadPostComponent`: `.upload-container[data-media-asset-id]` around `form.upload-form`, whose `#post_source` holds the source Danbooru worked out for the upload (for pixiv, the original's address). While the upload is being fetched the page has no form and reloads every second; an upload of several files has no form on its first page either | `app/components/upload_post_component/upload_post_component.html.erb`, `app/views/uploads/show.html.erb`, `app/controllers/uploads_controller.rb` (`show`), `app/models/upload_media_asset.rb` (`canonical_url`) |
+| A media asset has at most one post, the one of its file (MD5), and a second post of the same file is refused. `/media_assets/<id>.json?only=id,post[id]` tells the post | `app/models/media_asset.rb` (`has_one :post`, `available_includes`), `app/models/post.rb` (`validates :md5`) |
 
 ### Values worth knowing
 
@@ -301,6 +321,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `MAX_ENTRIES` | 2,400 | Artworks remembered in a tab left open |
 | `RECHECK_DELAYS_MS` (`recheck.ts`) | 5 s, 15 s, 40 s | The waits between the lookups that follow a return to the tab |
 | `WATCH_MAX_AGE_MS`, `WATCH_MAX_CHECKS` | 30 min, 12 | How long, and for how many lookups, an upload is watched |
+| `SNIPE_CHECK_MS` (`snipe.ts`) | 2 s | How long after an answer an open upload form is asked about again |
 | `RESULT_MAX_AGE_MS` | 10 min | Age past which a "missing", "partly posted" or "revised" answer is asked again when its thumbnail is shown again |
 | `ACCOUNT_MAX_AGE_MS` (`account.ts`) | 10 min | Age past which the account check is repeated on a return, and up to which another tab's check is taken over |
 | `MAX_SEGMENTS` (`judge.ts`) | 8 | Pages up to which a summary has a segment for each |
@@ -335,6 +356,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
+| `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
 | `account.test.ts` | The account check, the block, the toasts |
 | `menu.test.ts` | The menu, the legend, the tips |
 | `long.test.ts` | Long lists and carousels, what the page does to its links, going back, timers, what sets off a scan |
@@ -442,6 +464,7 @@ Not seen yet: muted or hidden works.
 | 0.10.0 | `bdc06bf` | From the first look on a phone: bars over pictures as a strip along the bottom edge; the round button moved from the artwork page to the zoom viewer, for the picture viewed; upload buttons on the pages of the vertical viewer |
 | 0.11.0 | `ae05387` | The buttons on the vertical viewer's pages show each page's state on their ring |
 | 0.12.0 | `8e79580` | A thumbnail of the artwork shown gets its bar and button like any other |
+| 0.13.0 | | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
@@ -454,5 +477,6 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **pixiv's viewers.** Their markup was captured without boxes or styles. That the zoom viewer keeps its controls along the bottom of the screen is from a screenshot, and the boxes of the vertical viewer's pages are taken as they are. On the phone the buttons of the vertical viewer's pages sit in their corners; where the round button sits in the zoom viewer is still to check. A toast that comes while the zoom viewer is open may cover the round button for its 8 s.
 - **The old list markup** of the R-18 lists is tested from an excerpt written by hand from the analysis, since those captures are not committed. Muted or hidden works were never captured.
 - **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
+- **Danbooru's upload page.** The scenarios run on a page built from Danbooru's templates, not on a capture of the real one. To check on a phone: that the notice comes when someone else posts the file first, and that Upload To Danbooru's does not show next to it.
 - **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. `@updateURL` and `@downloadURL` go into the header with 1.0.0, pointing at that file. Until then a manager updates the script from the address it was installed from, which keeps a phone that installed a build from a branch on that branch. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
 - **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, where the two Mods go on serving.

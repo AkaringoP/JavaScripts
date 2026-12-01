@@ -1,8 +1,9 @@
 # PixivSearchAndUpload - Claude Instructions
 
 ## Overview
-Danbooru-presence bars and an upload button for pixiv's mobile pages; the
-pixiv counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
+Danbooru-presence bars and an upload button for pixiv's mobile pages, and
+on Danbooru's upload page a notice when someone else posts the file first;
+the pixiv counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
 vite-plugin-monkey into `PixivSearchAndUpload.user.js`. `README.md` holds
 what was learned about pixiv's markup and about Danbooru; read its
 maintainer part, "Rules that must keep holding" first, before changing
@@ -35,7 +36,8 @@ behaviour.
   edit that file.
 - **Header.** It lives in `vite.config.ts`. `@name`, `@match`, `@connect`
   and the like change only with the user's confirmation (the present values
-  were confirmed on 2026-11-30). `@version` follows `package.json`.
+  were confirmed on 2026-11-30, the match for `*.donmai.us/uploads/*` on
+  2026-12-01). `@version` follows `package.json`.
 - **Release.** The release is the bundle on `main`; nothing is deployed.
   `@updateURL` and `@downloadURL` are added with 1.0.0, pointing at
   `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js`,

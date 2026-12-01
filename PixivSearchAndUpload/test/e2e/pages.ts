@@ -38,6 +38,8 @@ export async function markedIds(page: Page): Promise<string[]> {
 
 /** How to open a page for run(). */
 export interface RunOptions {
+  /** The site, when it is not www.pixiv.net. */
+  readonly origin?: string;
   readonly path?: string;
   readonly profile?: Profile;
   /** The posts on Danbooru. None when left out. */
@@ -75,6 +77,7 @@ export async function run(
   const site = {posts: options.posts ?? []};
   const session = await openPixiv(browser, {
     body,
+    ...(options.origin === undefined ? {} : {origin: options.origin}),
     path: options.path ?? '/bookmark_new_illust.php',
     profile: options.profile ?? FIREFOX_PHONE,
     clock: options.clock ?? false,
