@@ -17,7 +17,7 @@ fs.mkdirSync(OUT, {recursive: true});
 // Three lanes run side by side; files within a lane run one after another.
 const LANES = [
   ['run_core.js', 'run_core_extra.js', 'run_fixes.js', 'run_matching.js', 'run_markers.js', 'run_desktop.js'],
-  ['run_upload.js', 'run_scroll.js', 'run_bar.js', 'run_viewer.js'],
+  ['run_upload.js', 'run_scroll.js', 'run_bar.js', 'run_viewer.js', 'run_sniped.js'],
   ['run_lookup.js'],
 ];
 

@@ -130,6 +130,17 @@ describe('SnipeWatch', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('asks nothing more at a return once it has told', async () => {
+    const r = rig([null, 99]);
+    r.watch.start();
+    await wait(SNIPE_CHECK_MS + 10);
+    expect(r.sniped).toEqual([99]);
+    r.watch.returned();
+    await wait(SNIPE_CHECK_MS * 3);
+    expect(r.sniped).toEqual([99]);
+    expect(r.asked).toHaveLength(2);
+  });
+
   it('says nothing of a file that was a post already', async () => {
     const r = rig([99]);
     r.watch.start();

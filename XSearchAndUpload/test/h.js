@@ -32,7 +32,8 @@ const PHONE = {viewport: {width: 360, height: 800}, hasTouch: true, isMobile: tr
 const DESKTOP = {viewport: {width: 1280, height: 800}, hasTouch: false, isMobile: false};
 const DESKTOP_WIDE = {viewport: {width: 1920, height: 1080}, hasTouch: false, isMobile: false};
 
-async function newPage(browser, {urlPath = '/home', store = {}, ctxOpts = {}} = {}) {
+// origin: the site the page is on. The script also runs on Danbooru's upload pages.
+async function newPage(browser, {urlPath = '/home', store = {}, ctxOpts = {}, origin = 'https://x.com'} = {}) {
   const opts = Object.assign({}, PHONE, ctxOpts);
   if (FIREFOX) {
     delete opts.isMobile;
@@ -48,7 +49,7 @@ async function newPage(browser, {urlPath = '/home', store = {}, ctxOpts = {}} = 
   });
   await page.route('**/*', (route) => {
     const u = route.request().url();
-    if (u.startsWith('https://x.com/') && route.request().resourceType() === 'document') {
+    if (u.startsWith(origin + '/') && route.request().resourceType() === 'document') {
       return route.fulfill({status: 200, contentType: 'text/html',
         body: '<!doctype html><html><head></head><body><div id="root"></div></body></html>'});
     }
@@ -57,7 +58,7 @@ async function newPage(browser, {urlPath = '/home', store = {}, ctxOpts = {}} = 
     }
     return route.fulfill({status: 404, body: ''});
   });
-  await page.goto('https://x.com' + urlPath);
+  await page.goto(origin + urlPath);
   await page.evaluate((store) => {
     window.__store = Object.assign({}, store);
     window.__reqs = [];
