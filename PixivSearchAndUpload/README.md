@@ -464,7 +464,7 @@ Not seen yet: muted or hidden works.
 | 0.10.0 | `bdc06bf` | From the first look on a phone: bars over pictures as a strip along the bottom edge; the round button moved from the artwork page to the zoom viewer, for the picture viewed; upload buttons on the pages of the vertical viewer |
 | 0.11.0 | `ae05387` | The buttons on the vertical viewer's pages show each page's state on their ring |
 | 0.12.0 | `8e79580` | A thumbnail of the artwork shown gets its bar and button like any other |
-| 0.13.0 | | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
+| 0.13.0 | `7308ee3` | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
