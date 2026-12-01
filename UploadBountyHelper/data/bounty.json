@@ -99,8 +99,8 @@
       ],
       "registered_at_utc": "2025-04-17T19:37:14.072Z",
       "completed": false,
-      "post_count_at_build": 40,
-      "post_count_30d_delta": 0
+      "post_count_at_build": 41,
+      "post_count_30d_delta": 1
     },
     "510_gotoudayo": {
       "post_ids": [
@@ -162,10 +162,31 @@
       "completed": false,
       "post_count_at_build": 15,
       "post_count_30d_delta": 0
+    },
+    "aizawa_sachi": {
+      "post_ids": [
+        462239,
+        464155
+      ],
+      "approvers": [
+        "Haruuspex"
+      ],
+      "aliased_from": [],
+      "pixiv_user_ids": [
+        "3884576"
+      ],
+      "x_handles": [
+        "sachichy"
+      ],
+      "registered_at_utc": "2026-08-21T00:40:40.192Z",
+      "completed": true,
+      "post_count_at_build": 430,
+      "post_count_30d_delta": 22
     }
   },
   "by_pixiv": {
     "2915498": "21_ke",
+    "3884576": "aizawa_sachi",
     "19325383": "024_(1a41a4)",
     "37564109": "0_ebj",
     "54950669": "510_gotoudayo",
@@ -187,6 +208,7 @@
     "987654321qaqaqa": "789illust",
     "gecl4_": "024_(1a41a4)",
     "hhhooke": "21_ke",
+    "sachichy": "aizawa_sachi",
     "uku3h": "0_ebj",
     "ukumxd": "0_ebj",
     "ver2268581": "789illust",
