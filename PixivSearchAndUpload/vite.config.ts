@@ -27,9 +27,12 @@ function publishBundle(): Plugin {
 }
 
 // The userscript's header. @grant lines are collected from the GM_* imports
-// in src/, and @version is package.json's. @updateURL and @downloadURL go
-// in with 1.0.0, pointing at the bundle on main. Until then a userscript
-// manager updates from the address the script was installed from.
+// in src/, and @version is package.json's. @updateURL and @downloadURL
+// point at the bundle on main, which is the release (since 1.0.0).
+/** The released bundle: the file on main. */
+const RELEASE_URL =
+  'https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js';
+
 export default defineConfig({
   define: {
     PDSU_VERSION: JSON.stringify(pkg.version),
@@ -55,6 +58,8 @@ export default defineConfig({
         icon: 'https://danbooru.donmai.us/favicon.ico',
         connect: ['danbooru.donmai.us', 'donmai.us'],
         noframes: true,
+        updateURL: RELEASE_URL,
+        downloadURL: RELEASE_URL,
       },
       build: {
         fileName: BUNDLE,

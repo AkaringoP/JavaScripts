@@ -2,9 +2,9 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v0.13.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.0.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
-**Pre-release.** Everything below is checked in a browser harness built from pixiv's real markup, and it is being tried on a phone now; 1.0.0 follows that (see [Open items](#open-items)).
+Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
 ## Quick start
 
@@ -468,12 +468,13 @@ Not seen yet: muted or hidden works.
 | 0.12.0 | `8e79580` | A thumbnail of the artwork shown gets its bar and button like any other |
 | 0.13.0 | `7308ee3` | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
 | 0.13.1 | `52d7e6c` | Buttons and toasts act on the user's own tap only, and open the address the script holds: a script in the page could write its own address on a button and click it |
+| 1.0.0 | `HASH` | Release: `@updateURL` and `@downloadURL` point at the bundle on `main` |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
 ### Open items
 
-- **Being tried on a phone** (Firefox for Android, from 2026-12-01). Lists, the artwork page and its summary showed as meant; what came back from the first look is 0.10.0. Still to check before 1.0.0: whether taps land and the buttons are in reach of a thumb; overlap with pixiv's own controls; a phone held sideways; whether Danbooru's cookie goes with the script's requests (the logged-out message tells); the lookups after coming back from an upload; an hour of use.
+- **Tried on a phone** (Firefox for Android, 2026-12-01). Lists, the artwork page and its summary, and the buttons of the vertical viewer showed as meant; what came back from the first look is 0.10.0 to 0.12.0. Not seen on the phone yet: whether taps land and the buttons are in reach of a thumb; overlap with pixiv's own controls; a phone held sideways; whether Danbooru's cookie goes with the script's requests (the logged-out message tells); the lookups after coming back from an upload; an hour of use.
 - **The long press on an upload button.** The button becomes a link when a finger comes down on it. That this is in time for the browser's link menu was checked in Chromium's touch emulation only.
 - **Scrolling fast still costs more than with the Mod** (see "What it costs"). Drawing a thumbnail ahead of the screen only once its answer is there was measured and left for numbers from a phone.
 - **A work of very many pages.** Whether "See all" draws every page of, say, 80 at once was not captured. If it draws only some, the summary counts too few pages after it.
@@ -481,5 +482,5 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **The old list markup** of the R-18 lists is tested from an excerpt written by hand from the analysis, since those captures are not committed. Muted or hidden works were never captured.
 - **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
 - **Danbooru's upload page.** The scenarios run on a page built from Danbooru's templates, not on a capture of the real one. To check on a phone: that the notice comes when someone else posts the file first, and that Upload To Danbooru's does not show next to it.
-- **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. `@updateURL` and `@downloadURL` go into the header with 1.0.0, pointing at that file. Until then a manager updates the script from the address it was installed from, which keeps a phone that installed a build from a branch on that branch. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
+- **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. Since 1.0.0 `@updateURL` and `@downloadURL` point at that file, so a copy installed from a branch moves to `main` with its next update. The CI job (`.github/workflows/build.yml`) has not run yet: it runs on pull requests to `main`.
 - **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, where the two Mods go on serving.

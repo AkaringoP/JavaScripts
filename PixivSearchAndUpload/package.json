@@ -1,7 +1,7 @@
 {
   "name": "pixivsearchandupload",
   "private": true,
-  "version": "0.13.1",
+  "version": "1.0.0",
   "description": "Danbooru-presence bars and an upload button for pixiv",
   "license": "MIT",
   "type": "module",

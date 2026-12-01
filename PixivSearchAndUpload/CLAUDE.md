@@ -39,10 +39,10 @@ behaviour.
   were confirmed on 2026-11-30, the match for `*.donmai.us/uploads/*` on
   2026-12-01). `@version` follows `package.json`.
 - **Release.** The release is the bundle on `main`; nothing is deployed.
-  `@updateURL` and `@downloadURL` are added with 1.0.0, pointing at
-  `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js`,
-  and not before: a phone that installed a build from a branch has to keep
-  updating from that branch until then.
+  `@updateURL` and `@downloadURL` (since 1.0.0) point at
+  `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js`.
+  A bundle built on a branch carries them too, so a phone that installs
+  it from the branch updates from `main` afterwards.
 - **Browser only.** No Node API in `src/`, no HTML built from strings, CSS in
   one constant injected by the script.
 - **Mobile only for now.** On a desktop browser the script must not read or

@@ -1,11 +1,13 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.1
+// @version      1.0.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
 // @icon         https://danbooru.donmai.us/favicon.ico
+// @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js
+// @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js
 // @match        *://www.pixiv.net/*
 // @match        *://*.donmai.us/uploads/*
 // @connect      danbooru.donmai.us
@@ -2280,11 +2282,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.13.1 idle: not a mobile browser`);
+			console.info(`[PDSU] v1.0.0 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.13.1";
-		console.info(`[PDSU] v0.13.1 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.0.0";
+		console.info(`[PDSU] v1.0.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
