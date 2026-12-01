@@ -467,7 +467,7 @@ Not seen yet: muted or hidden works.
 | 0.11.0 | `ae05387` | The buttons on the vertical viewer's pages show each page's state on their ring |
 | 0.12.0 | `8e79580` | A thumbnail of the artwork shown gets its bar and button like any other |
 | 0.13.0 | `7308ee3` | On Danbooru's upload page, a notice when someone else posts the file first, as Upload To Danbooru (Mod) gives: with it the Mod is no longer needed for pixiv on a phone |
-| 0.13.1 | `HASH` | Buttons and toasts act on the user's own tap only, and open the address the script holds: a script in the page could write its own address on a button and click it |
+| 0.13.1 | `52d7e6c` | Buttons and toasts act on the user's own tap only, and open the address the script holds: a script in the page could write its own address on a button and click it |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
