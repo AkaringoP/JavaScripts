@@ -1,0 +1,2 @@
+# The installable userscript is built from src/ by "npm run bundle".
+PixivSearchAndUpload.user.js linguist-generated=true

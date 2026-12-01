@@ -1,0 +1,9 @@
+{
+  // The userscript alone, as the browser sees it: no Node types, so a Node
+  // API used in src fails the type check.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite-plugin-monkey/client"]
+  },
+  "include": ["src/**/*.ts"]
+}

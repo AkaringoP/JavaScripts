@@ -1,8 +1,8 @@
 # X (Twitter) Danbooru Search and Upload
 
-A userscript for x.com that tells you, for every image in a tweet, whether it is already on [Danbooru](https://danbooru.donmai.us), and lets you start an upload of that image with one tap or click. It works on the mobile web version of X (Firefox for Android + Tampermonkey), where it is built for one-handed use, and on a desktop (Chrome or Firefox + Tampermonkey).
+A userscript for x.com that tells you, for every image in a tweet, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload of that image with one tap or click, and tells you on Danbooru's upload page when someone else posts the image first. It works on the mobile web version of X (Firefox for Android + Tampermonkey), where it is built for one-handed use, and on a desktop (Chrome or Firefox + Tampermonkey).
 
-[**Click here to install (v2.1.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v2.2.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## Quick start
 
@@ -48,6 +48,13 @@ Tapping or clicking the button on an image opens Danbooru's upload page for **th
 
 When you open an image full screen, one button in the bottom-left corner stands for the image you are looking at and follows you as you move through the photos. Its border shows the state (solid green: on Danbooru, dashed green: tweet partly posted, solid red: not on Danbooru, dashed blue: lookup failed, dotted grey: checking). Tap or click it to open the post, to upload that image, or to retry, depending on the state.
 
+## While you upload
+
+On Danbooru's upload page the script keeps asking, every 2 seconds while the tab is shown, whether the image you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap or click it, which opens that post, or close it with its cross.
+
+- Nothing is said of an image that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
+- Only for uploads from X. Uploads from other sites are left to the scripts for those sites.
+
 ## After you upload
 
 Come back to X and the tweet is checked again by itself. The bar keeps its old state and pulses while this runs.
@@ -90,11 +97,11 @@ A message that comes up while the X tab is in the background waits until you loo
 
 - Images inside quoted tweets.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
-- If you also run a general "upload to Danbooru" script that supports X, you will see its button as well (typically at the end of the action row). The two do not interfere; exclude x.com in that script's settings if you want only one.
+- If you also run a general "upload to Danbooru" script that supports X, you will see its button as well (typically at the end of the action row). The two do not interfere; exclude x.com in that script's settings if you want only one. This script needs no other for X: it has the upload buttons and, on Danbooru's upload page, the notice when an upload is sniped. Where Upload To Danbooru (Mod) gives that notice too, its copy is hidden.
 
 ## For maintainers
 
-Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file, in order: config, styles, helpers, toast, state, DOM scan, search queue, account check, coloring, clicks and failures, photo viewer pill, re-check after an upload, Like trigger, long sessions, MutationObserver and polling.
+Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file, in order: Danbooru's upload page (the one section that runs there, and the only one), config, styles, helpers, toast, state, DOM scan, search queue, account check, coloring, clicks and failures, photo viewer pill, re-check after an upload, Like trigger, long sessions, MutationObserver and polling.
 
 ### How a lookup works
 
@@ -103,6 +110,15 @@ Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file
 3. A tweet with no post gets a second lookup per image by media hash (`~source:*media/<hash>*`), which finds older posts whose source is the raw image URL. The segment is shown red in the meantime and turns green if this finds something.
 4. A photo-grid tile (a link to `/status/<id>/photo/<n>` outside every `article`) is a ref with `grid: true`. On that author's own profile (the first path segment of the page names them) it also carries the author's name, and the author is looked up first: `status:any source:*/<user>/status/*`, 200 posts a page, up to 5 pages, filed by tweet id in `authorCache`; no further page is read once the author's tiles have left the page. A post found there makes the tile green; a tile it leaves open waits for that lookup to end and then goes through steps 2 and 3. On any other grid (search results, where every tile may have another author) there is no author lookup and the tiles go straight to steps 2 and 3. The author lookup only ever proves "posted" (the author may have changed their name, and a post's source may be the raw image URL), and only grid tiles read it: the viewer button looks its tweet up itself.
 5. `applyColors()` turns cache state into segment state. It is the only code that writes segment state to the DOM, and it writes only when its per-ref key changes.
+
+### On Danbooru's upload page
+
+The header also matches `*://*.donmai.us/uploads/*`. On such a page the script runs its first section, `watchUpload()`, and returns before anything of X: no menu, no account check, no styles of the bars.
+
+- The page is read once: the media asset of the form (`.upload-container[data-media-asset-id]`) and the post's source (`#post_source`). Without a form (an upload still being fetched, one of several files), or with a source that is not a tweet or one of its media files (`X_SOURCE_RE`), nothing is asked and nothing is added. Only the asset's number goes into the address asked for.
+- It asks `GET /media_assets/<id>.json?only=id,post[id]` at once and `SNIPE_CHECK_MS` after each answer, one request at a time and none from a hidden tab. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one notice (`.xdsu-sniped`), and no more requests. After the form is submitted the post that appears is the user's own.
+- The notice stays until its link is used (the post opens in a new tab) or its cross. The style added with it hides the notice of Upload To Danbooru (`.ex-utb-posted-toast`), which tells the same.
+- The section is self-contained: it comes before the constants of the rest and uses none of them.
 
 ### Rules that must keep holding
 
@@ -117,6 +133,8 @@ Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file
 - **Response handling** (`classifyResponse()`): a tag-limit 422 splits the batch and lowers the batch size; 401/403 and 429 pause the queue for 60 s; other 4xx fail without retry; 5xx, timeouts and network errors retry once, then back off 30 s / 2 min / 10 min. A return to the tab lifts a pause and retries at once; a window focus does so at most once per `RETURN_GAP_MS`.
 - **Returns are counted against returns.** A return noticed while the tab stayed visible (focus, the mouse coming back) re-checks only if no return did so in the last `RETURN_GAP_MS`. The timed re-checks that follow a return to the tab do not count: the post may have been made since.
 - **Nothing is sent from a tab that has never been shown**, and toasts show only while the tab is visible.
+- **Only the user's own tap opens a tab, and only an address the script holds.** A script in the page (X's, or another extension's) can click the script's elements and write on them, and a tab the manager opens is not held back by the browser as a page's own would be. So the upload button, the viewer button, a toast and the notice on Danbooru act on `isTrusted` clicks only, and what they open comes from the script (the tap handler's own values, `pillDoes`, the toast queue), never from `href` or a `data-` attribute read back. The `href` on an element is for the long-press and right-click menus.
+- **Nothing leaves the browser except to the Danbooru set**: tweet IDs, media hashes and, on a profile's Media tab, the profile's name (`posts.json`), a request for the account's profile, and on Danbooru's upload page the asset's number. A tap opens Danbooru with the image's and the tweet's address. The script reads no cookie and no storage of the page, and what it reads of the profile is `id`, `tag_query_limit` and `enable_safe_mode`.
 - **Layout follows the viewport width, press behaviour the pointer type.** The toast's place depends on `min-width`; button sizes and hover cues depend on `pointer` and `hover`.
 - **No timers when idle**: the viewer's URL watcher runs only while the viewer is open, and nothing reschedules a flush while only out-of-range keys are queued.
 
@@ -125,12 +143,13 @@ Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file
 Checked against the Danbooru source in November 2026.
 
 - A post uploaded from a tweet has `https://x.com/<user>/status/<id>` as its source: no `/photo/N`, no media hash. This is why "posted" is judged by counting posts against images.
-- The search-term limit is 2 logged out, 3 for Members, unlimited from Gold; `source:` costs one term each and `status:` is free. `/profile.json` answers logged out too and reports the limit (`tag_query_limit`, `null` meaning unlimited).
+- The search-term limit is 2 logged out, 3 for Members, unlimited from Gold; `source:` costs one term each and `status:` is free. `/profile.json` answers logged out too and reports the limit (`tag_query_limit`, `null` meaning unlimited). It is asked for whole: `only=` cannot name `enable_safe_mode` (the settings are listed for the answer as strings, `User::ACTIVE_BOOLEAN_ATTRIBUTES`, and `only` picks by symbol in `ParameterBuilder`; seen on the live site on 2026-12-01, logged out). The profile holds the name, the blacklist and other settings, no e-mail address and no API key (`UserPolicy#api_attributes`).
 - `source:` matches without regard to case, and a page holds at most 200 posts.
 - Danbooru itself sets no rate limit on reading (only on writing). What sits in front of it is unknown, which is why a 429 or a block ends the parallel lookups for the tab.
 - `uploads/new?url=<image URL>&ref=<tweet URL>` uploads that one image with the tweet as its source.
 - Safe mode adds `rating:g` to every search on the server side; it cannot be switched off per request.
 - New posts are searchable immediately.
+- The page for posting one uploaded file is `UploadPostComponent`: `.upload-container[data-media-asset-id]` around `form.upload-form`, whose `#post_source` holds the source Danbooru worked out. A media asset has at most one post, the one of its file, and a second post of the same file is refused; `/media_assets/<id>.json?only=id,post[id]` tells the post (`app/components/upload_post_component/`, `app/models/media_asset.rb`, `app/models/post.rb`, checked at `bbd9f40`).
 
 ### Values worth knowing
 
@@ -148,6 +167,7 @@ Checked against the Danbooru source in November 2026.
 | `ERROR_BACKOFF_MS`, `PAUSE_MS` | Retry back-off and the length of a queue pause |
 | `TOAST_BOTTOM`, `PILL_POS` | Position of the toast and of the viewer button on a phone; tune these on a real phone |
 | `WIDE_MIN_WIDTH_PX`, `WIDE_TOAST_BOTTOM` | Viewport width from which the toast is centred, and its height there |
+| `SNIPE_CHECK_MS`, `SNIPE_TIMEOUT_MS` | On Danbooru's upload page: the wait between two questions about the file, and when a request counts as lost |
 | `TIP_MS`, `TIP_GAP_PX` | How long the tip of a tapped segment stays, and its distance from the bar |
 | `SMALL_TILE_PX` | Tiles lower than this keep the 32px upload button |
 
@@ -181,6 +201,7 @@ It needs Playwright with Chromium (`npm i -g playwright && npx playwright instal
 | `run_markers.js` | The observer, bars and buttons restored after re-renders |
 | `run_viewer.js` | The photo viewer button |
 | `run_desktop.js` | Desktop pages: mouse clicks and modifiers, hover and focus, returns by focus and mouse, hidden tabs, long sessions, the photo grid and its lookups, the `L` key, the toast's place. A grid scenario that expects an author lookup must set the page path to that author's profile |
+| `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, and what the script stays out of there |
 | `compare.js`, `compare_dom.js` | Run two versions on the same page and diff requests and DOM; for changes that must not alter behaviour |
 | `perf.js` | Cost of one scan on a page with 25 media tweets; `--viewport` picks the page size, `--churn` adds unrelated DOM changes |
 
@@ -225,6 +246,10 @@ All of the above was released together as **2.0.0**.
 | `a6f1bfa`, `82d1e65`, `391d46b` | Bars on a profile's photo grid; lookup by author; parallel lookups there |
 | `b224839` | The toast's place in a desktop-sized window |
 
+**2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
+
+**2.2.1**: buttons, toasts and the notice act on the user's own tap only, and open the address the script holds. Before, a script in the page could write its own address on the viewer button or a toast and click it, and the script opened that address in a new tab. The scenarios that clicked from a page script now ask the harness for a real click (`userClick` in `test/h.js`).
+
 `@version` in the header and the `VERSION` constant must be changed together.
 
 ### Open items
@@ -237,4 +262,5 @@ All of the above was released together as **2.0.0**.
 - Only a profile's photo grid was seen on the real site. Whether X's other photo grids (the media tab of a search) use the same markup was not checked; where they do, they get bars too, looked up tile by tile.
 - A failed author lookup is not retried: for the next 10 minutes that grid's tiles are looked up one by one.
 - On the photo grid a partly posted tweet shows green, and an author with more than 1000 posts is read only that far; older tiles are then looked up one by one.
+- The notice on Danbooru's upload page was checked on a page built from Danbooru's templates, not on the real one.
 - Possible additions that were left out: lookup results shared between tabs or kept across a page reload, and telling apart the images of a partly posted tweet.

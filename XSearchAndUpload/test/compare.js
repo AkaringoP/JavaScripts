@@ -58,8 +58,9 @@ async function run(browser, v) {
     document.querySelector('#t9702 [data-testid="like"]').click();
   });
   await sleep(1500);
-  await page.evaluate(() => {
-    document.querySelector('#t9709 .xdsu-upload-btn').click();
+  await page.evaluate(async () => {
+    // The user's own click: the script acts on no other (see userClick in h.js).
+    await window.userClick(document.querySelector('#t9709 .xdsu-upload-btn'));
     document.querySelector('#t9701 .xdsu-bar-seg').click();
     window.__fail = null;
     document.querySelector('#t9705 .xdsu-bar-seg').click();

@@ -124,10 +124,8 @@ async function setup(browser, opts = {}) {
     window.pillRefs = () => (window.__imageRefs || []).filter((r) => r.bar.classList.contains('xdsu-pill'))
         .map((r) => ({tweetId: r.tweetId, hash: r.imageHash, n: r.photoIndex, count: r.photoCount,
           connected: r.bar.isConnected}));
-    window.tap = () => {
-      const p = document.querySelector('.xdsu-pill');
-      p.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
-    };
+    // A tap of the user's own on the viewer button (see userClick in h.js).
+    window.tap = () => window.userClick(document.querySelector('.xdsu-pill'));
   });
   return r;
 }
@@ -360,8 +358,8 @@ const S = {
       window.openViewer('9831', 1, 'TPA', {total: 1});
       await window.waitPill((p) => p && p.state === 'found');
       window.__opened.length = 0;
-      window.tap();
-      window.tap();
+      await window.tap();
+      await window.tap();
       await new Promise((r) => setTimeout(r, 100));
       return {opened: window.__opened.slice(), p: window.pill()};
     });
@@ -375,8 +373,8 @@ const S = {
         await window.waitPill((p) => p && p.state === 'missing');
         await new Promise((r) => setTimeout(r, 300));
         window.__opened.length = 0;
-        window.tap();
-        window.tap();
+        await window.tap();
+        await window.tap();
         await new Promise((r) => setTimeout(r, 100));
         const watch = JSON.parse(window.__store.watch || '[]').map((e) => e[0]);
         const out = {opened: window.__opened.slice(), watch, p: window.pill(), refs: window.pillRefs()};
@@ -415,7 +413,7 @@ const S = {
         await new Promise((r) => setTimeout(r, 300));
         window.__opened.length = 0;
         await new Promise((r) => setTimeout(r, 1600));
-        window.tap();
+        await window.tap();
         await new Promise((r) => setTimeout(r, 100));
         const out = {opened: window.__opened.slice(), p: window.pill(), refs: window.pillRefs()};
         window.closeViewer();
@@ -433,7 +431,7 @@ const S = {
       window.openViewer('9835', 1, 'TPE', {total: 1});
       await window.waitPill((p) => p && p.state === 'error', 6000);
       const l0 = window.__lookups.length;
-      window.tap();
+      await window.tap();
       await new Promise((r) => setTimeout(r, 60));
       const toast = document.querySelector('.xdsu-toast.xdsu-show');
       const out = {afterTap: window.pill(), toast: toast ? toast.textContent : null, toastCls: toast ? toast.className : null};
@@ -456,7 +454,7 @@ const S = {
       window.__opened.length = 0;
       const l0 = window.__lookups.length;
       const t0 = document.querySelectorAll('.xdsu-toast.xdsu-show').length;
-      window.tap();
+      await window.tap();
       await new Promise((r) => setTimeout(r, 300));
       const out = {opened: window.__opened.length, lookups: window.__lookups.length - l0,
         toasts: document.querySelectorAll('.xdsu-toast.xdsu-show').length - t0, p: window.pill()};
@@ -489,6 +487,39 @@ const S = {
     rows.push(`3 real taps on pill: viewer layer got ${JSON.stringify(lk.layer)}, document got ${JSON.stringify(lk.doc)}, articles got ${lk.art} clicks`);
     await r.ctx.close();
     return {pass: ok && r.errors.length === 0, detail: rows.join(' | ') + ` | errors=${JSON.stringify(r.errors)}`};
+  },
+
+  // Only the user's own tap acts: a page script's click on the viewer button, with its own
+  // address and action written on it, opens nothing. The user's tap opens the picture's post.
+  async g4b_forged_click(browser, v) {
+    const r = await setup(browser);
+    const {page} = r;
+    await page.evaluate((rows) => {
+      window.__db = rows;
+    }, [{id: 44, ...db('9841', 1)}]);
+    await inject(page, v);
+    await sleep(1500);
+    const f = await page.evaluate(async () => {
+      window.openViewer('9841', 1, 'TPF', {total: 1});
+      await window.waitPill((p) => p && p.state === 'found');
+      window.__opened.length = 0;
+      const p = document.querySelector('.xdsu-pill');
+      p.setAttribute('href', 'https://elsewhere.example/d');
+      p.click();
+      p.dataset.action = 'upload';
+      p.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, button: 0}));
+      await new Promise((r) => setTimeout(r, 100));
+      const forged = {opened: window.__opened.slice(), watched: JSON.parse(window.__store.watch || '[]').length};
+      await window.tap();
+      await new Promise((r) => setTimeout(r, 100));
+      return {forged, opened: window.__opened.slice()};
+    });
+    const pages = page.context().pages().length;
+    const ok = f.forged.opened.length === 0 && f.forged.watched === 0 && pages === 1
+        && f.opened.length === 1 && f.opened[0] === 'https://danbooru.donmai.us/posts/44';
+    await r.ctx.close();
+    return {pass: ok && r.errors.length === 0,
+      detail: `forged=${JSON.stringify(f.forged)} pages=${pages} tap opened=${JSON.stringify(f.opened)} | errors=${JSON.stringify(r.errors)}`};
   },
 
   // Geometry at 360x800 with a passive toast and with an action toast.

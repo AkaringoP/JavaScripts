@@ -529,6 +529,17 @@ function initializeMisskey() {
 }
 
 function initializePixiv() {
+  // Old list markup of the mobile site (R-18 popular and R-18 following
+  // lists): the page sizes every image inside .imgbox to the box, which
+  // stretched the button's icon over the whole thumbnail. 19px is what 1.2em
+  // gives on the other mobile lists.
+  GM_addStyle(`
+    .imgbox .ex-utb-upload-button-icon {
+      width: 19px !important;
+      height: 19px !important;
+    }
+  `);
+
   // Make sure an absolutely positioned button overlays the element it precedes
   const ensureRelativeParent = ($el) => {
     const $parent = $el.parent();

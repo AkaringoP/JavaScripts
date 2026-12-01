@@ -76,3 +76,7 @@ Only what must not break. One subsection per script.
   image. It records its own buttons in `mainButtons` and removes only those
   on navigation; thumbnail buttons must survive, since their anchors keep
   `ex-utb` and are never attached again.
+- pixiv's old mobile list markup (`ul.imglist … div.imgbox`, the R-18 popular
+  and R-18 following lists) sizes every image inside `.imgbox` to the box, so
+  `initializePixiv()` pins the icon there to 19px with `!important`. Without
+  it the icon covers the whole thumbnail.

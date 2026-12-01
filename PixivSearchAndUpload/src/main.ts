@@ -1,0 +1,403 @@
+import {
+  GM_addStyle,
+  GM_getValue,
+  GM_openInTab,
+  GM_registerMenuCommand,
+  GM_setValue,
+} from '$';
+
+import {AccountCheck} from './account';
+import {isMobileBrowser, readBrowserInfo} from './gate';
+import {judge, judgeSegments} from './judge';
+import type {Subject} from './judge';
+import {gmFetch} from './lookup/gm-fetch';
+import {Lookup} from './lookup/lookup';
+import {managerXhr} from './lookup/manager-xhr';
+import type {FetchResult} from './lookup/response';
+import {Painter} from './paint/bar';
+import {Buttons, FixedButton} from './paint/button';
+import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
+import {Toaster} from './paint/toast';
+import {parseArtworkPage} from './pixiv-url';
+import {registerMenu} from './menu';
+import {showLegend} from './paint/legend';
+import {Tips} from './paint/tip';
+import {Rechecker, isStale} from './recheck';
+import {readSettings} from './settings';
+import {Scanner} from './scan/scanner';
+import type {Tile} from './scan/tile';
+import {ZOOM_CONTROLS} from './scan/viewer';
+import {LIKE_BUTTON} from './scan/work';
+import {SnipeWatch, isPixivSource, readAssetPost} from './snipe';
+import {fixedAction, uploadUrl} from './upload';
+import {UPLOAD_FORM, readUploadPage} from './upload-page';
+
+/** The site whose pages the bars and buttons are for. */
+const PIXIV_HOST = 'www.pixiv.net';
+/** Where the uploads watched are stored, for every pixiv tab. */
+const WATCH_KEY = 'watch';
+/** Where the last check of the account is stored, for every pixiv tab. */
+const ACCOUNT_KEY = 'account';
+
+/** The manager's storage under a key, which every pixiv tab shares. */
+function storeOf(key: string): {
+  read: () => unknown;
+  write: (value: string) => void;
+} {
+  return {
+    read: () => GM_getValue<unknown>(key),
+    write: value => {
+      GM_setValue(key, value);
+    },
+  };
+}
+
+/** What a tile stands for, to judge it. */
+function subjectOf(tile: Tile): Subject {
+  return {pageCount: tile.pageCount, page: tile.pageOfWork, date: tile.date};
+}
+
+/** Opens a page in a new tab, in front. */
+function open(url: string): void {
+  GM_openInTab(url, {active: true, setParent: true});
+}
+
+/**
+ * On Danbooru's page for posting an uploaded file: tells when someone else
+ * posts the file while the form is open (see SnipeWatch). Only for a file
+ * from pixiv: other sites' uploads are other scripts'. The page is neither
+ * asked about nor changed otherwise.
+ */
+function watchUpload(): void {
+  const page = readUploadPage(document);
+  if (page === null || !isPixivSource(page.source)) {
+    return;
+  }
+  // At once, not with the first toast: the style also hides the notice
+  // Upload To Danbooru gives of the same.
+  GM_addStyle(STYLE);
+  const isShown = (): boolean => document.visibilityState === 'visible';
+  const toaster = new Toaster(
+    () => undefined,
+    open,
+    `${location.origin}/`,
+    isShown,
+  );
+  const asset = new URL(
+    `media_assets/${page.assetId}.json?only=id,post[id]`,
+    `${location.origin}/`,
+  ).href;
+  const watch = new SnipeWatch({
+    postOf: async () => readAssetPost(await gmFetch(managerXhr, asset)),
+    isVisible: isShown,
+    sniped: postId => {
+      toaster.alert(
+        `Sniped just now: post #${String(postId)}`,
+        new URL(`posts/${String(postId)}`, `${location.origin}/`).href,
+      );
+    },
+  });
+  document.addEventListener(
+    'submit',
+    event => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches(UPLOAD_FORM)
+      ) {
+        watch.submitted();
+      }
+    },
+    {capture: true},
+  );
+  document.addEventListener('visibilitychange', () => {
+    if (isShown()) {
+      watch.returned();
+      toaster.returned();
+    }
+  });
+  watch.start();
+}
+
+/**
+ * Starts the script in a page of www.pixiv.net, or on Danbooru's page for
+ * posting an uploaded file.
+ *
+ * Until the desktop pages are supported the script does nothing on a
+ * desktop: it neither reads nor changes the page, so it can stay installed
+ * next to the scripts used there.
+ */
+function main(): void {
+  if (!isMobileBrowser(readBrowserInfo(navigator))) {
+    console.info(`[PDSU] v${PDSU_VERSION} idle: not a mobile browser`);
+    return;
+  }
+  // Tells other scripts, and the tests, which version runs in the page.
+  document.documentElement.dataset['pdsu'] = PDSU_VERSION;
+  console.info(`[PDSU] v${PDSU_VERSION} loaded`);
+  if (location.hostname !== PIXIV_HOST) {
+    watchUpload();
+    return;
+  }
+  // The Danbooru set in the menu takes effect on a reload; the switches at
+  // once.
+  let settings = readSettings(key => GM_getValue<unknown>(key));
+  const base = settings.danbooruUrl;
+
+  // The style goes in with the first thing shown, through the manager,
+  // which a page's content security policy does not stop.
+  let styled = false;
+  const prepare = (): void => {
+    if (!styled) {
+      GM_addStyle(STYLE);
+      styled = true;
+    }
+  };
+  // The scanner, the lookup and the painters need each other: the lookup
+  // asks how far an artwork's tiles are, the scanner hands it the artworks
+  // that come near, both ask for tiles to be painted, and the buttons and
+  // the rechecks ask the lookup to look again.
+  let scanner: Scanner | null = null;
+  let lookup: Lookup | null = null;
+  // The tiles drawn on: those that came near the viewport at some time.
+  // Only they are kept up to date; the others get theirs when they come.
+  const painted = new Set<Tile>();
+  const isShown = (): boolean => document.visibilityState === 'visible';
+  const isOnline = (): boolean => navigator.onLine;
+  const fetch = async (url: string): Promise<FetchResult> =>
+    gmFetch(managerXhr, url);
+  // Looks an artwork shown in the page up again; false when none went out.
+  const refresh = (id: string): boolean => lookup?.refresh(id) ?? false;
+  const rechecker = new Rechecker(
+    {
+      postCount: id => lookup?.get(id)?.posts.length ?? 0,
+      refresh,
+      isVisible: isShown,
+    },
+    storeOf(WATCH_KEY),
+  );
+  const toaster = new Toaster(prepare, open, base, isShown);
+  const account = new AccountCheck(
+    {
+      fetch,
+      isVisible: isShown,
+      isOnline,
+      found: ({anonymous, safeMode}) => {
+        if (anonymous) {
+          toaster.show('anonymous');
+        }
+        if (safeMode) {
+          toaster.show('safe-mode');
+        }
+      },
+    },
+    storeOf(ACCOUNT_KEY),
+    base,
+  );
+  // The account matters once the page shows an artwork: a page without one
+  // sends nothing.
+  let accountWanted = false;
+  // An upload is watched, to be looked up again on the return to the tab.
+  const upload = (url: string, id: string): void => {
+    rechecker.watch(id);
+    open(url);
+  };
+  const painter = new Painter(prepare);
+  const buttons = new Buttons(prepare, upload);
+  const fixed = new FixedButton(prepare, open, upload, id => {
+    lookup?.retry(id);
+  });
+  const paint = (tile: Tile): void => {
+    const {artworkId} = tile;
+    const entry = lookup?.get(artworkId);
+    const subject = subjectOf(tile);
+    const whole = judge(entry, subject);
+    if (tile.kind === 'summary') {
+      painter.show(tile, whole, judgeSegments(entry, subject));
+      return;
+    }
+    if (tile.kind === 'zoomed') {
+      fixed.show(
+        artworkId,
+        fixedAction(
+          base,
+          artworkId,
+          entry,
+          whole,
+          tile.picture,
+          tile.pageOfWork,
+        ),
+        whole,
+        document.querySelector(ZOOM_CONTROLS),
+      );
+      return;
+    }
+    // The main picture has no bar: the summary shows its state. Nor has a
+    // page of the vertical viewer: its button's ring does.
+    if (tile.kind === 'thumbnail' || tile.kind === 'page') {
+      painter.show(tile, whole);
+    }
+    if (tile.kind === 'thumbnail' && !settings.listButtons) {
+      buttons.hide(tile);
+    } else {
+      buttons.show(
+        tile,
+        uploadUrl(base, artworkId, tile.picture),
+        whole.verdict === 'found',
+        tile.kind === 'viewed' ? whole : null,
+      );
+    }
+  };
+  lookup = new Lookup(
+    {
+      fetch,
+      distance: id => scanner?.distance(id) ?? null,
+      isVisible: isShown,
+      isOnline,
+      onChange: ids => {
+        for (const id of ids) {
+          for (const tile of scanner?.tilesOf(id) ?? []) {
+            if (painted.has(tile)) {
+              paint(tile);
+            }
+          }
+        }
+        // An artwork's reason is a block only after a lookup was blocked.
+        const blocked = ids.some(id => lookup?.get(id)?.reason === 'blocked');
+        if (blocked) {
+          toaster.show('blocked');
+        }
+      },
+    },
+    base,
+  );
+  // Draws on a tile from now on, and looks its artwork up.
+  const show = (tile: Tile): void => {
+    painted.add(tile);
+    paint(tile);
+  };
+  scanner = new Scanner({
+    near: tiles => {
+      lookup.want(tiles.map(tile => tile.artworkId));
+      if (!accountWanted) {
+        accountWanted = true;
+        account.returned();
+      }
+      // A work missing or partly posted long ago may be posted by now.
+      const now = Date.now();
+      tiles
+        .filter(tile => {
+          const entry = lookup.get(tile.artworkId);
+          return isStale(entry, judge(entry, subjectOf(tile)), now);
+        })
+        .forEach(tile => lookup.refresh(tile.artworkId));
+      tiles.forEach(show);
+    },
+    replaced: (previous, next) => {
+      // Drawn in place: the cell is the same.
+      if (painted.delete(previous)) {
+        lookup.want([next.artworkId]);
+        show(next);
+      }
+    },
+    lost: tile => {
+      painted.delete(tile);
+      painter.hide(tile);
+      buttons.hide(tile);
+      if (tile.kind === 'zoomed') {
+        fixed.hide();
+      }
+    },
+    scanned: () => {
+      // Puts back what the page took away; otherwise touches nothing. The
+      // round button follows the viewer's controls, wherever they are now.
+      for (const tile of painted) {
+        const intact = painter.intact(tile) && buttons.intact(tile);
+        if (!intact || tile.kind === 'zoomed') {
+          paint(tile);
+        }
+      }
+    },
+    moved: () => {
+      lookup.wake();
+    },
+    returned: () => {
+      lookup.resume();
+      rechecker.returned();
+      if (accountWanted) {
+        account.returned();
+      }
+      toaster.returned();
+    },
+  });
+  scanner.start();
+  registerMenu(settings, {
+    register: (label, run, id) => {
+      GM_registerMenuCommand(label, run, {id});
+    },
+    // The manager's menu has no text field: a prompt is the one way to
+    // ask for an address from it.
+    // eslint-disable-next-line no-alert
+    prompt: (message, value) => window.prompt(message, value),
+    write: (key, value) => {
+      GM_setValue(key, value);
+    },
+    reload: () => {
+      location.reload();
+    },
+    legend: () => {
+      showLegend(prepare);
+    },
+    say: text => {
+      toaster.say(text);
+    },
+    changed: next => {
+      settings = next;
+      painted.forEach(paint);
+    },
+  });
+  const tips = new Tips(prepare);
+  const segmentOf = (target: EventTarget | null): Element | null =>
+    target instanceof Element
+      ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`)
+      : null;
+  document.addEventListener(
+    'click',
+    event => {
+      const segment = segmentOf(event.target);
+      if (segment !== null) {
+        tips.show(segment);
+        return;
+      }
+      // D5: a like on the artwork page looks the work up again.
+      const id = parseArtworkPage(location.href);
+      if (
+        settings.likeRechecks &&
+        id !== null &&
+        event.target instanceof Element &&
+        event.target.closest(LIKE_BUTTON) !== null
+      ) {
+        refresh(id);
+      }
+    },
+    {capture: true},
+  );
+  // A tip goes when the page scrolls or something else is touched.
+  window.addEventListener(
+    'scroll',
+    () => {
+      tips.hide();
+    },
+    {capture: true, passive: true},
+  );
+  document.addEventListener(
+    'pointerdown',
+    event => {
+      if (segmentOf(event.target) === null) {
+        tips.hide();
+      }
+    },
+    {capture: true},
+  );
+}
+
+main();

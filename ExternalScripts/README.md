@@ -77,7 +77,7 @@ Changes from the original:
 - Header: `(Mod)` name, `@downloadURL none`, `@updateURL none`.
 - pixiv mobile: upload buttons on thumbnails and on the main artwork image (added locally before the baseline was archived).
 - Cleanup with no behavior change: shared button helper, one code style, dead code and shadowed names removed, attach failures logged, Fantia redirect lookups no longer download the file.
-- pixiv: thumbnail buttons survive in-page navigation between artworks; the main-artwork button skips other artworks' thumbnails and profile images and also appears after such navigation.
+- pixiv: thumbnail buttons survive in-page navigation between artworks; the main-artwork button skips other artworks' thumbnails and profile images and also appears after such navigation; on the mobile R-18 lists the icon no longer covers the thumbnail.
 - No button, and a console warning, when no source URL can be determined (was a link with `url=undefined`).
 - Fantia: a failed post API request is retried on the next click instead of failing until reload.
 - Buttons recompute their link on hover, press, or touch, so reused list elements (pixiv) no longer open the previous item.

@@ -20,10 +20,11 @@ const F = require('./run_markers.js');
     });
     await inject(r.page, v);
     await sleep(4000);
-    await r.page.evaluate(() => {
+    await r.page.evaluate(async () => {
       history.pushState({}, '', '/u/status/9901');
       document.querySelector('#t9902 .xdsu-bar-seg').click();
-      document.querySelector('#t9901 .xdsu-upload-btn').click();
+      // The user's own click: the script acts on no other (see userClick in h.js).
+      await window.userClick(document.querySelector('#t9901 .xdsu-upload-btn'));
     });
     await sleep(3000);
     out[v] = await r.page.evaluate(() => ({body: document.body.outerHTML, iv: window.__iv,
