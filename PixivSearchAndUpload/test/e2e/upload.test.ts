@@ -3,14 +3,23 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
 import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
-import {dateOf, excerpt, thumbnails} from './fixtures';
-import {FIREFOX_DESKTOP, launch} from './harness';
+import {
+  dateOf,
+  excerpt,
+  renderNode,
+  thumbnails,
+  withArtworkId,
+} from './fixtures';
+import type {FixtureNode} from './fixtures';
+import {FIREFOX_DESKTOP, launch, openPixiv, runUserscript} from './harness';
 import type {StubReply} from './harness';
 import {
   LAYOUTS,
+  SHOWN,
   VIEWS,
   artworkPage,
   closeZoom,
+  freshAccount,
   askedIds,
   openZoom,
   pagesViewer,
@@ -296,8 +305,8 @@ describe('the upload buttons of an artwork page', () => {
   );
 
   it('sit in the corner of each page after "See all", whatever room the page leaves under its picture', async () => {
-    // A page lays its picture out inline, on a line: the page's box can be
-    // a few pixels taller than the picture. The capture's were the same.
+    // A page lays its picture out inline, on a line, so the page's box could
+    // be a few pixels taller than the picture. In the captures they match.
     const view = artworkPage(VIEWS.expanded, 624);
     const body = view.body.replace(
       /(<div [^>]*class="manga-page[^"]*"[^>]*style="[^"]*height:)378px/g,
@@ -338,6 +347,147 @@ describe('the upload buttons of an artwork page', () => {
     }
     expect(session.errors).toEqual([]);
     await session.close();
+  });
+
+  describe('with Upload To Danbooru running too, as on the phone', () => {
+    /** The pages as the phone showed them: links to "#big_<page>". */
+    const PHONE_PAGES = excerpt(
+      'touch-artwork-pages-utb',
+      "the pages, with Upload To Danbooru's buttons in their links",
+    );
+    /** Whether a node is one of Upload To Danbooru's. */
+    const isMods = (node: FixtureNode): boolean => {
+      const name = node.a?.['class'];
+      return typeof name === 'string' && name.startsWith('ex-utb-');
+    };
+    /** A tree without Upload To Danbooru's buttons. */
+    const withoutMods = (node: FixtureNode): FixtureNode => ({
+      ...node,
+      ...(node.c === undefined
+        ? {}
+        : {c: node.c.filter(child => !isMods(child)).map(withoutMods)}),
+    });
+    /** Upload To Danbooru's button, as it put it in each link. */
+    const modsButton = (node: FixtureNode): FixtureNode | undefined =>
+      isMods(node)
+        ? node
+        : (node.c ?? []).map(modsButton).find(found => found !== undefined);
+
+    /** The expanded artwork page with the phone's pages in place. */
+    function phonePage(id: number, pages: FixtureNode): string {
+      const {body} = artworkPage(VIEWS.expanded, id);
+      const captured = renderNode(
+        withArtworkId(
+          excerpt('touch-artwork-pages', 'the pages'),
+          SHOWN,
+          String(id),
+        ),
+      );
+      expect(body).toContain(captured);
+      return body.replace(
+        captured,
+        renderNode(withArtworkId(pages, SHOWN, String(id))),
+      );
+    }
+
+    /** Each page's own button and strip, and what the button uploads. */
+    async function perPage(
+      page: Page,
+    ): Promise<{buttons: number; strips: number; picture: string | null}[]> {
+      return page.$$eval('.manga-page', cells =>
+        cells.map(cell => ({
+          buttons: cell.querySelectorAll(':scope > .pdsu-upload').length,
+          strips: cell.querySelectorAll(':scope > .pdsu-strip').length,
+          picture:
+            cell
+              .querySelector('img[data-big]')
+              ?.getAttribute('src')
+              ?.replace(/^.*\//, '') ?? null,
+        })),
+      );
+    }
+
+    /**
+     * Puts Upload To Danbooru's button first in each link of a page, as the
+     * Mod does, through the DOM: an HTML parser would not nest one link in
+     * another.
+     */
+    async function addModsButtons(page: Page): Promise<void> {
+      const button = modsButton(PHONE_PAGES);
+      expect(button).toBeDefined();
+      await page.evaluate(
+        html => {
+          document.querySelectorAll('.manga-page > a').forEach(link => {
+            const made = document.createElement('template');
+            made.innerHTML = html;
+            link.prepend(made.content);
+          });
+        },
+        renderNode(button ?? {}),
+      );
+    }
+
+    it('keep the buttons of the pages after "See all" that it puts its own in', async () => {
+      const id = 626;
+      const site = {posts: postsOf(id, [0])};
+      const session = await openPixiv(browser, {
+        body: phonePage(id, withoutMods(PHONE_PAGES)),
+        path: `/artworks/${String(id)}`,
+        store: freshAccount(),
+        responder: request => ({
+          kind: 'reply',
+          ...answerDanbooru(request.url, site),
+        }),
+      });
+      await addModsButtons(session.page);
+      expect(
+        await session.page
+          .locator('.manga-page > a > a.ex-utb-upload-button')
+          .count(),
+      ).toBe(2);
+      await runUserscript(session);
+      await session.page.waitForTimeout(800);
+      expect(await perPage(session.page)).toEqual([
+        {buttons: 1, strips: 1, picture: `${String(id)}_p0_master1200.jpg`},
+        {buttons: 1, strips: 1, picture: `${String(id)}_p1_master1200.jpg`},
+      ]);
+      // Each uploads its own page: the picture, not the Mod's icon.
+      const pictures = await session.page.$$eval(
+        '.manga-page img[data-big]',
+        images => images.map(img => img.getAttribute('src') ?? ''),
+      );
+      const found = await buttons(session.page);
+      expect(found.map(b => b.href)).toEqual(
+        pictures.map(picture => onePicture(String(id), picture)),
+      );
+      expect(found.map(b => b.posted)).toEqual([true, false]);
+      // The summary counts the pages, not the Mod's images.
+      expect(
+        await session.page.$$eval('.pdsu-summary > .pdsu-bar-seg', segments =>
+          segments.map(segment => segment.getAttribute('data-state')),
+        ),
+      ).toEqual(['found', 'missing']);
+      expect(session.errors).toEqual([]);
+      await session.close();
+    });
+
+    it('keep them when it comes after this script, as it did on the phone', async () => {
+      const id = 627;
+      const session = await run(
+        browser,
+        phonePage(id, withoutMods(PHONE_PAGES)),
+        {path: `/artworks/${String(id)}`, posts: postsOf(id, [0])},
+      );
+      const drawn = await perPage(session.page);
+      expect(drawn.map(cell => cell.buttons)).toEqual([1, 1]);
+      // About half a second after this script drew, the Mod put its button
+      // first in each link (recording #24).
+      await addModsButtons(session.page);
+      await session.page.waitForTimeout(800);
+      expect(await perPage(session.page)).toEqual(drawn);
+      expect(session.errors).toEqual([]);
+      await session.close();
+    });
   });
 
   it('upload a ugoira as a whole work', async () => {

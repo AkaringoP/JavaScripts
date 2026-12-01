@@ -162,22 +162,30 @@ export const MAIN_BOX = '.work-main-image';
  * Reads a link to the artwork the page shows, inside the list of its pages
  * after "See all", as that page. A page not shown yet has a small picture of
  * itself in place ("c/100x100/…_p2_…"), which names the page too.
+ *
+ * The picture is the image that names a page of the artwork, wherever it is
+ * in the link: Upload To Danbooru puts its own button, with an image of its
+ * icon, first in the link.
  */
 function readPage(
   link: HTMLAnchorElement,
   artworkId: string,
   signature: string,
 ): Tile | null {
-  const picture = link.querySelector('img');
-  const address = picture?.getAttribute('src') ?? '';
-  const named = parsePixivImage(address);
-  const page = named?.artworkId === artworkId ? named.page : null;
-  if (picture === null || page === null) {
+  const found = Array.from(link.querySelectorAll('img')).flatMap(img => {
+    const address = img.getAttribute('src') ?? '';
+    const named = parsePixivImage(address);
+    return named?.artworkId === artworkId && named.page !== null
+      ? [{img, address, named, page: named.page}]
+      : [];
+  })[0];
+  if (found === undefined) {
     return null;
   }
-  // The page's own box, not one matched by size: the picture lies inline on
-  // a line, so the page can be a few pixels taller, and the box that matched
-  // would be the link, which is inline and has no room to draw in.
+  const {img: picture, address, named, page} = found;
+  // The page's own box, which holds the one page, rather than a box matched
+  // to the picture's size: should the two ever differ, the match would be
+  // the link, which is inline and has no room to draw in.
   const cell = link.closest<HTMLElement>(PAGE_CELL) ?? findCell(picture, link);
   return {
     kind: 'page',
@@ -185,7 +193,7 @@ function readPage(
     artworkId,
     cell,
     picture: address,
-    date: named?.date ?? null,
+    date: named.date,
     pageCount:
       cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
     pageOfWork: page,

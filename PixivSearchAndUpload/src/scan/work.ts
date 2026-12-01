@@ -15,8 +15,8 @@ const MAIN_PICTURE = 'img.work-thumb';
 export const MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
 /** The like button in its row of reactions (D5: a like looks it up again). */
 export const LIKE_BUTTON = `${VIEW} .work-interactions-like`;
-/** The pictures of the pages after "See all". */
-const PAGE_PICTURES = '.manga-page img';
+/** The pages after "See all", one picture each. */
+const PAGES = '.manga-page';
 
 /**
  * What the details view shows now: the artwork of the address and of the
@@ -58,7 +58,14 @@ export function readSummary(
     return null;
   }
   const main = view.querySelector(MAIN_PICTURE);
-  const pages = Array.from(view.querySelectorAll(PAGE_PICTURES));
+  // A page's picture is the image in it that is pixiv's: Upload To Danbooru
+  // puts an image of its icon in each page as well.
+  const pages = Array.from(view.querySelectorAll(PAGES)).flatMap(page => {
+    const picture = Array.from(page.querySelectorAll('img')).find(
+      img => parsePixivImage(img.getAttribute('src') ?? '') !== null,
+    );
+    return picture === undefined ? [] : [picture];
+  });
   const shown =
     main === null
       ? pages.map(img => parseArtworkPage(img.closest('a')?.href ?? ''))
