@@ -673,6 +673,12 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
 - [ ] **C. Worker → Danbooru.** 배포된 Worker에서 `/posts/1.json?only=id,uploader_id,tag_string`과
   확인 A의 DMail URL을, 용도를 알 수 있는 `User-Agent`로 조회. 둘 다 200이어야 함. Cloudflare가 막으면
   설계를 바꾸기 전에 `cf-ray` id를 가지고 관리자에게 문의(forum #464592).
+
+  첫 시도, 2026-12-02, 대시보드 편집기의 미리보기: `403`과 Cloudflare 확인 페이지("Just a moment...").
+  같은 요청이 2026-12-01 클라우드 컨테이너의 curl에서는 `200`이었으므로, 확인 페이지는 API 사용 전반이
+  아니라 Workers에서 오는 요청을 겨냥한 것. 다음: 배포된 Worker에서 `cf-ray`와 `cf-mitigated`를 읽어
+  관리자에게 문의. Worker가 보내는 요청에는 서브도메인을 담은 `CF-Worker` 헤더가 붙으므로, 관리자가
+  허용 규칙을 좁게 걸 수 있음. 확인 페이지를 다른 방법으로 우회하려 하지 말 것.
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
