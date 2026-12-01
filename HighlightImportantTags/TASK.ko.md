@@ -77,6 +77,10 @@ Danbooru 소스: 포크 `AkaringoP/danbooru`, 커밋 `bbd9f400e7607da991527aa487
 
 ### 포럼의 선례 (topic #8502, "Danbooru (etc...) userscripts")
 
+- **topic #28983** ("[Feature Suggest] Highlighting important tags", 2024-09-26)은 작성자가 Danbooru에 이
+  기능을 직접 제안한 글로, 포스트당 3–5개 태그를 하이라이트하자는 내용입니다. 답글은 없습니다. 이 스크립트는
+  그 제안을 실제로 동작하게 만든 것입니다(10장).
+
 - **Danbooru Profile Customizer** (forum #481197, Andrecnuuy, 2026-11-22)는 사용자 간에 데이터를
   공유하는 유일한 스크립트입니다. Cloudflare Worker를 씁니다(`@connect workers.dev`,
   `GM_xmlhttpRequest`). 본인 확인: 유저가 패스키를 요청하면 서버(또는 작성자가 직접)가 Danbooru DMail로
@@ -683,7 +687,7 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   배포된 Worker, 2026-12-01 23:18–23:19 UTC, 3회: 모두 `403`, `cf-mitigated: challenge`, ray
   `a635d060ff3ae9dd-LAX`, `a635d0d9c89b0d8e-LAX`, `a635d1212e3a2a89-LAX`. 23:49–23:50 UTC에
   다시, 같은 결과: `a635fd89d8582a89-LAX`, `a635fdc0cad44fd6-LAX`, `a635fdf238d50d8e-LAX`. 관리자에게는 이 번호를 보냄.
-  관리자 문의: 대기 중.
+  2026-12-02(08:53 KST) nonamethanks에게 DMail로 문의, 답변 대기 중.
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
