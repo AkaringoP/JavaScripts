@@ -681,7 +681,9 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   허용 규칙을 좁게 걸 수 있음. 확인 페이지를 다른 방법으로 우회하려 하지 말 것.
 
   배포된 Worker, 2026-12-01 23:18–23:19 UTC, 3회: 모두 `403`, `cf-mitigated: challenge`, ray
-  `a635d060ff3ae9dd-LAX`, `a635d0d9c89b0d8e-LAX`, `a635d1212e3a2a89-LAX`. 관리자 문의: 대기 중.
+  `a635d060ff3ae9dd-LAX`, `a635d0d9c89b0d8e-LAX`, `a635d1212e3a2a89-LAX`. 23:49–23:50 UTC에
+  다시, 같은 결과: `a635fd89d8582a89-LAX`, `a635fdc0cad44fd6-LAX`, `a635fdf238d50d8e-LAX`. 관리자에게는 이 번호를 보냄.
+  관리자 문의: 대기 중.
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
