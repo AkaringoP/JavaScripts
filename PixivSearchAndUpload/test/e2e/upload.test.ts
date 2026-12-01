@@ -140,6 +140,39 @@ describe('the upload buttons of list thumbnails', () => {
     await session.close();
   });
 
+  it("act on the user's tap only, and open their own address whatever the page writes on them", async () => {
+    const {html, ids} = thumbnails(
+      excerpt('touch-list', 'one page, no badge'),
+      610,
+      2,
+    );
+    const session = await run(browser, touchList(html));
+    const before = session.page.url();
+    await session.page.locator('.pdsu-upload').first().waitFor();
+    // A script of the page's, or of another extension, writes its own
+    // address on a button and clicks it.
+    await session.page.evaluate(() => {
+      const button = document.querySelector<HTMLAnchorElement>('.pdsu-upload');
+      if (button !== null) {
+        button.dataset['url'] = 'https://elsewhere.example/a';
+        button.dataset['artwork'] = '1';
+        button.href = 'https://elsewhere.example/b';
+        button.dispatchEvent(
+          new MouseEvent('click', {bubbles: true, cancelable: true}),
+        );
+        button.click();
+      }
+    });
+    expect(await opened(session.page)).toEqual([]);
+    expect(session.page.url()).toBe(before);
+    expect(session.page.context().pages()).toHaveLength(1);
+    // The user's tap opens the upload of the button's artwork.
+    await session.page.locator('.pdsu-upload').first().tap();
+    expect(await opened(session.page)).toEqual([wholeWork(ids[0] ?? '')]);
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
   it('become links when a finger comes down, in time for a long press', async () => {
     const {html, ids} = thumbnails(
       excerpt('touch-list', 'one page, no badge'),
@@ -392,6 +425,27 @@ describe('the round button of the zoom viewer', () => {
     });
     await session.page.locator('.pdsu-fixed').tap();
     expect(await opened(session.page)).toEqual([`${DANBOORU}posts/6320`]);
+    await session.close();
+  });
+
+  it("acts on the user's tap only, and opens its own address whatever the page writes on it", async () => {
+    const {body, path} = zoomViewer(632);
+    const session = await run(browser, body, {path, posts: postsOf(632, [0])});
+    expect((await fixed(session.page))?.action).toBe('open');
+    await session.page.evaluate(() => {
+      const button = document.querySelector<HTMLAnchorElement>('.pdsu-fixed');
+      if (button !== null) {
+        button.href = 'https://elsewhere.example/c';
+        button.dataset['action'] = 'upload';
+        button.dataset['artwork'] = '1';
+        button.click();
+      }
+    });
+    expect(await opened(session.page)).toEqual([]);
+    expect(session.page.context().pages()).toHaveLength(1);
+    await session.page.locator('.pdsu-fixed').tap();
+    expect(await opened(session.page)).toEqual([`${DANBOORU}posts/6320`]);
+    expect(session.errors).toEqual([]);
     await session.close();
   });
 

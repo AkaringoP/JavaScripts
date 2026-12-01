@@ -113,6 +113,33 @@ describe('the account', () => {
     await session.close();
   });
 
+  it("a toast acts on the user's tap only, and opens its own page whatever the page writes on it", async () => {
+    const session = await run(browser, list(), {
+      store: {},
+      responder: answering(LOGGED_OUT),
+    });
+    expect((await toast(session.page))?.href).toBe(`${DANBOORU}login`);
+    await session.page.evaluate(() => {
+      const element = document.querySelector<HTMLAnchorElement>('.pdsu-toast');
+      if (element !== null) {
+        element.href = 'https://elsewhere.example/d';
+        element.click();
+      }
+    });
+    expect(await session.page.evaluate(() => window.pdsuTest.opened)).toEqual(
+      [],
+    );
+    // The click of the page's did not take it away either.
+    expect(await toast(session.page)).not.toBeNull();
+    expect(session.page.context().pages()).toHaveLength(1);
+    await session.page.locator('.pdsu-toast').tap();
+    expect(await session.page.evaluate(() => window.pdsuTest.opened)).toEqual([
+      `${DANBOORU}login`,
+    ]);
+    expect(await toast(session.page)).toBeNull();
+    await session.close();
+  });
+
   it('logged out: says so once, with a link to log in', async () => {
     const session = await run(browser, list(), {
       store: {},

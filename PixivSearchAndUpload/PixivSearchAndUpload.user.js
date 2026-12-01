@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.0
+// @version      0.13.1
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -1256,6 +1256,7 @@
 		element.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
+			if (!event.isTrusted) return;
 			const now = Date.now();
 			if (now - lastAt < 1500) return;
 			lastAt = now;
@@ -1266,6 +1267,7 @@
 		prepare;
 		upload;
 		buttons = new WeakMap();
+		targets = new WeakMap();
 		constructor(prepare, upload) {
 			this.prepare = prepare;
 			this.upload = upload;
@@ -1283,8 +1285,11 @@
 			if (placed?.key === key) return;
 			this.prepare();
 			const button = placed?.button ?? this.create();
+			this.targets.set(button, {
+				url,
+				artworkId: tile.artworkId
+			});
 			button.dataset["artwork"] = tile.artworkId;
-			button.dataset["url"] = url;
 			if (button.hasAttribute("href")) button.href = url;
 			button.toggleAttribute("data-posted", posted);
 			if (state === null) delete button.dataset["state"];
@@ -1313,10 +1318,12 @@
 			button.setAttribute("role", "link");
 			button.append(iconOf(ICONS.upload));
 			button.addEventListener("pointerdown", () => {
-				button.href = button.dataset["url"] ?? "";
+				const target = this.targets.get(button);
+				if (target !== void 0) button.href = target.url;
 			});
 			onTap(button, () => {
-				this.upload(button.dataset["url"] ?? "", button.dataset["artwork"] ?? "");
+				const target = this.targets.get(button);
+				if (target !== void 0) this.upload(target.url, target.artworkId);
 			});
 			return button;
 		}
@@ -1328,6 +1335,7 @@
 		upload;
 		retry;
 		button = null;
+		shown = null;
 		constructor(prepare, open, upload, retry) {
 			this.prepare = prepare;
 			this.open = open;
@@ -1349,6 +1357,10 @@
 			if (current?.dataset["key"] === key) return;
 			this.prepare();
 			const button = current ?? this.create();
+			this.shown = {
+				artworkId,
+				action
+			};
 			button.dataset["key"] = key;
 			button.dataset["artwork"] = artworkId;
 			button.dataset["action"] = action.kind;
@@ -1368,15 +1380,16 @@
 		hide() {
 			this.button?.remove();
 			this.button = null;
+			this.shown = null;
 		}
 		create() {
 			const button = createLink(FIXED_CLASS);
 			onTap(button, () => {
-				const { action, artwork } = button.dataset;
-				if (artwork === void 0) return;
-				if (action === "retry") this.retry(artwork);
-				else if (action === "upload") this.upload(button.href, artwork);
-				else if (action === "open") this.open(button.href);
+				if (this.shown === null) return;
+				const { artworkId, action } = this.shown;
+				if (action.kind === "retry") this.retry(artworkId);
+				else if (action.kind === "upload") this.upload(action.url, artworkId);
+				else if (action.kind === "open") this.open(action.url);
 			});
 			return button;
 		}
@@ -1483,7 +1496,9 @@
 			element.addEventListener("click", (event) => {
 				event.preventDefault();
 				event.stopPropagation();
-				if (!(event.target instanceof Element && event.target.closest(`.pdsu-toast-close`) !== null) && element.hasAttribute("href")) this.open(element.href);
+				const message = this.showing ? this.queue[0] : void 0;
+				if (!event.isTrusted || message === void 0) return;
+				if (!(event.target instanceof Element && event.target.closest(`.pdsu-toast-close`) !== null) && message.url !== null) this.open(message.url);
 				this.done();
 			});
 			document.body.append(element);
@@ -2265,11 +2280,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v0.13.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v0.13.1 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "0.13.0";
-		console.info(`[PDSU] v0.13.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "0.13.1";
+		console.info(`[PDSU] v0.13.1 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

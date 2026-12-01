@@ -56,12 +56,19 @@ function createLink(className: string): HTMLAnchorElement {
  * Makes a tap on an element act once per TAP_LOCK_MS. Every tap, a locked
  * one too, stops there: none reaches pixiv's link behind it, nor opens the
  * element's own address a second time.
+ *
+ * Only the user's own tap acts. A click made by a script in the page stops
+ * there as well, and does nothing: the tab the manager opens is not held
+ * back by the browser as a page's own would be.
  */
 function onTap(element: HTMLElement, act: () => void): void {
   let lastAt = -Infinity;
   element.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
+    if (!event.isTrusted) {
+      return;
+    }
     const now = Date.now();
     if (now - lastAt < TAP_LOCK_MS) {
       return;
@@ -86,6 +93,14 @@ export class Buttons {
   private readonly buttons = new WeakMap<
     HTMLElement,
     {readonly button: HTMLAnchorElement; key: string}
+  >();
+  /**
+   * What each button uploads. Kept here, not on the element: the page can
+   * write on whatever is in it.
+   */
+  private readonly targets = new WeakMap<
+    HTMLAnchorElement,
+    {readonly url: string; readonly artworkId: string}
   >();
 
   /**
@@ -120,8 +135,8 @@ export class Buttons {
     }
     this.prepare();
     const button = placed?.button ?? this.create();
+    this.targets.set(button, {url, artworkId: tile.artworkId});
     button.dataset['artwork'] = tile.artworkId;
-    button.dataset['url'] = url;
     if (button.hasAttribute('href')) {
       button.href = url;
     }
@@ -169,10 +184,16 @@ export class Buttons {
     button.setAttribute('role', 'link');
     button.append(iconOf(ICONS.upload));
     button.addEventListener('pointerdown', () => {
-      button.href = button.dataset['url'] ?? '';
+      const target = this.targets.get(button);
+      if (target !== undefined) {
+        button.href = target.url;
+      }
     });
     onTap(button, () => {
-      this.upload(button.dataset['url'] ?? '', button.dataset['artwork'] ?? '');
+      const target = this.targets.get(button);
+      if (target !== undefined) {
+        this.upload(target.url, target.artworkId);
+      }
     });
     return button;
   }
@@ -192,6 +213,14 @@ export class FixedButton {
   private readonly upload: Uploader;
   private readonly retry: (artworkId: string) => void;
   private button: HTMLAnchorElement | null = null;
+  /**
+   * What the button does now, and for which artwork. Kept here, not on the
+   * element: the page can write on whatever is in it.
+   */
+  private shown: {
+    readonly artworkId: string;
+    readonly action: FixedAction;
+  } | null = null;
 
   /**
    * Adds nothing to the page until the zoom viewer is open.
@@ -247,6 +276,7 @@ export class FixedButton {
     }
     this.prepare();
     const button = current ?? this.create();
+    this.shown = {artworkId, action};
     button.dataset['key'] = key;
     button.dataset['artwork'] = artworkId;
     button.dataset['action'] = action.kind;
@@ -281,22 +311,23 @@ export class FixedButton {
   hide(): void {
     this.button?.remove();
     this.button = null;
+    this.shown = null;
   }
 
   /** A button that does what it shows when tapped. */
   private create(): HTMLAnchorElement {
     const button = createLink(FIXED_CLASS);
     onTap(button, () => {
-      const {action, artwork} = button.dataset;
-      if (artwork === undefined) {
+      if (this.shown === null) {
         return;
       }
-      if (action === 'retry') {
-        this.retry(artwork);
-      } else if (action === 'upload') {
-        this.upload(button.href, artwork);
-      } else if (action === 'open') {
-        this.open(button.href);
+      const {artworkId, action} = this.shown;
+      if (action.kind === 'retry') {
+        this.retry(artworkId);
+      } else if (action.kind === 'upload') {
+        this.upload(action.url, artworkId);
+      } else if (action.kind === 'open') {
+        this.open(action.url);
       }
     });
     return button;

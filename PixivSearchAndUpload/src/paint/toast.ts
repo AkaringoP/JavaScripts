@@ -159,11 +159,17 @@ export class Toaster {
     element.addEventListener('click', event => {
       event.preventDefault();
       event.stopPropagation();
+      // Only the user's own tap, and the page of the toast shown, not the
+      // address on the element: the page can click and write on it.
+      const message = this.showing ? this.queue[0] : undefined;
+      if (!event.isTrusted || message === undefined) {
+        return;
+      }
       const crossed =
         event.target instanceof Element &&
         event.target.closest(`.${TOAST_CLOSE_CLASS}`) !== null;
-      if (!crossed && element.hasAttribute('href')) {
-        this.open(element.href);
+      if (!crossed && message.url !== null) {
+        this.open(message.url);
       }
       this.done();
     });
