@@ -68,7 +68,7 @@ Danbooru 소스: 포크 `AkaringoP/danbooru`, 커밋 `bbd9f400e7607da991527aa487
 | `uploader_id`는 바뀌지 않음. | `app/models/post.rb` |
 | 태그 이름은 최대 170자. | `app/logical/tag_name_validator.rb` |
 | 자기 자신에게 보낸 DMail은 사본이 하나만 생기고, 처음부터 읽음 상태이며(알림 없음), 스팸 검사를 건너뜀. | `app/models/dmail.rb` (`create_split`, `autoreport_spam`) |
-| DMail의 JSON에는 서명된 id인 `key`가 포함됨. `GET /dmails/{id}.json?key={key}`는 **로그인 없이** DMail을 돌려줌(`find_signed!`, `skip_authorization`). 잘못된 key는 403 `InvalidSignature`. | `app/controllers/dmails_controller.rb`, `app/policies/dmail_policy.rb`; 403 경로는 **라이브** |
+| DMail의 JSON에는 서명된 id인 `key`가 포함됨. `GET /dmails/{id}.json?key={key}`는 **로그인 없이** DMail을 돌려줌(`find_signed!`, `skip_authorization`). 잘못된 key는 403 `InvalidSignature`. | **라이브** (Phase 0 A, 2026-12-02), `app/controllers/dmails_controller.rb`, `app/policies/dmail_policy.rb` |
 | DMail 생성은 밴·제한 상태가 아닌 Member 이상만 가능. 한도: 하루 넘게 전에 DMail을 보낸 적 있는 유저는 분당 1통(연속 5통), 그 외는 2분당 1통. | `app/policies/dmail_policy.rb`, `app/policies/application_policy.rb` (`unbanned?`) |
 | API 키는 개별 동작(`controller:action`, 예: `users:profile`)으로 제한할 수 있음. 4장의 대체 방안에서만 사용. | `app/models/api_key.rb` |
 | 포스트 수정은, 그 포스트의 직전 버전이 같은 유저의 것이고 1시간이 안 됐으면 그 버전에 병합됨. 유저의 `post_update_count`는 수정할 때마다 1씩 올라가므로, 프로필의 "Post changes"가 그 유저의 post version 수보다 큼. | `app/models/post.rb` (`merge_version?`, `create_new_version`) |
@@ -644,7 +644,7 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
 
 ### Phase 0 — 실현 가능성 확인 (가장 먼저)
 
-- [ ] **A. 브라우저에서 자기 자신에게 DMail.** `danbooru.donmai.us`에 로그인한 상태로 콘솔에서 실행:
+- [x] **A. 브라우저에서 자기 자신에게 DMail.** 2026-12-02 통과 (결과는 스니펫 아래). `danbooru.donmai.us`에 로그인한 상태로 콘솔에서 실행:
   ```js
   const me = Number(document.body.dataset.currentUserId);
   const headers = {
@@ -664,6 +664,11 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   기대 결과: 첫 호출이 성공하고 `id`와 `key`를 돌려주며 `from_id == to_id == owner_id == me`,
   `is_read: true`. 두 번째 호출이 200과 함께 같은 필드와 본문을 돌려줌. 읽지 않은 메일 알림이 뜨지
   않음.
+
+  결과, 2026-12-02: 생성 `201`, `id`와 `key`, `from_id == to_id == owner_id`, `is_read: true`. 쿠키 없이 key로
+  조회 `200`, 같은 필드와 본문(`key` 필드 자체는 이 응답에 없음). 삭제 `204`. Worker 구현 시 주의: 로그인한
+  응답은 `created_at`을 유저의 시간대(`+09:00`)로, 익명 응답은 `-05:00`으로 줌. 시각은 문자열이 아니라
+  시점(`Date.parse`)으로 비교할 것.
 - [ ] **B. 빈 Worker 배포** (`wrangler deploy`), 호스트명 기록.
 - [ ] **C. Worker → Danbooru.** 배포된 Worker에서 `/posts/1.json?only=id,uploader_id,tag_string`과
   확인 A의 DMail URL을, 용도를 알 수 있는 `User-Agent`로 조회. 둘 다 200이어야 함. Cloudflare가 막으면
