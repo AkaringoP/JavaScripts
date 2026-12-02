@@ -2,7 +2,7 @@
 
 A Tampermonkey userscript that shows the full timeline of a Danbooru post: when the artwork was originally published, when its image first arrived on Danbooru, and when this particular post was created.
 
-[**Click here to install (v1.3)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.4)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## What you see
 
@@ -38,17 +38,27 @@ The three thresholds are tunable — see [Configuration](#configuration) below i
 
 | Platform | Login needed? | Notes |
 | :--- | :--- | :--- |
-| Pixiv | Only for R-18 works | |
-| X / Twitter | No | Timestamp is recovered from the tweet ID itself — no network call |
+| Pixiv | Only for R-18 works | Without a Pixiv login, R-18 works fall back to Danbooru's source data (below) |
+| X / Twitter | No | Timestamp is recovered from the tweet ID itself — no network call. Tweets from before November 2010 fall back to Danbooru's source data |
 | Bluesky | No | |
 | Fanbox | **Yes** | |
 | Fantia | **Yes** | |
 | Nico Seiga | **Yes** | |
 | Pawoo | No | |
 | ArtStation | No | |
-| DeviantArt | No | Mature-content works show *unavailable* |
+| DeviantArt | No | Mature-content works show *unavailable*. Links without the artist's name (e.g. `fav.me`) use Danbooru's source data |
 
 For login-gated platforms, the Source row says *login required* with a clickable link when it can't see your session. On Safari, Violentmonkey, and Greasemonkey — where the script can't read cross-site cookies — it shows *unavailable* instead, because logging in wouldn't help.
+
+### Other sites, via Danbooru's source data
+
+For these sites the date comes from Danbooru itself — the same lookup as the **Fetch source data** button in the post editor:
+
+Tumblr, Weibo, Lofter, Bilibili, Patreon, Newgrounds, Itaku, Boosty, TikTok, Mihuashi, Huajia, Taittsuu, Yachiyo Room, Baraag, and X image links (`pbs.twimg.com`) with no tweet attached.
+
+- You need to be **logged in to Danbooru**; otherwise the Source row shows *unavailable*.
+- Danbooru limits how often you can look up sources (about 20 per minute), and that limit is shared with **Fetch source data** on the upload page and in the post editor. The script stops early so the limit is never used up — it leaves a reserve for your own lookups and pauses for a while when it gets low. Posts opened in background tabs wait until you actually look at them.
+- Re-post sites (Pinterest, Duitang, Minitokyo) are deliberately left out: their date is when someone re-posted the work, not when the artist published it.
 
 Posts whose source isn't listed above (or that don't have a source URL at all) are silently skipped — the script changes nothing on the page.
 
@@ -66,9 +76,9 @@ Press *Save* and the page reloads with the new thresholds applied. *Reset* fills
 
 ## Performance notes
 
-- Source dates are cached after the first successful lookup, so revisiting a post you've already seen renders the timeline instantly with no network call.
-- Failed and *login required* states are intentionally **not** cached, so logging in (or a service recovering) shows fresh data on the next visit instead of a stale error.
-- In-flight network requests are cancelled when you navigate away mid-fetch, so the script never holds up Danbooru's normal Turbo navigation.
+- Source dates are cached after the first successful lookup, so revisiting a post you've already seen renders the timeline instantly with no network call. The cache keeps the 2,000 most recent works and trims itself automatically.
+- Failed and *login required* states are intentionally **not** cached, so logging in (or a service recovering) shows fresh data on the next visit instead of a stale error. The one exception: when Danbooru's source data confirms there is no date, that is remembered for 7 days (1 hour if Danbooru errored), so the same post doesn't use up your lookup limit again.
+- In-flight network requests are cancelled when you leave the page mid-fetch, so lookups to other sites don't keep running in the background. (Going back with the browser's back button keeps them, so the timeline is complete when you return.)
 
 ## License
 
