@@ -27,11 +27,9 @@ export async function getSettings(): Promise<Settings> {
 }
 
 /**
- * The settings a stored row gives. Only the order last picked (Resolved
- * 37) and the memo band's switch (A1) are ever stored; the hotkeys stay
- * the defaults, as there is no Settings window to change them (Resolved
- * 57). Anything unknown or damaged in the row falls back to its default,
- * so it cannot break the list (Resolved 60).
+ * The settings a stored row gives: the order last picked (Resolved 37)
+ * and the memo band's switch (A1). Anything unknown or damaged in the row
+ * falls back to its default, so it cannot break the list (Resolved 60).
  * @param stored
  */
 export function readSettings(stored: unknown): Settings {
@@ -39,7 +37,6 @@ export function readSettings(stored: unknown): Settings {
   const knownSort = SORT_MODES.some(({value}) => value === row.defaultSort);
   const knownDir = ['asc', 'desc'].includes(row.defaultSortDir as string);
   return {
-    ...DEFAULT_SETTINGS,
     defaultSort: knownSort
       ? (row.defaultSort as SortMode)
       : DEFAULT_SETTINGS.defaultSort,

@@ -4,8 +4,10 @@ import {
   EXPORT_HOTKEY,
   FILTER_HOTKEY,
   IMPORT_HOTKEY,
+  LIST_HOTKEY,
   LOG_PREFIX,
   README_URL,
+  SAVE_HOTKEY,
 } from '../config';
 import {app} from '../registry';
 import {saveSettings} from '../storage/settings';
@@ -56,7 +58,7 @@ export async function openHelpDialog(): Promise<void> {
         section('Saving a page', [
           item(
             'The bookmark in the navbar (or ',
-            ...hotkeyKeys(app.settings.hotkeySave),
+            ...hotkeyKeys(SAVE_HOTKEY),
             ') saves the page you ' +
               'are on, with a title and a memo; on a saved page it edits it.',
           ),
@@ -81,7 +83,7 @@ export async function openHelpDialog(): Promise<void> {
         section('Finding a page', [
           item(
             'The list button in the navbar (or ',
-            ...hotkeyKeys(app.settings.hotkeyList),
+            ...hotkeyKeys(LIST_HOTKEY),
             ') opens the quick ' +
               'panel: type to filter, ↑ ↓ and Enter to open, Shift+Enter ' +
               'for a new tab.',

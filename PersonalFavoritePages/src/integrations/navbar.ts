@@ -1,6 +1,7 @@
 // Navbar item (PLAN D9-B) (phase 2, T2.4 #11).
 import {
   DOUBLE_CLICK_MS,
+  LIST_HOTKEY,
   LIST_PATH,
   LONG_PRESS_MS,
   LOG_PREFIX,
@@ -210,7 +211,7 @@ export function initNavItem(user: User): void {
       type: 'button',
       id: NAV_PANEL_ID,
       className: 'pfp-nav-button pfp-nav-panel',
-      title: 'Open the Favorite Pages panel',
+      title: `Open the Favorite Pages panel (${formatHotkey(LIST_HOTKEY)})`,
       'aria-label': 'Open the Favorite Pages panel',
       'aria-haspopup': 'dialog',
       onpointerdown: (event: PointerEvent) => {
@@ -228,11 +229,6 @@ export function initNavItem(user: User): void {
     },
     [makeIcon('list')],
   );
-  void app.settingsReady.then(() => {
-    panelButton.title =
-      'Open the Favorite Pages panel ' +
-      `(${formatHotkey(app.settings.hotkeyList)})`;
-  });
   // Desktop: save, panel, link (Resolved 38, 39). The phone menu moves the
   // panel button to the row's right end with CSS order.
   const item = makeElement('span', {className: 'pfp-nav-item'}, [

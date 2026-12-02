@@ -46,13 +46,23 @@ export type SortDir = 'asc' | 'desc';
 
 /** The settings in effect. */
 export interface Settings {
-  hotkeySave: Hotkey;
-  hotkeyList: Hotkey;
   defaultSort: SortMode;
   defaultSortDir: SortDir;
   showMemoBand: boolean;
 }
 
+// The hotkeys are fixed (Resolved 57): there is no Settings window to
+// change them.
+/** Saves the page being viewed, or edits it if it is saved (PLAN D7). */
+export const SAVE_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyB',
+  shiftKey: true,
+});
+/** Opens the panel (PLAN D7). */
+export const LIST_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyL',
+  shiftKey: true,
+});
 /** Focuses the list filter, like Danbooru's own search box key. */
 export const FILTER_HOTKEY: Readonly<Hotkey> = Object.freeze({
   code: 'KeyQ',
@@ -69,11 +79,8 @@ export const IMPORT_HOTKEY: Readonly<Hotkey> = Object.freeze({
   shiftKey: false,
 });
 
-// The hotkeys are fixed (Resolved 57); only the order is ever stored
-// (readSettings).
+// All of them are stored (readSettings).
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
-  hotkeySave: Object.freeze({code: 'KeyB', shiftKey: true}),
-  hotkeyList: Object.freeze({code: 'KeyL', shiftKey: true}),
   defaultSort: 'custom',
   // Ignored by the custom order, which has a single direction (PLAN D8).
   defaultSortDir: 'desc',

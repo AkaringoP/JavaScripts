@@ -1,6 +1,6 @@
 // The order the lists start in, and the text of an empty list (phase 2,
 // T2.4 #9).
-import {LOG_PREFIX, SORT_MODES} from '../config';
+import {LOG_PREFIX, SAVE_HOTKEY, SORT_MODES} from '../config';
 import type {SortDir, SortMode} from '../config';
 import {app} from '../registry';
 import {saveSettings} from '../storage/settings';
@@ -35,6 +35,6 @@ export function rememberOrder(mode: SortMode, dir: SortDir): void {
 export function emptyListMessage(): string {
   return (
     'No favorite pages yet. Press ' +
-    `${formatHotkey(app.settings.hotkeySave)} on any page to save it.`
+    `${formatHotkey(SAVE_HOTKEY)} on any page to save it.`
   );
 }

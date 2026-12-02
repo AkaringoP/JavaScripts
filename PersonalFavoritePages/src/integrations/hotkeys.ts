@@ -1,5 +1,6 @@
 // The hotkeys and what they do (phase 2, T2.4 #11; PLAN D7).
-import {LOG_PREFIX, REJECT_MESSAGES} from '../config';
+import {LIST_HOTKEY, LOG_PREFIX, REJECT_MESSAGES, SAVE_HOTKEY} from '../config';
+import type {Hotkey} from '../config';
 import {openPopover} from '../features/popover';
 import {openSaveDialog} from '../features/save-dialog';
 import {getCurrentUser} from '../model/user';
@@ -13,21 +14,21 @@ import {showToast} from '../ui/toast';
 import {checkCurrentPage} from './current-page';
 
 /**
- * Which setting holds each hotkey, and what it does. `run` returns whether
- * it reacted; a key that did nothing (e.g. logged out) is left alone.
+ * Each hotkey and what it does. `run` returns whether it reacted; a key
+ * that did nothing (e.g. logged out) is left alone.
  */
 const HOTKEY_ACTIONS: readonly {
-  settingKey: 'hotkeySave' | 'hotkeyList';
+  hotkey: Readonly<Hotkey>;
   run: () => boolean;
 }[] = Object.freeze([
-  {settingKey: 'hotkeySave', run: saveCurrentPage},
-  {settingKey: 'hotkeyList', run: openPopover},
+  {hotkey: SAVE_HOTKEY, run: saveCurrentPage},
+  {hotkey: LIST_HOTKEY, run: openPopover},
 ]);
 
 export function onGlobalKeydown(event: KeyboardEvent): void {
   if (!isHotkeyEvent(event)) return;
-  const action = HOTKEY_ACTIONS.find(({settingKey}) =>
-    matchesHotkey(event, app.settings[settingKey]),
+  const action = HOTKEY_ACTIONS.find(({hotkey}) =>
+    matchesHotkey(event, hotkey),
   );
   if (action && action.run()) event.preventDefault();
 }
