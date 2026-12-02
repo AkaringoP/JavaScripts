@@ -707,7 +707,9 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
 
   - 휴대폰, Android용 Firefox 160, 2026-12-02: 통과. `GM_xmlhttpRequest`는 567 ms에 `200`, 페이지의
     `fetch()`는 CSP 예상대로 차단(`TypeError`).
-  - 데스크톱: 대기 중.
+  - 데스크톱, Windows의 Chrome 158, 2026-12-02: 통과. `GM_xmlhttpRequest`는 `200`(Worker도 Danbooru에서
+    `200`), 페이지의 `fetch()`는 차단. 호출에 13.4초가 걸렸는데, 관리자의 외부 접근 허용 창이 떠 있던 시간이
+    포함됐을 가능성이 큼. 새로고침해서 시간을 다시 확인할 것.
 
   휴대폰에서 본 것: 포스트 페이지 오른쪽 아래에 MobileNoteAssist의 둥근 버튼이 있음. 이 스크립트의 떠 있는
   UI(토스트, 안내 창)는 그 모서리를 피할 것.
