@@ -126,7 +126,6 @@ HighlightImportantTags/
   TASK.ko.md                           이 파일
   HighlightImportantTags.user.js       단일 파일 유저스크립트 (GJS), 이 저장소의 대부분 프로젝트와 같음
   README.md  CLAUDE.md  CHANGELOG.md   Phase 5에서 작성
-  phase0/worker-check.user.js          임시, Phase 0 확인 D
   server/                              Cloudflare Worker, TypeScript (GTS)
     wrangler.toml
     migrations/0001_init.sql
@@ -699,7 +698,7 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   Worker는 이제 `HighlightImportantTags/0.1.0; user #<OPERATOR_USER_ID>`를 보냄(`wrangler.toml`).
 
   재실행, 2026-12-02, `HighlightImportantTags/0.1.0; user #701499`: `200`. 통과.
-- [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
+- [x] **D. 유저스크립트 → Worker.** 2026-12-02 통과. 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
   스크립트 준비됨: `phase0/worker-check.user.js`. 테스트 Worker를 `GM_xmlhttpRequest`와 페이지의 `fetch()`
@@ -708,8 +707,12 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   - 휴대폰, Android용 Firefox 160, 2026-12-02: 통과. `GM_xmlhttpRequest`는 567 ms에 `200`, 페이지의
     `fetch()`는 CSP 예상대로 차단(`TypeError`).
   - 데스크톱, Windows의 Chrome 158, 2026-12-02: 통과. `GM_xmlhttpRequest`는 `200`(Worker도 Danbooru에서
-    `200`), 페이지의 `fetch()`는 차단. 호출에 13.4초가 걸렸는데, 관리자의 외부 접근 허용 창이 떠 있던 시간이
-    포함됐을 가능성이 큼. 새로고침해서 시간을 다시 확인할 것.
+    `200`), 페이지의 `fetch()`는 차단. 처음에는 관리자의 외부 접근 허용 창이 떠 있는 동안이라 13.4초, 새로고침
+    후 572 ms.
+  - 관리자: 둘 다 Tampermonkey. Violentmonkey는 시험하지 않음.
+
+  확인 후 스크립트는 저장소에서 지움(이력의 `phase0/worker-check.user.js`에 남아 있음). 테스트 Worker
+  `dawn-cake-6c28`은 `hit-api`를 배포한 뒤 지워도 됨.
 
   휴대폰에서 본 것: 포스트 페이지 오른쪽 아래에 MobileNoteAssist의 둥근 버튼이 있음. 이 스크립트의 떠 있는
   UI(토스트, 안내 창)는 그 모서리를 피할 것.
