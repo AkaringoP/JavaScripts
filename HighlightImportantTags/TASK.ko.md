@@ -136,7 +136,7 @@ HighlightImportantTags/
     src/limits.ts                      동결, 차단, 유저별 제한
     src/writes.ts                      쓰기 경로: 토큰, 제한, Danbooru, store
     src/auth.ts                        챌린지, DMail 확인, 토큰
-    src/danbooru.ts                    Danbooru 호출 두 가지
+    src/danbooru.ts                    Danbooru 호출 (포스트, DMail, 유저)
     test/*.test.ts                     vitest + @cloudflare/vitest-plugin
     package.json
   test/                                저장한 포스트 페이지를 대상으로 한 유저스크립트 Playwright 검사
