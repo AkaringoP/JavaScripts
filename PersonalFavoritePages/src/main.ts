@@ -720,7 +720,9 @@ const GLOBAL_CSS = `
     text-decoration: none;
   }
 
-  .pfp-popover .pfp-option[aria-selected="true"] {
+  /* The highlighted option, and the one being pressed. */
+  .pfp-popover .pfp-option[aria-selected="true"],
+  .pfp-popover .pfp-option:active {
     background: var(--table-row-hover-background);
   }
 
@@ -1150,13 +1152,13 @@ const GLOBAL_CSS = `
     font-size: 0.85em;
   }
 
-  /* Indented like the row boxes below it (.pfp-col-select). */
-  .pfp-page .pfp-select-all-label {
+  /* Indented like the row boxes below it (.pfp-col-select). Only the
+     box in it is a control. */
+  .pfp-page .pfp-select-all-line {
     display: inline-flex;
     align-items: center;
     gap: 0.5em;
     padding-left: var(--pfp-gap);
-    cursor: pointer;
   }
 
   .pfp-page .pfp-bulk-actions {
@@ -1399,12 +1401,16 @@ const GLOBAL_CSS = `
     box-shadow: none;
   }
 
+  /* pan-y: a swipe that starts on ≡ still scrolls the page; a finger
+     resting on it lifts the row (DRAG_HOLD_MS). */
   .pfp-page .pfp-handle {
     min-width: 44px;
     min-height: 44px;
     color: var(--muted-text-color);
     cursor: grab;
-    touch-action: none;
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 
   .pfp-table-draggable .pfp-row-dragging .pfp-handle {
@@ -1752,7 +1758,7 @@ const GLOBAL_CSS = `
       font-size: 1em;
     }
 
-    .pfp-page .pfp-select-all-label {
+    .pfp-page .pfp-select-all-line {
       flex: 1 1 auto;
       min-width: 0;
       gap: 0.25em;
@@ -3532,6 +3538,7 @@ function renderPopover(user, {drawer, focusFilter}) {
     'role': 'listbox',
     'aria-label': 'Favorite pages',
     'onpointermove': onPointerMove,
+    'onclick': onOptionClick,
     // Options never hold the focus (the keys work from the filter); a
     // browser that focuses one anyway, e.g. for a context menu, gives it
     // straight back.
@@ -3803,6 +3810,18 @@ function renderPopover(user, {drawer, focusFilter}) {
     }
     event.preventDefault();
     navigate(link.href);
+  }
+
+  /**
+   * The option tapped or clicked takes the highlight, so it shows which
+   * page is opening while it loads; a finger never moves the highlight on
+   * its way, as a mouse does (user request, 2026-12-02).
+   * @param {!MouseEvent} event
+   */
+  function onOptionClick(event) {
+    const option = event.target instanceof Element ?
+        event.target.closest('.pfp-option') : null;
+    if (option) select([...list.children].indexOf(option), false);
   }
 
   function onPointerMove(event) {
@@ -4194,6 +4213,12 @@ const SHORTCUTS_SECTION_CLASS = 'pfp-shortcuts';
 /** Distance from the viewport edge that scrolls the page while dragging. */
 const DRAG_EDGE_PX = 48;
 const DRAG_SCROLL_PX = 12;
+/**
+ * How long a finger or pen rests on ≡ before its row lifts. Moving sooner
+ * scrolls the page instead, so a swipe that happens to start on ≡ is not a
+ * drag (user request, 2026-12-02). The mouse drags at once.
+ */
+const DRAG_HOLD_MS = 250;
 /** A little longer than the 150ms slide transition in GLOBAL_CSS. */
 const SETTLE_MS = 170;
 /** Space between a row's ⋯ button and its menu. */
@@ -4520,6 +4545,8 @@ function createListView(user) {
   let pageNumber = pageNumberFromUrl();
   /** Row drag in progress; null when none. */
   let move = null;
+  /** A finger resting on ≡ until DRAG_HOLD_MS lifts its row; or null. */
+  let hold = null;
   /** Set while a move is being written, so moves never overlap. */
   let committing = false;
   /**
@@ -4575,10 +4602,14 @@ function createListView(user) {
       resetPage();
     },
   });
+  // Only the box itself selects: the line around it (the phone's "Select
+  // all" and the count across the whole width) is no label, so a tap
+  // meant for the list does not tick every row (user request, 2026-12-02).
   const selectAll = makeElement('input', {
-    type: 'checkbox',
-    className: 'pfp-select-all',
-    onchange: () => {
+    'type': 'checkbox',
+    'className': 'pfp-select-all',
+    'aria-label': 'Select all',
+    'onchange': () => {
       allMatching = false;
       if (selectAll.checked) {
         for (const row of tableRows()) selected.add(row.dataset.id);
@@ -4633,10 +4664,10 @@ function createListView(user) {
   const selectBanner = makeElement('p', {
     className: 'pfp-select-banner', hidden: true,
   }, [bannerText, ' ', selectEveryMatch]);
-  // The count doubles as the select-all label; with rows ticked it turns
-  // into "N items selected" and the bulk actions show.
+  // Beside the select-all box, the count; with rows ticked it turns into
+  // "N items selected" and the bulk actions show.
   const summary = makeElement('div', {className: 'pfp-summary'}, [
-    makeElement('label', {className: 'pfp-select-all-label'}, [
+    makeElement('span', {className: 'pfp-select-all-line'}, [
       makeSelectBox(selectAll),
       makeElement('span', {
         className: 'pfp-select-all-text', text: 'Select all',
@@ -4993,9 +5024,20 @@ function createListView(user) {
           'tabindex': -1,
           'title': 'Drag to move',
           'aria-label': `Drag to move "${page.title}"`,
-          'onpointerdown': (event) => startDrag(event, row),
+          'onpointerdown': (event) => onHandleDown(event, row),
+          // A finger resting still may otherwise get the browser's menu.
+          'oncontextmenu': (event) => {
+            if (hold || move) event.preventDefault();
+          },
         }, [makeIcon('lines')]) :
         null;
+    // Once the row has lifted, the finger's moves drag it instead of
+    // scrolling the page (≡ lets vertical swipes scroll: pan-y).
+    if (handle) {
+      handle.addEventListener('touchmove', (event) => {
+        if (move && move.dragging) event.preventDefault();
+      }, {passive: false});
+    }
     const tick = makeElement('input', {
       'type': 'checkbox',
       'className': 'pfp-select',
@@ -5515,34 +5557,86 @@ function createListView(user) {
     }
   }
 
-  // Pointer Events cover mouse, touch and pen with one code path; the
-  // handle alone has touch-action: none, so the rest of a row still
-  // scrolls the page. The lifted row follows the pointer; the gap opens
-  // where its centre has passed a neighbour's midpoint. Dragging is the
-  // only way to move a row a place or two; the arrow keys on the handle
-  // were dropped as too many steps to reach (Resolved 59), and the ⋯
-  // menu takes rows to other list pages or to either end.
+  // Pointer Events cover mouse, touch and pen with one code path. The
+  // mouse lifts a row as soon as ≡ is pressed. A finger or pen must rest
+  // on ≡ for DRAG_HOLD_MS first: ≡ lets vertical swipes scroll the page
+  // (touch-action: pan-y), so one that moves sooner, or that the browser
+  // takes for a scroll (pointercancel), is left to scroll; once the row
+  // has lifted, ≡'s touchmove listener keeps the page still. The lifted
+  // row follows the pointer; the gap opens where its centre has passed a
+  // neighbour's midpoint. Dragging is the only way to move a row a place
+  // or two; the arrow keys on the handle were dropped as too many steps to
+  // reach (Resolved 59), and the ⋯ menu takes rows to other list pages or
+  // to either end.
 
   /**
-   * Drags stay within the list page shown.
-   * @param {!PointerEvent} event
+   * @param {!PointerEvent} event A press on ≡.
    * @param {!HTMLElement} row
    */
-  function startDrag(event, row) {
-    if (move || committing || event.button !== 0) return;
-    event.preventDefault();
+  function onHandleDown(event, row) {
+    if (move || committing || hold || event.button !== 0) return;
+    const handle = /** @type {!Element} */ (event.currentTarget);
+    if (event.pointerType === 'mouse') {
+      event.preventDefault();
+      startDrag(row, handle, event.pointerId, event.clientY);
+      return;
+    }
+    hold = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      timer: setTimeout(() => {
+        const {pointerId, y} = hold;
+        endHold();
+        startDrag(row, handle, pointerId, y);
+      }, DRAG_HOLD_MS),
+    };
+    document.addEventListener('pointermove', onHoldMove);
+    document.addEventListener('pointerup', endHold);
+    document.addEventListener('pointercancel', endHold);
+  }
+
+  /** A finger that wanders off ≡ before the row lifts is scrolling. */
+  function onHoldMove(event) {
+    if (!hold || event.pointerId !== hold.pointerId) return;
+    if (Math.hypot(event.clientX - hold.x, event.clientY - hold.y) >
+        SWIPE_START_PX) {
+      endHold();
+      return;
+    }
+    hold.y = event.clientY;
+  }
+
+  /** Lets go of a waiting hold: lifted, released early, or scrolling. */
+  function endHold() {
+    if (!hold) return;
+    clearTimeout(hold.timer);
+    hold = null;
+    document.removeEventListener('pointermove', onHoldMove);
+    document.removeEventListener('pointerup', endHold);
+    document.removeEventListener('pointercancel', endHold);
+  }
+
+  /**
+   * Lifts `row`. Drags stay within the list page shown.
+   * @param {!HTMLElement} row
+   * @param {!Element} handle Its ≡, which takes the pointer.
+   * @param {number} pointerId
+   * @param {number} clientY Where the pointer is now.
+   */
+  function startDrag(row, handle, pointerId, clientY) {
+    if (move || committing || !row.isConnected) return;
     try {
-      /** @type {!Element} */ (event.currentTarget)
-          .setPointerCapture(event.pointerId);
+      handle.setPointerCapture(pointerId);
     } catch (err) {
       // Not supported: the document listeners below still see the moves.
     }
     move = beginMove(row);
     Object.assign(move, {
       dragging: true,
-      pointerId: event.pointerId,
-      startY: event.clientY + window.scrollY,
-      y: event.clientY,
+      pointerId,
+      startY: clientY + window.scrollY,
+      y: clientY,
       frame: 0,
     });
     document.addEventListener('pointermove', onDragMove);
