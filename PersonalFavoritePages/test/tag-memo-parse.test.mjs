@@ -111,7 +111,7 @@ test('flag labels: up to four characters, else four and …', () => {
 
 test('flag order: artist, copyright, character, general, unknown, meta',
     () => {
-      const C = plain(probe('CATEGORY'));
+      const C = plain(probe('TAG_CATEGORY'));
       const flags = [
         {tag: 'highres', category: C.meta},
         {tag: 'smile', category: C.general},

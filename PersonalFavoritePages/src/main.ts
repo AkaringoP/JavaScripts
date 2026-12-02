@@ -7,6 +7,7 @@ import {
   LIST_PATH,
   REJECT_MESSAGES,
   SORT_STEP,
+  TAG_CATEGORY,
 } from './config';
 import {
   app,
@@ -28,13 +29,18 @@ import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
 import {
-  CATEGORY,
   flagLabel,
   matchMemos,
   sortFlags,
   splitTagInput,
   tagFromSavedUrl,
 } from './features/tag-memo/parse';
+import {fetchArtistNames, fetchTagCategories} from './features/tag-memo/lookup';
+import {
+  buildMemoIndex,
+  knownCategories,
+  lookUpCategories,
+} from './features/tag-memo/memo-index';
 import {fetchAliases} from './features/wiki-alias';
 import {updateAliasedWiki} from './integrations/alias';
 import {checkCurrentPage} from './integrations/current-page';
@@ -55,6 +61,7 @@ import {suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {requestToPromise, withStore} from './storage/db';
+import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
   countPages,
   deletePage,
@@ -123,12 +130,13 @@ window.addEventListener('pageshow', event => {
 // (test/harness.mjs). A production build drops this branch and debug.ts.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
-    CATEGORY,
     DEFAULT_SETTINGS,
     LIST_PATH,
     REJECT_MESSAGES,
     SORT_STEP,
+    TAG_CATEGORY,
     applyImport,
+    buildMemoIndex,
     checkCurrentPage,
     claimAliasCheck,
     classify,
@@ -139,18 +147,22 @@ if (import.meta.env.MODE === 'test') {
     exportData,
     exportFileName,
     fetchAliases,
+    fetchArtistNames,
+    fetchTagCategories,
     filterPages,
     flagLabel,
     findSavedPage,
     getCurrentUser,
     getPageByUrl,
     getSettings,
+    knownCategories,
     initNavItem,
     latestByDefault,
     listAllRecords,
     listPageHref,
     listPages,
     localDate,
+    lookUpCategories,
     makeElement,
     makeField,
     matchMemos,
@@ -163,6 +175,7 @@ if (import.meta.env.MODE === 'test') {
     planSync,
     purgeTombstones,
     readSettings,
+    readTagCache,
     renumberAll,
     reorderPage,
     requestToPromise,
@@ -181,6 +194,7 @@ if (import.meta.env.MODE === 'test') {
     updatePage,
     withLatest,
     withStore,
+    writeTagCache,
     get titleBeforeList() {
       return titleBeforeList;
     },

@@ -2,6 +2,7 @@
 // which saved pages are about a tag, and how flags are labelled and
 // ordered. No DOM, no storage. Danbooru's rules are from
 // danbooru/danbooru bbd9f40 (post_edit.rb, tag_category.rb, routes.rb).
+import {TAG_CATEGORY as CATEGORY} from '../../config';
 
 /**
  * The metatags the tag box understands (PostEdit::METATAGS). A word
@@ -59,15 +60,6 @@ const ADDING_PREFIXES = new Set([
   'copyright',
   'artist',
 ]);
-
-/** Tag categories (TagCategory.mapping). */
-export const CATEGORY = Object.freeze({
-  general: 0,
-  artist: 1,
-  copyright: 3,
-  character: 4,
-  meta: 5,
-});
 
 /** Flag order: artist, copyright, character, general, unknown, meta. */
 const CATEGORY_RANK = new Map<number | null, number>([

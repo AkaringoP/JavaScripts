@@ -36,6 +36,7 @@ const LAYERS = [
 const FETCH_ALLOWED = new Set([
   'boot/document-start.ts',  // a topic's post count, ?page=last
   'features/wiki-alias.ts',  // the daily /tag_aliases.json check
+  'features/tag-memo/lookup.ts',  // artist names, tag categories (A2)
 ]);
 
 /** Page objects no module's top level may touch. */

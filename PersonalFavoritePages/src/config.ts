@@ -222,6 +222,22 @@ export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ALIAS_QUERY_MAX_CHARS = 4000;
 export const ALIAS_QUERY_LIMIT = 1000;
 
+/** Danbooru's tag categories (TagCategory.mapping; tag-type-N classes). */
+export const TAG_CATEGORY = Object.freeze({
+  general: 0,
+  artist: 1,
+  copyright: 3,
+  character: 4,
+  meta: 5,
+});
+// Tag memo flags (A2.3): artist names and tag categories Danbooru gave,
+// kept per account in a row of the settings store. An entry older than a
+// week is asked for again (an artist renamed, a tag recategorised); each
+// list keeps its most recent entries only.
+export const TAG_CACHE_KEY = 'tagCache';
+export const TAG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const TAG_CACHE_MAX = 2000;
+
 /** The README, the Help window's "More" (Resolved 58). */
 export const README_URL =
   'https://github.com/AkaringoP/JavaScripts/blob/main/' +
