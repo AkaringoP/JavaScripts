@@ -15,8 +15,8 @@ const MAIN_PICTURE = 'img.work-thumb';
 export const MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
 /** The like button in its row of reactions (D5: a like looks it up again). */
 export const LIKE_BUTTON = `${VIEW} .work-interactions-like`;
-/** The pictures of the pages after "See all". */
-const PAGE_PICTURES = '.manga-page img';
+/** The pages after "See all", one picture each. */
+const PAGES = '.manga-page';
 
 /**
  * What the details view shows now: the artwork of the address and of the
@@ -58,7 +58,14 @@ export function readSummary(
     return null;
   }
   const main = view.querySelector(MAIN_PICTURE);
-  const pages = Array.from(view.querySelectorAll(PAGE_PICTURES));
+  // A page's picture is the image in it that is pixiv's: Upload To Danbooru
+  // puts an image of its icon in each page as well.
+  const pages = Array.from(view.querySelectorAll(PAGES)).flatMap(page => {
+    const picture = Array.from(page.querySelectorAll('img')).find(
+      img => parsePixivImage(img.getAttribute('src') ?? '') !== null,
+    );
+    return picture === undefined ? [] : [picture];
+  });
   const shown =
     main === null
       ? pages.map(img => parseArtworkPage(img.closest('a')?.href ?? ''))
@@ -98,8 +105,9 @@ export function mainSignature(img: Element, currentArtworkId: string): string {
 /**
  * Reads the main picture of the artwork an artwork page shows, which gets
  * an upload button but no bar: the summary shows its state. It stands for
- * the page it shows (the first) when the work has several, and for the
- * work otherwise. Null until it shows that artwork.
+ * the whole work, of one page or of several: until "See all" lists the
+ * pages, each with a button of its own, it is the one way to upload the
+ * work. Null until it shows that artwork.
  */
 export function readMain(
   img: Element,
@@ -114,15 +122,17 @@ export function readMain(
   const named = parsePixivImage(address);
   const own = named?.artworkId === currentArtworkId ? named : null;
   const {pageCount} = readPageInfo(cell);
+  // A work of one page is uploaded by its picture, which names the page and
+  // its revision; a work of several by its artwork page, all its pages.
   return {
     kind: 'main',
     key: img,
     artworkId: currentArtworkId,
     cell,
-    picture: address,
+    picture: pageCount > 1 ? null : address,
     date: own?.date ?? null,
     pageCount,
-    pageOfWork: pageCount > 1 ? (own?.page ?? null) : null,
+    pageOfWork: null,
     signature,
   };
 }

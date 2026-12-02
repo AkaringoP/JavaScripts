@@ -1,0 +1,108 @@
+// Suggested titles for the open page (phase 2, T2.4).
+import {SITE_ORIGIN, TITLE_MAX, TITLE_SUFFIX_PATTERN} from '../config';
+
+/**
+ * Trims and cuts text to `max` characters without splitting surrogate
+ * pairs.
+ */
+export function clampText(value: unknown, max: number): string {
+  const chars = Array.from(
+    String(value === null || value === undefined ? '' : value).trim(),
+  );
+  return chars.slice(0, max).join('');
+}
+
+/**
+ * Readable title built from the URL itself, for pages without a usable
+ * document title (Add URL, API addresses).
+ */
+export function fallbackTitle(url: string): string {
+  const {pathname, search} = new URL(url, SITE_ORIGIN);
+  const decode = (text: string) => {
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  };
+  return clampText(
+    decode(pathname) + decode(search.replace(/\+/g, ' ')),
+    TITLE_MAX,
+  );
+}
+
+/**
+ * Title of the open page without Danbooru's " | Danbooru" suffix
+ * (Resolved 15).
+ * @param url The page's sanitized URL, used as the fallback.
+ */
+export function extractTitle(url: string): string {
+  const title = clampText(
+    document.title.replace(TITLE_SUFFIX_PATTERN, ''),
+    TITLE_MAX,
+  );
+  return title && !/^https?:\/\//.test(title) ? title : fallbackTitle(url);
+}
+
+/**
+ * The page's own search form: a GET form from Danbooru's search_form_for
+ * with a submit button, whose action is this page. That skips the subnav
+ * quick search, which has no submit button (Resolved 15, 16). Read from
+ * the attributes: a field named "method" or "action" inside a form takes
+ * over form.method and form.action (Resolved 60).
+ */
+export function findSearchForm(): HTMLFormElement | null {
+  const actionPath = (form: HTMLFormElement) => {
+    try {
+      return new URL(form.getAttribute('action') || '', location.href).pathname;
+    } catch {
+      return '';
+    }
+  };
+  const forms = document.querySelectorAll<HTMLFormElement>('form.search-form');
+  return (
+    [...forms].find(
+      form =>
+        (form.getAttribute('method') || 'get').toLowerCase() === 'get' &&
+        form.querySelector('[type="submit"]') !== null &&
+        actionPath(form) === location.pathname,
+    ) || null
+  );
+}
+
+/**
+ * The main condition of a search page: the first text field of its search
+ * form (Name, Tag, Tags, ...) that has a value. Read from the saved URL,
+ * not the field, so an edited but unsubmitted field cannot leak in.
+ * @param url The page's sanitized URL.
+ * @return Empty when there is no such form or value.
+ */
+export function searchSummary(url: string): string {
+  const form = findSearchForm();
+  if (!form) return '';
+  const params = new URL(url).searchParams;
+  const fields = form.querySelectorAll<HTMLInputElement>(
+    'input[type="text"][name], input[type="search"][name]',
+  );
+  for (const field of fields) {
+    const value = (params.get(field.name) || '').trim();
+    if (value) return value;
+  }
+  return '';
+}
+
+/**
+ * Suggested title for the open page: its document title, plus the main
+ * search condition on search pages, so the same page saved with other
+ * conditions stays distinguishable, e.g. "Related tags | user:AkaringoP"
+ * (Resolved 23).
+ * @param url The page's sanitized URL.
+ */
+export function suggestTitle(url: string): string {
+  const base = extractTitle(url);
+  const summary = searchSummary(url);
+  if (!summary || base.toLowerCase().includes(summary.toLowerCase())) {
+    return base;
+  }
+  return clampText(`${base} | ${summary}`, TITLE_MAX);
+}

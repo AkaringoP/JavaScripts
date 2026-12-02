@@ -1,0 +1,430 @@
+// Import: the dialog and the drop zone (phase 2, T2.4 #7; PLAN D10).
+import {
+  ENTRY_LIMIT,
+  IMPORT_LIST_MAX,
+  IMPORT_PASTE_DELAY_MS,
+  IMPORT_REASONS,
+  LOG_PREFIX,
+} from '../../config';
+import {isActive, PageRecord} from '../../model/record';
+import {toSitePath} from '../../model/url';
+import type {User} from '../../model/user';
+import {notifyPagesChanged} from '../../registry';
+import {listAllRecords} from '../../storage/pages';
+import {describeError, isOverlayOpen, makeElement} from '../../ui/dom';
+import {openModal} from '../../ui/modal';
+import {countOf} from '../../ui/text';
+import {showToast} from '../../ui/toast';
+import {applyImport} from './apply';
+import {parseImport, readImportFile, ReadImport} from './parse';
+import {ImportPlan, planAdd, planSync, savedAfter, SyncPlan} from './plan';
+
+/** Hands a file dropped on the page to the open Import dialog. */
+let importFileHandler: ((file: File) => void) | null = null;
+
+/**
+ * @param invalid Count per reason.
+ * @return e.g. " · 3 left out (other sites: 2, malformed: 1)".
+ */
+export function leftOutText(invalid: Record<string, number>): string {
+  const parts = Object.entries(invalid).map(
+    ([reason, n]) =>
+      `${(IMPORT_REASONS as Record<string, string>)[reason] || reason}: ${n}`,
+  );
+  if (!parts.length) return '';
+  const total = Object.values(invalid).reduce((sum, n) => sum + n, 0);
+  return ` · ${total} left out (${parts.join(', ')})`;
+}
+
+/**
+ * The list page's Import (D10): an exported file (Choose file, or one
+ * dropped on the page) or the text Copy gave on another device, then a
+ * preview of what it would do, and nothing written before Apply.
+ * Everything the file says is shown as plain text.
+ * @param {{id: number, name: string}} user
+ * @param file A file dropped on the page.
+ */
+export function openImportDialog(user: User, file: File | null = null) {
+  if (isOverlayOpen()) {
+    // A file dropped over another window is not lost without a word
+    // (Resolved 60).
+    if (file && importFileHandler) {
+      importFileHandler(file);
+    } else if (file) {
+      showToast('Close the open window first, then drop the file again.', {
+        error: true,
+      });
+    }
+    return;
+  }
+  let parsed: ReadImport | null = null;
+  let local: PageRecord[] = [];
+  let readSeq = 0;
+  let pasteTimer: ReturnType<typeof setTimeout> | number = 0;
+  let busy = false;
+  /** URLs unticked in an Add preview. */
+  const skip = new Set<string>();
+
+  const fileInput = makeElement('input', {
+    type: 'file',
+    accept: '.json,application/json',
+    hidden: true,
+    onchange: () => {
+      const [chosen] = fileInput.files as FileList;
+      fileInput.value = '';
+      if (chosen) void loadFile(chosen);
+    },
+  });
+  const fileName = makeElement('span', {className: 'pfp-import-file'});
+  const pasteBox = makeElement('textarea', {
+    name: 'paste',
+    rows: 3,
+    spellcheck: 'false',
+    autocomplete: 'off',
+    'aria-label': 'Exported text',
+    placeholder: 'Or paste the text copied with Export',
+    oninput: () => {
+      clearTimeout(pasteTimer);
+      pasteTimer = setTimeout(() => {
+        fileName.textContent = '';
+        void read(pasteBox.value);
+      }, IMPORT_PASTE_DELAY_MS);
+    },
+  });
+  const errorLine = makeElement('p', {
+    className: 'pfp-form-error',
+    role: 'alert',
+    hidden: true,
+  });
+  const preview = makeElement('div', {className: 'pfp-import-preview'});
+  const countsLine = makeElement('p', {className: 'pfp-import-counts'});
+  // Shown when the result would pass ENTRY_LIMIT (Resolved 53).
+  const limitLine = makeElement('p', {
+    className: 'pfp-import-warning',
+    hidden: true,
+  });
+  const memoBox = makeElement('input', {
+    type: 'checkbox',
+    name: 'memos',
+    checked: true,
+    onchange: update,
+  });
+  const applyButton = makeElement('button', {
+    type: 'button',
+    className: 'button-primary',
+    text: 'Apply',
+    disabled: true,
+    onclick: apply,
+  });
+
+  function setError(message: string) {
+    errorLine.textContent = message;
+    errorLine.hidden = !message;
+  }
+
+  /** @param chosen */
+  async function loadFile(chosen: File) {
+    clearTimeout(pasteTimer);
+    pasteBox.value = '';
+    fileName.textContent = chosen.name;
+    const seq = ++readSeq;
+    try {
+      const text = await readImportFile(chosen);
+      if (seq === readSeq) await read(text);
+    } catch (err) {
+      if (seq !== readSeq) return;
+      parsed = null;
+      setError((err as Error).message || String(err));
+      show();
+    }
+  }
+
+  /** @param text */
+  async function read(text: string) {
+    const seq = ++readSeq;
+    parsed = null;
+    skip.clear();
+    const result = text.trim() ? parseImport(text, user) : null;
+    if (result && result.ok) {
+      try {
+        local = await listAllRecords(user.id);
+      } catch (err) {
+        if (seq !== readSeq) return;
+        setError(describeError(err));
+        show();
+        return;
+      }
+    }
+    if (seq !== readSeq) return;
+    parsed = result && result.ok ? result : null;
+    setError(result && !result.ok ? result.error : '');
+    show();
+  }
+
+  /** @return The plan for what is shown, on the snapshot. */
+  function plan(): ImportPlan {
+    return parsed!.mode === 'sync'
+      ? planSync(user.id, local, parsed!.pages)
+      : planAdd(user.id, local, parsed!.pages, {
+          includeMemos: memoBox.checked,
+          skip,
+          now: Date.now(),
+        });
+  }
+
+  /** Builds the preview for a newly read export. */
+  function show() {
+    if (!parsed) {
+      preview.replaceChildren();
+      update();
+      return;
+    }
+    const from = parsed.userName ? `@${parsed.userName}` : 'no name';
+    const line = (text: string, className = '') =>
+      makeElement('p', {className, text});
+    const nodes = [];
+    if (parsed.mode === 'sync') {
+      // Sync mode here, so the plan lists what it removes.
+      const {removed} = plan() as SyncPlan;
+      nodes.push(
+        line(
+          `From ${from}: a Sync / Backup export of this ` +
+            'account. It is merged into this list; the newer change wins.',
+        ),
+      );
+      // The account id in a file can be typed by anyone: a different
+      // name is worth a second look before anything is removed.
+      if (
+        parsed.userName &&
+        parsed.userName.toLowerCase() !== user.name.toLowerCase()
+      ) {
+        nodes.push(
+          line(
+            `It names the account @${parsed.userName}, not ` +
+              `@${user.name}. Apply only if you made this export.`,
+            'pfp-import-warning',
+          ),
+        );
+      }
+      nodes.push(countsLine, limitLine);
+      if (removed.length) {
+        nodes.push(
+          line(
+            `It removes ${countOf(removed.length, 'page')}:`,
+            'pfp-import-warning',
+          ),
+        );
+        const shown = removed.slice(0, IMPORT_LIST_MAX);
+        const more = removed.length - shown.length;
+        nodes.push(
+          makeElement('ul', {className: 'pfp-import-removed'}, [
+            ...shown.map(title => makeElement('li', {text: title})),
+            more ? makeElement('li', {text: `…and ${more} more`}) : null,
+          ]),
+        );
+      }
+    } else {
+      nodes.push(
+        line(
+          `From ${from}: pages to add to your list. Nothing ` +
+            'saved here changes.',
+        ),
+      );
+      nodes.push(countsLine, limitLine);
+      const saved = new Set(local.filter(isActive).map(record => record.url));
+      if (parsed.pages.some(page => page.memo && !saved.has(page.url))) {
+        nodes.push(
+          makeElement('label', {className: 'pfp-check'}, [
+            memoBox,
+            'Include memos',
+          ]),
+        );
+      }
+      nodes.push(
+        makeElement(
+          'ul',
+          {className: 'pfp-import-list'},
+          parsed.pages.map(page => {
+            const already = saved.has(page.url);
+            const tick = makeElement('input', {
+              type: 'checkbox',
+              checked: !already,
+              disabled: already,
+              onchange: () => {
+                if (tick.checked) {
+                  skip.delete(page.url);
+                } else {
+                  skip.add(page.url);
+                }
+                update();
+              },
+            });
+            return makeElement('li', {}, [
+              makeElement('label', {className: 'pfp-check pfp-import-item'}, [
+                tick,
+                makeElement('span', {}, [
+                  makeElement('span', {text: page.title}),
+                  makeElement('span', {
+                    className: 'pfp-import-item-url',
+                    text: already
+                      ? `${toSitePath(page.url)} · saved`
+                      : toSitePath(page.url),
+                  }),
+                ]),
+              ]),
+            ]);
+          }),
+        ),
+      );
+    }
+    preview.replaceChildren(...nodes);
+    update();
+  }
+
+  /** Counts and Apply follow the ticks without rebuilding the list. */
+  function update() {
+    if (!parsed) {
+      applyButton.disabled = true;
+      return;
+    }
+    const planned = plan();
+    const {counts} = planned;
+    const parts =
+      parsed.mode === 'sync'
+        ? [
+            [counts.added, 'new'],
+            [counts.updated, 'updated'],
+            [counts.removed, 'removed'],
+            [counts.unchanged, 'unchanged'],
+            [counts.conflicts, 'left out: URL saved under another page'],
+          ]
+        : [
+            [counts.added, 'to add'],
+            [counts.already, 'already saved'],
+          ];
+    countsLine.textContent =
+      parts
+        .filter(([n], i) => n || i < 2)
+        .map(([n, label]) => `${n} ${label}`)
+        .join(' · ') + leftOutText(parsed.invalid);
+    const changes =
+      parsed.mode === 'sync'
+        ? counts.added + counts.updated + counts.removed
+        : counts.added;
+    const total = savedAfter(local, planned);
+    const over = total > ENTRY_LIMIT;
+    const limit = ENTRY_LIMIT.toLocaleString('en');
+    const room = Math.max(0, ENTRY_LIMIT - local.filter(isActive).length);
+    limitLine.textContent = !over
+      ? ''
+      : parsed.mode === 'sync'
+        ? `This would make ${total.toLocaleString('en')} pages, over the ` +
+          `limit of ${limit}. Remove some pages first.`
+        : `Only ${countOf(room, 'more page')} fit (the limit is ${limit}). ` +
+          'Untick some to go on.';
+    limitLine.hidden = !over;
+    applyButton.disabled = busy || changes === 0 || over;
+  }
+
+  async function apply() {
+    if (!parsed || busy) return;
+    busy = true;
+    update();
+    try {
+      const counts = await applyImport(user, parsed, {
+        includeMemos: memoBox.checked,
+        skip,
+      });
+      // Apply is a button of the open dialog.
+      close!();
+      showToast(
+        parsed.mode === 'sync'
+          ? `Imported: ${counts.added} new, ${counts.updated} updated, ` +
+              `${counts.removed} removed.`
+          : `Added ${countOf(counts.added, 'page')}.`,
+        {long: true},
+      );
+      notifyPagesChanged();
+    } catch (err) {
+      console.error(LOG_PREFIX, err);
+      setError(describeError(err));
+      busy = false;
+      update();
+    }
+  }
+
+  const close = openModal({
+    heading: 'Import Favorite Pages',
+    body: [
+      makeElement('div', {className: 'pfp-import-source'}, [
+        makeElement('button', {
+          type: 'button',
+          text: 'Choose file…',
+          onclick: () => fileInput.click(),
+        }),
+        fileName,
+        fileInput,
+      ]),
+      pasteBox,
+      errorLine,
+      preview,
+    ],
+    buttons: [applyButton],
+    onClose: () => {
+      clearTimeout(pasteTimer);
+      readSeq++;
+      importFileHandler = null;
+    },
+  });
+  if (!close) return;
+  importFileHandler = loadFile;
+  if (file) void loadFile(file);
+}
+
+/**
+ * Dropping a file anywhere on the list page opens Import with it (D10).
+ * Only drags that carry files show the drop overlay; the file goes
+ * through the same checks as one chosen in the dialog.
+ * @param {{id: number, name: string}} user
+ */
+export function initImportDrop(user: User) {
+  const overlay = makeElement(
+    'div',
+    {
+      className: 'pfp-drop-overlay',
+      hidden: true,
+      'aria-hidden': 'true',
+    },
+    [makeElement('p', {text: 'Drop the exported file to import it'})],
+  );
+  document.body.appendChild(overlay);
+  let depth = 0;
+  const carriesFiles = (event: DragEvent) =>
+    Boolean(event.dataTransfer) &&
+    // Boolean() has just said the transfer is there.
+    [...event.dataTransfer!.types].includes('Files');
+  window.addEventListener('dragenter', event => {
+    if (!carriesFiles(event)) return;
+    depth++;
+    overlay.hidden = false;
+  });
+  window.addEventListener('dragleave', event => {
+    if (!carriesFiles(event)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) overlay.hidden = true;
+  });
+  window.addEventListener('dragover', event => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    // carriesFiles has just seen the transfer.
+    event.dataTransfer!.dropEffect = 'copy';
+  });
+  window.addEventListener('drop', event => {
+    if (!carriesFiles(event)) return;
+    event.preventDefault();
+    depth = 0;
+    overlay.hidden = true;
+    const [file] = event.dataTransfer!.files;
+    if (file) openImportDialog(user, file);
+  });
+}

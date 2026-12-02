@@ -1,0 +1,358 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {IDBFactory} from 'fake-indexeddb';
+import {SITE, loadScript, plain, seed, storedRecords} from './harness.mjs';
+
+const DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * A script on a blank page with its storage functions, run as the logged-in
+ * account (id 1) unless a test passes another.
+ * @param {!Object=} options loadScript options.
+ */
+function storage(options = {}) {
+  const pfp = loadScript({url: `${SITE}/static/blank`, ...options});
+  const fn = (name) => pfp.probe(name);
+  return {
+    pfp,
+    save: (fields, userId = 1) => fn('savePage')(userId, fields),
+    update: (id, changes, userId = 1) => fn('updatePage')(userId, id, changes),
+    remove: (ids, userId = 1) => fn('deletePages')(userId, ids),
+    pin: (id, pinned, userId = 1) => fn('setPagePinned')(userId, id, pinned),
+    records: (userId = 1) => storedRecords(pfp, userId),
+  };
+}
+
+const at = (path) => SITE + path;
+const urls = (records) => records.map((record) =>
+  record.url.slice(SITE.length));
+
+test('saving stores a sanitized record at the top of the list', async () => {
+  const {save, records} = storage();
+  const first = plain(await save({url: at('/posts?tags=a&z=1'), title: 'A'}));
+  const second = plain(await save({
+    url: at('/wiki_pages/b'), title: '  B  ', memo: ' note\nline ',
+  }));
+  assert.equal(first.url, at('/posts?tags=a'));
+  assert.equal(first.type, 'post-search');
+  assert.equal(first.userId, 1);
+  assert.equal(first.pinned, false);
+  assert.equal(first.deletedAt, null);
+  assert.equal(first.createdAt, first.updatedAt);
+  assert.deepEqual([second.title, second.memo, second.type],
+      ['B', 'note\nline', 'wiki']);
+  assert.equal(second.sortOrder, first.sortOrder - 1000, 'new goes on top');
+  assert.deepEqual(urls(await records()), ['/wiki_pages/b', '/posts?tags=a']);
+});
+
+test('a refused address is never stored', async () => {
+  const {save, records} = storage();
+  await assert.rejects(save({url: at('/login'), title: 'Login'}),
+      /^Error: url rejected: /);
+  await assert.rejects(
+      save({url: 'https://example.com/posts', title: 'Elsewhere'}),
+      /url rejected/);
+  assert.deepEqual(await records(), []);
+});
+
+test('an empty title falls back to the address; long text is cut',
+    async () => {
+      const {save} = storage();
+      const untitled = await save({url: at('/posts?tags=blue+sky'),
+        title: ' '});
+      assert.equal(untitled.title, '/posts?tags=blue sky');
+      const long = await save({
+        url: at('/pools/1'),
+        title: '가'.repeat(301),
+        memo: '😀'.repeat(1001),
+      });
+      assert.equal(Array.from(long.title).length, 300);
+      assert.equal(Array.from(long.memo).length, 1000,
+          'counted in characters, so no emoji is cut in half');
+    });
+
+test('saving a saved address edits it in place', async () => {
+  const {pfp, save, records} = storage();
+  const first = await save({url: at('/pools/1'), title: 'Old', memo: 'm'});
+  pfp.window.Date.now = () => first.updatedAt + 5000;
+  const again = await save({url: at('/pools/1'), title: 'New'});
+  assert.equal(again.id, first.id);
+  assert.equal(again.sortOrder, first.sortOrder);
+  assert.equal(again.createdAt, first.createdAt);
+  assert.equal(again.updatedAt, first.updatedAt + 5000);
+  assert.deepEqual([again.title, again.memo], ['New', '']);
+  assert.equal((await records()).length, 1);
+});
+
+test('saving a removed address brings its record back on top', async () => {
+  const {pfp, save, remove, records} = storage();
+  const pool = await save({url: at('/pools/1'), title: 'Pool'});
+  await save({url: at('/pools/2'), title: 'Other'});
+  await pfp.probe('setPagePinned')(1, pool.id, true);
+  await remove([pool.id]);
+  const back = await save({url: at('/pools/1'), title: 'Pool again'});
+  assert.equal(back.id, pool.id, 'same id, so other devices merge it');
+  assert.equal(back.deletedAt, null);
+  assert.equal(back.pinned, false);
+  const stored = await records();
+  assert.equal(stored[0].id, pool.id);
+  assert.equal(stored.length, 2);
+});
+
+test('two tabs saving one address make one record', async () => {
+  const indexedDB = new IDBFactory();
+  const one = storage({indexedDB});
+  const two = storage({indexedDB});
+  await Promise.all([
+    one.save({url: at('/pools/1'), title: 'From one'}),
+    two.save({url: at('/pools/1'), title: 'From two'}),
+  ]);
+  const stored = await one.records();
+  assert.equal(stored.length, 1);
+});
+
+test('the 10,000th page fits, the next does not; edits still work',
+    async () => {
+      const {pfp, save, remove, records} = storage();
+      const fields = Array.from({length: 10000}, (_, i) =>
+        ({url: `/posts/${i + 1}`, title: `Post ${i + 1}`}));
+      const seeded = await seed(pfp, fields);
+      await assert.rejects(save({url: at('/pools/1'), title: 'One more'}),
+          /^Error: list full$/);
+      const edited = await save({url: at('/posts/5'), title: 'Edited'});
+      assert.equal(edited.id, seeded[4].id);
+      await remove([seeded[0].id]);
+      await save({url: at('/pools/1'), title: 'Fits now'});
+      await assert.rejects(save({url: at('/posts/1'), title: 'Revived'}),
+          /list full/, 'bringing back a removal needs room too');
+      assert.equal((await records()).length, 10001);
+    });
+
+test('editing changes the title, memo and address through the gate',
+    async () => {
+      const {update, save, records} = storage();
+      const page = await save({url: at('/pools/1'), title: 'Pool'});
+      const next = await update(page.id,
+          {url: at('/wiki_pages/a?api_key=x'), title: '', memo: ' m '});
+      assert.equal(next.url, at('/wiki_pages/a'));
+      assert.equal(next.type, 'wiki');
+      assert.equal(next.title, '/wiki_pages/a');
+      assert.equal(next.memo, 'm');
+      await assert.rejects(update(page.id, {url: at('/session/new')}),
+          /url rejected/);
+      assert.equal((await records())[0].url, at('/wiki_pages/a'));
+    });
+
+test('an edit cannot take an address another page holds', async () => {
+  const {update, save, remove, records} = storage();
+  const a = await save({url: at('/pools/1'), title: 'A'});
+  const b = await save({url: at('/pools/2'), title: 'B'});
+  await assert.rejects(update(a.id, {url: at('/pools/2')}),
+      /url already saved/);
+  await remove([b.id]);
+  await update(a.id, {url: at('/pools/2')});
+  const stored = await records();
+  assert.deepEqual(stored.map((r) => [r.id, r.url]), [[a.id, at('/pools/2')]],
+      'the removal that held the address gives way');
+});
+
+test('removals become tombstones; other accounts are out of reach',
+    async () => {
+      const {pfp, save, remove, records} = storage();
+      const a = await save({url: at('/pools/1'), title: 'A'});
+      const b = await save({url: at('/pools/2'), title: 'B'});
+      const theirs = await save({url: at('/pools/1'), title: 'Theirs'}, 2);
+      pfp.window.Date.now = () => b.updatedAt + 1000;
+      assert.equal(await remove([a.id, a.id, theirs.id, 'missing']), 1);
+      assert.equal(await remove([a.id]), 0, 'already removed');
+      const stored = await records();
+      const removed = stored.find((r) => r.id === a.id);
+      assert.equal(removed.deletedAt, b.updatedAt + 1000);
+      assert.equal(removed.updatedAt, b.updatedAt + 1000);
+      assert.equal(stored.find((r) => r.id === b.id).deletedAt, null);
+      assert.equal((await records(2))[0].deletedAt, null);
+      assert.deepEqual(
+          plain(await pfp.probe('listPages')(1)).map((r) => r.id), [b.id]);
+      await assert.rejects(pfp.probe('updatePage')(1, a.id, {title: 'x'}),
+          /page not found/);
+      await assert.rejects(pfp.probe('updatePage')(1, theirs.id, {title: 'x'}),
+          /page not found/);
+    });
+
+test('tombstones go after 30 days, and only those', async () => {
+  const {pfp, records} = storage();
+  const now = Date.now();
+  await seed(pfp, [
+    {url: '/pools/1', deletedAt: now - 31 * DAY},
+    {url: '/pools/2', deletedAt: now - 29 * DAY},
+    {url: '/pools/3'},
+    {url: '/pools/4', deletedAt: now - 40 * DAY, userId: 2},
+  ]);
+  assert.equal(await pfp.probe('purgeTombstones')(1), 1);
+  assert.deepEqual(urls(await records()), ['/pools/2', '/pools/3']);
+  assert.equal((await records(2)).length, 1);
+});
+
+test('a pin goes to the end of the pinned pages, an unpin to the top of ' +
+    'the rest', async () => {
+  const {pfp, pin, records} = storage();
+  await seed(pfp, [
+    {url: '/pools/1', pinned: true},
+    {url: '/pools/2', pinned: true},
+    {url: '/pools/3'},
+    {url: '/pools/4'},
+  ]);
+  const shown = async () => urls(
+      plain(pfp.probe('sortPages')(await records(), 'custom', 'asc')));
+  await pin('seed-0003', true);
+  assert.deepEqual(await shown(),
+      ['/pools/1', '/pools/2', '/pools/4', '/pools/3']);
+  await pin('seed-0000', false);
+  assert.deepEqual(await shown(),
+      ['/pools/2', '/pools/4', '/pools/1', '/pools/3']);
+  const before = await records();
+  await pin('seed-0003', true);
+  assert.deepEqual(await records(), before, 'pinning a pinned page: no-op');
+});
+
+test('renumbering spaces the order out, pinned pages first', async () => {
+  const {pfp, records} = storage();
+  await seed(pfp, [
+    {url: '/pools/1', sortOrder: 5},
+    {url: '/pools/2', sortOrder: 6, pinned: true},
+    {url: '/pools/3', sortOrder: 5.5},
+    {url: '/pools/4', sortOrder: 1, deletedAt: 1},
+  ]);
+  pfp.window.Date.now = () => 1234;
+  await pfp.probe('renumberAll')(1);
+  const stored = await records();
+  assert.deepEqual(stored.map((r) => [r.url.slice(SITE.length), r.sortOrder]),
+      [['/pools/2', 0], ['/pools/4', 1], ['/pools/1', 1000],
+        ['/pools/3', 2000]], 'the removal keeps its place');
+  assert.ok(stored.filter((r) => r.deletedAt === null)
+      .every((r) => r.updatedAt === 1234), 'moves win a later Sync');
+});
+
+test('a move stores the new place', async () => {
+  const {pfp, records} = storage();
+  await seed(pfp, [{url: '/pools/1'}, {url: '/pools/2'}]);
+  const moved = await pfp.probe('reorderPage')(1, 'seed-0000', 1500);
+  assert.equal(moved.sortOrder, 1500);
+  assert.deepEqual(urls(await records()), ['/pools/2', '/pools/1']);
+  await assert.rejects(pfp.probe('reorderPage')(2, 'seed-0000', 0),
+      /page not found/);
+});
+
+test('a failing transaction leaves nothing behind', async () => {
+  const {pfp, records} = storage();
+  const withStore = pfp.probe('withStore');
+  const requestToPromise = pfp.probe('requestToPromise');
+  const record = (await seed(pfp, [{url: '/pools/1'}]))[0];
+  await assert.rejects(withStore('pages', 'readwrite', async (store) => {
+    await requestToPromise(store.put({...record, id: 'other-id-1',
+      url: at('/pools/2')}));
+    await requestToPromise(store.delete(record.id));
+    throw new Error('stop here');
+  }), /stop here/);
+  assert.deepEqual(urls(await records()), ['/pools/1']);
+});
+
+test('one address per account, not per browser', async () => {
+  const {pfp, save} = storage();
+  await save({url: at('/pools/1'), title: 'Mine'});
+  await save({url: at('/pools/1'), title: 'Theirs'}, 2);
+  const mine = await pfp.probe('getPageByUrl')(1, at('/pools/1'));
+  const theirs = await pfp.probe('getPageByUrl')(2, at('/pools/1'));
+  assert.equal(mine.title, 'Mine');
+  assert.equal(theirs.title, 'Theirs');
+  assert.notEqual(mine.id, theirs.id);
+  assert.equal(await pfp.probe('countPages')(3), 0);
+});
+
+test('a topic or report counts as saved whatever page or date it shows',
+    async () => {
+      const {pfp, save} = storage();
+      const find = (path) => pfp.probe('findSavedPage')(1, at(path));
+      const topic = await save({url: at('/forum_topics/7?page=last'),
+        title: 'Topic'});
+      const report = await save({
+        url: at('/reports/posts?search%5Bto%5D=latest'), title: 'Report',
+      });
+      assert.equal((await find('/forum_topics/7?page=3')).id, topic.id);
+      assert.equal((await find('/forum_topics/7')).id, topic.id);
+      assert.equal(await find('/forum_topics/8?page=3'), null);
+      assert.equal(
+          (await find('/reports/posts?search%5Bto%5D=2026-01-01')).id,
+          report.id);
+      const exact = await save({url: at('/forum_topics/7?page=3'),
+        title: 'Page 3'});
+      assert.equal((await find('/forum_topics/7?page=3')).id, exact.id,
+          'an exact match comes first');
+    });
+
+test('settings: only the order and the memo band switch are kept, damage ' +
+    'falls back', async () => {
+  const indexedDB = new IDBFactory();
+  const {pfp} = storage({indexedDB});
+  const read = (row) => plain(pfp.probe('readSettings')(row));
+  const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
+  assert.equal(defaults.showMemoBand, true, 'the band is on by default');
+  for (const damaged of [null, [], 'x', {defaultSort: 'nope',
+    defaultSortDir: 'up', showMemoBand: 'no',
+    hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
+    assert.deepEqual(read(damaged), defaults);
+  }
+  assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
+    showMemoBand: false}), {...defaults, defaultSort: 'title',
+    defaultSortDir: 'desc', showMemoBand: false});
+  await pfp.probe('saveSettings')({defaultSort: 'type'});
+  await pfp.probe('saveSettings')({showMemoBand: false});
+  await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
+  const other = storage({indexedDB}).pfp;
+  assert.deepEqual(plain(await other.probe('getSettings')()), {...defaults,
+    defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false});
+  const row = await pfp.probe('withStore')('settings', 'readonly',
+      (store) => pfp.probe('requestToPromise')(store.get('global')));
+  assert.deepEqual(plain(row.value),
+      {defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false},
+      'nothing else stored');
+});
+
+test('the daily alias check is claimed once a day per account', async () => {
+  const indexedDB = new IDBFactory();
+  const {pfp} = storage({indexedDB});
+  const claim = (now, userId = 1) =>
+    pfp.probe('claimAliasCheck')(userId, now);
+  const t = 1_800_000_000_000;
+  assert.equal(await claim(t), 0, 'never checked');
+  assert.equal(await claim(t + DAY - 1), null, 'not due yet');
+  assert.equal(await claim(t + 1, 2), 0, 'each account has its own');
+  assert.equal(await claim(t + DAY), t);
+  assert.equal(await claim(t - DAY), t + DAY,
+      'a clock set back holds nothing up');
+  await pfp.probe('restoreAliasCheckTime')(1, 5);
+  assert.equal(await claim(t), 5, 'a failed check puts the time back');
+
+  const tabs = [storage({indexedDB}).pfp, storage({indexedDB}).pfp];
+  const later = t + 10 * DAY;
+  const claims = await Promise.all(tabs.map((tab) =>
+    tab.probe('claimAliasCheck')(1, later)));
+  assert.equal(claims.filter((value) => value !== null).length, 1,
+      'two tabs at once: one checks');
+});
+
+test('a newer version in another tab is not blocked by this one',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const {pfp} = storage({indexedDB});
+      await pfp.probe('listPages')(1);
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('PersonalFavoritePagesDB', 2);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+        request.onblocked = () => reject(new Error('blocked'));
+      });
+      assert.equal(db.version, 2);
+      db.close();
+      assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+    });

@@ -4,13 +4,14 @@ A Tampermonkey userscript that keeps your own list of Danbooru **pages** — sea
 
 Danbooru's favorites hold posts, and saved searches hold tag searches. This holds the rest: `/post_versions?search[updater_name]=…`, a forum thread you follow, `/reports/posts?…`, the wiki page you keep checking, an API address.
 
-[**Click here to install**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PersonalFavoritePages/PersonalFavoritePages.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/). No extra permissions (`@grant none`).
+[**Click here to install**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/build/PersonalFavoritePages.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/). No extra permissions (`@grant none`).
 
 ## At a glance
 
 - **Save the page you are on** from the navbar or with `Shift+B` — or without any dialog, by double-clicking the button (holding it on a phone).
 - **Find it again** in a quick panel (`Shift+L`) that filters as you type, or on the full list page at `/favorite_pages`.
 - **Arrange it your way**: pin pages to the top, drag them into order, add memos.
+- **See why you saved it**: a saved page shows its memo at the top when you open it.
 - **Take it with you**: export to a file or the clipboard, import on another device or from another user.
 - **Per account**: each Danbooru account you log in with has a list of its own.
 
@@ -27,6 +28,19 @@ A few kinds of page can follow their newest state, set by a box in the save dial
 
 - **Forum topics** can open at their **latest page** (on by default).
 - **Reports** (`/reports/…`) can **end on the latest date**, so a report you saved last month still includes today (on by default when the report already runs up to today).
+
+## The memo on a saved page
+
+When you open a page you saved with a memo, the memo shows in a one-line band at the top of the page. A forum topic saved at its latest page shows it on every page of the topic.
+
+- **Click the band** to read the whole memo, line breaks and all; click again to fold it.
+- **Edit** opens the save dialog for the page, and the band follows what you save.
+- **Hide** puts the band away until you leave the page.
+- **Turning it off**: untick **Show memos on saved pages** at the end of the list page's **Help**.
+
+The band uses the entry the navbar button already looks up, so it adds no storage reads or requests. Memos are shown as plain text: an address in a memo is not turned into a link.
+
+## Refused pages
 
 Pages that make no sense to keep are refused with a short reason: login and account-security pages, editing forms, one-time links, error pages, and other sites. Clutter such as `api_key`, `login`, `commit=Search` and the `z=` search marker is removed from saved addresses, so the same search is never saved twice.
 
@@ -63,6 +77,7 @@ Your list is stored in the browser, so another browser or device starts empty. *
 **Import** — choose the file, drop it anywhere on the list page, or paste the copied text. Nothing changes until you press **Apply** under a preview of what would happen.
 
 - **Your own Sync / Backup export merges**: for each page the newer change wins — titles, memos, order, pins and removals alike. A page you removed stays removed; re-importing the same file changes nothing.
+  "Newer" goes by each device's clock when the change was made, so keep your devices' clocks right. A time later than now in a file is read as now, so a device with a clock running fast cannot win every merge from then on.
 - **Any other file only adds pages** (another account's export, or a Share export). Pages you already have are skipped, nothing you saved changes, and pins in the file are ignored. You can untick pages in the preview.
 
 Imported files are treated as untrusted: they are checked for size before being read, every address goes through the same checks as a page you save yourself (Danbooru only, no `javascript:` links, keys removed), text is stripped of hidden and direction-changing characters, and everything is shown as plain text. If a file claims to be yours but names another account, the preview warns you, and lists every page it would remove.
@@ -100,6 +115,8 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 ## Changelog
 
+- **v2.0.0** (2026-12-02) — Rebuilt in TypeScript; everything works as before. The install address moved to the `build` branch (the link above); a 1.x install moves over by itself on an update. On phones: only the round box ticks every row, a row's `≡` handle drags after a short hold so a quick swipe scrolls the page, and the panel keeps the page you tapped highlighted while it opens.
+- **v1.1.0** (2026-12-02) — A saved page shows its memo in a band at the top (click for the whole memo, Edit, Hide; off in Help).
 - **v1.0.0** (2026-11-01) — Initial release: saving from the navbar, `Shift+B` or a message's `…` menu; the list page with pins, custom order and bulk removal; the quick panel (`Shift+L`) and phone drawer; Export / Import; latest forum pages and report dates; aliased wiki pages followed.
 
 ## License

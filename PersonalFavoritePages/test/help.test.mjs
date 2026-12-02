@@ -1,0 +1,88 @@
+/**
+ * The list page's Help dialog. The page around it is Danbooru's 404 page
+ * (app/views/static/not_found.html.erb) and navbar, as in test/harness.mjs,
+ * danbooru/danbooru at bbd9f40.
+ */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  loadScript, danbooruBody, pageReady, waitFor, settle, press, LIST_URL,
+  NOT_FOUND,
+} from './harness.mjs';
+
+async function listPage() {
+  const loaded = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+  });
+  await pageReady(loaded);
+  await waitFor(() => loaded.$('.pfp-list') !== null);
+  return loaded;
+}
+
+const helpButton = (loaded) => loaded.$$('.pfp-subnav-action')
+    .find((button) => button.textContent === 'Help');
+
+async function openHelp(loaded) {
+  helpButton(loaded).click();
+  await waitFor(() => loaded.$('.pfp-help') !== null);
+  return loaded.$('.pfp-dialog');
+}
+
+test('Help opens a dialog with its sections', async () => {
+  const loaded = await listPage();
+  const dialog = await openHelp(loaded);
+  assert.equal(dialog.getAttribute('role'), 'dialog');
+  assert.equal(dialog.querySelector('h2').textContent,
+      'Favorite Pages help');
+  assert.deepEqual(
+      [...dialog.querySelectorAll('.pfp-help-section h3')]
+          .map((h) => h.textContent),
+      ['Saving a page', 'Finding a page', 'Arranging the list',
+        'Other devices and backups', 'Where your list is kept']);
+});
+
+test('the hotkeys are drawn as keys and the entry limit is stated',
+    async () => {
+      const loaded = await listPage();
+      const dialog = await openHelp(loaded);
+      const keys = [...dialog.querySelectorAll('kbd.key')]
+          .map((k) => k.textContent);
+      for (const key of ['shift', 'b', 'l', 'e', 'i']) {
+        assert.ok(keys.includes(key), `${key} in ${keys}`);
+      }
+      assert.match(dialog.textContent, /Up to 10,000 pages\./);
+    });
+
+test('the README link opens in a new tab without an opener', async () => {
+  const loaded = await listPage();
+  const dialog = await openHelp(loaded);
+  const link = dialog.querySelector('.pfp-help-more a');
+  assert.equal(link.getAttribute('href'),
+      'https://github.com/AkaringoP/JavaScripts/blob/main/' +
+      'PersonalFavoritePages/README.md');
+  assert.equal(link.target, '_blank');
+  assert.ok(link.rel.split(' ').includes('noopener'));
+});
+
+test('Close and Escape close it', async () => {
+  const loaded = await listPage();
+  let dialog = await openHelp(loaded);
+  [...dialog.querySelectorAll('button')]
+      .find((button) => button.textContent === 'Close').click();
+  assert.equal(loaded.$('.pfp-help'), null);
+
+  dialog = await openHelp(loaded);
+  press(loaded, 'Escape', {target: dialog});
+  assert.equal(loaded.$('.pfp-help'), null);
+});
+
+test('Help does not open twice', async () => {
+  const loaded = await listPage();
+  await openHelp(loaded);
+  helpButton(loaded).click();
+  await settle();
+  assert.equal(loaded.$$('.pfp-help').length, 1);
+  assert.equal(loaded.$$('.pfp-overlay').length, 1);
+});

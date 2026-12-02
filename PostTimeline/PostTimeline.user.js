@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Danbooru Post Timeline
 // @namespace    https://github.com/AkaringoP
-// @version      1.3
-// @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt) and when it was first uploaded to Danbooru as a media asset.
+// @version      1.4
+// @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt, plus Tumblr, Weibo, Patreon and more via Danbooru's source data) and when it was first uploaded to Danbooru as a media asset.
 // @author       AkaringoP
 // @license      MIT
 // @match        *://danbooru.donmai.us/posts/*
@@ -13,6 +13,8 @@
 // @grant        GM_cookie.list
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_listValues
+// @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @connect      pixiv.net
 // @connect      public.api.bsky.app
@@ -23,6 +25,7 @@
 // @connect      www.artstation.com
 // @connect      backend.deviantart.com
 // @run-at       document-end
+// @noframes
 // ==/UserScript==
 
 (() => {
@@ -44,6 +47,13 @@
 
   /** @const {bigint} Twitter Snowflake epoch (2010-11-04T01:42:54.657Z). */
   const TWITTER_EPOCH = 1288834974657n;
+
+  /**
+   * @const {bigint} Tweet IDs below this value are pre-snowflake sequential
+   * IDs (before 2010-11-04) and cannot be decoded as timestamps. Same
+   * threshold as Danbooru's Source::URL::Twitter.parse_time_from_snowflake_id.
+   */
+  const TWITTER_SNOWFLAKE_MIN_ID = 300_000_000_000_000n;
 
   /**
    * Whether GM_cookie.list is available in the current userscript manager.
@@ -165,6 +175,44 @@
   // ---------------------------------------------------------------------------
   // Utility
   // ---------------------------------------------------------------------------
+
+  /**
+   * @const {number} Earliest plausible source date (2000-01-01 UTC, epoch ms).
+   * Anything older is treated as malformed data.
+   */
+  const MIN_VALID_DATE_MS = Date.UTC(2000, 0, 1);
+
+  /**
+   * @const {number} Maximum tolerated clock skew into the future (24 hours, ms).
+   * Anything later than now + this value is treated as malformed data.
+   */
+  const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * Validates a date value and normalizes it to an ISO 8601 string.
+   * Accepts a date string or a finite number (epoch ms). Returns null for any
+   * other type, unparseable values, or dates outside the plausible range
+   * [MIN_VALID_DATE_MS, now + MAX_FUTURE_SKEW_MS]. Never throws.
+   * @param {*} value
+   * @return {string|null} ISO 8601 date string, or null if invalid.
+   */
+  function normalizeDate(value) {
+    try {
+      if (typeof value !== 'string' &&
+          !(typeof value === 'number' && Number.isFinite(value))) {
+        return null;
+      }
+      const d = new Date(value);
+      const ms = d.getTime();
+      if (Number.isNaN(ms)) return null;
+      if (ms < MIN_VALID_DATE_MS || ms > Date.now() + MAX_FUTURE_SKEW_MS) {
+        return null;
+      }
+      return d.toISOString();
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Formats a date string as a relative time string (from now).
@@ -348,104 +396,237 @@
   }
 
   /**
-   * Extracts the Pixiv artwork ID from a URL.
-   * @param {string} url
-   * @return {string|null}
+   * Returns true if `hostname` is `domain` itself or one of its subdomains.
+   * Plain suffix matching would let `evilx.com` pass for `x.com`.
+   * @param {string} hostname - Lowercase hostname from a parsed URL.
+   * @param {string} domain
+   * @return {boolean}
    */
-  function extractPixivArtworkId(url) {
-    const artworksMatch = url.match(/pixiv\.net(?:\/[a-z]{2})?\/artworks\/(\d+)/i);
-    if (artworksMatch) return artworksMatch[1];
-
-    const pximgMatch = url.match(/\/(\d+)_p\d+/);
-    if (pximgMatch) return pximgMatch[1];
-
-    return null;
+  function hostMatches(hostname, domain) {
+    return hostname === domain || hostname.endsWith(`.${domain}`);
   }
 
   /**
-   * Detects the source platform and extracts relevant identifiers.
-   * Supported: Pixiv, X/Twitter, Bluesky, Fantia, Seiga, ArtStation, Pawoo, Fanbox.
+   * Detects the source platform of the current post. Every descriptor carries
+   * the source URL as `pageUrl` so a failed platform lookup can fall back to
+   * Danbooru's source data for the same page.
    * @return {{type: string, label: string, [key: string]: string}|null}
    */
   function detectSource() {
     const sourceUrl = getSourceUrl();
     if (!sourceUrl) return null;
+    const source = detectSourceFromUrl(sourceUrl) ??
+      detectDanbooruFallbackSource(sourceUrl);
+    return source ? {...source, pageUrl: sourceUrl} : null;
+  }
 
-    // Pixiv
-    if (/pixiv\.net|pximg\.net/.test(sourceUrl)) {
-      const artworkId = extractPixivArtworkId(sourceUrl);
-      if (artworkId) return {type: 'pixiv', label: 'Pixiv', id: artworkId};
+  /**
+   * Detects the source platform from a URL and extracts its identifiers.
+   * Supported: Pixiv, X/Twitter, Bluesky, Fantia, Seiga, ArtStation,
+   * DeviantArt, Pawoo, Fanbox.
+   *
+   * The URL is the first link in #post-info-source, which Danbooru has
+   * already normalized to the work's page URL (Post#normalized_source), so the
+   * patterns follow the forms Danbooru emits. Any member can edit a post's
+   * source, so the hostname is checked first and only the path is matched.
+   *
+   * @param {string} sourceUrl
+   * @return {{type: string, label: string, [key: string]: string}|null}
+   */
+  function detectSourceFromUrl(sourceUrl) {
+    let url;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname;
+    const path = url.pathname;
+
+    // Pixiv: www.pixiv.net/artworks/{id} (optionally /{lang}/artworks/{id}).
+    // Danbooru also emits legacy Fanbox posts under pixiv.net:
+    // www.pixiv.net/fanbox/creator/{userId}/post/{id}.
+    if (hostMatches(host, 'pixiv.net')) {
+      const artwork = path.match(/^\/(?:[a-z]{2}\/)?artworks\/(\d+)(?:\/|$)/i);
+      if (artwork) return {type: 'pixiv', label: 'Pixiv', id: artwork[1]};
+      const fanbox = path.match(/^\/fanbox\/creator\/\d+\/post\/(\d+)(?:\/|$)/);
+      if (fanbox) return {type: 'fanbox', label: 'Fanbox', id: fanbox[1]};
     }
 
-    // X/Twitter (status URL only; pbs.twimg.com image URLs lack tweet IDs)
-    const twitterMatch = sourceUrl.match(
-      /(?:twitter\.com|x\.com)\/\w+\/status\/(\d+)/i
-    );
-    if (twitterMatch) return {type: 'twitter', label: 'X', id: twitterMatch[1]};
-
-    // Bluesky
-    const bskyMatch = sourceUrl.match(
-      /bsky\.app\/profile\/([^/]+)\/post\/([a-z0-9]+)/i
-    );
-    if (bskyMatch) {
-      return {
-        type: 'bluesky', label: 'Bluesky',
-        handle: bskyMatch[1], rkey: bskyMatch[2],
-      };
+    // Pixiv image URL: i.pximg.net/.../{id}_p{page}.{ext}. booth.pximg.net
+    // belongs to Booth, not Pixiv.
+    if (hostMatches(host, 'pximg.net') && host !== 'booth.pximg.net') {
+      const image = path.match(/\/(\d+)_p\d+/);
+      if (image) return {type: 'pixiv', label: 'Pixiv', id: image[1]};
     }
 
-    // Fantia
-    const fantiaMatch = sourceUrl.match(/\/\/(?:www\.)?fantia\.jp\/posts\/(\d+)/i);
-    if (fantiaMatch) {
-      return {type: 'fantia', label: 'Fantia', id: fantiaMatch[1]};
+    // X/Twitter: x.com/{user}/status/{id}, or x.com/i/web/status/{id} when
+    // the username is unknown. pbs.twimg.com image URLs lack tweet IDs.
+    // Mirrors (fxtwitter.com etc.) arrive already normalized to x.com.
+    if (hostMatches(host, 'x.com') || hostMatches(host, 'twitter.com')) {
+      const tweet = path.match(/^\/(?:i\/web|\w+)\/status\/(\d+)(?:\/|$)/i);
+      if (tweet) return {type: 'twitter', label: 'X', id: tweet[1]};
     }
 
-    // Nico Nico Seiga (CDN URLs like lohas.nicoseiga.jp are not supported)
-    const seigaMatch = sourceUrl.match(
-      /\/\/seiga\.nicovideo\.jp\/seiga\/im(\d+)/i
-    );
-    if (seigaMatch) {
-      return {type: 'seiga', label: 'Seiga', id: seigaMatch[1]};
+    // Bluesky: bsky.app/profile/{handle or DID}/post/{rkey}
+    if (hostMatches(host, 'bsky.app')) {
+      const post =
+        path.match(/^\/profile\/([^/]+)\/post\/([a-z0-9]+)(?:\/|$)/i);
+      if (post) {
+        return {
+          type: 'bluesky', label: 'Bluesky',
+          handle: post[1], rkey: post[2],
+        };
+      }
     }
 
-    // ArtStation
-    // Pattern 1: www.artstation.com/artwork/{hash}
-    // Pattern 2: {username}.artstation.com/projects/{hash}
-    const artStationMatch = sourceUrl.match(
-      /\/\/(?:www\.artstation\.com\/artwork|(?!www\.)[^/]+\.artstation\.com\/projects)\/([a-z0-9]+)/i
-    );
-    if (artStationMatch) {
-      return {type: 'artstation', label: 'ArtStation', id: artStationMatch[1]};
+    // Fantia: fantia.jp/posts/{id}
+    if (hostMatches(host, 'fantia.jp')) {
+      const post = path.match(/^\/posts\/(\d+)(?:\/|$)/);
+      if (post) return {type: 'fantia', label: 'Fantia', id: post[1]};
     }
 
-    // DeviantArt
-    // Pattern 1: www.deviantart.com/{user}/art/{slug}
-    // Pattern 2: fav.me/{code}  (short URL)
-    // Pattern 3: sta.sh/{code}  (Stash)
-    if (/\/\/(?:www\.)?deviantart\.com\/[^/]+\/art\/[^/?#]+|\/\/fav\.me\/[a-z0-9]+|\/\/sta\.sh\/[a-z0-9]+/i.test(sourceUrl)) {
+    // Nico Nico Seiga: seiga.nicovideo.jp/seiga/im{id}
+    // (CDN URLs like lohas.nicoseiga.jp are not supported)
+    if (host === 'seiga.nicovideo.jp') {
+      const illust = path.match(/^\/seiga\/im(\d+)(?:\/|$)/i);
+      if (illust) return {type: 'seiga', label: 'Seiga', id: illust[1]};
+    }
+
+    // ArtStation: www.artstation.com/artwork/{hash} or
+    // {username}.artstation.com/projects/{hash}
+    if (hostMatches(host, 'artstation.com')) {
+      const isMainHost =
+        host === 'artstation.com' || host === 'www.artstation.com';
+      const work = path.match(isMainHost ?
+        /^\/artwork\/([a-z0-9]+)(?:\/|$)/i :
+        /^\/projects\/([a-z0-9]+)(?:\/|$)/i);
+      if (work) return {type: 'artstation', label: 'ArtStation', id: work[1]};
+    }
+
+    // DeviantArt: www.deviantart.com/{user}/art/{slug}, or sta.sh/{code}.
+    // The oEmbed API needs the username, so Danbooru's ID-only form
+    // (www.deviantart.com/deviation/{id}, also what fav.me URLs become) is
+    // not handled here.
+    if ((host === 'deviantart.com' || host === 'www.deviantart.com') &&
+        /^\/[^/]+\/art\/[^/]+/.test(path)) {
+      return {type: 'deviantart', label: 'DeviantArt', url: sourceUrl};
+    }
+    if (host === 'sta.sh' && /^\/[a-z0-9]+(?:\/|$)/i.test(path)) {
       return {type: 'deviantart', label: 'DeviantArt', url: sourceUrl};
     }
 
-    // Pawoo (Mastodon instance)
-    const pawooMatch = sourceUrl.match(
-      /\/\/pawoo\.net\/@[^/]+\/(\d+)/i
-    );
-    if (pawooMatch) {
-      return {type: 'pawoo', label: 'Pawoo', id: pawooMatch[1]};
+    // Pawoo (Mastodon): pawoo.net/@{user}/{id}, or pawoo.net/web/statuses/{id}
+    // when the username is unknown.
+    if (hostMatches(host, 'pawoo.net')) {
+      const status = path.match(/^\/(?:@[^/]+|web\/statuses)\/(\d+)(?:\/|$)/);
+      if (status) return {type: 'pawoo', label: 'Pawoo', id: status[1]};
     }
 
-    // Fanbox (must come after Pixiv — fanbox.cc is unrelated to pixiv.net)
-    // Pattern 1: {creator}.fanbox.cc/posts/{id}
-    // Pattern 2: www.fanbox.cc/@{creator}/posts/{id}
-    // Pattern 3: downloads.fanbox.cc/images/post/{id}/... (CDN)
-    const fanboxMatch = sourceUrl.match(
-      /fanbox\.cc\/(?:@[^/]+\/)?posts\/(\d+)|downloads\.fanbox\.cc\/images\/post\/(\d+)/i
-    );
-    if (fanboxMatch) {
-      const postId = fanboxMatch[1] ?? fanboxMatch[2];
-      return {type: 'fanbox', label: 'Fanbox', id: postId};
+    // Fanbox: {creator}.fanbox.cc/posts/{id},
+    // www.fanbox.cc/@{creator}/posts/{id}, or
+    // downloads.fanbox.cc/images/post/{id}/... (CDN)
+    if (hostMatches(host, 'fanbox.cc')) {
+      const post = host === 'downloads.fanbox.cc' ?
+        path.match(/^\/images\/post\/(\d+)(?:\/|$)/) :
+        path.match(/^\/(?:@[^/]+\/)?posts\/(\d+)(?:\/|$)/);
+      if (post) return {type: 'fanbox', label: 'Fanbox', id: post[1]};
     }
 
+    return null;
+  }
+
+  /**
+   * Sites whose date comes from Danbooru's /source.json (`published_at`).
+   * Only sites whose Danbooru extractor implements published_at are listed,
+   * because every lookup costs a request against a shared rate limit and
+   * makes Danbooru's server fetch the URL. Re-post sites (Pinterest, Duitang,
+   * Minitokyo) are left out on purpose: their date is when someone re-posted
+   * the work, not when the artist published it.
+   *
+   * - domains: hostname equals the domain or is a subdomain of it.
+   * - hosts: hostname must equal one of these exactly.
+   * - excludeDomains: rejected even if `domains` matches (image CDNs whose
+   *   URLs have no file extension, unsupported sections).
+   * - path: if set, the pathname must match it.
+   * - imageUrlOk: image/video URLs are accepted too. Elsewhere such URLs are
+   *   skipped, since most extractors return no date for them.
+   *
+   * @const {!ReadonlyArray<{label: string,
+   *     domains: (Array<string>|undefined),
+   *     hosts: (Array<string>|undefined),
+   *     excludeDomains: (Array<string>|undefined),
+   *     path: (RegExp|undefined), imageUrlOk: (boolean|undefined)}>}
+   */
+  const DANBOORU_FALLBACK_SITES = Object.freeze([
+    {label: 'Tumblr', domains: ['tumblr.com'],
+      excludeDomains: ['media.tumblr.com']},
+    {label: 'Weibo', domains: ['weibo.com', 'weibo.cn']},
+    {label: 'Lofter', domains: ['lofter.com']},
+    {label: 'Bilibili', domains: ['bilibili.com'],
+      excludeDomains: ['live.bilibili.com']},
+    {label: 'Patreon', domains: ['patreon.com']},
+    {label: 'Newgrounds', domains: ['newgrounds.com']},
+    {label: 'Itaku', domains: ['itaku.ee']},
+    {label: 'Boosty', domains: ['boosty.to'],
+      excludeDomains: ['images.boosty.to']},
+    {label: 'TikTok', domains: ['tiktok.com']},
+    // Image URLs carry the upload hour in their path.
+    {label: 'Mihuashi', domains: ['mihuashi.com'], imageUrlOk: true},
+    {label: 'Huajia', hosts: ['huajia.163.com']},
+    {label: 'Taittsuu', domains: ['taittsuu.com']},
+    {label: 'Yachiyo Room', domains: ['yachiyo-room.com']},
+    {label: 'Baraag', domains: ['baraag.net']},
+    // Tweet image URLs with no known tweet. The date is the media upload
+    // time, decoded from the snowflake media ID.
+    {label: 'X', hosts: ['pbs.twimg.com', 'video.twimg.com'],
+      imageUrlOk: true},
+    // Forms of supported platforms that their own fetchers cannot handle.
+    {label: 'Pixiv', hosts: ['www.pixiv.net', 'pixiv.net'],
+      path: /^\/novel\/(?:show\.php$|series\/\d+(?:\/|$))/},
+    {label: 'DeviantArt', hosts: ['www.deviantart.com', 'deviantart.com'],
+      path: /^\/deviation\/\d+(?:\/|$)/},
+  ]);
+
+  /**
+   * Path endings of image/video URLs: the ones Danbooru treats as such
+   * (Source::URL#image_url?) plus Tumblr's .pnj/.gifv.
+   * @const {!RegExp}
+   */
+  const MEDIA_PATH_RE =
+    /\.(?:jpe?g|png|gif|webp|webm|avif|mp4|swf|flac|mp3|ogg|wav|pnj|gifv)$/i;
+
+  /**
+   * Returns a Danbooru-fallback descriptor if the URL belongs to a site in
+   * DANBOORU_FALLBACK_SITES, else null.
+   * @param {string} sourceUrl
+   * @return {{type: string, label: string, url: string}|null}
+   */
+  function detectDanbooruFallbackSource(sourceUrl) {
+    let url;
+    try {
+      url = new URL(sourceUrl);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const host = url.hostname;
+    const path = url.pathname;
+    const isMedia = MEDIA_PATH_RE.test(path);
+
+    for (const site of DANBOORU_FALLBACK_SITES) {
+      const hostOk =
+        (site.domains ?? []).some((d) => hostMatches(host, d)) ||
+        (site.hosts ?? []).includes(host);
+      if (!hostOk) continue;
+      if ((site.excludeDomains ?? []).some((d) => hostMatches(host, d))) {
+        continue;
+      }
+      if (site.path && !site.path.test(path)) continue;
+      if (isMedia && !site.imageUrlOk) continue;
+      return {type: 'danbooru', label: site.label, url: sourceUrl};
+    }
     return null;
   }
 
@@ -456,7 +637,9 @@
   function getMediaAssetId() {
     const link =
       document.querySelector('#post-info-size a[href^="/media_assets/"]') ||
-      document.querySelector('a[href^="/media_assets/"]');
+      // Stay inside the Information section: commentary and comments can
+      // contain user-written /media_assets/ links too.
+      document.querySelector('#post-information a[href^="/media_assets/"]');
     if (!link) return null;
 
     const match = link.pathname.match(/\/media_assets\/(\d+)/);
@@ -486,43 +669,86 @@
   let activeRequests = [];
 
   /**
+   * True once the page is being unloaded for good (not just put into the
+   * back/forward cache). No new requests are started after that.
+   * @type {boolean}
+   */
+  let pageUnloading = false;
+
+  /** Cancels every in-flight request started by this page. */
+  function abortActiveRequests() {
+    const requests = activeRequests;
+    activeRequests = [];
+    for (const req of requests) req.abort();
+  }
+
+  /** @const {number} Timeout for GM_xmlhttpRequest calls (ms). */
+  const GM_FETCH_TIMEOUT_MS = 10_000;
+
+  /**
    * Promise wrapper for GM_xmlhttpRequest with abort support.
-   * Returns a handle that resolves to a GmResponse on success or null on
-   * network error / timeout. The returned `abort` function cancels the
-   * in-flight request and is registered on `activeRequests` so that
-   * cleanup() can cancel all pending requests on Turbo navigation.
+   * Resolves to a GmResponse on success, or null on network error, timeout
+   * or abort; it always settles. Its abort function is registered on
+   * `activeRequests` so that cleanup() and pagehide can cancel it.
+   *
+   * The timeout is enforced with our own timer as well: Tampermonkey ignores
+   * `timeout` in fetch mode on Chrome, and `anonymous` switches to fetch mode.
    *
    * @param {string} url
-   * @param {{headers?: Object, label?: string}} [opts]
-   * @return {Promise<?GmResponse>}
+   * @param {{headers: (Object|undefined), label: (string|undefined),
+   *     anonymous: (boolean|undefined)}=} opts - `anonymous` sends no cookies;
+   *     use it for public APIs that need no login.
+   * @return {!Promise<?GmResponse>}
    */
-  function gmFetch(url, {headers = {}, label = ''} = {}) {
-    let handle;
+  function gmFetch(url, {headers = {}, label = '', anonymous = false} = {}) {
+    let resolvePromise;
     const promise = new Promise((resolve) => {
-      handle = GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        headers,
-        timeout: 10000,
-        onload(res) {
-          resolve({
-            ok: res.status >= 200 && res.status < 300,
-            status: res.status,
-            text: res.responseText,
-            finalUrl: res.finalUrl ?? url,
-          });
-        },
-        onerror() {
-          console.warn(`[PostTimeline] ${label} request failed.`);
-          resolve(null);
-        },
-        ontimeout() {
-          console.warn(`[PostTimeline] ${label} request timed out.`);
-          resolve(null);
-        },
-      });
+      resolvePromise = resolve;
     });
-    activeRequests.push({abort: () => handle?.abort?.()});
+    let settled = false;
+    let handle = null;
+    const finish = (value, warning = '') => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (warning) console.warn(`[PostTimeline] ${label} ${warning}`);
+      resolvePromise(value);
+    };
+    const timer = setTimeout(() => {
+      handle?.abort?.();
+      finish(null, 'request timed out.');
+    }, GM_FETCH_TIMEOUT_MS);
+
+    handle = GM_xmlhttpRequest({
+      method: 'GET',
+      url,
+      headers,
+      ...(anonymous ? {anonymous: true} : {}),
+      timeout: GM_FETCH_TIMEOUT_MS,
+      onload(res) {
+        finish({
+          ok: res.status >= 200 && res.status < 300,
+          status: res.status,
+          text: res.responseText,
+          finalUrl: res.finalUrl ?? url,
+        });
+      },
+      onerror() {
+        finish(null, 'request failed.');
+      },
+      ontimeout() {
+        finish(null, 'request timed out.');
+      },
+      onabort() {
+        finish(null);
+      },
+    });
+    activeRequests.push({
+      abort: () => {
+        handle?.abort?.();
+        finish(null);
+      },
+    });
     return promise;
   }
 
@@ -542,12 +768,14 @@
 
   /**
    * Fetches the media asset's created_at date from Danbooru's API.
+   * `only=created_at` trims the response to the one field we read.
    * @param {string} mediaAssetId
    * @return {Promise<string|null>}
    */
   async function fetchMediaAssetDate(mediaAssetId) {
     try {
-      const res = await fetch(`/media_assets/${mediaAssetId}.json`);
+      const res =
+        await fetch(`/media_assets/${mediaAssetId}.json?only=created_at`);
       if (!res.ok) return null;
       const data = await res.json();
       return data.created_at ?? null;
@@ -582,47 +810,57 @@
    * Extracts the creation timestamp from a Twitter/X Snowflake ID.
    * No network request needed — pure bitwise calculation.
    * @param {string} tweetId
-   * @return {string} ISO 8601 date string
+   * @return {string|null} ISO 8601 date string, or null for pre-snowflake IDs
+   *     or out-of-range results.
    */
   function getTwitterTimestamp(tweetId) {
-    const timestampMs = Number((BigInt(tweetId) >> 22n) + TWITTER_EPOCH);
-    return new Date(timestampMs).toISOString();
+    const id = BigInt(tweetId);
+    if (id < TWITTER_SNOWFLAKE_MIN_ID) return null;
+    const timestampMs = Number((id >> 22n) + TWITTER_EPOCH);
+    return normalizeDate(timestampMs);
   }
 
   /**
    * Fetches a Bluesky post's creation date via the public AppView API.
-   * Two-step process: resolve handle to DID, then fetch post thread.
-   * Handles that already start with `did:` skip the first step.
+   * The AppView accepts a handle in the AT-URI and resolves it itself, so the
+   * common case is one request. That is not in the AT-URI spec, so if the
+   * direct request fails, fall back to resolving the handle to a DID first.
    * @param {string} handle - Bluesky handle or DID
    * @param {string} rkey - Post record key
    * @return {Promise<string|null>}
    */
   async function fetchBlueskyDate(handle, rkey) {
-    let did = handle;
-    if (!handle.startsWith('did:')) {
-      const handleRes = await gmFetch(
-        `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
-        {label: 'Bluesky handle resolution'},
-      );
-      if (!handleRes || !handleRes.ok) return null;
-      try {
-        const data = JSON.parse(handleRes.text);
-        if (!data.did) return null;
-        did = data.did;
-      } catch {
-        return null;
-      }
-    }
+    const direct = await fetchBlueskyPostDate(handle, rkey);
+    if (direct || handle.startsWith('did:')) return direct;
 
-    const uri = `at://${did}/app.bsky.feed.post/${rkey}`;
-    const postRes = await gmFetch(
-      `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=0&parentHeight=0`,
-      {label: 'Bluesky post fetch'},
+    const handleRes = await gmFetch(
+      `https://public.api.bsky.app/xrpc/com.atproto.identity.resolveHandle?handle=${encodeURIComponent(handle)}`,
+      {label: 'Bluesky handle resolution', anonymous: true},
     );
-    if (!postRes || !postRes.ok) return null;
+    if (!handleRes || !handleRes.ok) return null;
     try {
-      const data = JSON.parse(postRes.text);
-      return data?.thread?.post?.record?.createdAt ?? null;
+      const did = JSON.parse(handleRes.text).did;
+      return did ? fetchBlueskyPostDate(did, rkey) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fetches a post thread by author (handle or DID) and returns createdAt.
+   * @param {string} author
+   * @param {string} rkey
+   * @return {Promise<string|null>}
+   */
+  async function fetchBlueskyPostDate(author, rkey) {
+    const uri = `at://${author}/app.bsky.feed.post/${rkey}`;
+    const res = await gmFetch(
+      `https://public.api.bsky.app/xrpc/app.bsky.feed.getPostThread?uri=${encodeURIComponent(uri)}&depth=0&parentHeight=0`,
+      {label: 'Bluesky post fetch', anonymous: true},
+    );
+    if (!res || !res.ok) return null;
+    try {
+      return JSON.parse(res.text)?.thread?.post?.record?.createdAt ?? null;
     } catch {
       return null;
     }
@@ -779,7 +1017,7 @@
   async function fetchDeviantArtDate(deviationUrl) {
     const res = await gmFetch(
       `https://backend.deviantart.com/oembed?url=${encodeURIComponent(deviationUrl)}`,
-      {label: 'DeviantArt oEmbed'},
+      {label: 'DeviantArt oEmbed', anonymous: true},
     );
     if (!res) return {date: null};
     if (!res.ok) {
@@ -806,7 +1044,7 @@
   async function fetchPawooDate(statusId) {
     const res = await gmFetch(
       `https://pawoo.net/api/v1/statuses/${statusId}`,
-      {label: 'Pawoo API'},
+      {label: 'Pawoo API', anonymous: true},
     );
     if (!res) return {date: null};
     if (!res.ok) {
@@ -862,10 +1100,22 @@
 
   /**
    * Dispatches to the appropriate source date fetcher based on source type.
+   * Every returned date passes through normalizeDate (single choke point);
+   * other result fields (loginRequired, loginUrl) are preserved unchanged.
    * @param {{type: string, [key: string]: string}} source
    * @return {Promise<SourceDateResult>}
    */
   async function fetchSourceDate(source) {
+    const result = await fetchSourceDateRaw(source);
+    return {...result, date: normalizeDate(result.date)};
+  }
+
+  /**
+   * Unvalidated dispatch to the per-platform fetchers. Use fetchSourceDate.
+   * @param {{type: string, [key: string]: string}} source
+   * @return {Promise<SourceDateResult>}
+   */
+  async function fetchSourceDateRaw(source) {
     switch (source.type) {
       case 'pixiv':
         return fetchPixivDate(source.id);
@@ -894,6 +1144,125 @@
   const CACHE_KEY_PREFIX = 'pt_cache_v1_';
 
   /**
+   * @const {number} Maximum number of cached source dates. Userscript
+   * managers hand a script its whole storage on every page load, so the
+   * cache must stay small (about 100 bytes per entry, ~200 KB at the cap).
+   */
+  const CACHE_MAX_ENTRIES = 2000;
+
+  /** @const {number} Entry count a prune trims the cache down to. */
+  const CACHE_PRUNE_TARGET = 1800;
+
+  /** @const {number} Prune at most once per this many cache writes. */
+  const CACHE_PRUNE_INTERVAL = 50;
+
+  /**
+   * @const {string} GM storage key counting cache writes since the last
+   * prune. Deliberately outside CACHE_KEY_PREFIX so it is not an entry.
+   */
+  const CACHE_WRITE_COUNT_KEY = 'pt_cache_writes';
+
+  /**
+   * A cached source date, stored as an object under a CACHE_KEY_PREFIX key.
+   * @typedef {Object} CacheEntry
+   * @property {?string} d - ISO 8601 date, or null for a negative entry
+   *     ("this source has no date"), which is only valid with an expiry.
+   * @property {number} t - Write time (epoch ms). Legacy v1 values, which
+   *     were plain date strings, read as 0 so pruning removes them first.
+   * @property {number} [x] - Expiry (epoch ms). Absent means no expiry.
+   */
+
+  /**
+   * Reads and validates a cache entry. Accepts the current object format and
+   * legacy v1 plain-string values. Missing, malformed, expired, or invalid
+   * entries read as a miss (null).
+   * @param {string} key
+   * @return {?CacheEntry}
+   */
+  function readCacheEntry(key) {
+    const raw = GM_getValue(key, null);
+    if (typeof raw === 'string') {
+      const d = normalizeDate(raw);
+      return d ? {d, t: 0} : null;
+    }
+    if (!raw || typeof raw !== 'object') return null;
+
+    const hasExpiry = Number.isFinite(raw.x);
+    if (hasExpiry && Date.now() >= raw.x) return null;
+    const t = Number.isFinite(raw.t) ? raw.t : 0;
+    if (raw.d === null) {
+      // A negative entry without an expiry would stick forever; ignore it.
+      return hasExpiry ? {d: null, t, x: raw.x} : null;
+    }
+    const d = typeof raw.d === 'string' ? normalizeDate(raw.d) : null;
+    if (!d) return null;
+    return hasExpiry ? {d, t, x: raw.x} : {d, t};
+  }
+
+  /**
+   * Writes a cache entry and counts the write toward the next prune.
+   * @param {string} key
+   * @param {?string} date - Normalized ISO 8601 date, or null for a negative
+   *     entry. Negative entries are written only when ttlMs is given.
+   * @param {{ttlMs: (number|undefined)}=} opts
+   */
+  function writeCacheEntry(key, date, {ttlMs} = {}) {
+    const hasTtl = Number.isFinite(ttlMs) && ttlMs > 0;
+    if (date === null && !hasTtl) return;
+    const now = Date.now();
+    /** @type {CacheEntry} */
+    const entry = {d: date, t: now};
+    if (hasTtl) entry.x = now + ttlMs;
+    GM_setValue(key, entry);
+    countCacheWrite();
+  }
+
+  /**
+   * Counts a cache write and, every CACHE_PRUNE_INTERVAL writes, schedules a
+   * prune after the current rendering work. The counter lives in GM storage
+   * and is shared by all tabs; an increment lost to a race only delays the
+   * next prune. A missing counter (first run after install or after the
+   * upgrade from the unbounded v1.3 cache) prunes on the first write.
+   */
+  function countCacheWrite() {
+    const stored = GM_getValue(CACHE_WRITE_COUNT_KEY, CACHE_PRUNE_INTERVAL - 1);
+    const count = (Number(stored) || 0) + 1;
+    if (count < CACHE_PRUNE_INTERVAL) {
+      GM_setValue(CACHE_WRITE_COUNT_KEY, count);
+      return;
+    }
+    GM_setValue(CACHE_WRITE_COUNT_KEY, 0);
+    setTimeout(pruneCache, 0);
+  }
+
+  /**
+   * When the cache holds more than CACHE_MAX_ENTRIES entries, deletes the
+   * oldest until CACHE_PRUNE_TARGET remain. Unreadable and expired entries
+   * go first, then legacy v1 entries, then by write time. Does nothing if
+   * the userscript manager lacks GM_listValues / GM_deleteValue.
+   */
+  function pruneCache() {
+    if (typeof GM_listValues !== 'function' ||
+        typeof GM_deleteValue !== 'function') {
+      return;
+    }
+    try {
+      const keys =
+        GM_listValues().filter((k) => k.startsWith(CACHE_KEY_PREFIX));
+      if (keys.length <= CACHE_MAX_ENTRIES) return;
+      const ranked = keys.map((key) => {
+        const entry = readCacheEntry(key);
+        return {key, t: entry ? entry.t : -1};
+      });
+      ranked.sort((a, b) => a.t - b.t);
+      const excess = ranked.length - CACHE_PRUNE_TARGET;
+      for (const {key} of ranked.slice(0, excess)) GM_deleteValue(key);
+    } catch (e) {
+      console.warn('[PostTimeline] cache prune failed:', e);
+    }
+  }
+
+  /**
    * Builds a stable cache key from a source descriptor.
    * @param {{type: string, [key: string]: string}} source
    * @return {string}
@@ -919,7 +1288,8 @@
    * persisted so that logging in (or transient failures recovering) shows
    * fresh data on the next visit instead of a stale unavailable state.
    *
-   * No TTL: per-work publication dates on these platforms are immutable.
+   * No TTL on dates: per-work publication dates on these platforms are
+   * immutable. Total size is bounded by CACHE_MAX_ENTRIES instead.
    *
    * @param {{type: string, [key: string]: string}} source
    * @return {Promise<SourceDateResult>}
@@ -928,12 +1298,318 @@
     if (source.type === 'twitter') return fetchSourceDate(source);
 
     const cacheKey = buildCacheKey(source);
-    const cached = GM_getValue(cacheKey, null);
-    if (cached) return {date: cached};
+    const cached = readCacheEntry(cacheKey);
+    if (cached?.d) return {date: cached.d};
 
     const result = await fetchSourceDate(source);
-    if (result.date) GM_setValue(cacheKey, result.date);
+    if (result.date) writeCacheEntry(cacheKey, result.date);
     return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Danbooru fallback (/source.json published_at)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Platforms whose own lookup can fail (login walls, pre-snowflake tweets,
+   * transient errors) and for which Danbooru also reports published_at.
+   * Fanbox, Fantia, Seiga and ArtStation are absent: Danbooru has no
+   * published_at for them.
+   * @const {!ReadonlySet<string>}
+   */
+  const DANBOORU_FALLBACK_TYPES =
+    new Set(['pixiv', 'twitter', 'bluesky', 'deviantart', 'pawoo']);
+
+  /**
+   * @const {number} Client-side timeout for /source.json (ms). Danbooru
+   * allows 20 s per outbound request and an extractor may make several;
+   * aborting early would only waste the rate-limit point already spent.
+   */
+  const DANBOORU_SOURCE_TIMEOUT_MS = 30_000;
+
+  /** @const {number} How long "Danbooru has no date" is cached (7 days). */
+  const DANBOORU_NO_DATE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+  /**
+   * @const {number} How long a Danbooru 5xx is cached (1 hour). An extractor
+   * that crashes on a URL usually crashes again, and every retry costs a
+   * rate-limit point.
+   */
+  const DANBOORU_ERROR_TTL_MS = 60 * 60 * 1000;
+
+  /**
+   * @const {number} Longer URLs are not looked up at all. They could not be
+   * cached (key size), so a post whose source was set to a long allowlisted
+   * URL would otherwise cost a rate-limit point on every visit. Danbooru's
+   * normalized page URLs are far shorter.
+   */
+  const DANBOORU_MAX_URL_LENGTH = 300;
+
+  /**
+   * @const {string} GM storage key: epoch ms until which no tab sends
+   * /source.json requests.
+   */
+  const SOURCE_BACKOFF_KEY = 'pt_source_backoff_until';
+
+  /** @const {number} Pause after a 429 from /source.json (ms). */
+  const SOURCE_RATE_LIMIT_BACKOFF_MS = 60_000;
+
+  /**
+   * @const {number} Longest pause ever applied (ms). A stored pause further
+   * in the future than this (clock change, bad header) is ignored, so the
+   * fallback cannot be switched off indefinitely.
+   */
+  const SOURCE_BACKOFF_MAX_MS = 5 * 60_000;
+
+  /**
+   * @const {string} GM storage key for the script's own request budget
+   * `{p: points, at: epoch ms}`, shared by all tabs.
+   */
+  const SOURCE_LOCAL_BUDGET_KEY = 'pt_source_budget';
+
+  /**
+   * @const {number} Most /source.json requests the script sends in a burst.
+   * It refills at Danbooru's rate, so on its own the script never takes more
+   * than this from Danbooru's 50-point bucket. This holds even where the
+   * X-Rate-Limit header cannot be read.
+   */
+  const SOURCE_LOCAL_BURST = 30;
+
+  /**
+   * @const {number} Rate-limit points left for the user's own source lookups.
+   * Danbooru's /source.json budget (`sources:show`: 50 burst, 1 point per
+   * 3 s) is shared with the upload page's and post editor's "Fetch source
+   * data" and the commentary fetcher, so the script stops here instead of
+   * draining it.
+   */
+  const SOURCE_BUDGET_RESERVE = 10;
+
+  /** @const {number} Points to let the budget refill to after a pause. */
+  const SOURCE_BUDGET_RESUME_AT = 20;
+
+  /** @const {number} Danbooru refills one point every 3 s (20 per minute). */
+  const SOURCE_POINT_REFILL_MS = 3_000;
+
+  /**
+   * Whether the current Danbooru user is logged in. /source.json rejects
+   * anonymous users, so there is no point sending the request. Reads the
+   * `data-current-user-is-anonymous` attribute Danbooru puts on <body>.
+   * @return {boolean}
+   */
+  function isDanbooruLoggedIn() {
+    return document.body?.dataset.currentUserIsAnonymous !== 'true';
+  }
+
+  /**
+   * Reads the stored pause end, ignoring values beyond the maximum pause.
+   * @return {number} Epoch ms, or 0 if no valid pause is stored.
+   */
+  function readSourceBackoff() {
+    const until = Number(GM_getValue(SOURCE_BACKOFF_KEY, 0)) || 0;
+    return until > Date.now() + SOURCE_BACKOFF_MAX_MS ? 0 : until;
+  }
+
+  /** @return {boolean} True while a rate-limit pause is in effect. */
+  function isSourceBackoffActive() {
+    return readSourceBackoff() > Date.now();
+  }
+
+  /**
+   * Pauses /source.json requests in every tab for `durationMs` (capped at
+   * SOURCE_BACKOFF_MAX_MS), unless a longer pause is already in effect.
+   * @param {number} durationMs
+   */
+  function extendSourceBackoff(durationMs) {
+    const until = Date.now() + Math.min(durationMs, SOURCE_BACKOFF_MAX_MS);
+    if (until > readSourceBackoff()) GM_setValue(SOURCE_BACKOFF_KEY, until);
+  }
+
+  /**
+   * Takes one point from the script's own request budget (SOURCE_LOCAL_BURST
+   * points, refilled one per SOURCE_POINT_REFILL_MS). A lost update from a
+   * cross-tab race costs at most one extra request.
+   * @return {boolean} False if the budget is empty; send no request then.
+   */
+  function takeLocalSourcePoint() {
+    const now = Date.now();
+    const saved = GM_getValue(SOURCE_LOCAL_BUDGET_KEY, null);
+    let points = SOURCE_LOCAL_BURST;
+    if (saved && Number.isFinite(saved.p) && Number.isFinite(saved.at) &&
+        saved.at <= now) {
+      points = Math.min(SOURCE_LOCAL_BURST,
+          saved.p + (now - saved.at) / SOURCE_POINT_REFILL_MS);
+    }
+    if (points < 1) return false;
+    GM_setValue(SOURCE_LOCAL_BUDGET_KEY, {p: points - 1, at: now});
+    return true;
+  }
+
+  /**
+   * Reads the remaining rate-limit points from Danbooru's `X-Rate-Limit`
+   * response header and pauses requests when they drop to the reserve. Only
+   * the point values are used; the keys (which contain the user ID, IP
+   * subnet and session ID) are neither stored nor logged.
+   * @param {!Response} res
+   */
+  function applySourceBudget(res) {
+    const header = res.headers.get('X-Rate-Limit');
+    if (!header) return;
+    let points;
+    try {
+      points = Object.values(JSON.parse(header)?.limits ?? {})
+          .map(Number)
+          .filter(Number.isFinite);
+    } catch {
+      return;
+    }
+    if (!points.length) return;
+    const remaining = Math.min(...points);
+    if (remaining <= SOURCE_BUDGET_RESERVE) {
+      extendSourceBackoff(
+          (SOURCE_BUDGET_RESUME_AT - remaining) * SOURCE_POINT_REFILL_MS);
+    }
+  }
+
+  /**
+   * Resolves once the tab is visible. Tabs opened in the background wait,
+   * so opening dozens of posts at once does not spend the shared budget on
+   * pages nobody is looking at yet.
+   * @return {!Promise<void>}
+   */
+  function waitUntilVisible() {
+    if (document.visibilityState !== 'hidden') return Promise.resolve();
+    return new Promise((resolve) => {
+      const onChange = () => {
+        if (document.visibilityState === 'hidden') return;
+        document.removeEventListener('visibilitychange', onChange);
+        resolve();
+      };
+      document.addEventListener('visibilitychange', onChange);
+    });
+  }
+
+  /**
+   * One /source.json request. JSON only — never /source.js, which returns a
+   * script to execute.
+   * @param {string} pageUrl
+   * @return {!Promise<{date: ?string, negativeTtlMs: (number|undefined)}>}
+   *     `negativeTtlMs` is set when "no date" should be cached.
+   */
+  async function requestDanbooruSourceDate(pageUrl) {
+    const controller = new AbortController();
+    const timer = setTimeout(
+        () => controller.abort(), DANBOORU_SOURCE_TIMEOUT_MS);
+    activeRequests.push({abort: () => controller.abort()});
+    try {
+      const res = await fetch(
+          `/source.json?${new URLSearchParams({url: pageUrl})}`,
+          {signal: controller.signal, headers: {Accept: 'application/json'}});
+      applySourceBudget(res);
+      if (res.status === 429) {
+        // Requests while limited add a penalty, so stop instead of retrying.
+        extendSourceBackoff(SOURCE_RATE_LIMIT_BACKOFF_MS);
+        return {date: null};
+      }
+      if (res.status >= 500) {
+        return {date: null, negativeTtlMs: DANBOORU_ERROR_TTL_MS};
+      }
+      if (!res.ok) return {date: null};
+      const data = await res.json();
+      const date = normalizeDate(data?.published_at);
+      return date ?
+        {date} : {date: null, negativeTtlMs: DANBOORU_NO_DATE_TTL_MS};
+    } catch (e) {
+      console.warn('[PostTimeline] Danbooru source request failed:', e);
+      return {date: null};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Gets a source date from Danbooru's /source.json, with caching. Results
+   * are cached under `danbooru:<url>` (dates and "no date"), except that a
+   * date found for a platform with its own cache key is stored there, so the
+   * next visit skips both lookups.
+   * @param {string} pageUrl - The normalized source URL of the post.
+   * @param {?string=} platformCacheKey - Where to store a found date instead.
+   * @return {!Promise<SourceDateResult>}
+   */
+  async function fetchDanbooruDateCached(pageUrl, platformCacheKey = null) {
+    if (pageUrl.length > DANBOORU_MAX_URL_LENGTH) return {date: null};
+    const cacheKey = `${CACHE_KEY_PREFIX}danbooru:${pageUrl}`;
+    const cached = readCacheEntry(cacheKey);
+    if (cached) return {date: cached.d};
+
+    if (!isDanbooruLoggedIn()) return {date: null};
+    await waitUntilVisible();
+    if (pageUnloading || isSourceBackoffActive() || !takeLocalSourcePoint()) {
+      return {date: null};
+    }
+
+    const {date, negativeTtlMs} = await requestDanbooruSourceDate(pageUrl);
+    if (date) {
+      writeCacheEntry(platformCacheKey ?? cacheKey, date);
+    } else if (negativeTtlMs) {
+      writeCacheEntry(cacheKey, null, {ttlMs: negativeTtlMs});
+    }
+    return {date};
+  }
+
+  /**
+   * Whether the source URL is exactly the page URL Danbooru emits for the
+   * extracted ID. Only then may a date Danbooru found for that URL be stored
+   * under the platform's own cache key, which every post of the same work
+   * reads. Otherwise a crafted source that Danbooru reads differently from
+   * the script (or a Pixiv image URL, whose date is the file's, not the
+   * work's) could overwrite the work's date for good.
+   * @param {{type: string, pageUrl: string, [key: string]: string}} source
+   * @return {boolean}
+   */
+  function isCanonicalPageUrl(source) {
+    switch (source.type) {
+      case 'pixiv':
+        return source.pageUrl === `https://www.pixiv.net/artworks/${source.id}`;
+      case 'bluesky':
+        return source.pageUrl ===
+          `https://bsky.app/profile/${source.handle}/post/${source.rkey}`;
+      case 'pawoo':
+        return new RegExp(
+            `^https://pawoo\\.net/(?:@[\\w.-]+|web/statuses)/${source.id}$`)
+            .test(source.pageUrl);
+      case 'deviantart':
+        // Its cache key is the URL itself, so the two cannot disagree.
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * Resolves the source date for a detected source: the platform's own
+   * lookup first, then Danbooru's source data if that found nothing and
+   * Danbooru supports the platform. Login-required results are returned as
+   * is so the "log in" link still shows.
+   * @param {{type: string, label: string, pageUrl: string,
+   *     [key: string]: string}} source
+   * @param {function(): boolean=} isCurrent - False once the caller's
+   *     init() was superseded; a platform lookup aborted by cleanup() then
+   *     must not trigger a Danbooru request.
+   * @return {!Promise<SourceDateResult>}
+   */
+  async function resolveSourceDate(source, isCurrent = () => true) {
+    if (source.type === 'danbooru') {
+      return fetchDanbooruDateCached(source.url);
+    }
+    const primary = await fetchSourceDateCached(source);
+    if (primary.date || primary.loginRequired || !isCurrent() ||
+        !DANBOORU_FALLBACK_TYPES.has(source.type)) {
+      return primary;
+    }
+    // X has no platform cache key (its date is computed, not fetched).
+    const platformKey =
+      isCanonicalPageUrl(source) ? buildCacheKey(source) : null;
+    return fetchDanbooruDateCached(source.pageUrl, platformKey);
   }
 
   // ---------------------------------------------------------------------------
@@ -1019,10 +1695,20 @@
       }
     });
 
+    // Every way of closing goes through close(), so the document-level
+    // keydown listener is always removed.
+    const onKey = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    const close = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+    };
+
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
     cancelBtn.textContent = 'Cancel';
-    cancelBtn.addEventListener('click', () => overlay.remove());
+    cancelBtn.addEventListener('click', close);
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
@@ -1034,7 +1720,7 @@
           GM_setValue(THRESHOLD_KEYS[f.key], n);
         }
       }
-      overlay.remove();
+      close();
       location.reload();
     });
 
@@ -1042,16 +1728,10 @@
     popover.appendChild(buttons);
 
     // Backdrop click closes; clicks inside popover do not propagate.
-    overlay.addEventListener('click', () => overlay.remove());
+    overlay.addEventListener('click', close);
     popover.addEventListener('click', (e) => e.stopPropagation());
 
     // Escape key closes.
-    const onKey = (e) => {
-      if (e.key === 'Escape') {
-        overlay.remove();
-        document.removeEventListener('keydown', onKey);
-      }
-    };
     document.addEventListener('keydown', onKey);
 
     overlay.appendChild(popover);
@@ -1094,18 +1774,62 @@
     const tip = document.createElement('span');
     tip.className = 'pt-tip';
     tip.textContent = absTime;
-
-    if (deltaText) {
-      const deltaSpan = document.createElement('span');
-      deltaSpan.className = 'pt-tip-delta' +
-        (color === 'red' ? ' pt-tip-delta--red' :
-         color === 'green' ? ' pt-tip-delta--green' : '');
-      deltaSpan.textContent = `(${deltaText})`;
-      tip.appendChild(deltaSpan);
-    }
+    appendTooltipDelta(tip, deltaText, color);
 
     wrapper.appendChild(tip);
     return wrapper;
+  }
+
+  /**
+   * Appends the abbreviated delta (e.g. "(12y before Asset)") to a `.pt-tip`
+   * element. Does nothing when deltaText is empty.
+   * @param {!Element} tip - The `.pt-tip` span.
+   * @param {string|null} deltaText
+   * @param {'red'|'green'|null} color
+   */
+  function appendTooltipDelta(tip, deltaText, color) {
+    if (!deltaText) return;
+    const deltaSpan = document.createElement('span');
+    deltaSpan.className = 'pt-tip-delta' +
+      (color === 'red' ? ' pt-tip-delta--red' :
+       color === 'green' ? ' pt-tip-delta--green' : '');
+    deltaSpan.textContent = `(${deltaText})`;
+    tip.appendChild(deltaSpan);
+  }
+
+  /**
+   * Computes the tooltip deltas and colors for the Source and Asset rows.
+   * A delta needs both of its dates; colors need all three.
+   * @param {?string} sourceDate
+   * @param {?string} assetDate
+   * @param {?string} postDate
+   * @return {{source: {deltaText: ?string, color: ?string},
+   *     asset: {deltaText: ?string, color: ?string}}}
+   */
+  function computeTooltipDeltas(sourceDate, assetDate, postDate) {
+    const source = {deltaText: null, color: null};
+    const asset = {deltaText: null, color: null};
+
+    if (sourceDate && assetDate) {
+      const srcToAssetMs =
+        new Date(assetDate).getTime() - new Date(sourceDate).getTime();
+      const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
+      source.deltaText =
+        `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
+    }
+    if (assetDate && postDate) {
+      const assetToPostMs =
+        new Date(postDate).getTime() - new Date(assetDate).getTime();
+      const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
+      asset.deltaText =
+        `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
+    }
+    if (sourceDate && assetDate && postDate) {
+      const colors = determineDeltaColors(sourceDate, assetDate, postDate);
+      source.color = colors.sourceColor;
+      asset.color = colors.assetColor;
+    }
+    return {source, asset};
   }
 
   /**
@@ -1160,7 +1884,7 @@
           loginLink.textContent = '(log in)';
           loginLink.href = loginOpts.loginUrl;
           loginLink.target = '_blank';
-          loginLink.rel = 'noopener';
+          loginLink.rel = 'noopener noreferrer';
           li.appendChild(loginLink);
         }
       } else {
@@ -1265,127 +1989,191 @@
   let initGeneration = 0;
 
   /**
-   * Clears the periodic refresh interval and cancels any in-flight requests
-   * started by init(). Called on Turbo navigation (turbo:before-visit) and
-   * at the start of each init() to ensure no stale state carries over.
+   * Clears the periodic refresh interval, cancels any in-flight requests
+   * started by init(), and bumps the generation so late results of the
+   * previous init() are discarded. Called on Turbo navigation
+   * (turbo:before-visit) and at the start of each init() to ensure no stale
+   * state carries over, even when that init() then exits early.
    */
   function cleanup() {
+    initGeneration++;
     if (refreshIntervalId !== null) {
       clearInterval(refreshIntervalId);
       refreshIntervalId = null;
     }
-    for (const req of activeRequests) req.abort();
-    activeRequests = [];
+    abortActiveRequests();
   }
 
   /**
-   * Main orchestrator. Detects the source platform, fetches dates in parallel,
-   * inserts timeline rows, and starts the 60s refresh interval.
+   * Cancels in-flight requests when the page is unloaded. GM_xmlhttpRequest
+   * runs in the extension, so without this its requests outlive the page.
+   * A page entering the back/forward cache (`persisted`) keeps its requests
+   * and refresh timer, so the timeline is complete when the user returns.
+   * @param {!PageTransitionEvent} e
+   */
+  function onPageHide(e) {
+    if (e.persisted) return;
+    pageUnloading = true;
+    abortActiveRequests();
+  }
+
+  /**
+   * Runs an async lookup and turns a thrown error into `fallback`, so one
+   * failing row cannot take the other row down with it.
+   * @template T
+   * @param {function(): !Promise<T>} lookup
+   * @param {T} fallback
+   * @param {string} what - Name used in the warning.
+   * @return {!Promise<T>}
+   */
+  async function settleLookup(lookup, fallback, what) {
+    try {
+      return await lookup();
+    } catch (e) {
+      console.warn(`[PostTimeline] ${what} failed:`, e);
+      return fallback;
+    }
+  }
+
+  /**
+   * Main orchestrator. Detects the source platform, annotates the Post row,
+   * fetches the Asset and Source dates in parallel and renders each row as
+   * soon as its own date arrives. Once both are in, adds the deltas to the
+   * tooltips and starts the 60s refresh interval.
    * Uses a generation counter to discard stale results from Turbo navigation.
    */
   async function init() {
-    cleanup();
+    /** @type {?HTMLElement} */
+    let sourceLoadingRow = null;
+    /** @type {?HTMLElement} */
+    let assetLoadingRow = null;
+    /** @type {string} */
+    let sourceLabel = '';
+    try {
+      // Guard against duplicate execution on the same page (e.g. turbo:load
+      // + direct call). Checked before cleanup() so a second call does not
+      // cancel the first one's lookups and leave its rows at "loading...".
+      if (document.querySelector('#pt-source-row')) return;
 
-    // Guard against duplicate execution (e.g. turbo:load + direct call).
-    if (document.querySelector('#pt-source-row')) return;
+      cleanup();
+      const gen = initGeneration;
 
-    injectStyles();
+      injectStyles();
 
-    const source = detectSource();
-    if (!source) return;
+      const source = detectSource();
+      if (!source) return;
 
-    const mediaAssetId = getMediaAssetId();
+      const mediaAssetId = getMediaAssetId();
 
-    const dateRow = findDateRow();
-    if (!dateRow) {
-      console.warn('[PostTimeline] Date row not found in Information section.');
-      return;
-    }
+      const dateRow = findDateRow();
+      if (!dateRow) {
+        console.warn('[PostTimeline] Date row not found in Information section.');
+        return;
+      }
 
-    const gen = ++initGeneration;
+      // Insert loading placeholders BEFORE the Date row to establish chronological order:
+      // Source (oldest) -> Asset -> Date (newest, Danbooru's own row)
+      sourceLabel = source.label;
+      sourceLoadingRow = createSourceRow(source.label, 'loading');
+      assetLoadingRow = createAssetRow('loading');
+      dateRow.before(sourceLoadingRow, assetLoadingRow);
 
-    // Insert loading placeholders BEFORE the Date row to establish chronological order:
-    // Source (oldest) -> Asset -> Date (newest, Danbooru's own row)
-    const sourceLoadingRow = createSourceRow(source.label, 'loading');
-    const assetLoadingRow = createAssetRow('loading');
-    dateRow.before(sourceLoadingRow, assetLoadingRow);
+      // The post date is already on the page, so the Post row (Danbooru's
+      // Date row, renamed and given our relative time) needs no waiting.
+      // Read the title before annotateDateRow removes it.
+      const postTimeEl = dateRow.querySelector('time[datetime]');
+      const postDate =
+        parseDanbooruTimeTitle(postTimeEl?.getAttribute('title') ?? null);
+      const postWrapper = postDate ? annotateDateRow(dateRow, postDate) : null;
 
-    // Fetch both dates in parallel.
-    const [assetDate, sourceResult] = await Promise.all([
-      mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : Promise.resolve(null),
-      fetchSourceDateCached(source),
-    ]);
-    const sourceDate = sourceResult.date;
-    const loginOpts = sourceResult.loginRequired
-      ? {loginRequired: true, loginUrl: sourceResult.loginUrl}
-      : null;
+      // Fetch both dates in parallel; each row renders as soon as its own
+      // date arrives, without deltas (those need both dates).
+      /** @type {?HTMLElement} */
+      let assetRow = null;
+      /** @type {?HTMLElement} */
+      let sourceRow = null;
+      const isCurrent = () => gen === initGeneration;
 
-    // Discard results if a newer init() has started (Turbo navigation during fetch).
-    if (gen !== initGeneration) return;
-
-    // Get post date for tooltip delta calculations.
-    const postTimeEl = dateRow.querySelector('time[datetime]');
-    const postTitleStr = postTimeEl?.getAttribute('title') ?? null;
-    const postDate = parseDanbooruTimeTitle(postTitleStr);
-
-    // Calculate tooltip deltas and colors.
-    /** @type {{deltaText: string|null, color: string|null}} */
-    const sourceTooltipOpts = {deltaText: null, color: null};
-    /** @type {{deltaText: string|null, color: string|null}} */
-    const assetTooltipOpts = {deltaText: null, color: null};
-
-    if (sourceDate && assetDate) {
-      const srcToAssetMs =
-        new Date(assetDate).getTime() - new Date(sourceDate).getTime();
-      const srcDir = srcToAssetMs >= 0 ? 'before' : 'after';
-      sourceTooltipOpts.deltaText =
-        `${formatDeltaAbbrev(sourceDate, assetDate)} ${srcDir} Asset`;
-    }
-    if (assetDate && postDate) {
-      const assetToPostMs =
-        new Date(postDate).getTime() - new Date(assetDate).getTime();
-      const assetDir = assetToPostMs >= 0 ? 'before' : 'after';
-      assetTooltipOpts.deltaText =
-        `${formatDeltaAbbrev(assetDate, postDate)} ${assetDir} Post`;
-    }
-    if (sourceDate && assetDate && postDate) {
-      const colors = determineDeltaColors(sourceDate, assetDate, postDate);
-      sourceTooltipOpts.color = colors.sourceColor;
-      assetTooltipOpts.color = colors.assetColor;
-    }
-
-    // Replace loading placeholders with real data.
-    const newSourceRow = createSourceRow(source.label, sourceDate, sourceTooltipOpts, loginOpts);
-    const newAssetRow = createAssetRow(assetDate, assetTooltipOpts);
-    sourceLoadingRow.replaceWith(newSourceRow);
-    assetLoadingRow.replaceWith(newAssetRow);
-
-    // Annotate Danbooru's Date row (rename label + consistent relative time).
-    const postWrapper = postDate ? annotateDateRow(dateRow, postDate) : null;
-
-    // Keep all three rows' relative times in sync (all display "ago").
-    const sourceTooltipEl = newSourceRow.querySelector('.pt-tooltip');
-    const assetTooltipEl = newAssetRow.querySelector('.pt-tooltip');
-
-    if ((sourceTooltipEl && sourceDate) || (assetTooltipEl && assetDate) ||
-        (postWrapper && postDate)) {
-      refreshIntervalId = setInterval(() => {
-        if (sourceTooltipEl && sourceDate) {
-          sourceTooltipEl.firstChild.textContent = formatRelativeTime(sourceDate);
+      const assetTask = settleLookup(
+          async () => mediaAssetId ? fetchMediaAssetDate(mediaAssetId) : null,
+          null, 'Asset lookup',
+      ).then((date) => {
+        if (isCurrent() && assetLoadingRow.isConnected) {
+          assetRow = createAssetRow(date);
+          assetLoadingRow.replaceWith(assetRow);
         }
-        if (assetTooltipEl && assetDate) {
-          assetTooltipEl.firstChild.textContent = formatRelativeTime(assetDate);
+        return date;
+      });
+
+      const sourceTask = settleLookup(
+          () => resolveSourceDate(source, isCurrent), {date: null},
+          'Source lookup',
+      ).then((result) => {
+        if (isCurrent() && sourceLoadingRow.isConnected) {
+          const loginOpts = result.loginRequired ?
+            {loginRequired: true, loginUrl: result.loginUrl} : null;
+          sourceRow =
+            createSourceRow(source.label, result.date, undefined, loginOpts);
+          sourceLoadingRow.replaceWith(sourceRow);
         }
-        if (postWrapper && postDate) {
-          postWrapper.firstChild.textContent = formatRelativeTime(postDate);
-        }
-      }, 60_000);
+        return result;
+      });
+
+      const [assetDate, sourceResult] =
+        await Promise.all([assetTask, sourceTask]);
+      const sourceDate = sourceResult.date;
+
+      // Discard results if a newer init() has started (Turbo navigation during fetch).
+      if (!isCurrent()) return;
+
+      // Both dates are in: add deltas and colors to the existing tooltips.
+      const deltas = computeTooltipDeltas(sourceDate, assetDate, postDate);
+      const sourceTip = sourceRow?.querySelector('.pt-tip');
+      const assetTip = assetRow?.querySelector('.pt-tip');
+      if (sourceTip) {
+        appendTooltipDelta(
+            sourceTip, deltas.source.deltaText, deltas.source.color);
+      }
+      if (assetTip) {
+        appendTooltipDelta(
+            assetTip, deltas.asset.deltaText, deltas.asset.color);
+      }
+
+      // Keep all three rows' relative times in sync (all display "ago").
+      const sourceTooltipEl = sourceRow?.querySelector('.pt-tooltip');
+      const assetTooltipEl = assetRow?.querySelector('.pt-tooltip');
+
+      if ((sourceTooltipEl && sourceDate) || (assetTooltipEl && assetDate) ||
+          (postWrapper && postDate)) {
+        refreshIntervalId = setInterval(() => {
+          if (sourceTooltipEl && sourceDate) {
+            sourceTooltipEl.firstChild.textContent = formatRelativeTime(sourceDate);
+          }
+          if (assetTooltipEl && assetDate) {
+            assetTooltipEl.firstChild.textContent = formatRelativeTime(assetDate);
+          }
+          if (postWrapper && postDate) {
+            postWrapper.firstChild.textContent = formatRelativeTime(postDate);
+          }
+        }, 60_000);
+      }
+    } catch (e) {
+      console.warn('[PostTimeline] init failed:', e);
+      if (sourceLoadingRow?.isConnected) {
+        sourceLoadingRow.replaceWith(createSourceRow(sourceLabel, null));
+      }
+      if (assetLoadingRow?.isConnected) {
+        assetLoadingRow.replaceWith(createAssetRow(null));
+      }
     }
   }
 
   // Turbo lifecycle: clean up interval on navigation, re-init on load.
+  // Danbooru does not use Turbo today (every post is a full page load), so
+  // these never fire; they are kept because they are harmless.
   document.addEventListener('turbo:before-visit', cleanup);
   document.addEventListener('turbo:load', init);
+  window.addEventListener('pagehide', onPageHide);
 
   // Register a Tampermonkey menu entry for editing color thresholds.
   // Guarded because GM_registerMenuCommand is not part of @grant none scripts

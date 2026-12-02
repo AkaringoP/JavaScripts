@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.0.2
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -801,19 +801,26 @@
 	var PAGE_CELL = ".manga-page";
 	var MAIN_BOX = ".work-main-image";
 	function readPage(link, artworkId, signature) {
-		const picture = link.querySelector("img");
-		const address = picture?.getAttribute("src") ?? "";
-		const named = parsePixivImage(address);
-		const page = named?.artworkId === artworkId ? named.page : null;
-		if (picture === null || page === null) return null;
-		const cell = findCell(picture, link);
+		const found = Array.from(link.querySelectorAll("img")).flatMap((img) => {
+			const address = img.getAttribute("src") ?? "";
+			const named = parsePixivImage(address);
+			return named?.artworkId === artworkId && named.page !== null ? [{
+				img,
+				address,
+				named,
+				page: named.page
+			}] : [];
+		})[0];
+		if (found === void 0) return null;
+		const { img: picture, address, named, page } = found;
+		const cell = link.closest(PAGE_CELL) ?? findCell(picture, link);
 		return {
 			kind: "page",
 			key: link,
 			artworkId,
 			cell,
 			picture: address,
-			date: named?.date ?? null,
+			date: named.date,
 			pageCount: cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
 			pageOfWork: page,
 			signature
@@ -1605,7 +1612,7 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
@@ -1729,8 +1736,8 @@
 	var ZOOM = ".illust-details-big";
 	var ZOOMED_PICTURE = `${ZOOM} img.scaled-image`;
 	var ZOOM_CONTROLS = `${ZOOM} .zoom-controls`;
-	var PAGES = "#manga-viewer";
-	var VIEWED_PAGES = `${PAGES} .page-container`;
+	var PAGES$1 = "#manga-viewer";
+	var VIEWED_PAGES = `${PAGES$1} .page-container`;
 	function zoomedSignature(img, currentArtworkId, pageCount) {
 		return [
 			currentArtworkId,
@@ -1776,7 +1783,7 @@
 			cell: container,
 			picture: found.address,
 			date: found.named?.date ?? null,
-			pageCount: container.closest(PAGES)?.querySelectorAll("#manga-viewer .page-container").length ?? 1,
+			pageCount: container.closest(PAGES$1)?.querySelectorAll("#manga-viewer .page-container").length ?? 1,
 			pageOfWork: page,
 			signature
 		};
@@ -1786,7 +1793,7 @@
 	var MAIN_PICTURE = "img.work-thumb";
 	var MAIN_IN_VIEW = `${VIEW} ${MAIN_PICTURE}`;
 	`${VIEW}`;
-	var PAGE_PICTURES = ".manga-page img";
+	var PAGES = ".manga-page";
 	function summarySignature(row, currentArtworkId) {
 		const main = row.closest(VIEW)?.querySelector(MAIN_PICTURE);
 		return [
@@ -1800,7 +1807,10 @@
 		const cell = Array.from(view?.children ?? []).find((child) => child instanceof HTMLElement && child.contains(row));
 		if (view === null || cell === void 0) return null;
 		const main = view.querySelector(MAIN_PICTURE);
-		const pages = Array.from(view.querySelectorAll(PAGE_PICTURES));
+		const pages = Array.from(view.querySelectorAll(PAGES)).flatMap((page) => {
+			const picture = Array.from(page.querySelectorAll("img")).find((img) => parsePixivImage(img.getAttribute("src") ?? "") !== null);
+			return picture === void 0 ? [] : [picture];
+		});
 		const shown = main === null ? pages.map((img) => parseArtworkPage(img.closest("a")?.href ?? "")) : [main.getAttribute("data-tx")];
 		if (shown.length === 0 || shown.some((id) => id !== currentArtworkId)) return null;
 		const named = [...main === null ? [] : [main], ...pages].map((img) => parsePixivImage(img.getAttribute("src") ?? "")).find((image) => image?.artworkId === currentArtworkId);
@@ -1836,10 +1846,10 @@
 			key: img,
 			artworkId: currentArtworkId,
 			cell,
-			picture: address,
+			picture: pageCount > 1 ? null : address,
 			date: own?.date ?? null,
 			pageCount,
-			pageOfWork: pageCount > 1 ? own?.page ?? null : null,
+			pageOfWork: null,
 			signature
 		};
 	}
@@ -2282,11 +2292,11 @@
 	}
 	function main() {
 		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v1.0.0 idle: not a mobile browser`);
+			console.info(`[PDSU] v1.0.2 idle: not a mobile browser`);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.0.0";
-		console.info(`[PDSU] v1.0.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.0.2";
+		console.info(`[PDSU] v1.0.2 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

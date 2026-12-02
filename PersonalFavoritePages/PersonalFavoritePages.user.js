@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Danbooru Personal Favorite Pages
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      1.1.1
 // @description  Save frequently used Danbooru pages per account, with memos, a custom order and quick navigation.
 // @author       AkaringoP
 // @license      MIT
 // @match        *://danbooru.donmai.us/*
 // @icon         https://danbooru.donmai.us/favicon.ico
-// @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PersonalFavoritePages/PersonalFavoritePages.user.js
-// @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PersonalFavoritePages/PersonalFavoritePages.user.js
+// @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/build/PersonalFavoritePages.user.js
+// @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/build/PersonalFavoritePages.user.js
 // @run-at       document-start
 // @grant        none
 // ==/UserScript==
@@ -51,6 +51,8 @@
   /** Tombstones older than this are purged (PLAN D1-6). */
   const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
+  /** @typedef {{code: string, shiftKey: boolean}} Hotkey */
+
   // The hotkeys are fixed (Resolved 57); only the order is ever stored
   // (readSettings).
   const DEFAULT_SETTINGS = Object.freeze({
@@ -59,6 +61,9 @@
     defaultSort: 'custom',
     // Ignored by the custom order, which has a single direction (PLAN D8).
     defaultSortDir: 'desc',
+    // The memo band over a saved page (A1); Help has the box that turns it
+    // off.
+    showMemoBand: true,
   });
 
   // --- Save-scope rules (PLAN D13, Resolved 11) -----------------------------
@@ -120,7 +125,10 @@
   // Page types (PLAN D3, Resolved 24). Danbooru's API help: an index (list)
   // is a plural collection path without an id, a show (single record) adds
   // the id, and searches go in search[...] parameters.
-  /** Single records; first match wins. */
+  /**
+   * Single records; first match wins.
+   * @type {!ReadonlyArray<[string, !RegExp]>}
+   */
   const ITEM_TYPES = Object.freeze([
     ['post', /^\/posts\/\d+$/],
     ['pool', /^\/pools\/\d+$/],
@@ -246,6 +254,7 @@
   const NAV_LINK_ID = 'nav-favorite-pages';
   const NAV_SAVE_ID = 'nav-favorite-pages-save';
   const NAV_PANEL_ID = 'nav-favorite-pages-panel';
+  const MEMO_BAND_ID = 'pfp-memo-band';
   /** Danbooru's phone breakpoint (020_base.scss: width <= 660px). */
   const MOBILE_QUERY = '(max-width: 660px)';
   // Danbooru names subnav links subnav-<text> (subnav_link_to).
@@ -952,6 +961,83 @@
 
     .pfp-saved .pfp-bookmark-plus {
       display: none;
+    }
+
+    /* Memo band (A1): a saved page's memo at the top of #page, one line
+       tall until opened. Danbooru's notice colours make it read as a note
+       in every theme; its buttons drop the global button look, as the
+       navbar's do. */
+    .pfp-memo-band {
+      display: flex;
+      align-items: flex-start;
+      gap: 2px;
+      box-sizing: border-box;
+      margin: 0 0 var(--pfp-gap);
+      padding: 2px;
+      border: 1px solid var(--notice-info-border-color);
+      border-radius: var(--pfp-radius);
+      background: var(--notice-info-background);
+      color: var(--text-color);
+      font-size: 0.9em;
+      line-height: 1.5;
+    }
+
+    .pfp-memo-band button {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      margin: 0;
+      padding: 2px 6px;
+      border: 0;
+      border-radius: var(--pfp-radius);
+      background: transparent;
+      box-shadow: none;
+      color: var(--link-color);
+      font: inherit;
+      line-height: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .pfp-memo-band button:hover,
+    .pfp-memo-band button:active {
+      background: transparent;
+      box-shadow: none;
+      color: var(--link-hover-color);
+    }
+
+    .pfp-memo-band button:focus-visible {
+      outline: 2px solid var(--focus-ring-color);
+      outline-offset: -2px;
+    }
+
+    .pfp-memo-band .pfp-memo-band-toggle,
+    .pfp-memo-band .pfp-memo-band-toggle:hover {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: var(--text-color);
+    }
+
+    .pfp-memo-band .pfp-icon {
+      width: 1.15em;
+      height: 1.5em;
+      color: var(--link-color);
+    }
+
+    .pfp-memo-band-text {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .pfp-memo-band-open .pfp-memo-band-text {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .pfp-memo-band .pfp-memo-band-action {
+      flex: none;
     }
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1796,6 +1882,22 @@
         min-height: 44px;
       }
 
+      /* Touch-sized buttons; the shut band centres its one line in
+         them, the open one keeps its lines from the top. */
+      .pfp-memo-band {
+        align-items: center;
+      }
+
+      .pfp-memo-band button {
+        align-items: center;
+        min-height: 44px;
+      }
+
+      .pfp-memo-band.pfp-memo-band-open,
+      .pfp-memo-band.pfp-memo-band-open button {
+        align-items: flex-start;
+      }
+
       /* Phone menu: [save] Favorite Pages ... [panel]. The row takes the
          rest of its line and the panel button, which slides the drawer in
          from that side, goes to the right end (Resolved 39). */
@@ -1883,7 +1985,7 @@
    * aborted so partial writes roll back. `work` may await IndexedDB requests
    * but nothing else, or the transaction auto-commits early.
    * @param {string} storeName
-   * @param {string} mode 'readonly' or 'readwrite'.
+   * @param {IDBTransactionMode} mode 'readonly' or 'readwrite'.
    * @param {function(!IDBObjectStore): *} work
    * @return {!Promise<*>}
    */
@@ -2048,7 +2150,7 @@
    * tab saved the same URL first, updates that record instead of failing on
    * the unique index. New and revived entries go to the top (Resolved 7).
    * @param {number} userId
-   * @param {{url: string, title: string, memo: (string|undefined)}} fields
+   * @param {{url: string, title: string, memo?: string}} fields
    * @return {!Promise<!Object>} The stored record.
    */
   async function savePage(userId, {url, title, memo = ''}) {
@@ -2096,8 +2198,8 @@
    * it the tombstone is dropped so the unique index stays satisfied.
    * @param {number} userId
    * @param {string} id
-   * @param {{url: (string|undefined), title: (string|undefined),
-   *     memo: (string|undefined)}} changes
+   * @param {{url?: string, title?: string,
+   *     memo?: string}} changes
    * @return {!Promise<!Object>} The stored record.
    */
   async function updatePage(userId, id, changes) {
@@ -2263,11 +2365,11 @@
   }
 
   /**
-   * The settings a stored row gives. Only the order last picked is ever
-   * stored (Resolved 37); the hotkeys stay the defaults, as there is no
-   * Settings window to change them (Resolved 57). Anything unknown or
-   * damaged in the row falls back to its default, so it cannot break the
-   * list (Resolved 60).
+   * The settings a stored row gives. Only the order last picked (Resolved
+   * 37) and the memo band's switch (A1) are ever stored; the hotkeys stay
+   * the defaults, as there is no Settings window to change them (Resolved
+   * 57). Anything unknown or damaged in the row falls back to its default,
+   * so it cannot break the list (Resolved 60).
    * @param {*} stored
    * @return {!Object}
    */
@@ -2280,13 +2382,16 @@
       defaultSort: knownSort ? row.defaultSort : DEFAULT_SETTINGS.defaultSort,
       defaultSortDir: knownDir ?
           row.defaultSortDir : DEFAULT_SETTINGS.defaultSortDir,
+      showMemoBand: typeof row.showMemoBand === 'boolean' ?
+          row.showMemoBand : DEFAULT_SETTINGS.showMemoBand,
     };
   }
 
   /**
-   * Stores the order last picked, the only setting kept (Resolved 37).
-   * @param {{defaultSort: (string|undefined),
-   *     defaultSortDir: (string|undefined)}} partial
+   * Stores the order last picked or the memo band's switch, the only
+   * settings kept (Resolved 37, A1).
+   * @param {{defaultSort?: string, defaultSortDir?: string,
+   *     showMemoBand?: boolean}} partial
    * @return {!Promise<!Object>} The full settings now in effect.
    */
   function saveSettings(partial) {
@@ -2297,6 +2402,7 @@
       await requestToPromise(store.put({key: SETTINGS_KEY, value: {
         defaultSort: next.defaultSort,
         defaultSortDir: next.defaultSortDir,
+        showMemoBand: next.showMemoBand,
       }}));
       return next;
     });
@@ -2347,8 +2453,8 @@
    * REJECT_MESSAGES key.
    * @typedef {{
    *   ok: boolean,
-   *   url: (string|undefined),
-   *   reason: (string|undefined),
+   *   url?: string,
+   *   reason?: string,
    * }} UrlCheck
    */
 
@@ -2549,7 +2655,9 @@
         return '';
       }
     };
-    return [...document.querySelectorAll('form.search-form')].find(
+    const forms = /** @type {!NodeListOf<!HTMLFormElement>} */ (
+        document.querySelectorAll('form.search-form'));
+    return [...forms].find(
         (form) =>
           (form.getAttribute('method') || 'get').toLowerCase() === 'get' &&
           form.querySelector('[type="submit"]') !== null &&
@@ -2568,8 +2676,9 @@
     const form = findSearchForm();
     if (!form) return '';
     const params = new URL(url).searchParams;
-    const fields = form.querySelectorAll(
-        'input[type="text"][name], input[type="search"][name]');
+    const fields = /** @type {!NodeListOf<!HTMLInputElement>} */ (
+        form.querySelectorAll(
+            'input[type="text"][name], input[type="search"][name]'));
     for (const field of fields) {
       const value = (params.get(field.name) || '').trim();
       if (value) return value;
@@ -2749,11 +2858,14 @@
   /**
    * Builds an element without innerHTML, so saved titles and memos (which
    * may come from another user's file, PLAN D10) always render as text.
-   * @param {string} tag
+   * The return type follows the tag name, so a form control comes back as
+   * itself (`.value`, `.checked`) for the type checker.
+   * @template {keyof HTMLElementTagNameMap} K
+   * @param {K} tag
    * @param {!Object=} props `className`, `text`, `on<event>` listeners, or
    *     attributes (true sets an empty attribute; false and null are skipped).
    * @param {!Array<?(!Node|string)>=} children Null entries are skipped.
-   * @return {!HTMLElement}
+   * @return {!HTMLElementTagNameMap[K]}
    */
   function makeElement(tag, props = {}, children = []) {
     const node = document.createElement(tag);
@@ -2786,7 +2898,7 @@
    * a dialog could sit half under the keyboard or off the side
    * (Resolved 45).
    * @param {!HTMLElement} overlay
-   * @return {function()} Stops following.
+   * @return {function(): void} Stops following.
    */
   function fitToVisualViewport(overlay) {
     const viewport = window.visualViewport;
@@ -2826,9 +2938,12 @@
    * @param {!Element} container
    */
   function trapFocus(event, container) {
-    const focusable = [...container.querySelectorAll(
-        'input, textarea, select, button, a[href]:not([tabindex="-1"])')]
-        .filter((node) => !node.disabled);
+    // Typed as buttons: only `disabled` (undefined on links) and focus()
+    // are read.
+    const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
+        container.querySelectorAll(
+            'input, textarea, select, button, a[href]:not([tabindex="-1"])'));
+    const focusable = [...controls].filter((node) => !node.disabled);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -2847,7 +2962,7 @@
    * Shows a short message at the top right; a new one replaces the last.
    * Works on JSON documents too, where Danbooru's styles are absent.
    * @param {string} message
-   * @param {{error: (boolean|undefined), long: (boolean|undefined)}=} options
+   * @param {{error?: boolean, long?: boolean}=} options
    *     `long` keeps a notice up as long as an error, to be read in full.
    */
   function showToast(message, {error = false, long = false} = {}) {
@@ -2904,7 +3019,7 @@
 
   /** Set while a dialog is being prepared, so a double press opens one. */
   let saveDialogPending = false;
-  /** @type {?function()} Tears down the open save dialog. */
+  /** @type {?function(): void} Tears down the open save dialog. */
   let activeDialogClose = null;
 
   function closeSaveDialog() {
@@ -2917,8 +3032,8 @@
    * to the part of the screen that shows, focus handed back on close. It
    * takes the save dialog's slot, so pagehide closes it as well.
    * @param {{heading: string, body: !Array<?Node>, buttons: !Array<?Node>,
-   *     onClose: (function()|undefined),
-   *     closeText: (string|undefined)}} spec Buttons in Danbooru's order
+   *     onClose?: function(): void,
+   *     closeText?: string}} spec Buttons in Danbooru's order
    *     (primary first); Cancel (or `closeText`) is added at the end.
    *     `onClose` runs however the modal closes.
    * @return {?function()} Closes the modal; null when another overlay is
@@ -2987,8 +3102,10 @@
     document.body.appendChild(overlay);
     stopFitting = fitToVisualViewport(overlay);
     // The first control that shows (a hidden file input cannot take it).
-    const first = [...form.querySelectorAll('input, select, textarea, button')]
-        .find((node) => !node.hidden && !node.disabled);
+    // Typed as buttons: only hidden, disabled and focus() are read.
+    const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
+        form.querySelectorAll('input, select, textarea, button'));
+    const first = [...controls].find((node) => !node.hidden && !node.disabled);
     if (first) first.focus();
     return close;
   }
@@ -2999,8 +3116,8 @@
    * entry point (hotkey, buttons, menus) is about one specific page; only the
    * list page's Add URL and edit actions pass `editable` (Resolved 20). An
    * empty `url` with `editable` gives the Add URL form (D5).
-   * @param {{url: (string|undefined), title: (string|undefined),
-   *     memo: (string|undefined), editable: (boolean|undefined)}=} options
+   * @param {{url?: string, title?: string,
+   *     memo?: string, editable?: boolean}=} options
    *     `url` must already be sanitized; `title` and `memo` are suggestions
    *     for a new entry.
    * @return {!Promise<void>}
@@ -3025,7 +3142,8 @@
   }
 
   /**
-   * @param {string} tag 'label' around a form control, 'div' around text.
+   * @param {'label'|'div'} tag 'label' around a form control, 'div' around
+   *     text.
    * @param {string} label
    * @param {...?Node} controls
    * @return {!HTMLElement}
@@ -3340,7 +3458,10 @@
   // === Quick-jump popover (PLAN D7) =========================================
   // ==========================================================================
 
-  /** @type {?function()} Tears down the open popover. */
+  /**
+   * Tears down the open popover.
+   * @type {?function({leaveHistory?: boolean}=): void}
+   */
   let activePopoverClose = null;
 
   /** For pagehide and bfcache restores: never touches the history. */
@@ -3353,8 +3474,8 @@
    * filters it, the arrow keys pick one, Enter goes there and Shift+Enter
    * opens it in a new tab. The popover opens before the pages are read, so
    * nothing typed in the meantime reaches the page underneath.
-   * @param {{drawer: (boolean|undefined),
-   *     focusFilter: (boolean|undefined)}=} options `drawer` slides the
+   * @param {{drawer?: boolean,
+   *     focusFilter?: boolean}=} options `drawer` slides the
    *     same list in from the right (the phone menu, Resolved 39);
    *     `focusFilter` false keeps a tap from raising the on-screen keyboard.
    * @return {boolean} Whether it opened.
@@ -3590,7 +3711,8 @@
      * @param {boolean=} scroll Whether to bring the option into view.
      */
     function select(index, scroll = true) {
-      const options = list.children;
+      const options =
+          /** @type {!HTMLCollectionOf<!HTMLElement>} */ (list.children);
       if (options[selected]) {
         options[selected].setAttribute('aria-selected', 'false');
       }
@@ -3682,7 +3804,9 @@
      */
     function onDrawerLinkClick(event) {
       const link = event.target instanceof Element ?
-          event.target.closest('a[href]') : null;
+          /** @type {?HTMLAnchorElement} */ (
+              event.target.closest('a[href]')) :
+          null;
       if (!link || !historyEntry || event.defaultPrevented ||
           event.button !== 0 || event.ctrlKey || event.metaKey ||
           event.shiftKey || event.altKey) {
@@ -3725,7 +3849,7 @@
     let stopFitting = () => {};
 
     /**
-     * @param {{leaveHistory: (boolean|undefined)}=} options True when the
+     * @param {{leaveHistory?: boolean}=} options True when the
      *     page is being left: the drawer's history entry stays as it is.
      */
     function close({leaveHistory = false} = {}) {
@@ -3769,7 +3893,7 @@
    * stay the list's scroll (touch-action: pan-y), and a swipe starting in
    * the filter or the order picker is left to them.
    * @param {!HTMLElement} panel
-   * @param {function()} onClose
+   * @param {function(): void} onClose
    */
   function addSwipeToClose(panel, onClose) {
     /** @type {?{id: number, x: number, y: number, t: number, dx: number,
@@ -3851,6 +3975,10 @@
   // ==========================================================================
 
   /** Settings in effect; replaced once the stored ones have loaded. */
+  /**
+   * @type {{hotkeySave: !Hotkey, hotkeyList: !Hotkey, defaultSort: string,
+   *     defaultSortDir: string, showMemoBand: boolean}}
+   */
   let settings = DEFAULT_SETTINGS;
   /** Settles once `settings` holds the stored values (or the defaults). */
   let settingsReady = Promise.resolve();
@@ -3883,7 +4011,7 @@
    */
   function isTypingTarget(target) {
     return target instanceof Element &&
-        (target.isContentEditable ||
+        (/** @type {!HTMLElement} */ (target).isContentEditable ||
          target.closest('input, textarea, select') !== null);
   }
 
@@ -4109,7 +4237,7 @@
       created: (a, b) => sign * (a.createdAt - b.createdAt),
       title: (a, b) => sign * collator.compare(a.title, b.title),
       type: (a, b) =>
-        sign * collator.compare(classify(a.url), classify(b.url)) ||
+        sign * collator.compare(typeOfUrl(a.url), typeOfUrl(b.url)) ||
           collator.compare(a.title, b.title),
     };
     const compare = comparators[mode] || comparators.custom;
@@ -4147,6 +4275,32 @@
   }
 
   /**
+   * Remembers the results of a function of the URL alone. The list page
+   * filters on every key press and sorts by type with one call per
+   * comparison; with 10,000 saved pages, parsing each URL every time took
+   * 0.4 s per type sort on a PC and 2-3 s at phone speed (measured
+   * 2026-12-02).
+   * @param {function(string): string} fn Must depend on the URL only.
+   * @return {function(string): string}
+   */
+  function memoByUrl(fn) {
+    const cache = new Map();
+    return (url) => {
+      let value = cache.get(url);
+      if (value === undefined) {
+        value = fn(url);
+        cache.set(url, value);
+      }
+      return value;
+    };
+  }
+
+  /** classify, remembered per URL for sorting. */
+  const typeOfUrl = memoByUrl(classify);
+  /** toSitePath, remembered per URL for filtering. */
+  const sitePathOfUrl = memoByUrl(toSitePath);
+
+  /**
    * @param {!Array<!Object>} pages
    * @param {string} query Matched against title, memo and internal link.
    * @return {!Array<!Object>}
@@ -4154,8 +4308,9 @@
   function filterPages(pages, query) {
     const needle = query.trim().toLowerCase();
     if (!needle) return pages;
-    return pages.filter((page) => [page.title, page.memo, toSitePath(page.url)]
-        .some((text) => text.toLowerCase().includes(needle)));
+    return pages.filter((page) =>
+      [page.title, page.memo, sitePathOfUrl(page.url)]
+          .some((text) => text.toLowerCase().includes(needle)));
   }
 
   /**
@@ -4187,6 +4342,10 @@
   async function movePage(userId, group, from, to) {
     if (from === to) return;
     const moved = group[from];
+    /**
+     * @param {!Array<!Object>} list
+     * @return {[?Object, ?Object]} The pages on either side of the drop.
+     */
     const neighbours = (list) => {
       const rest = list.filter((page) => page.id !== moved.id &&
           isPinned(page) === isPinned(moved));
@@ -4243,6 +4402,8 @@
     if (!root) {
       console.warn(LOG_PREFIX, `${LIST_PATH} is not a 404 page any more;`,
           'the list page is disabled');
+      // The page is Danbooru's own now: give it back its title.
+      if (titleBeforeList !== null) document.title = titleBeforeList;
       return;
     }
     document.title = 'Favorite Pages | Danbooru';
@@ -4262,6 +4423,7 @@
       stateRefreshers.add(view.reload);
       overlayClosers.add(() => view.closeMenu());
       // q, and the subnav's e and i (Resolved 56).
+      /** @type {!Array<[!Hotkey, function(): *]>} */
       const listKeys = [
         [FILTER_HOTKEY, () => view.focusFilter()],
         [EXPORT_HOTKEY, () => openExportDialog(user)],
@@ -4674,7 +4836,8 @@
         const ticked = selected.has(row.dataset.id);
         if (ticked) onPage++;
         row.classList.toggle('pfp-row-selected', ticked);
-        row.querySelector('.pfp-select').checked = ticked;
+        /** @type {!HTMLInputElement} */ (row.querySelector('.pfp-select'))
+            .checked = ticked;
       }
       const count = selected.size;
       selectAll.disabled = rows.length === 0;
@@ -4983,7 +5146,8 @@
       // The row was redrawn: keep the keyboard on its pin.
       const row = tableRows().find((candidate) =>
         candidate.dataset.id === page.id);
-      const pinButton = row && row.querySelector('.pfp-pin');
+      const pinButton = row &&
+          /** @type {?HTMLElement} */ (row.querySelector('.pfp-pin'));
       if (pinButton && document.activeElement === document.body) {
         pinButton.focus({preventScroll: true});
       }
@@ -5074,7 +5238,7 @@
     let rowMenu = null;
 
     /**
-     * @param {{restoreFocus: (boolean|undefined)}=} options Focus goes back
+     * @param {{restoreFocus?: boolean}=} options Focus goes back
      *     to the ⋯ button, for Esc and Tab.
      */
     function closeRowMenu({restoreFocus = false} = {}) {
@@ -5210,14 +5374,16 @@
      * @return {!Array<!HTMLElement>} The menu's enabled items.
      */
     function menuItems(menu) {
-      return [...menu.querySelectorAll('.pfp-menu-item:not(:disabled)')];
+      return [.../** @type {!NodeListOf<!HTMLElement>} */ (
+          menu.querySelectorAll('.pfp-menu-item:not(:disabled)'))];
     }
 
     function onMenuKeydown(event) {
       // Keep Danbooru's shortcuts and ours (q, Shift+B, ...) out of it.
       event.stopPropagation();
       const items = menuItems(event.currentTarget);
-      const index = items.indexOf(document.activeElement);
+      const index = items.indexOf(
+          /** @type {!HTMLElement} */ (document.activeElement));
       const focusAt = (i) => {
         if (items.length) items[(i + items.length) % items.length].focus();
       };
@@ -5265,7 +5431,8 @@
       if (await commitMove(from, to)) showToast(done);
       const rows = tableRows();
       const row = rows[Math.min(place, rows.length - 1)];
-      const next = row && row.querySelector('.pfp-row-menu-button');
+      const next = row && /** @type {?HTMLElement} */ (
+          row.querySelector('.pfp-row-menu-button'));
       if (next) next.focus({preventScroll: true});
     }
 
@@ -5276,8 +5443,10 @@
     // jumps. Row positions are taken once, in page coordinates, so they
     // stay valid while the page auto-scrolls.
 
+    /** @return {!Array<!HTMLElement>} */
     function tableRows() {
-      return [...content.querySelectorAll('tbody > tr.pfp-row')];
+      return [.../** @type {!NodeListOf<!HTMLElement>} */ (
+          content.querySelectorAll('tbody > tr.pfp-row'))];
     }
 
     /**
@@ -5330,7 +5499,7 @@
      * Animates the moved row into its gap (or home, when `to` equals
      * `from`), then commits the DOM order.
      * @param {!Object} move
-     * @param {function()} onDone
+     * @param {function(): void} onDone
      */
     function settleMove(move, onDone) {
       const offset = layoutMove(move);
@@ -5374,7 +5543,8 @@
       if (move || committing || event.button !== 0) return;
       event.preventDefault();
       try {
-        event.currentTarget.setPointerCapture(event.pointerId);
+        /** @type {!Element} */ (event.currentTarget)
+            .setPointerCapture(event.pointerId);
       } catch (err) {
         // Not supported: the document listeners below still see the moves.
       }
@@ -5519,12 +5689,15 @@
   }
 
   /**
+   * Letters and digits of any script stay in the name, so a Korean or
+   * Japanese account name is not lost to underscores. Everything else
+   * (spaces, dots, characters Windows refuses in file names) becomes `_`.
    * @param {{name: string}} user
    * @param {string} kind 'sync' or 'share'.
    * @return {string} e.g. danbooru-favorite-pages-AkaringoP-20261101.json
    */
   function exportFileName(user, kind) {
-    const name = user.name.replace(/[^\w-]+/g, '_') || 'user';
+    const name = user.name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_') || 'user';
     const date = localDate(0).replace(/-/g, '');
     const share = kind === 'share' ? '-share' : '';
     return `${EXPORT_FILE_PREFIX}-${name}-${date}${share}.json`;
@@ -5708,11 +5881,26 @@
   /**
    * The list page's Help: how the script is used, in short sections, with
    * the keys drawn as Danbooru draws them, and the README for the rest.
-   * Built from text nodes like everything else (no HTML strings).
+   * Built from text nodes like everything else (no HTML strings). Its last
+   * line holds the one switch there is, for the memo band (A1): with no
+   * Settings window (Resolved 57), Help is where it is looked for.
    */
   async function openHelpDialog() {
     if (isOverlayOpen()) return;
     await settingsReady;
+    const memoBandBox = makeElement('input', {
+      type: 'checkbox', name: 'memo-band', checked: settings.showMemoBand,
+      onchange: () => {
+        const show = memoBandBox.checked;
+        settings = {...settings, showMemoBand: show};
+        saveSettings({showMemoBand: show}).catch((err) => {
+          console.error(LOG_PREFIX, err);
+          settings = {...settings, showMemoBand: !show};
+          memoBandBox.checked = !show;
+          showToast(describeError(err), {error: true});
+        });
+      },
+    });
     const item = (...parts) => makeElement('li', {}, parts);
     const section = (title, items) => makeElement('section', {
       className: 'pfp-help-section',
@@ -5730,6 +5918,8 @@
               'are on, with a title and a memo; on a saved page it edits it.'),
           item('Double-click it (or hold it on a phone) to save at once, ' +
               'without the dialog.'),
+          item('A saved page shows its memo at the top: click it for the ' +
+              'whole memo. The box at the end of this window turns it off.'),
           item('A forum post\'s or comment\'s "…" menu has "Save to ' +
               'Favorite Pages" too.'),
           item('New, above, adds any Danbooru address by hand.'),
@@ -5779,6 +5969,9 @@
             href: README_URL, target: '_blank', rel: 'noopener noreferrer',
             text: 'Favorite Pages on GitHub',
           }),
+        ]),
+        makeElement('label', {className: 'pfp-check pfp-help-setting'}, [
+          memoBandBox, 'Show memos on saved pages',
         ]),
       ])],
       buttons: [],
@@ -5867,8 +6060,8 @@
    * @param {*} raw
    * @param {string} mode 'sync' or 'add'.
    * @param {number} now
-   * @return {{ok: boolean, page: (?Object|undefined),
-   *     reason: (string|undefined)}} `page` is null for a removal in Add
+   * @return {{ok: boolean, page?: ?Object,
+   *     reason?: string}} `page` is null for a removal in Add
    *     mode, which is skipped without counting as invalid.
    */
   function readImportedPage(raw, mode, now) {
@@ -5912,9 +6105,9 @@
    * export) can only add pages, so it can never change or remove one.
    * @param {string} text
    * @param {{id: number, name: string}} user
-   * @return {{ok: boolean, error: (string|undefined), mode: (string|undefined),
-   *     userName: (string|undefined), pages: (!Array<!Object>|undefined),
-   *     invalid: (!Object<string, number>|undefined)}}
+   * @return {{ok: boolean, error?: string, mode?: string,
+   *     userName?: string, pages?: !Array<!Object>,
+   *     invalid?: !Object<string, number>}}
    */
   function parseImport(text, user) {
     const fail = (error) => ({ok: false, error});
@@ -5953,6 +6146,7 @@
         'sync' : 'add';
     const now = Date.now();
     const pages = [];
+    /** @type {!Object<string, number>} */
     const invalid = {};
     const seen = new Set();
     for (const raw of data.pages) {
@@ -6577,7 +6771,8 @@
    */
   async function initProfileRow(user) {
     if (!isOwnProfile(user)) return;
-    const table = document.querySelector('table.user-statistics');
+    const table = /** @type {?HTMLTableElement} */ (
+        document.querySelector('table.user-statistics'));
     if (!table) {
       console.warn(LOG_PREFIX, 'profile statistics table not found');
       return;
@@ -6729,23 +6924,29 @@
   }
 
   /**
-   * Keeps the save button in step with the list: now, and after every
-   * save, removal or bfcache restore.
+   * Keeps the save button and the memo band in step with the list: now,
+   * and after every save, removal or bfcache restore. Both come from the
+   * one lookup the button needs anyway (A1), so the band costs no extra
+   * storage read or request.
    * @param {{id: number}} user
    * @param {!HTMLElement} button
    */
   function trackCurrentPage(user, button) {
     const update = async () => {
       const checked = checkCurrentPage();
-      let saved = false;
+      /** @type {?Object} */
+      let saved = null;
       if (checked.ok) {
         try {
-          saved = (await findSavedPage(user.id, checked.url)) !== null;
+          saved = await findSavedPage(user.id, checked.url);
         } catch (err) {
           console.error(LOG_PREFIX, err);
         }
       }
-      showSavedState(button, saved, checked.ok ? null : checked.reason);
+      showSavedState(
+          button, saved !== null, checked.ok ? null : checked.reason);
+      await settingsReady;
+      showMemoBand(saved ? saved.memo : '');
     };
     stateRefreshers.add(update);
     update();
@@ -6911,6 +7112,106 @@
   }
 
   // ==========================================================================
+  // === Memo band (A1) =======================================================
+  // ==========================================================================
+  // A saved page shows its memo in a band at the top of Danbooru's content,
+  // so "why did I save this?" is answered where it is asked. One line until
+  // it is clicked; Hide puts it away until the page is left; Help turns it
+  // off for good. The memo may come from another user's file: text only,
+  // links left as text.
+
+  /** The band, once made; updated in place so focus stays where it is. */
+  let memoBand = null;
+  /** Set by Hide: the band stays away until the next page load. */
+  let memoBandHidden = false;
+  /** Whether a missing #page has been reported, so it is only once. */
+  let memoBandWarned = false;
+
+  /**
+   * @return {{element: !HTMLElement, show: function(string): void}} The
+   *     band and how to put a memo in it.
+   */
+  function createMemoBand() {
+    let memo = '';
+    let expanded = false;
+    const text = makeElement('span', {className: 'pfp-memo-band-text'});
+    const toggle = makeElement('button', {
+      type: 'button',
+      className: 'pfp-memo-band-toggle',
+      onclick: () => {
+        expanded = !expanded;
+        draw();
+      },
+    }, [makeIcon('bookmark'), text]);
+    const action = (label, name, onclick) => makeElement('button', {
+      'type': 'button',
+      'className': 'pfp-memo-band-action',
+      'title': name,
+      'aria-label': name,
+      'text': label,
+      onclick,
+    });
+    const element = makeElement('div', {
+      'id': MEMO_BAND_ID,
+      'className': 'pfp-memo-band pfp-saved',
+      'role': 'note',
+      'aria-label': 'Favorite Pages memo',
+    }, [
+      toggle,
+      action('Edit', 'Edit memo', () => saveCurrentPage()),
+      action('Hide', 'Hide memo', () => {
+        memoBandHidden = true;
+        element.remove();
+      }),
+    ]);
+
+    /** Shut, the first line, with an ellipsis when more lines follow. */
+    function draw() {
+      const lines = memo.split('\n');
+      text.textContent = expanded ? memo :
+          lines.length > 1 ? `${lines[0]} …` : lines[0];
+      element.classList.toggle('pfp-memo-band-open', expanded);
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.title = expanded ? 'Show the first line only' :
+          'Show the whole memo';
+    }
+
+    return {
+      element,
+      show(next) {
+        memo = next;
+        draw();
+      },
+    };
+  }
+
+  /**
+   * Shows `memo` in the band as the first thing in Danbooru's #page, or
+   * takes the band away when there is none to show.
+   * @param {string} memo The saved page's memo; empty when the page is not
+   *     saved.
+   */
+  function showMemoBand(memo) {
+    if (!memo || memoBandHidden || !settings.showMemoBand) {
+      if (memoBand) memoBand.element.remove();
+      return;
+    }
+    const page = document.getElementById('page');
+    if (!page) {
+      if (!memoBandWarned) {
+        console.warn(LOG_PREFIX, '#page not found; the memo is not shown');
+        memoBandWarned = true;
+      }
+      return;
+    }
+    memoBand = memoBand || createMemoBand();
+    memoBand.show(memo);
+    if (page.firstElementChild !== memoBand.element) {
+      page.prepend(memoBand.element);
+    }
+  }
+
+  // ==========================================================================
   // === Message menu item (PLAN D9-C) ========================================
   // ==========================================================================
   // Forum posts and comments each have a "…" menu (Danbooru's
@@ -6947,7 +7248,7 @@
    * URL Danbooru's Copy Link gives, which leads to that one message, a
    * title saying where it was written and by whom, and the start of its
    * text as the memo.
-   * @param {!Element} article article.forum-post or article.comment.
+   * @param {!HTMLElement} article article.forum-post or article.comment.
    * @return {?{path: string, title: string, memo: string, copyLink: string}}
    */
   function describeMessage(article) {
@@ -7096,7 +7397,7 @@
     if (!menu) return;
     let entry = messageMenuItems.get(menu);
     if (!entry) {
-      entry = addMessageMenuItem(menu, button);
+      entry = addMessageMenuItem(menu, /** @type {!HTMLElement} */ (button));
       if (!entry) return;
       messageMenuItems.set(menu, entry);
     }
@@ -7114,6 +7415,13 @@
   }
 
   /**
+   * The tab title the page had before retitleListPage replaced it, so the
+   * list page can give it back when it stands down (no 404 page there).
+   * @type {?string}
+   */
+  let titleBeforeList = null;
+
+  /**
    * Sets the list page's tab title the moment the parser creates <title>,
    * instead of at DOMContentLoaded, so "Page not found" never shows in the
    * tab. Gives up once the document has loaded.
@@ -7122,7 +7430,10 @@
     const title = 'Favorite Pages | Danbooru';
     const apply = () => {
       if (document.title === title) return document.readyState !== 'loading';
-      if (document.querySelector('title')) document.title = title;
+      if (document.querySelector('title')) {
+        if (titleBeforeList === null) titleBeforeList = document.title;
+        document.title = title;
+      }
       return false;
     };
     if (apply()) return;
@@ -7427,7 +7738,7 @@
   /** Transient UI (dialogs, popovers, toasts) registers its close here. */
   const overlayClosers = new Set();
 
-  /** @param {!Set<function()>} callbacks */
+  /** @param {!Set<function(): void>} callbacks */
   function runAll(callbacks) {
     for (const callback of callbacks) {
       try {
