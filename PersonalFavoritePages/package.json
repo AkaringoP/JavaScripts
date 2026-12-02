@@ -1,14 +1,32 @@
 {
   "name": "personalfavoritepages",
   "private": true,
-  "description": "Type checking and tests for PersonalFavoritePages.user.js (no build)",
+  "description": "Personal Favorite Pages userscript: TypeScript sources built with Vite (src/), tests on the built bundle",
+  "type": "module",
   "scripts": {
+    "build": "vite build",
+    "build:dev": "vite build --mode development",
+    "build:test": "vite build --mode test",
     "typecheck": "tsc -p .",
+    "lint": "gts lint",
+    "fix": "gts fix",
+    "pretest": "npm run build:test && npm run build",
     "test": "node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
     "fake-indexeddb": "^6.2.8",
+    "gts": "^7.0.0",
     "jsdom": "^25.0.1",
-    "typescript": "~5.9.3"
+    "typescript": "~5.9.3",
+    "vite": "^8.4.1",
+    "vite-plugin-monkey": "^8.1.1"
+  },
+  "overrides": {
+    "minimatch": "^3.1.3",
+    "tmp": "^0.2.6",
+    "postcss": "^8.5.23",
+    "js-yaml": "^4.3.2",
+    "brace-expansion": "^1.1.22"
   }
 }

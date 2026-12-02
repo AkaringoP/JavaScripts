@@ -2,7 +2,9 @@
 
 ## Overview
 
-A userscript that keeps a per-account list of Danbooru **pages** (searches, wiki pages, forum topics, reports, users, API addresses…) with a title, a memo, pins and a custom order. Single file (`PersonalFavoritePages.user.js`), `@grant none`, `@run-at document-start`, `danbooru.donmai.us` only.
+A userscript that keeps a per-account list of Danbooru **pages** (searches, wiki pages, forum topics, reports, users, API addresses…) with a title, a memo, pins and a custom order. `@grant none`, `@run-at document-start`, `danbooru.donmai.us` only.
+
+**Phase 2 (TypeScript conversion) is under way.** The sources are in `src/` and Vite (vite-plugin-monkey) builds the one-file bundle `dist/PersonalFavoritePages.user.js`; the header comes from `vite.config.ts` and `src/version.ts`. `src/main.ts` still holds the whole v1.x body under `// @ts-nocheck` while modules are taken out of it one at a time. `PersonalFavoritePages.user.js` at the package root is the v1.x release at the old install path: frozen at 1.1.0 until the transition release (T2T) changes its two URL lines. The sections below still describe the code by its v1.x layout.
 
 - **Storage**: the browser's IndexedDB on the Danbooru origin, separately per account (`body[data-current-user-id]`). Nothing leaves the browser except two same-origin Danbooru requests (see Key Design Decisions).
 - **Entry points**: navbar save button (`Shift+B`; double-click / long-press saves without the dialog), navbar panel button (`Shift+L` popover; a drawer on phones), a forum post's or comment's `…` menu, the list page's **New**, the site map and the profile statistics row.
@@ -91,13 +93,15 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 | G4 | No colour literals | `grep -nE '#[0-9a-fA-F]{3,8}\b' PersonalFavoritePages/PersonalFavoritePages.user.js \| grep -vi svg` returns nothing | Theme variables only |
 | — | Line length | 80 columns (GJS); only header lines 5, 10, 11 exceed | |
 | — | `innerHTML` | `grep -n innerHTML` finds the `makeElement` comment only | |
-| T | Type check | `cd PersonalFavoritePages && npm run typecheck` reports no errors | `tsc` checkJs on the JSDoc, not strict. Types are JSDoc and cast comments only; runtime code does not change for the checker |
-| U | Tests | `cd PersonalFavoritePages && npm test` all pass | In-repo suite (Testing Notes). CI runs T and U on pull requests to `main` and pushes to `main` |
+| T | Type check | `cd PersonalFavoritePages && npm run typecheck` reports no errors | Strict `tsc` (gts config) on `src/` and `vite.config.ts`. `src/main.ts` is `@ts-nocheck` until phase 2 empties it |
+| L | Lint | `cd PersonalFavoritePages && npm run lint` | gts (eslint + prettier) on `src/`; `src/main.ts`, the v1.x file and `test/` are left out (`eslint.config.js`) |
+| U | Tests | `cd PersonalFavoritePages && npm test` all pass | Builds the test bundle and the production bundle first (`pretest`), then the suite (Testing Notes). CI runs T and U on pull requests to `main` and pushes to `main` |
+| B | Build | `cd PersonalFavoritePages && npm run build` | `dist/PersonalFavoritePages.user.js`; G1 and G4 apply to it and to `src/` |
 
 ## Testing Notes
 
 - **In-repo suite** (`test/`, `npm test`, Node 22 `node:test` + jsdom 25 + fake-indexeddb 6), one file per area: `storage`, `import` (reading, merging, Apply, export round trip), `model`, `alias-latest`, `list-page`, `panel` (popover and drawer), `save` (dialog, navbar, quick save), `menus` (message `…` menu, profile row, site map, shortcuts), `export`, `import-dialog`, `help`, plus `sanitize-url`, `make-element`, `sort-filter`, `export-file-name`, `list-title`, `memo-band` and `harness`. About 240 tests in about 13 s. Phase 2 (TypeScript) must keep this suite passing against the bundle.
-- **Harness** (`test/harness.mjs`): runs a copy of the script in jsdom with one line added before the document-start code, `window.pfpProbe = (expr) => eval(expr)`. The direct eval sees the script's own scope, so a test reaches any function or constant by name (`probe('sanitizeUrl')`). The release file is never changed; if the marker comment moves, the harness fails loudly. The copy runs inside a function that binds `location` to a stand-in, so `location.replace` / `assign` are recorded in `navigations` instead of leaving the page. Stubs for `fetch` (recorded in `requests`), `confirm` / `prompt` (`dialogs`), the clipboard, `navigator.storage`, `window.open`, blob URLs and the phone layout query. `danbooruBody` and `NOT_FOUND` follow Danbooru's navbar, layout and 404 markup (danbooru/danbooru `bbd9f40`); test files that need more Danbooru markup say which templates they follow. `seededDatabase` gives a page records that are stored before it loads; two loads sharing one `indexedDB` are two tabs (or a reload) of one browser.
+- **Harness** (`test/harness.mjs`): runs the test build of the bundle (`vite build --mode test` → `test/.out/`, ignored) in jsdom. That build differs from the published one only by the hook in `src/debug.ts`: `window.pfpProbe(expression)` evaluates an expression with the names `src/main.ts` hands it in scope, so a test reaches a function or constant by name (`probe('sanitizeUrl')`). A name a test needs must be on that list; a missing bundle or one without the hook fails loudly. `harness.test.mjs` checks the published bundle has no hook and keeps the v1.x header's name, namespace, match, run-at and grant. The bundle runs inside a function that binds `location` to a stand-in, so `location.replace` / `assign` are recorded in `navigations` instead of leaving the page. Stubs for `fetch` (recorded in `requests`), `confirm` / `prompt` (`dialogs`), the clipboard, `navigator.storage`, `window.open`, blob URLs and the phone layout query. `danbooruBody` and `NOT_FOUND` follow Danbooru's navbar, layout and 404 markup (danbooru/danbooru `bbd9f40`); test files that need more Danbooru markup say which templates they follow. `seededDatabase` gives a page records that are stored before it loads; two loads sharing one `indexedDB` are two tabs (or a reload) of one browser.
 - **Writing tests**: drive the UI through the DOM and assert on the DOM, stored records and the recorded stubs. Use `probe` for setup and for functions without a UI, not for private UI state, so the tests survive the module split. Every task adds tests for what it touches; a test that finds a bug is reported, not left failing.
 - **Out of jsdom's reach**: layout and computed CSS, pointer drags, real touch and the drawer's swipe. Those stay with headless Chrome probes (Playwright is in cloud sessions) and the manual G3 checks.
 - jsdom pitfalls met so far: objects from the page realm (records, arrays and Maps the script returns) need `plain()` before `deepEqual`; no `PointerEvent` (the harness `pointer` sends a MouseEvent with `pointerType`), `DataTransfer`, `ClipboardEvent`, `Blob.text()` (`blobText`) or `URL.createObjectURL` (stubbed); `element.click()` has `detail` 0, which the save button reads as a keyboard click; jsdom does not implement a form field named `method` shadowing `form.method`; a window closed while its work is in flight loses `document` under it, so the harness lets work settle before closing windows at the end of a file.
@@ -108,10 +112,14 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 PersonalFavoritePages/
 ├── README.md                        # User-facing
 ├── CLAUDE.md                        # This file
-├── PersonalFavoritePages.user.js    # The userscript
-├── package.json / package-lock.json # Type check and test tools only (no build)
-├── tsconfig.json                    # checkJs on the userscript
-├── test/                            # harness.mjs + *.test.mjs
+├── PersonalFavoritePages.user.js    # v1.x release at the old install path (frozen until T2T)
+├── src/                             # TypeScript sources: main.ts (v1.x body, being split), debug.ts (test hook), version.ts
+├── vite.config.ts                   # Builds and the userscript header (production, development, test)
+├── package.json / package-lock.json # Vite, gts, TypeScript, jsdom, fake-indexeddb
+├── tsconfig.json                    # Strict, gts base
+├── eslint.config.js / .prettierrc.json # gts lint (copied from Danbooru-Mobile-Note-Assist)
+├── dist/                            # Build output (ignored): PersonalFavoritePages.user.js, dev/
+├── test/                            # harness.mjs + *.test.mjs; .out/ = test bundle (ignored)
 ├── PLAN.md                          # Design log, Resolved decisions (gitignored)
 └── TASK.md                          # Phased task tracking (gitignored)
 ```
