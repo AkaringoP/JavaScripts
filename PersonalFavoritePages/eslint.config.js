@@ -29,6 +29,7 @@ export default defineConfig([
       ...gtsIgnores,
       'dist/',
       'test/',
+      'tools/',
       'eslint.config.js',
       'PersonalFavoritePages.user.js',
       'src/main.ts',
