@@ -15,7 +15,7 @@ import {flagLabel} from '../features/tag-memo/parse';
 import {flagMeta, makeMemoPanel} from '../features/tag-memo/panel';
 import type {PanelFlag} from '../features/tag-memo/panel';
 import type {UserId} from '../model/user';
-import {makeElement} from '../ui/dom';
+import {makeElement, prefersReducedMotion} from '../ui/dom';
 import {makeIcon} from '../ui/icons';
 
 /** A tap moves no further and lasts no longer (DanbooruInsights' tap). */
@@ -31,6 +31,15 @@ const SCRUB_HOLD_MS = 300;
 /** Near the row's ends while scrubbing, the row scrolls this fast. */
 const SCRUB_EDGE_PX = 28;
 const SCRUB_SCROLL_PX = 6;
+/**
+ * A flag rises out of the baseline and a gone one sinks back, and the row
+ * opens and closes, over this long (styles.css has the same 200ms; user
+ * request, 2026-12-02).
+ */
+const FLAG_MOTION_MS = 200;
+/** Flags on their way in or out. */
+const FLAG_OUT = 'pfp-flag-out';
+const FLAG_LEAVING = 'pfp-flag-leaving';
 
 /** One flag: a tag in the box that has memos. */
 export type Flag = PanelFlag;
@@ -118,25 +127,72 @@ export function createFlagRow(
     hidden: true,
   });
   const panelSlot = makeElement('div', {className: 'pfp-flag-panel-slot'});
+  // The inner box is what the row's height opens and closes on.
   const element = makeElement(
     'div',
-    {id: 'pfp-tag-flags', className: 'pfp-tag-flags', hidden: true},
+    {
+      id: 'pfp-tag-flags',
+      className: 'pfp-tag-flags pfp-empty',
+      hidden: true,
+    },
     [
-      makeElement('div', {className: 'pfp-flag-row'}, [
-        makeIcon('bookmark'),
-        strip,
+      makeElement('div', {className: 'pfp-tag-flags-inner'}, [
+        makeElement('div', {className: 'pfp-flag-row'}, [
+          makeIcon('bookmark'),
+          strip,
+        ]),
+        nameLine,
+        panelSlot,
       ]),
-      nameLine,
-      panelSlot,
     ],
   );
+  let hideTimer: ReturnType<typeof setTimeout> | undefined;
+  const motionMs = () => (prefersReducedMotion() ? 0 : FLAG_MOTION_MS);
+  /** The flags that are staying (not on their way out). */
+  const shownButtons = () => [
+    ...strip.querySelectorAll<HTMLElement>(`.pfp-flag:not(.${FLAG_LEAVING})`),
+  ];
+
+  /** Opens the row's height when it gets flags, closes it after the last. */
+  function setEmpty(empty: boolean) {
+    clearTimeout(hideTimer);
+    if (!empty) {
+      if (element.hidden) {
+        element.hidden = false;
+        // Lay out the closed row first, so opening it is a transition.
+        void element.offsetHeight;
+      }
+      element.classList.remove('pfp-empty');
+      return;
+    }
+    element.classList.add('pfp-empty');
+    hideTimer = setTimeout(() => (element.hidden = true), motionMs());
+  }
+
+  /** A flag sinks into the baseline, its place closes, then it goes. */
+  function leave(button: HTMLElement) {
+    if (button.classList.contains(FLAG_LEAVING)) return;
+    button.classList.add(FLAG_LEAVING, FLAG_OUT);
+    button.setAttribute('aria-hidden', 'true');
+    button.tabIndex = -1;
+    setTimeout(() => button.remove(), motionMs());
+  }
+
+  /**
+   * @param button A flag that stays.
+   * @param flag What it shows now: its category and count may change.
+   */
+  function update(button: HTMLElement, flag: Flag) {
+    button.dataset.category = String(flag.category ?? 'unknown');
+    const count = flag.memos.length;
+    button.querySelector('.pfp-flag-cap')!.textContent =
+      count > 1 ? String(count) : '';
+  }
 
   const flagOf = (tag: string | null) =>
     tag === null ? undefined : flags.find(flag => flag.tag === tag);
   const buttonOf = (tag: string | null) =>
-    [...strip.querySelectorAll<HTMLElement>('.pfp-flag')].find(
-      button => button.dataset.tag === tag,
-    );
+    shownButtons().find(button => button.dataset.tag === tag);
   const flagAt = (target: EventTarget | null) =>
     target instanceof Element ? target.closest<HTMLElement>('.pfp-flag') : null;
 
@@ -169,7 +225,7 @@ export function createFlagRow(
 
   /** Puts the flags, the name line and the panel in their states. */
   function show({rebuildPanel = false} = {}) {
-    for (const button of strip.querySelectorAll<HTMLElement>('.pfp-flag')) {
+    for (const button of shownButtons()) {
       const tag = button.dataset.tag;
       button.dataset.state =
         tag === open ? 'open' : tag === named ? 'named' : '';
@@ -432,8 +488,53 @@ export function createFlagRow(
       flags = next;
       if (!flagOf(named)) named = null;
       if (!flagOf(open)) open = null;
-      element.hidden = flags.length === 0;
-      strip.replaceChildren(...flags.map(makeFlag));
+      // Flags that stay keep their buttons; new ones rise out of the
+      // baseline, gone ones sink into it where they stood.
+      const old = [...strip.children] as HTMLElement[];
+      const kept = new Map(
+        old
+          .filter(button => !button.classList.contains(FLAG_LEAVING))
+          .map(button => [button.dataset.tag!, button]),
+      );
+      const entering: HTMLElement[] = [];
+      const order = flags.map(flag => {
+        const button = kept.get(flag.tag);
+        if (button) {
+          kept.delete(flag.tag);
+          update(button, flag);
+          return button;
+        }
+        const added = makeFlag(flag);
+        added.classList.add(FLAG_OUT);
+        entering.push(added);
+        return added;
+      });
+      for (const button of kept.values()) leave(button);
+      // Leaving flags stay after the flag they followed.
+      for (const button of old.filter(b =>
+        b.classList.contains(FLAG_LEAVING),
+      )) {
+        let before = button.previousElementSibling;
+        while (before && !order.includes(before as HTMLElement)) {
+          before = before.previousElementSibling;
+        }
+        order.splice(
+          before ? order.indexOf(before as HTMLElement) + 1 : 0,
+          0,
+          button,
+        );
+      }
+      order.forEach((button, i) => {
+        if (strip.children[i] !== button) {
+          strip.insertBefore(button, strip.children[i] ?? null);
+        }
+      });
+      setEmpty(flags.length === 0);
+      if (entering.length) {
+        // Lay out the closed flags first, so rising is a transition.
+        void strip.offsetWidth;
+        for (const button of entering) button.classList.remove(FLAG_OUT);
+      }
       show({rebuildPanel: true});
       // A flag that just appeared comes into view.
       const added = flags.find(flag => !before.has(flag.tag));

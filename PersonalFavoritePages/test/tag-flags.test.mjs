@@ -54,10 +54,11 @@ after(async () => {
  * A post page with the edit form; Danbooru answers artist 10 is "zun"
  * and categories for the tags it is asked about.
  */
-async function postPage(tags, {related = '', saved = SAVED, fetch} = {}) {
+async function postPage(tags,
+    {related = '', saved = SAVED, fetch, reducedMotion = false} = {}) {
   const indexedDB = await seededDatabase(saved);
   const pfp = loadScript({
-    url: `${SITE}/posts/1`, indexedDB,
+    url: `${SITE}/posts/1`, indexedDB, reducedMotion,
     body: danbooruBody(editForm(tags, related)),
     fetch: fetch ?? (async (url) => url.startsWith('/artists.json') ?
       jsonResponse([{id: 10, name: 'zun'}]) :
@@ -236,3 +237,49 @@ test('a tag box without the related tags warns and adds nothing',
       assert.equal(pfp.$('#pfp-tag-flags'), null);
       assert.ok(pfp.warnings.some((w) => /related-tags-container/.test(w)));
     });
+
+test('flags that stay keep their place; new ones rise, gone ones sink',
+    async () => {
+      const pfp = await postPage('touhou smile');
+      await waitFor(() => flags(pfp).length === 2);
+      const touhou = pfp.$('[data-tag="touhou"]');
+      const smile = pfp.$('[data-tag="smile"]');
+
+      typeTags(pfp, 'touhou smile zun');
+      await waitFor(() => pfp.$('[data-tag="zun"]'));
+      assert.equal(pfp.$('[data-tag="touhou"]'), touhou, 'the same button');
+      const zun = pfp.$('[data-tag="zun"]');
+      assert.ok(!zun.classList.contains('pfp-flag-out'), 'risen');
+
+      typeTags(pfp, 'zun smile');
+      await waitFor(() => touhou.classList.contains('pfp-flag-leaving'));
+      assert.ok(touhou.classList.contains('pfp-flag-out'));
+      assert.equal(touhou.getAttribute('aria-hidden'), 'true');
+      assert.equal(touhou.previousElementSibling, zun,
+          'it sinks where it stood');
+      assert.equal(touhou.nextElementSibling, smile);
+      await waitFor(() => !touhou.isConnected);
+    });
+
+test('the row closes after its last flag, then is hidden', async () => {
+  const pfp = await postPage('touhou');
+  await waitFor(() => flags(pfp).length === 1);
+  const row = pfp.$('#pfp-tag-flags');
+  assert.ok(!row.classList.contains('pfp-empty'));
+  typeTags(pfp, '1girl');
+  await waitFor(() => row.classList.contains('pfp-empty'));
+  assert.equal(row.hidden, false, 'still closing');
+  await waitFor(() => row.hidden);
+  typeTags(pfp, 'touhou');
+  await waitFor(() => !row.hidden && !row.classList.contains('pfp-empty'));
+});
+
+test('with reduced motion nothing waits to go', async () => {
+  const pfp = await postPage('touhou smile', {reducedMotion: true});
+  await waitFor(() => flags(pfp).length === 2);
+  const touhou = pfp.$('[data-tag="touhou"]');
+  typeTags(pfp, 'smile');
+  await waitFor(() => !touhou.isConnected, {timeout: 400});
+  typeTags(pfp, '1girl');
+  await waitFor(() => pfp.$('#pfp-tag-flags').hidden, {timeout: 400});
+});

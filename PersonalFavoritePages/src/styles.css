@@ -1653,11 +1653,25 @@
    tag's category colour over a film of the same colour, the tag's first
    four characters written top to bottom. Larger for touch. */
 .pfp-tag-flags {
+  display: grid;
+  grid-template-rows: 1fr;
   margin: 0.5rem 0;
+  transition: grid-template-rows 200ms ease, margin 200ms ease;
+}
+
+/* No flags: the row closes (and is hidden once closed). */
+.pfp-tag-flags.pfp-empty {
+  grid-template-rows: 0fr;
+  margin: 0;
 }
 
 .pfp-tag-flags[hidden] {
   display: none;
+}
+
+.pfp-tag-flags-inner {
+  min-height: 0;
+  overflow: hidden;
 }
 
 .pfp-flag-row {
@@ -1713,7 +1727,8 @@
   font: inherit;
   overflow: hidden;
   cursor: pointer;
-  transition: transform 120ms ease;
+  transition: transform 120ms ease, width 200ms ease, margin 200ms ease,
+      opacity 200ms ease, border-width 200ms ease;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -1805,7 +1820,19 @@
   background: color-mix(in srgb, var(--pfp-flag-color) 34%, transparent);
 }
 
+/* On the way in or out: no width, sunk below the baseline, its gap
+   taken back. Placed after the states so it wins. */
+.pfp-tag-flags .pfp-flag.pfp-flag-out {
+  width: 0;
+  margin-right: -4px;
+  border-width: 0;
+  opacity: 0;
+  transform: translateY(16px);
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .pfp-tag-flags,
   .pfp-tag-flags .pfp-flag {
     transition: none;
   }
