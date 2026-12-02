@@ -1,0 +1,263 @@
+/**
+ * Aliased wiki pages and the latest forum page / report.
+ *
+ * The wiki fixture follows danbooru/danbooru at bbd9f40:
+ * app/views/wiki_pages/show.html.erb (#wiki-page-body) and
+ * app/views/tag_relationships/_alias_and_implication_list.html.erb (the
+ * notice, with link_to_wiki_or_artist's a.wiki-link showing the tag name).
+ */
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
+  pageReady, plain, seededDatabase, storedRecords, waitFor} from
+  './harness.mjs';
+
+const at = (path) => SITE + path;
+const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
+
+/**
+ * An old tag's wiki page after the tag was aliased: Danbooru shows "does
+ * not exist" and the notice naming the new tag.
+ * @param {string} oldTag
+ * @param {?string} newTag Null for a page without the notice.
+ * @param {!Object=} options loadScript options.
+ */
+function aliasedWiki(oldTag, newTag, options = {}) {
+  const notice = newTag === null ? '' :
+      '<p class="fineprint">This tag has been aliased to ' +
+      `<a class="wiki-link" href="/wiki_pages/${newTag}">${newTag}</a> ` +
+      '(<a class="wiki-link" href="/wiki_pages/help:tag_aliases">learn ' +
+      'more</a>).</p>';
+  return loadScript({
+    url: at(`/wiki_pages/${oldTag}`),
+    title: `${oldTag.replace(/_/g, ' ')} Wiki | Danbooru`,
+    body: danbooruBody(`<div id="c-wiki-pages"><div id="a-show">
+<h1 id="wiki-page-title"><a href="/posts?tags=${oldTag}">${oldTag}</a></h1>
+<div id="wiki-page-body" class="prose"><p>This wiki page does not exist.</p>
+${notice}</div></div></div>`),
+    before(window) {
+      window.document.body.dataset.controller = 'wiki-pages';
+      window.document.body.dataset.action = 'show';
+    },
+    ...options,
+  });
+}
+
+test('an aliased wiki page moves on when it is opened', async () => {
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    indexedDB: await seededDatabase([
+      {url: '/wiki_pages/eye_contact', title: 'Eye Contact Wiki',
+        memo: 'kept'},
+    ]),
+  });
+  await pageReady(pfp);
+  await waitFor(() => toast(pfp).includes('moved'));
+  assert.equal(toast(pfp), 'Favorite Pages: moved to looking_at_viewer, ' +
+      'the tag this one was aliased to.');
+  const [record] = await storedRecords(pfp);
+  assert.deepEqual([record.id, record.url, record.title, record.memo],
+      ['seed-0000', at('/wiki_pages/looking_at_viewer'),
+        'Looking At Viewer Wiki', 'kept']);
+});
+
+test('a title the user wrote stays when the page moves', async () => {
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    indexedDB: await seededDatabase([
+      {url: '/wiki_pages/eye_contact', title: 'Gaze tags'},
+    ]),
+  });
+  await pageReady(pfp);
+  await waitFor(() => toast(pfp) !== '');
+  assert.equal((await storedRecords(pfp))[0].title, 'Gaze tags');
+});
+
+test('when the new tag is saved already, nothing moves', async () => {
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    indexedDB: await seededDatabase([
+      {url: '/wiki_pages/eye_contact'},
+      {url: '/wiki_pages/looking_at_viewer'},
+    ]),
+  });
+  await pageReady(pfp);
+  await waitFor(() => toast(pfp) !== '');
+  assert.equal(toast(pfp), 'This tag was aliased to looking_at_viewer, ' +
+      'which is already in Favorite Pages.');
+  assert.deepEqual((await storedRecords(pfp)).map((r) => r.url), [
+    at('/wiki_pages/eye_contact'), at('/wiki_pages/looking_at_viewer'),
+  ]);
+});
+
+test('no notice, or no saved entry: the wiki page is left alone',
+    async () => {
+      const plain = aliasedWiki('eye_contact', null, {
+        indexedDB: await seededDatabase([{url: '/wiki_pages/eye_contact'}]),
+      });
+      const unsaved = aliasedWiki('eye_contact', 'looking_at_viewer');
+      await Promise.all([pageReady(plain), pageReady(unsaved)]);
+      assert.equal((await storedRecords(plain))[0].url,
+          at('/wiki_pages/eye_contact'));
+      assert.deepEqual(await storedRecords(unsaved), []);
+      assert.equal(toast(plain) + toast(unsaved), '');
+    });
+
+/**
+ * The list page with `fields` saved and /tag_aliases.json answered by
+ * `aliases` (old tag to new tag), or by `respond`.
+ */
+async function listPage(fields, {aliases = {}, respond, indexedDB} = {}) {
+  const pfp = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+    indexedDB: indexedDB ?? await seededDatabase(fields),
+    fetch: respond ?? (async (url) => {
+      const asked = new URL(url, SITE).searchParams
+          .get('search[antecedent_name_space]').split(' ');
+      return jsonResponse(asked.filter((tag) => tag in aliases).map(
+          (tag) => ({antecedent_name: tag, consequent_name: aliases[tag]})));
+    }),
+  });
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('#a-not-found.pfp-ready') !== null);
+  return pfp;
+}
+
+test('the list page checks saved wiki pages for aliases once a day',
+    async () => {
+      const pfp = await listPage([
+        {url: '/wiki_pages/eye_contact', title: 'Eye Contact Wiki'},
+        {url: '/wiki_pages/Blue%20Sky', title: 'Mine'},
+        {url: '/wiki_pages/touhou'},
+        {url: '/posts?tags=eye_contact'},
+      ], {aliases: {eye_contact: 'looking_at_viewer', blue_sky: 'sky'}});
+      await waitFor(() => toast(pfp) !== '');
+      assert.equal(pfp.requests.length, 1);
+      const params = new URL(pfp.requests[0], SITE).searchParams;
+      assert.equal(new URL(pfp.requests[0], SITE).pathname,
+          '/tag_aliases.json');
+      assert.deepEqual(params.get('search[antecedent_name_space]')
+          .split(' ').sort(), ['blue_sky', 'eye_contact', 'touhou']);
+      assert.equal(params.get('search[status]'), 'active');
+      assert.equal(params.get('only'), 'antecedent_name,consequent_name');
+      assert.equal(toast(pfp), 'Moved 2 wiki pages to the tags they were ' +
+          'aliased to: eye_contact → looking_at_viewer, blue_sky → sky.');
+      const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
+      assert.deepEqual(urls, [
+        [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki'],
+        [at('/wiki_pages/sky'), 'Mine'],
+        [at('/wiki_pages/touhou'), 'Page 2'],
+        [at('/posts?tags=eye_contact'), 'Page 3'],
+      ]);
+      await waitFor(() => pfp.$$('tr.pfp-row a[href$="looking_at_viewer"]')
+          .length > 0);
+
+      const again = await listPage([], {indexedDB: pfp.window.indexedDB});
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual(again.requests, [], 'not again the same day');
+    });
+
+test('no saved wiki page, no request', async () => {
+  const pfp = await listPage([{url: '/posts?tags=a'}]);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(pfp.requests, []);
+});
+
+test('a failed check is tried again the next time the list opens',
+    async () => {
+      const failing = await listPage([{url: '/wiki_pages/eye_contact'}],
+          {respond: async () => jsonResponse({}, 503)});
+      await waitFor(() => failing.warnings.some((text) =>
+        text.includes('wiki alias check failed')));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const again = await listPage([], {
+        indexedDB: failing.window.indexedDB,
+        aliases: {eye_contact: 'looking_at_viewer'},
+      });
+      await waitFor(() => toast(again) !== '');
+      assert.equal(again.requests.length, 1);
+      assert.equal((await storedRecords(again))[0].url,
+          at('/wiki_pages/looking_at_viewer'));
+    });
+
+test('alias requests go in batches that fit an address', async () => {
+  const pfp = loadScript({
+    fetch: async () => jsonResponse([
+      {antecedent_name: 'a1', consequent_name: 'b1'},
+      {antecedent_name: 'a2', consequent_name: 'a2'},
+      {antecedent_name: 'a3', consequent_name: ''},
+      {antecedent_name: 4, consequent_name: 'b4'},
+    ]),
+  });
+  const fetchAliases = pfp.probe('fetchAliases');
+  // Short names: 1,000 of them fit in the characters a request takes.
+  const short = Array.from({length: 1500}, (_, i) => String(i));
+  const aliases = await fetchAliases(short);
+  assert.equal(pfp.requests.length, 2, 'at most 1,000 tags a request');
+  assert.deepEqual(plain([...aliases]), [['a1', 'b1']],
+      'odd rows are skipped');
+  const tags = (request) => new URL(request, SITE).searchParams
+      .get('search[antecedent_name_space]').split(' ');
+  assert.equal(tags(pfp.requests[0]).length, 1000);
+
+  pfp.requests.length = 0;
+  const long = Array.from({length: 30}, (_, i) =>
+    `${'x'.repeat(200)}_${i}`);
+  await fetchAliases(long);
+  assert.equal(pfp.requests.length, 2, 'about 4,000 characters a request');
+  assert.deepEqual(pfp.requests.flatMap(tags), long);
+});
+
+test('a topic opened as ?page=last moves to its newest page', async () => {
+  const topic = (path, count) => loadScript({
+    url: at(path),
+    fetch: async () => jsonResponse({response_count: count}),
+  });
+  const latest = topic('/forum_topics/7?page=last', 45);
+  await waitFor(() => latest.navigations.length > 0);
+  assert.deepEqual(latest.requests,
+      ['/forum_topics/7.json?only=response_count']);
+  assert.deepEqual(latest.navigations,
+      [{method: 'replace', url: at('/forum_topics/7?page=3')}]);
+  const longer = topic('/forum_topics/7?page=last&limit=10', 45);
+  await waitFor(() => longer.navigations.length > 0);
+  assert.equal(longer.navigations[0].url,
+      at('/forum_topics/7?page=5&limit=10'));
+});
+
+test('a topic with one page only drops ?page=last from its address',
+    async () => {
+      const pfp = loadScript({
+        url: at('/forum_topics/7?page=last'),
+        fetch: async () => jsonResponse({response_count: 20}),
+      });
+      assert.ok(pfp.$('#pfp-latest-cloak'), 'page 1 is hidden meanwhile');
+      await waitFor(() => pfp.window.location.search === '');
+      assert.equal(pfp.window.location.href, at('/forum_topics/7'));
+      assert.deepEqual(pfp.navigations, []);
+      await pageReady(pfp);
+      assert.equal(pfp.$('#pfp-latest-cloak'), null);
+    });
+
+test('without a post count the topic stays on page 1 and says so',
+    async () => {
+      const pfp = loadScript({
+        url: at('/forum_topics/7?page=last'),
+        fetch: async () => jsonResponse({}, 404),
+      });
+      await pageReady(pfp);
+      await waitFor(() => toast(pfp) !== '');
+      assert.equal(toast(pfp),
+          'Could not find the latest page; showing page 1.');
+      assert.equal(pfp.window.location.href, at('/forum_topics/7'));
+      assert.deepEqual(pfp.navigations, []);
+      assert.equal(pfp.$('#pfp-latest-cloak'), null);
+    });
+
+test('other topic pages and reports are not moved', async () => {
+  for (const path of ['/forum_topics/7?page=2', '/forum_topics/7',
+    '/reports/posts?search%5Bto%5D=2026-01-01', '/posts?page=last']) {
+    const pfp = loadScript({url: at(path)});
+    await pageReady(pfp);
+    assert.deepEqual([pfp.requests, pfp.navigations], [[], []], path);
+  }
+});
