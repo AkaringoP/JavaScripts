@@ -1,5 +1,5 @@
 // List ordering (phase 2, T2.4 #8).
-import {classify} from './url';
+import {classify, toSitePath} from './url';
 import {isPinned} from './record';
 import type {PageRecord} from './record';
 
@@ -69,5 +69,24 @@ export function sortPages<T extends SortableRecord>(
   const compare = comparators[mode] || comparators.custom;
   return [...pages].sort(
     (a, b) => Number(isPinned(b)) - Number(isPinned(a)) || compare(a, b),
+  );
+}
+
+/** toSitePath, remembered per URL for filtering. */
+const sitePathOfUrl = memoByUrl(toSitePath);
+
+/**
+ * @param pages
+ * @param query Matched against title, memo and internal link.
+ */
+export function filterPages<
+  T extends Pick<PageRecord, 'title' | 'memo' | 'url'>,
+>(pages: T[], query: string): T[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return pages;
+  return pages.filter(page =>
+    [page.title, page.memo, sitePathOfUrl(page.url)].some(text =>
+      text.toLowerCase().includes(needle),
+    ),
   );
 }

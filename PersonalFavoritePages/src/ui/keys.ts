@@ -12,3 +12,12 @@ export function hotkeyKeys(hotkey: Hotkey): (Node | string)[] {
   const key = kbd(hotkey.code.replace(/^(?:Key|Digit)/, '').toLowerCase());
   return hotkey.shiftKey ? [kbd('shift'), '+', key] : [key];
 }
+
+/**
+ * @param hotkey
+ * @return E.g. "Shift+B".
+ */
+export function formatHotkey(hotkey: Hotkey): string {
+  const key = hotkey.code.replace(/^(?:Key|Digit)/, '');
+  return hotkey.shiftKey ? `Shift+${key}` : key;
+}
