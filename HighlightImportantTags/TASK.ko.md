@@ -745,7 +745,8 @@ A가 실패하면 4장을 대체 방안으로 바꿉니다. C가 실패하고 �
 - [x] 6장의 제한과 테스트(`limits.ts`): 전체 쓰기, 남의 지정 해제, 같은 포스트의 같은 태그 변경. 되돌린 해제는 세지
   않음. 종료일이 있는 차단과 없는 차단. 동결.
 - [x] `TOKEN_SECRET`은 Worker 시크릿에서, `ADMIN_USER_IDS`는 `[vars]`에서 읽음.
-- [ ] 실제 Worker에 둘 다 설정하고 배포.
+- [x] 실제 Worker에 둘 다 설정하고 배포. 2026-12-02 `https://hit-api.akaringop.workers.dev`로 배포, D1
+  데이터베이스 `hit`(APAC). `GET /v1/posts/1`이 `{"post_id":1,"tags":[],…}`로 응답.
 
 코딩하며 정한 것(위에 명시되지 않은 것):
 
@@ -799,11 +800,26 @@ A가 실패하면 4장을 대체 방안으로 바꿉니다. C가 실패하고 �
 
 ## 9. 스크립트 작성자가 직접 해야 하는 것
 
-- Phase 0의 확인 A를 본인 Danbooru 계정으로 실행(로그인 없이는 할 수 없음).
-- Cloudflare 계정 생성, `wrangler login`, D1 데이터베이스 생성, `TOKEN_SECRET` 설정. GitHub Actions로
-  배포하려면 Cloudflare API 토큰을 저장소 시크릿으로 추가.
-- 본인의 Danbooru 유저 id를 `ADMIN_USER_IDS`에 입력. 알림을 쓰려면 Discord 웹훅을 만들어 URL을 Worker
-  시크릿으로 저장.
+2026-12-02 완료: Phase 0 확인 A, Cloudflare 계정, D1 데이터베이스, 첫 배포. `ADMIN_USER_IDS`와
+`OPERATOR_USER_ID`는 작성자 id(701499).
+
+다시 배포할 때, `npx wrangler login`된 컴퓨터의 `server/`에서:
+
+```
+npm ci
+npx wrangler d1 migrations apply hit --remote   # 새 마이그레이션이 추가됐을 때만
+npx wrangler deploy
+```
+
+처음부터 설정할 때는 이 순서: `npx wrangler d1 create hit`(id를 `wrangler.toml`에), 마이그레이션 적용, 그다음
+`node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put TOKEN_SECRET`,
+그리고 배포. 시크릿이 설정되기 전까지 Worker는 모든 POST를 거절함.
+
+아직 직접 해야 하는 것:
+
+- 대시보드에서 테스트 Worker `dawn-cake-6c28` 삭제.
+- GitHub Actions로 배포하려면 Cloudflare API 토큰을 저장소 시크릿으로 추가.
+- 알림을 쓰려면 Discord 웹훅을 만들어 URL을 Worker 시크릿으로 저장.
 - 기본값을 원치 않으면 O1–O10 결정.
 
 ## 10. Danbooru가 이 기능을 채택한다면
