@@ -1,0 +1,92 @@
+// The hotkeys and what they do (phase 2, T2.4 #11; PLAN D7).
+import {LOG_PREFIX, REJECT_MESSAGES} from '../config';
+import {openPopover} from '../features/popover';
+import {openSaveDialog} from '../features/save-dialog';
+import {getCurrentUser} from '../model/user';
+import {suggestTitle} from '../model/title';
+import {app, notifyPagesChanged} from '../registry';
+import {defaultSaveUrl, findSavedPage, savePage} from '../storage/pages';
+import {getSettings} from '../storage/settings';
+import {describeError, isOverlayOpen} from '../ui/dom';
+import {isHotkeyEvent, matchesHotkey} from '../ui/keys';
+import {showToast} from '../ui/toast';
+import {checkCurrentPage} from './current-page';
+
+/**
+ * Which setting holds each hotkey, and what it does. `run` returns whether
+ * it reacted; a key that did nothing (e.g. logged out) is left alone.
+ */
+const HOTKEY_ACTIONS: readonly {
+  settingKey: 'hotkeySave' | 'hotkeyList';
+  run: () => boolean;
+}[] = Object.freeze([
+  {settingKey: 'hotkeySave', run: saveCurrentPage},
+  {settingKey: 'hotkeyList', run: openPopover},
+]);
+
+export function onGlobalKeydown(event: KeyboardEvent): void {
+  if (!isHotkeyEvent(event)) return;
+  const action = HOTKEY_ACTIONS.find(({settingKey}) =>
+    matchesHotkey(event, app.settings[settingKey]),
+  );
+  if (action && action.run()) event.preventDefault();
+}
+
+/**
+ * The save hotkey: opens the dialog for the page being viewed.
+ * @return False for logged-out visitors, who get no reaction at
+ *     all (PLAN D2-2).
+ */
+export function saveCurrentPage(): boolean {
+  const checked = checkCurrentPage();
+  if (checked.ok) {
+    void openSaveDialog({url: checked.url, title: suggestTitle(checked.url)});
+  } else if (checked.reason === 'loggedOut') {
+    return false;
+  } else {
+    showToast(REJECT_MESSAGES[checked.reason], {error: true});
+  }
+  return true;
+}
+
+/**
+ * Saves the page being viewed without the dialog: title suggested, no
+ * memo, a forum topic or report following its latest state like the
+ * dialog's default. A page that is already saved opens the dialog
+ * instead, so a slip never removes or overwrites anything (Resolved 47).
+ * @return Whether it saved.
+ */
+export async function quickSaveCurrentPage(): Promise<boolean> {
+  const checked = checkCurrentPage();
+  if (!checked.ok) {
+    saveCurrentPage();
+    return false;
+  }
+  const user = getCurrentUser();
+  if (!user || isOverlayOpen()) return false;
+  try {
+    if (await findSavedPage(user.id, checked.url)) {
+      saveCurrentPage();
+      return false;
+    }
+    await savePage(user.id, {
+      url: defaultSaveUrl(checked.url),
+      title: suggestTitle(checked.url),
+    });
+    showToast('Saved to Favorite Pages.');
+    notifyPagesChanged();
+    return true;
+  } catch (err) {
+    console.error(LOG_PREFIX, err);
+    showToast(describeError(err), {error: true});
+    return false;
+  }
+}
+
+export async function loadSettings(): Promise<void> {
+  try {
+    app.settings = await getSettings();
+  } catch (err) {
+    console.warn(LOG_PREFIX, 'settings unavailable, using defaults', err);
+  }
+}
