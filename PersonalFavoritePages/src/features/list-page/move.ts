@@ -24,6 +24,23 @@ export function sortOrderBetween(
 }
 
 /**
+ * Where the part a position belongs to (the pinned pages, or the rest)
+ * starts and ends in the custom order (Resolved 52).
+ * @param ordered Pages in custom order.
+ * @param index
+ * @return Inclusive positions.
+ */
+export function partBounds(
+  ordered: ActiveRecord[],
+  index: number,
+): {start: number; end: number} {
+  const pinnedCount = ordered.filter(isPinned).length;
+  return isPinned(ordered[index])
+    ? {start: 0, end: pinnedCount - 1}
+    : {start: pinnedCount, end: ordered.length - 1};
+}
+
+/**
  * Moves the page at `from` to position `to` within its part of the
  * custom order: the pinned pages, or the rest. Pages never cross from
  * one part to the other by a move (Resolved 52).
