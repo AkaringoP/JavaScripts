@@ -21,9 +21,8 @@ export default defineConfig([
   // parser tries to parse as a script despite `type: "module"` in
   // package.json). Also left out: the v1.x userscript at the old install
   // path (kept as it is until the transition release, T2T), the node:test
-  // suite (plain .mjs in the Google JavaScript style), and src/main.ts
-  // while it still holds the unconverted v1.x body under @ts-nocheck
-  // (phase 2, T2.8 takes it off this list).
+  // suite (plain .mjs in the Google JavaScript style), and the phase 2
+  // tools (tools/, deleted with T2.8).
   {
     ignores: [
       ...gtsIgnores,
@@ -32,7 +31,6 @@ export default defineConfig([
       'tools/',
       'eslint.config.js',
       'PersonalFavoritePages.user.js',
-      'src/main.ts',
     ],
   },
   ...gtsRules,
