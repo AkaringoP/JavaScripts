@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Personal Favorite Pages
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      1.0.3
 // @description  Save frequently used Danbooru pages per account, with memos, a custom order and quick navigation.
 // @author       AkaringoP
 // @license      MIT
@@ -50,6 +50,8 @@
   const SORT_STEP = 1000;
   /** Tombstones older than this are purged (PLAN D1-6). */
   const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  /** @typedef {{code: string, shiftKey: boolean}} Hotkey */
 
   // The hotkeys are fixed (Resolved 57); only the order is ever stored
   // (readSettings).
@@ -120,7 +122,10 @@
   // Page types (PLAN D3, Resolved 24). Danbooru's API help: an index (list)
   // is a plural collection path without an id, a show (single record) adds
   // the id, and searches go in search[...] parameters.
-  /** Single records; first match wins. */
+  /**
+   * Single records; first match wins.
+   * @type {!ReadonlyArray<[string, !RegExp]>}
+   */
   const ITEM_TYPES = Object.freeze([
     ['post', /^\/posts\/\d+$/],
     ['pool', /^\/pools\/\d+$/],
@@ -1883,7 +1888,7 @@
    * aborted so partial writes roll back. `work` may await IndexedDB requests
    * but nothing else, or the transaction auto-commits early.
    * @param {string} storeName
-   * @param {string} mode 'readonly' or 'readwrite'.
+   * @param {IDBTransactionMode} mode 'readonly' or 'readwrite'.
    * @param {function(!IDBObjectStore): *} work
    * @return {!Promise<*>}
    */
@@ -2048,7 +2053,7 @@
    * tab saved the same URL first, updates that record instead of failing on
    * the unique index. New and revived entries go to the top (Resolved 7).
    * @param {number} userId
-   * @param {{url: string, title: string, memo: (string|undefined)}} fields
+   * @param {{url: string, title: string, memo?: string}} fields
    * @return {!Promise<!Object>} The stored record.
    */
   async function savePage(userId, {url, title, memo = ''}) {
@@ -2096,8 +2101,8 @@
    * it the tombstone is dropped so the unique index stays satisfied.
    * @param {number} userId
    * @param {string} id
-   * @param {{url: (string|undefined), title: (string|undefined),
-   *     memo: (string|undefined)}} changes
+   * @param {{url?: string, title?: string,
+   *     memo?: string}} changes
    * @return {!Promise<!Object>} The stored record.
    */
   async function updatePage(userId, id, changes) {
@@ -2285,8 +2290,8 @@
 
   /**
    * Stores the order last picked, the only setting kept (Resolved 37).
-   * @param {{defaultSort: (string|undefined),
-   *     defaultSortDir: (string|undefined)}} partial
+   * @param {{defaultSort?: string,
+   *     defaultSortDir?: string}} partial
    * @return {!Promise<!Object>} The full settings now in effect.
    */
   function saveSettings(partial) {
@@ -2347,8 +2352,8 @@
    * REJECT_MESSAGES key.
    * @typedef {{
    *   ok: boolean,
-   *   url: (string|undefined),
-   *   reason: (string|undefined),
+   *   url?: string,
+   *   reason?: string,
    * }} UrlCheck
    */
 
@@ -2549,7 +2554,9 @@
         return '';
       }
     };
-    return [...document.querySelectorAll('form.search-form')].find(
+    const forms = /** @type {!NodeListOf<!HTMLFormElement>} */ (
+        document.querySelectorAll('form.search-form'));
+    return [...forms].find(
         (form) =>
           (form.getAttribute('method') || 'get').toLowerCase() === 'get' &&
           form.querySelector('[type="submit"]') !== null &&
@@ -2568,8 +2575,9 @@
     const form = findSearchForm();
     if (!form) return '';
     const params = new URL(url).searchParams;
-    const fields = form.querySelectorAll(
-        'input[type="text"][name], input[type="search"][name]');
+    const fields = /** @type {!NodeListOf<!HTMLInputElement>} */ (
+        form.querySelectorAll(
+            'input[type="text"][name], input[type="search"][name]'));
     for (const field of fields) {
       const value = (params.get(field.name) || '').trim();
       if (value) return value;
@@ -2749,11 +2757,14 @@
   /**
    * Builds an element without innerHTML, so saved titles and memos (which
    * may come from another user's file, PLAN D10) always render as text.
-   * @param {string} tag
+   * The return type follows the tag name, so a form control comes back as
+   * itself (`.value`, `.checked`) for the type checker.
+   * @template {keyof HTMLElementTagNameMap} K
+   * @param {K} tag
    * @param {!Object=} props `className`, `text`, `on<event>` listeners, or
    *     attributes (true sets an empty attribute; false and null are skipped).
    * @param {!Array<?(!Node|string)>=} children Null entries are skipped.
-   * @return {!HTMLElement}
+   * @return {!HTMLElementTagNameMap[K]}
    */
   function makeElement(tag, props = {}, children = []) {
     const node = document.createElement(tag);
@@ -2786,7 +2797,7 @@
    * a dialog could sit half under the keyboard or off the side
    * (Resolved 45).
    * @param {!HTMLElement} overlay
-   * @return {function()} Stops following.
+   * @return {function(): void} Stops following.
    */
   function fitToVisualViewport(overlay) {
     const viewport = window.visualViewport;
@@ -2826,9 +2837,12 @@
    * @param {!Element} container
    */
   function trapFocus(event, container) {
-    const focusable = [...container.querySelectorAll(
-        'input, textarea, select, button, a[href]:not([tabindex="-1"])')]
-        .filter((node) => !node.disabled);
+    // Typed as buttons: only `disabled` (undefined on links) and focus()
+    // are read.
+    const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
+        container.querySelectorAll(
+            'input, textarea, select, button, a[href]:not([tabindex="-1"])'));
+    const focusable = [...controls].filter((node) => !node.disabled);
     if (!focusable.length) return;
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -2847,7 +2861,7 @@
    * Shows a short message at the top right; a new one replaces the last.
    * Works on JSON documents too, where Danbooru's styles are absent.
    * @param {string} message
-   * @param {{error: (boolean|undefined), long: (boolean|undefined)}=} options
+   * @param {{error?: boolean, long?: boolean}=} options
    *     `long` keeps a notice up as long as an error, to be read in full.
    */
   function showToast(message, {error = false, long = false} = {}) {
@@ -2904,7 +2918,7 @@
 
   /** Set while a dialog is being prepared, so a double press opens one. */
   let saveDialogPending = false;
-  /** @type {?function()} Tears down the open save dialog. */
+  /** @type {?function(): void} Tears down the open save dialog. */
   let activeDialogClose = null;
 
   function closeSaveDialog() {
@@ -2917,8 +2931,8 @@
    * to the part of the screen that shows, focus handed back on close. It
    * takes the save dialog's slot, so pagehide closes it as well.
    * @param {{heading: string, body: !Array<?Node>, buttons: !Array<?Node>,
-   *     onClose: (function()|undefined),
-   *     closeText: (string|undefined)}} spec Buttons in Danbooru's order
+   *     onClose?: function(): void,
+   *     closeText?: string}} spec Buttons in Danbooru's order
    *     (primary first); Cancel (or `closeText`) is added at the end.
    *     `onClose` runs however the modal closes.
    * @return {?function()} Closes the modal; null when another overlay is
@@ -2987,8 +3001,10 @@
     document.body.appendChild(overlay);
     stopFitting = fitToVisualViewport(overlay);
     // The first control that shows (a hidden file input cannot take it).
-    const first = [...form.querySelectorAll('input, select, textarea, button')]
-        .find((node) => !node.hidden && !node.disabled);
+    // Typed as buttons: only hidden, disabled and focus() are read.
+    const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
+        form.querySelectorAll('input, select, textarea, button'));
+    const first = [...controls].find((node) => !node.hidden && !node.disabled);
     if (first) first.focus();
     return close;
   }
@@ -2999,8 +3015,8 @@
    * entry point (hotkey, buttons, menus) is about one specific page; only the
    * list page's Add URL and edit actions pass `editable` (Resolved 20). An
    * empty `url` with `editable` gives the Add URL form (D5).
-   * @param {{url: (string|undefined), title: (string|undefined),
-   *     memo: (string|undefined), editable: (boolean|undefined)}=} options
+   * @param {{url?: string, title?: string,
+   *     memo?: string, editable?: boolean}=} options
    *     `url` must already be sanitized; `title` and `memo` are suggestions
    *     for a new entry.
    * @return {!Promise<void>}
@@ -3025,7 +3041,8 @@
   }
 
   /**
-   * @param {string} tag 'label' around a form control, 'div' around text.
+   * @param {'label'|'div'} tag 'label' around a form control, 'div' around
+   *     text.
    * @param {string} label
    * @param {...?Node} controls
    * @return {!HTMLElement}
@@ -3340,7 +3357,10 @@
   // === Quick-jump popover (PLAN D7) =========================================
   // ==========================================================================
 
-  /** @type {?function()} Tears down the open popover. */
+  /**
+   * Tears down the open popover.
+   * @type {?function({leaveHistory?: boolean}=): void}
+   */
   let activePopoverClose = null;
 
   /** For pagehide and bfcache restores: never touches the history. */
@@ -3353,8 +3373,8 @@
    * filters it, the arrow keys pick one, Enter goes there and Shift+Enter
    * opens it in a new tab. The popover opens before the pages are read, so
    * nothing typed in the meantime reaches the page underneath.
-   * @param {{drawer: (boolean|undefined),
-   *     focusFilter: (boolean|undefined)}=} options `drawer` slides the
+   * @param {{drawer?: boolean,
+   *     focusFilter?: boolean}=} options `drawer` slides the
    *     same list in from the right (the phone menu, Resolved 39);
    *     `focusFilter` false keeps a tap from raising the on-screen keyboard.
    * @return {boolean} Whether it opened.
@@ -3590,7 +3610,8 @@
      * @param {boolean=} scroll Whether to bring the option into view.
      */
     function select(index, scroll = true) {
-      const options = list.children;
+      const options =
+          /** @type {!HTMLCollectionOf<!HTMLElement>} */ (list.children);
       if (options[selected]) {
         options[selected].setAttribute('aria-selected', 'false');
       }
@@ -3682,7 +3703,9 @@
      */
     function onDrawerLinkClick(event) {
       const link = event.target instanceof Element ?
-          event.target.closest('a[href]') : null;
+          /** @type {?HTMLAnchorElement} */ (
+              event.target.closest('a[href]')) :
+          null;
       if (!link || !historyEntry || event.defaultPrevented ||
           event.button !== 0 || event.ctrlKey || event.metaKey ||
           event.shiftKey || event.altKey) {
@@ -3725,7 +3748,7 @@
     let stopFitting = () => {};
 
     /**
-     * @param {{leaveHistory: (boolean|undefined)}=} options True when the
+     * @param {{leaveHistory?: boolean}=} options True when the
      *     page is being left: the drawer's history entry stays as it is.
      */
     function close({leaveHistory = false} = {}) {
@@ -3769,7 +3792,7 @@
    * stay the list's scroll (touch-action: pan-y), and a swipe starting in
    * the filter or the order picker is left to them.
    * @param {!HTMLElement} panel
-   * @param {function()} onClose
+   * @param {function(): void} onClose
    */
   function addSwipeToClose(panel, onClose) {
     /** @type {?{id: number, x: number, y: number, t: number, dx: number,
@@ -3851,6 +3874,10 @@
   // ==========================================================================
 
   /** Settings in effect; replaced once the stored ones have loaded. */
+  /**
+   * @type {{hotkeySave: !Hotkey, hotkeyList: !Hotkey, defaultSort: string,
+   *     defaultSortDir: string}}
+   */
   let settings = DEFAULT_SETTINGS;
   /** Settles once `settings` holds the stored values (or the defaults). */
   let settingsReady = Promise.resolve();
@@ -3883,7 +3910,7 @@
    */
   function isTypingTarget(target) {
     return target instanceof Element &&
-        (target.isContentEditable ||
+        (/** @type {!HTMLElement} */ (target).isContentEditable ||
          target.closest('input, textarea, select') !== null);
   }
 
@@ -4109,7 +4136,7 @@
       created: (a, b) => sign * (a.createdAt - b.createdAt),
       title: (a, b) => sign * collator.compare(a.title, b.title),
       type: (a, b) =>
-        sign * collator.compare(classify(a.url), classify(b.url)) ||
+        sign * collator.compare(typeOfUrl(a.url), typeOfUrl(b.url)) ||
           collator.compare(a.title, b.title),
     };
     const compare = comparators[mode] || comparators.custom;
@@ -4147,6 +4174,32 @@
   }
 
   /**
+   * Remembers the results of a function of the URL alone. The list page
+   * filters on every key press and sorts by type with one call per
+   * comparison; with 10,000 saved pages, parsing each URL every time took
+   * 0.4 s per type sort on a PC and 2-3 s at phone speed (measured
+   * 2026-12-02).
+   * @param {function(string): string} fn Must depend on the URL only.
+   * @return {function(string): string}
+   */
+  function memoByUrl(fn) {
+    const cache = new Map();
+    return (url) => {
+      let value = cache.get(url);
+      if (value === undefined) {
+        value = fn(url);
+        cache.set(url, value);
+      }
+      return value;
+    };
+  }
+
+  /** classify, remembered per URL for sorting. */
+  const typeOfUrl = memoByUrl(classify);
+  /** toSitePath, remembered per URL for filtering. */
+  const sitePathOfUrl = memoByUrl(toSitePath);
+
+  /**
    * @param {!Array<!Object>} pages
    * @param {string} query Matched against title, memo and internal link.
    * @return {!Array<!Object>}
@@ -4154,8 +4207,9 @@
   function filterPages(pages, query) {
     const needle = query.trim().toLowerCase();
     if (!needle) return pages;
-    return pages.filter((page) => [page.title, page.memo, toSitePath(page.url)]
-        .some((text) => text.toLowerCase().includes(needle)));
+    return pages.filter((page) =>
+      [page.title, page.memo, sitePathOfUrl(page.url)]
+          .some((text) => text.toLowerCase().includes(needle)));
   }
 
   /**
@@ -4187,6 +4241,10 @@
   async function movePage(userId, group, from, to) {
     if (from === to) return;
     const moved = group[from];
+    /**
+     * @param {!Array<!Object>} list
+     * @return {[?Object, ?Object]} The pages on either side of the drop.
+     */
     const neighbours = (list) => {
       const rest = list.filter((page) => page.id !== moved.id &&
           isPinned(page) === isPinned(moved));
@@ -4243,6 +4301,8 @@
     if (!root) {
       console.warn(LOG_PREFIX, `${LIST_PATH} is not a 404 page any more;`,
           'the list page is disabled');
+      // The page is Danbooru's own now: give it back its title.
+      if (titleBeforeList !== null) document.title = titleBeforeList;
       return;
     }
     document.title = 'Favorite Pages | Danbooru';
@@ -4262,6 +4322,7 @@
       stateRefreshers.add(view.reload);
       overlayClosers.add(() => view.closeMenu());
       // q, and the subnav's e and i (Resolved 56).
+      /** @type {!Array<[!Hotkey, function(): *]>} */
       const listKeys = [
         [FILTER_HOTKEY, () => view.focusFilter()],
         [EXPORT_HOTKEY, () => openExportDialog(user)],
@@ -4674,7 +4735,8 @@
         const ticked = selected.has(row.dataset.id);
         if (ticked) onPage++;
         row.classList.toggle('pfp-row-selected', ticked);
-        row.querySelector('.pfp-select').checked = ticked;
+        /** @type {!HTMLInputElement} */ (row.querySelector('.pfp-select'))
+            .checked = ticked;
       }
       const count = selected.size;
       selectAll.disabled = rows.length === 0;
@@ -4983,7 +5045,8 @@
       // The row was redrawn: keep the keyboard on its pin.
       const row = tableRows().find((candidate) =>
         candidate.dataset.id === page.id);
-      const pinButton = row && row.querySelector('.pfp-pin');
+      const pinButton = row &&
+          /** @type {?HTMLElement} */ (row.querySelector('.pfp-pin'));
       if (pinButton && document.activeElement === document.body) {
         pinButton.focus({preventScroll: true});
       }
@@ -5074,7 +5137,7 @@
     let rowMenu = null;
 
     /**
-     * @param {{restoreFocus: (boolean|undefined)}=} options Focus goes back
+     * @param {{restoreFocus?: boolean}=} options Focus goes back
      *     to the ⋯ button, for Esc and Tab.
      */
     function closeRowMenu({restoreFocus = false} = {}) {
@@ -5210,14 +5273,16 @@
      * @return {!Array<!HTMLElement>} The menu's enabled items.
      */
     function menuItems(menu) {
-      return [...menu.querySelectorAll('.pfp-menu-item:not(:disabled)')];
+      return [.../** @type {!NodeListOf<!HTMLElement>} */ (
+          menu.querySelectorAll('.pfp-menu-item:not(:disabled)'))];
     }
 
     function onMenuKeydown(event) {
       // Keep Danbooru's shortcuts and ours (q, Shift+B, ...) out of it.
       event.stopPropagation();
       const items = menuItems(event.currentTarget);
-      const index = items.indexOf(document.activeElement);
+      const index = items.indexOf(
+          /** @type {!HTMLElement} */ (document.activeElement));
       const focusAt = (i) => {
         if (items.length) items[(i + items.length) % items.length].focus();
       };
@@ -5265,7 +5330,8 @@
       if (await commitMove(from, to)) showToast(done);
       const rows = tableRows();
       const row = rows[Math.min(place, rows.length - 1)];
-      const next = row && row.querySelector('.pfp-row-menu-button');
+      const next = row && /** @type {?HTMLElement} */ (
+          row.querySelector('.pfp-row-menu-button'));
       if (next) next.focus({preventScroll: true});
     }
 
@@ -5276,8 +5342,10 @@
     // jumps. Row positions are taken once, in page coordinates, so they
     // stay valid while the page auto-scrolls.
 
+    /** @return {!Array<!HTMLElement>} */
     function tableRows() {
-      return [...content.querySelectorAll('tbody > tr.pfp-row')];
+      return [.../** @type {!NodeListOf<!HTMLElement>} */ (
+          content.querySelectorAll('tbody > tr.pfp-row'))];
     }
 
     /**
@@ -5330,7 +5398,7 @@
      * Animates the moved row into its gap (or home, when `to` equals
      * `from`), then commits the DOM order.
      * @param {!Object} move
-     * @param {function()} onDone
+     * @param {function(): void} onDone
      */
     function settleMove(move, onDone) {
       const offset = layoutMove(move);
@@ -5374,7 +5442,8 @@
       if (move || committing || event.button !== 0) return;
       event.preventDefault();
       try {
-        event.currentTarget.setPointerCapture(event.pointerId);
+        /** @type {!Element} */ (event.currentTarget)
+            .setPointerCapture(event.pointerId);
       } catch (err) {
         // Not supported: the document listeners below still see the moves.
       }
@@ -5519,12 +5588,15 @@
   }
 
   /**
+   * Letters and digits of any script stay in the name, so a Korean or
+   * Japanese account name is not lost to underscores. Everything else
+   * (spaces, dots, characters Windows refuses in file names) becomes `_`.
    * @param {{name: string}} user
    * @param {string} kind 'sync' or 'share'.
    * @return {string} e.g. danbooru-favorite-pages-AkaringoP-20261101.json
    */
   function exportFileName(user, kind) {
-    const name = user.name.replace(/[^\w-]+/g, '_') || 'user';
+    const name = user.name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_') || 'user';
     const date = localDate(0).replace(/-/g, '');
     const share = kind === 'share' ? '-share' : '';
     return `${EXPORT_FILE_PREFIX}-${name}-${date}${share}.json`;
@@ -5867,8 +5939,8 @@
    * @param {*} raw
    * @param {string} mode 'sync' or 'add'.
    * @param {number} now
-   * @return {{ok: boolean, page: (?Object|undefined),
-   *     reason: (string|undefined)}} `page` is null for a removal in Add
+   * @return {{ok: boolean, page?: ?Object,
+   *     reason?: string}} `page` is null for a removal in Add
    *     mode, which is skipped without counting as invalid.
    */
   function readImportedPage(raw, mode, now) {
@@ -5912,9 +5984,9 @@
    * export) can only add pages, so it can never change or remove one.
    * @param {string} text
    * @param {{id: number, name: string}} user
-   * @return {{ok: boolean, error: (string|undefined), mode: (string|undefined),
-   *     userName: (string|undefined), pages: (!Array<!Object>|undefined),
-   *     invalid: (!Object<string, number>|undefined)}}
+   * @return {{ok: boolean, error?: string, mode?: string,
+   *     userName?: string, pages?: !Array<!Object>,
+   *     invalid?: !Object<string, number>}}
    */
   function parseImport(text, user) {
     const fail = (error) => ({ok: false, error});
@@ -5953,6 +6025,7 @@
         'sync' : 'add';
     const now = Date.now();
     const pages = [];
+    /** @type {!Object<string, number>} */
     const invalid = {};
     const seen = new Set();
     for (const raw of data.pages) {
@@ -6577,7 +6650,8 @@
    */
   async function initProfileRow(user) {
     if (!isOwnProfile(user)) return;
-    const table = document.querySelector('table.user-statistics');
+    const table = /** @type {?HTMLTableElement} */ (
+        document.querySelector('table.user-statistics'));
     if (!table) {
       console.warn(LOG_PREFIX, 'profile statistics table not found');
       return;
@@ -6947,7 +7021,7 @@
    * URL Danbooru's Copy Link gives, which leads to that one message, a
    * title saying where it was written and by whom, and the start of its
    * text as the memo.
-   * @param {!Element} article article.forum-post or article.comment.
+   * @param {!HTMLElement} article article.forum-post or article.comment.
    * @return {?{path: string, title: string, memo: string, copyLink: string}}
    */
   function describeMessage(article) {
@@ -7096,7 +7170,7 @@
     if (!menu) return;
     let entry = messageMenuItems.get(menu);
     if (!entry) {
-      entry = addMessageMenuItem(menu, button);
+      entry = addMessageMenuItem(menu, /** @type {!HTMLElement} */ (button));
       if (!entry) return;
       messageMenuItems.set(menu, entry);
     }
@@ -7114,6 +7188,13 @@
   }
 
   /**
+   * The tab title the page had before retitleListPage replaced it, so the
+   * list page can give it back when it stands down (no 404 page there).
+   * @type {?string}
+   */
+  let titleBeforeList = null;
+
+  /**
    * Sets the list page's tab title the moment the parser creates <title>,
    * instead of at DOMContentLoaded, so "Page not found" never shows in the
    * tab. Gives up once the document has loaded.
@@ -7122,7 +7203,10 @@
     const title = 'Favorite Pages | Danbooru';
     const apply = () => {
       if (document.title === title) return document.readyState !== 'loading';
-      if (document.querySelector('title')) document.title = title;
+      if (document.querySelector('title')) {
+        if (titleBeforeList === null) titleBeforeList = document.title;
+        document.title = title;
+      }
       return false;
     };
     if (apply()) return;
@@ -7427,7 +7511,7 @@
   /** Transient UI (dialogs, popovers, toasts) registers its close here. */
   const overlayClosers = new Set();
 
-  /** @param {!Set<function()>} callbacks */
+  /** @param {!Set<function(): void>} callbacks */
   function runAll(callbacks) {
     for (const callback of callbacks) {
       try {
