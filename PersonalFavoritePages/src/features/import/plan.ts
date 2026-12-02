@@ -1,7 +1,7 @@
 // Import: planning what a file would do (phase 2, T2.4 #7; PLAN D10).
 // Pure: no DOM, no storage. Works on copies of the records it is given.
 import {SORT_STEP} from '../../config';
-import {isActive, isPinned, PageRecord} from '../../model/record';
+import {isActive, isPinned, isTagMemoOn, PageRecord} from '../../model/record';
 import {classify} from '../../model/url';
 import type {UserId} from '../../model/user';
 import {newId} from '../../storage/db';
@@ -33,7 +33,7 @@ export type ImportPlan = SyncPlan | AddPlan;
  */
 export function importRecord(
   userId: UserId,
-  source: Omit<PageRecord, 'userId' | 'type'>,
+  source: Omit<PageRecord, 'userId' | 'type' | 'tagMemo'> & {tagMemo?: boolean},
   overrides: Partial<PageRecord> = {},
 ): PageRecord {
   // `type` follows on the next line, from the URL the record ends up with.
@@ -48,6 +48,7 @@ export function importRecord(
     createdAt: source.createdAt,
     updatedAt: source.updatedAt,
     deletedAt: source.deletedAt,
+    ...(source.tagMemo === false ? {tagMemo: false} : {}),
     ...overrides,
   } as PageRecord;
   record.type = classify(record.url);
@@ -67,8 +68,22 @@ export function sameContent(a: PageRecord, b: PageRecord): boolean {
     a.sortOrder === b.sortOrder &&
     isPinned(a) === isPinned(b) &&
     a.deletedAt === b.deletedAt &&
-    a.createdAt === b.createdAt
+    a.createdAt === b.createdAt &&
+    isTagMemoOn(a) === isTagMemoOn(b)
   );
+}
+
+/**
+ * A file from before A2 has no `tagMemo`: the record here keeps its own
+ * (A2.2), however new the file's copy is.
+ * @param entry
+ * @param local The record here it merges with.
+ * @return An override for importRecord.
+ */
+function keptTagMemo(entry: SyncEntry, local: PageRecord): Partial<PageRecord> {
+  return entry.tagMemo === undefined && local.tagMemo === false
+    ? {tagMemo: false}
+    : {};
 }
 
 /**
@@ -142,6 +157,7 @@ export function planSync(
         id: firstId,
         createdAt: Math.min(entry.createdAt, holder.createdAt),
         updatedAt: Math.max(entry.updatedAt, holder.updatedAt),
+        ...(newer === entry ? keptTagMemo(entry, holder) : {}),
       });
       if (firstId === holder.id && sameContent(holder, next)) {
         counts.unchanged++;
@@ -176,6 +192,7 @@ export function planSync(
     }
     const next = importRecord(userId, entry, {
       createdAt: Math.min(own.createdAt, entry.createdAt),
+      ...keptTagMemo(entry, own),
     });
     if (sameContent(own, next)) {
       counts.unchanged++;

@@ -10,7 +10,13 @@ import {
   TOMBSTONE_TTL_MS,
 } from '../config';
 import {latestByDefault, latestKind, withLatest} from '../model/latest';
-import {ActiveRecord, isActive, isPinned, PageRecord} from '../model/record';
+import {
+  ActiveRecord,
+  isActive,
+  isPinned,
+  PageRecord,
+  withTagMemo,
+} from '../model/record';
 import {clampText, fallbackTitle} from '../model/title';
 import {classify, SanitizedUrl, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
@@ -137,7 +143,12 @@ export async function countPages(userId: UserId): Promise<number> {
  */
 export async function savePage(
   userId: UserId,
-  {url, title, memo = ''}: {url: string; title: string; memo?: string},
+  {
+    url,
+    title,
+    memo = '',
+    tagMemo,
+  }: {url: string; title: string; memo?: string; tagMemo?: boolean},
 ): Promise<PageRecord> {
   const cleanUrl = requireSavableUrl(url);
   const now = Date.now();
@@ -172,6 +183,8 @@ export async function savePage(
         ? {...existing, ...values, ...placement}
         : {id: newId(), userId, ...values, ...placement};
     }
+    // Only when the dialog asked: a quick save leaves it as it was.
+    record = withTagMemo(record, tagMemo);
     await requestToPromise(store.put(record));
     return record;
   });
@@ -189,7 +202,7 @@ export async function savePage(
 export async function updatePage(
   userId: UserId,
   id: string,
-  changes: {url?: string; title?: string; memo?: string},
+  changes: {url?: string; title?: string; memo?: string; tagMemo?: boolean},
 ): Promise<PageRecord> {
   const newUrl =
     changes.url === undefined ? null : requireSavableUrl(changes.url);
@@ -215,8 +228,9 @@ export async function updatePage(
     if (changes.memo !== undefined) {
       next.memo = clampText(changes.memo, MEMO_MAX);
     }
-    await requestToPromise(store.put(next));
-    return next;
+    const stored = withTagMemo(next, changes.tagMemo);
+    await requestToPromise(store.put(stored));
+    return stored;
   });
 }
 

@@ -8,6 +8,7 @@ import {
   URL_CHECK_DELAY_MS,
 } from '../config';
 import {isLatest, LATEST_LABELS, latestKind, withLatest} from '../model/latest';
+import {isTagMemoOn} from '../model/record';
 import type {PageRecord} from '../model/record';
 import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import type {SanitizedUrl} from '../model/url';
@@ -31,6 +32,7 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {tagFromSavedUrl} from './tag-memo/parse';
 
 /** Set while a dialog is being prepared, so a double press opens one. */
 let saveDialogPending = false;
@@ -202,6 +204,18 @@ function renderSaveDialog(
     latestBox,
     latestText,
   ]);
+  // Shown for wiki and artist pages only (tagFromSavedUrl): their memo
+  // shows as a flag while tagging the tag it is about (A2). On unless
+  // this page was saved with it off.
+  const tagMemoBox = makeElement('input', {
+    type: 'checkbox',
+    name: 'tagMemo',
+    checked: isEdit ? isTagMemoOn(existing) : true,
+  });
+  const tagMemoField = makeElement('label', {className: 'pfp-check'}, [
+    tagMemoBox,
+    makeElement('span', {text: 'Show this memo while tagging'}),
+  ]);
   const formError = makeElement('p', {
     className: 'pfp-form-error',
     role: 'alert',
@@ -252,6 +266,7 @@ function renderSaveDialog(
       ),
       // Outside the URL field: an editable one is itself a <label>.
       latestField,
+      tagMemoField,
       formError,
       makeElement('div', {className: 'pfp-dialog-buttons'}, [
         primary,
@@ -304,6 +319,7 @@ function renderSaveDialog(
     latestField.hidden = !kind;
     latestText.textContent = kind ? LATEST_LABELS[kind] : '';
     latestBox.checked = checked.ok && Boolean(kind) && isLatest(checked.url);
+    tagMemoField.hidden = !checked.ok || tagFromSavedUrl(checked.url) === null;
     if (!checked.ok) {
       typeChip.textContent = '?';
       // An empty Add URL form waits for input before complaining.
@@ -370,6 +386,8 @@ function renderSaveDialog(
       url: checkedUrl,
       title: titleInput.value,
       memo: memoInput.value,
+      // Only for the pages the box is shown on; others keep theirs.
+      ...(tagMemoField.hidden ? {} : {tagMemo: tagMemoBox.checked}),
     };
     try {
       if (isEdit) {

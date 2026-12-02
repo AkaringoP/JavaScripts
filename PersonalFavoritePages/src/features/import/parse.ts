@@ -30,6 +30,8 @@ export type AddEntry = {url: SanitizedUrl; title: string; memo: string};
 
 /** An entry of a file in Sync mode: a whole record, minus the account. */
 export type SyncEntry = AddEntry & {
+  /** Absent in files from before A2: the record here keeps its own. */
+  tagMemo?: boolean;
   id: string;
   sortOrder: number;
   pinned: boolean;
@@ -184,7 +186,8 @@ export function readImportedPage(
     createdAt === null ||
     updatedAt === null ||
     (raw.deletedAt !== null && deletedAt === null) ||
-    !['boolean', 'undefined'].includes(typeof raw.pinned)
+    !['boolean', 'undefined'].includes(typeof raw.pinned) ||
+    !['boolean', 'undefined'].includes(typeof raw.tagMemo)
   ) {
     return {ok: false, reason: 'malformed'};
   }
@@ -196,6 +199,7 @@ export function readImportedPage(
       // Number.isFinite has just said it is a number.
       sortOrder: raw.sortOrder as number,
       pinned: raw.pinned === true,
+      ...(typeof raw.tagMemo === 'boolean' ? {tagMemo: raw.tagMemo} : {}),
       createdAt,
       updatedAt,
       deletedAt,
