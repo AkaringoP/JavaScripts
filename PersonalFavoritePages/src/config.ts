@@ -53,6 +53,22 @@ export interface Settings {
   showMemoBand: boolean;
 }
 
+/** Focuses the list filter, like Danbooru's own search box key. */
+export const FILTER_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyQ',
+  shiftKey: false,
+});
+// Export and Import's keys, after their first letters (Resolved 56). New
+// has none: n is Danbooru's "g then n" (Notes, shortcuts.js).
+export const EXPORT_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyE',
+  shiftKey: false,
+});
+export const IMPORT_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyI',
+  shiftKey: false,
+});
+
 // The hotkeys are fixed (Resolved 57); only the order is ever stored
 // (readSettings).
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({

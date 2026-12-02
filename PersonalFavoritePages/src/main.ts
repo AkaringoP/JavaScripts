@@ -6,11 +6,12 @@
 import {exposeForTests} from './debug';
 
 import {
+  FILTER_HOTKEY,
+  EXPORT_HOTKEY,
+  IMPORT_HOTKEY,
   LOG_PREFIX,
   LIST_PATH,
   TITLE_MAX,
-  MEMO_MAX,
-  ENTRY_LIMIT,
   SORT_STEP,
   DEFAULT_SETTINGS,
   SORT_MODES,
@@ -27,9 +28,6 @@ import {
   ALIAS_NOTICE,
   ALIAS_QUERY_MAX_CHARS,
   ALIAS_QUERY_LIMIT,
-  README_URL,
-  EXPORT_SCHEMA_VERSION,
-  EXPORT_FILE_PREFIX,
   LIST_CLOAK_ID,
   LIST_CLOAK_CSS,
   LATEST_CLOAK_ID,
@@ -39,7 +37,6 @@ import {
   NAV_PANEL_ID,
   MEMO_BAND_ID,
   SUBNAV_NEW_ID,
-  DIALOG_ID,
   POPOVER_ID,
   POPOVER_LIST_ID,
   POPOVER_LIMIT,
@@ -50,7 +47,6 @@ import {
   DOUBLE_CLICK_MS,
   LONG_PRESS_MS,
   QUICK_SAVED_MS,
-  URL_CHECK_DELAY_MS,
 } from './config';
 import GLOBAL_CSS from './styles.css?inline';
 import {
@@ -155,6 +151,28 @@ import {
 import {
   countOf,
 } from './ui/text';
+import {
+  closeSaveDialog,
+  openSaveDialog,
+  makeField,
+} from './features/save-dialog';
+import {
+  exportData,
+  exportFileName,
+  openExportDialog,
+} from './features/export';
+import {
+  openHelpDialog,
+} from './features/help';
+import {
+  sortPages,
+  collator,
+  typeOfUrl,
+  memoByUrl,
+} from './model/order';
+import {
+  hotkeyKeys,
+} from './ui/keys';
 
 // ==========================================================================
 // === Model (PLAN D2, D3, D13) =============================================
@@ -189,357 +207,6 @@ function checkCurrentPage() {
 // ==========================================================================
 // === Save dialog (PLAN D4) ================================================
 // ==========================================================================
-
-/** Set while a dialog is being prepared, so a double press opens one. */
-let saveDialogPending = false;
-
-function closeSaveDialog() {
-  if (overlays.dialogClose) overlays.dialogClose();
-}
-
-/**
- * Opens the save dialog for `url`: edit mode when the account already has
- * it, otherwise a new entry. The URL is fixed by default, because every
- * entry point (hotkey, buttons, menus) is about one specific page; only the
- * list page's Add URL and edit actions pass `editable` (Resolved 20). An
- * empty `url` with `editable` gives the Add URL form (D5).
- * @param {{url?: string, title?: string,
- *     memo?: string, editable?: boolean}=} options
- *     `url` must already be sanitized; `title` and `memo` are suggestions
- *     for a new entry.
- * @return {!Promise<void>}
- */
-async function openSaveDialog(
-    {url = '', title = '', memo = '', editable = false} = {}) {
-  const user = getCurrentUser();
-  if (!user || saveDialogPending || isOverlayOpen()) return;
-  if (!url && !editable) return;
-  saveDialogPending = true;
-  try {
-    const existing = url ? await findSavedPage(user.id, url) : null;
-    if (!isOverlayOpen()) {
-      renderSaveDialog(user, {url, title, memo, existing, editable});
-    }
-  } catch (err) {
-    console.error(LOG_PREFIX, err);
-    showToast(describeError(err), {error: true});
-  } finally {
-    saveDialogPending = false;
-  }
-}
-
-/**
- * @param {'label'|'div'} tag 'label' around a form control, 'div' around
- *     text.
- * @param {string} label
- * @param {...?Node} controls
- * @return {!HTMLElement}
- */
-function makeField(tag, label, ...controls) {
-  return makeElement(tag, {className: 'pfp-field'}, [
-    makeElement('span', {className: 'pfp-field-label', text: label}),
-    ...controls,
-  ]);
-}
-
-/**
- * A live "12 / 100" under a text field. Kept out of the field's label
- * text for screen readers; red past the limit, which only an entry saved
- * before the limits were lowered can be.
- * @param {!HTMLInputElement|!HTMLTextAreaElement} field
- * @param {number} max The field's maxlength.
- * @return {!HTMLElement}
- */
-function makeCounter(field, max) {
-  const counter = makeElement('span', {
-    'className': 'pfp-count', 'aria-hidden': 'true',
-  });
-  const update = () => {
-    counter.textContent = `${field.value.length} / ${max}`;
-    counter.classList.toggle('pfp-count-over', field.value.length > max);
-  };
-  field.addEventListener('input', update);
-  update();
-  return counter;
-}
-
-/**
- * Builds and shows the dialog. Buttons follow Danbooru's order: primary,
- * then Remove, then Cancel.
- * @param {{id: number}} user
- * @param {{url: string, title: string, memo: string, existing: ?Object,
- *     editable: boolean}} options
- */
-function renderSaveDialog(user, {url, title, memo, existing, editable}) {
-  ensureStyles();
-  const isEdit = existing !== null;
-  const returnFocus = document.activeElement;
-
-  const titleInput = makeElement('input', {
-    type: 'text', name: 'title', maxlength: TITLE_MAX, autocomplete: 'off',
-  });
-  titleInput.value = isEdit ? existing.title : title;
-  const memoInput = makeElement('textarea', {
-    name: 'memo', rows: 3, maxlength: MEMO_MAX,
-  });
-  memoInput.value = isEdit ? existing.memo : memo;
-  // A forum topic is saved to open at its newest page, and a report
-  // running up to today to end on the latest date, unless the box below
-  // is unticked (Resolved 34, 48).
-  let fixedUrl = isEdit ? existing.url :
-      url && !editable ? defaultSaveUrl(url) : url;
-  const shownPath = fixedUrl ? toSitePath(fixedUrl) : '';
-  // A fixed URL is plain wrapped text rather than a disabled input, so a
-  // long link stays fully visible and can still be selected and copied.
-  const urlInput = editable ?
-      makeElement('input', {
-        type: 'text', name: 'url', autocomplete: 'off', spellcheck: 'false',
-        inputmode: 'url', placeholder: '/posts?tags=...',
-        oninput: () => scheduleUrlCheck(),
-      }) :
-      null;
-  if (urlInput) urlInput.value = shownPath;
-  const urlView = urlInput ||
-      makeElement('span', {className: 'pfp-url-text', text: shownPath});
-  const typeChip = makeElement('span', {className: 'pfp-chip'});
-  const urlError = makeElement('p', {className: 'pfp-field-error'});
-  // Shown for forum topics and reports only (latestKind); ticked when the
-  // URL asks for the newest page or the latest end date.
-  const latestBox = makeElement('input', {
-    type: 'checkbox', name: 'latest', onchange: onLatestToggle,
-  });
-  const latestText = makeElement('span');
-  const latestField = makeElement('label', {className: 'pfp-check'},
-      [latestBox, latestText]);
-  const formError = makeElement('p', {
-    className: 'pfp-form-error', role: 'alert',
-  });
-  const primary = makeElement('button', {
-    type: 'submit',
-    className: 'button-primary',
-    text: isEdit ? 'Update' : 'Save',
-  });
-  const removeButton = isEdit ?
-      makeElement('button', {
-        type: 'button',
-        className: 'button-outline-danger',
-        text: 'Remove',
-        onclick: onRemove,
-      }) :
-      null;
-
-  const form = makeElement('form', {
-    'className': 'pfp-dialog',
-    'role': 'dialog',
-    'aria-modal': 'true',
-    'aria-labelledby': 'pfp-dialog-heading',
-    'novalidate': true,
-    'onsubmit': onSubmit,
-    'onkeydown': onKeydown,
-  }, [
-    makeElement('h2', {
-      id: 'pfp-dialog-heading',
-      className: 'pfp-dialog-heading',
-      text: isEdit ? 'Edit favorite page' : 'Save to Favorite Pages',
-    }),
-    makeField(
-        'label', 'Title', titleInput, makeCounter(titleInput, TITLE_MAX)),
-    makeField(
-        'label', 'Memo', memoInput, makeCounter(memoInput, MEMO_MAX)),
-    makeField(
-        urlInput ? 'label' : 'div',
-        'URL',
-        makeElement('span', {className: 'pfp-url-row'}, [urlView, typeChip]),
-        urlError),
-    // Outside the URL field: an editable one is itself a <label>.
-    latestField,
-    formError,
-    makeElement('div', {className: 'pfp-dialog-buttons'}, [
-      primary,
-      removeButton,
-      makeElement('button', {type: 'button', text: 'Cancel', onclick: close}),
-    ]),
-  ]);
-  // Close only when a press both starts and ends on the backdrop, so a drag
-  // that leaves the form, or a touch scroll, does not dismiss it.
-  let pressedBackdrop = false;
-  const overlay = makeElement('div', {
-    id: DIALOG_ID,
-    className: 'pfp-overlay',
-    onpointerdown: (event) => {
-      pressedBackdrop = event.target === overlay;
-    },
-    onclick: (event) => {
-      if (pressedBackdrop && event.target === overlay) close();
-    },
-  }, [form]);
-
-  // The URL is only savable once it passed the gate and no other saved
-  // page holds it. The opening URL is known to qualify (it is the edited
-  // page's own URL, or openSaveDialog found nothing saved under it).
-  let checkedUrl = null;
-  let checkSeq = 0;
-  let checkTimer = 0;
-  let busy = false;
-
-  function setMessage(node, message) {
-    node.textContent = message;
-    node.hidden = !message;
-  }
-
-  function updateButtons() {
-    primary.disabled = busy || checkedUrl === null;
-    if (removeButton) removeButton.disabled = busy;
-  }
-
-  /** @return {?string} The sanitized URL, or null with the reason shown. */
-  function applyGate() {
-    const raw = urlInput ? urlInput.value : fixedUrl;
-    const checked = sanitizeUrl(raw);
-    const kind = checked.ok ? latestKind(checked.url) : null;
-    latestField.hidden = !kind;
-    latestText.textContent = kind ? LATEST_LABELS[kind] : '';
-    latestBox.checked = Boolean(kind) && isLatest(checked.url);
-    if (!checked.ok) {
-      typeChip.textContent = '?';
-      // An empty Add URL form waits for input before complaining.
-      setMessage(
-          urlError, raw.trim() ? REJECT_MESSAGES[checked.reason] : '');
-      if (urlInput) urlInput.setAttribute('aria-invalid', 'true');
-      return null;
-    }
-    typeChip.textContent = classify(checked.url);
-    setMessage(urlError, '');
-    if (urlInput) urlInput.removeAttribute('aria-invalid');
-    return checked.url;
-  }
-
-  /**
-   * Writes the latest-page or latest-date choice into the URL. Unticking
-   * a fixed URL goes back to the page the dialog was opened on.
-   */
-  function onLatestToggle() {
-    if (urlInput) {
-      const checked = sanitizeUrl(urlInput.value);
-      if (!checked.ok) return;
-      urlInput.value =
-          toSitePath(withLatest(checked.url, latestBox.checked));
-    } else {
-      fixedUrl = withLatest(url, latestBox.checked);
-      urlView.textContent = toSitePath(fixedUrl);
-    }
-    scheduleUrlCheck();
-  }
-
-  function scheduleUrlCheck() {
-    clearTimeout(checkTimer);
-    const seq = ++checkSeq;
-    checkedUrl = null;
-    const candidate = applyGate();
-    updateButtons();
-    if (candidate === null) return;
-    checkTimer = setTimeout(async () => {
-      let message = '';
-      try {
-        const holder = await getPageByUrl(user.id, candidate);
-        if (holder && (!isEdit || holder.id !== existing.id)) {
-          message = `Already saved as "${holder.title}".`;
-        }
-      } catch (err) {
-        message = describeError(err);
-      }
-      if (seq !== checkSeq) return;
-      setMessage(urlError, message);
-      if (!message) checkedUrl = candidate;
-      updateButtons();
-    }, URL_CHECK_DELAY_MS);
-  }
-
-  function setBusy(value) {
-    busy = value;
-    updateButtons();
-  }
-
-  async function onSubmit(event) {
-    event.preventDefault();
-    if (busy || checkedUrl === null) return;
-    setBusy(true);
-    const fields = {
-      url: checkedUrl,
-      title: titleInput.value,
-      memo: memoInput.value,
-    };
-    try {
-      if (isEdit) {
-        await updatePage(user.id, existing.id, fields);
-      } else {
-        await savePage(user.id, fields);
-      }
-      close();
-      showToast(isEdit ? 'Updated.' : 'Saved to Favorite Pages.');
-      notifyPagesChanged();
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-      setMessage(formError, describeError(err));
-      setBusy(false);
-    }
-  }
-
-  async function onRemove() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await deletePage(user.id, existing.id);
-      close();
-      showToast('Removed from Favorite Pages.');
-      notifyPagesChanged();
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-      setMessage(formError, describeError(err));
-      setBusy(false);
-    }
-  }
-
-  function onKeydown(event) {
-    // Keep Danbooru's shortcuts (and other scripts) out of the dialog.
-    // This also stops Danbooru's own Ctrl+Enter handler from submitting a
-    // second time.
-    event.stopPropagation();
-    if (event.isComposing) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      form.requestSubmit();
-    } else if (event.key === 'Tab') {
-      trapFocus(event, form);
-    }
-  }
-
-  let stopFitting = () => {};
-
-  function close() {
-    clearTimeout(checkTimer);
-    checkSeq++;
-    stopFitting();
-    overlay.remove();
-    overlays.dialogClose = null;
-    if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
-      returnFocus.focus({preventScroll: true});
-    }
-  }
-
-  checkedUrl = applyGate();
-  setMessage(urlError, urlError.textContent);
-  setMessage(formError, '');
-  updateButtons();
-  overlays.dialogClose = close;
-  document.body.appendChild(overlay);
-  stopFitting = fitToVisualViewport(overlay);
-  titleInput.focus();
-  titleInput.select();
-}
 
 // ==========================================================================
 // === Quick-jump popover (PLAN D7) =========================================
@@ -1194,12 +861,6 @@ function formatHotkey(hotkey) {
 const PAGE_SIZE = 20;
 /** Page numbers shown either side of the current one, as on Danbooru. */
 const PAGER_WINDOW = 4;
-/** Focuses the list filter, like Danbooru's own search box key. */
-const FILTER_HOTKEY = Object.freeze({code: 'KeyQ', shiftKey: false});
-// Export and Import's keys, after their first letters (Resolved 56). New
-// has none: n is Danbooru's "g then n" (Notes, shortcuts.js).
-const EXPORT_HOTKEY = Object.freeze({code: 'KeyE', shiftKey: false});
-const IMPORT_HOTKEY = Object.freeze({code: 'KeyI', shiftKey: false});
 /** Danbooru's keyboard shortcuts page, and our box on it (or its copy). */
 const SHORTCUTS_PATH = '/static/keyboard_shortcuts';
 const SHORTCUTS_SECTION_CLASS = 'pfp-shortcuts';
@@ -1216,34 +877,6 @@ const DRAG_HOLD_MS = 250;
 const SETTLE_MS = 170;
 /** Space between a row's ⋯ button and its menu. */
 const MENU_GAP_PX = 4;
-const collator =
-    new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
-
-/**
- * Orders pages for display: pinned pages first in every order, then the
- * rest, each part sorted on its own (Resolved 52). The custom order has a
- * single direction: a reversed view of an order you arrange by hand only
- * confuses (PLAN D8).
- * @param {!Array<!Object>} pages
- * @param {string} mode A SORT_MODES value.
- * @param {string} dir 'asc' or 'desc'.
- * @return {!Array<!Object>} A new array.
- */
-function sortPages(pages, mode, dir) {
-  const sign = dir === 'desc' ? -1 : 1;
-  const comparators = {
-    custom: (a, b) => a.sortOrder - b.sortOrder || b.createdAt - a.createdAt,
-    created: (a, b) => sign * (a.createdAt - b.createdAt),
-    title: (a, b) => sign * collator.compare(a.title, b.title),
-    type: (a, b) =>
-      sign * collator.compare(typeOfUrl(a.url), typeOfUrl(b.url)) ||
-        collator.compare(a.title, b.title),
-  };
-  const compare = comparators[mode] || comparators.custom;
-  return [...pages].sort((a, b) =>
-    Number(isPinned(b)) - Number(isPinned(a)) || compare(a, b));
-}
-
 /**
  * The order the list page and the popover start in (PLAN D8).
  * @return {{mode: string, dir: string}}
@@ -1273,29 +906,6 @@ function emptyListMessage() {
       `${formatHotkey(app.settings.hotkeySave)} on any page to save it.`;
 }
 
-/**
- * Remembers the results of a function of the URL alone. The list page
- * filters on every key press and sorts by type with one call per
- * comparison; with 10,000 saved pages, parsing each URL every time took
- * 0.4 s per type sort on a PC and 2-3 s at phone speed (measured
- * 2026-12-02).
- * @param {function(string): string} fn Must depend on the URL only.
- * @return {function(string): string}
- */
-function memoByUrl(fn) {
-  const cache = new Map();
-  return (url) => {
-    let value = cache.get(url);
-    if (value === undefined) {
-      value = fn(url);
-      cache.set(url, value);
-    }
-    return value;
-  };
-}
-
-/** classify, remembered per URL for sorting. */
-const typeOfUrl = memoByUrl(classify);
 /** toSitePath, remembered per URL for filtering. */
 const sitePathOfUrl = memoByUrl(toSitePath);
 
@@ -2716,336 +2326,9 @@ function createListView(user) {
 // === Export (PLAN D10) ====================================================
 // ==========================================================================
 
-/**
- * The export file (D10). Sync / Backup takes every record, removals
- * (tombstones) included, so another device can follow edits, moves and
- * removals; Share takes the saved pages alone, memos only on request.
- * Pins travel too (Resolved 52). `type` is informative: an import works
- * it out again from the URL.
- * @param {{id: number, name: string}} user
- * @param {!Array<!Object>} records Every record of the account.
- * @param {{kind: string, includeMemos: boolean}} options `kind` is
- *     'sync' or 'share'; `includeMemos` matters for Share only.
- * @return {!Object}
- */
-function exportData(user, records, {kind, includeMemos}) {
-  const sync = kind === 'sync';
-  // Saved pages in the list's order, then the removals.
-  const taken = [
-    ...sortPages(records.filter(isActive), 'custom', 'asc'),
-    ...(sync ? records.filter((record) => !isActive(record)) : []),
-  ];
-  return {
-    schema_version: EXPORT_SCHEMA_VERSION,
-    exported_at: new Date().toISOString(),
-    user_id: user.id,
-    user_name: user.name,
-    kind,
-    pages: taken.map((record) => ({
-      id: record.id,
-      url: record.url,
-      title: record.title,
-      memo: sync || includeMemos ? record.memo : '',
-      type: classify(record.url),
-      sortOrder: record.sortOrder,
-      pinned: isPinned(record),
-      createdAt: record.createdAt,
-      updatedAt: record.updatedAt,
-      deletedAt: record.deletedAt,
-    })),
-  };
-}
-
-/**
- * Letters and digits of any script stay in the name, so a Korean or
- * Japanese account name is not lost to underscores. Everything else
- * (spaces, dots, characters Windows refuses in file names) becomes `_`.
- * @param {{name: string}} user
- * @param {string} kind 'sync' or 'share'.
- * @return {string} e.g. danbooru-favorite-pages-AkaringoP-20261101.json
- */
-function exportFileName(user, kind) {
-  const name = user.name.replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '_') || 'user';
-  const date = localDate(0).replace(/-/g, '');
-  const share = kind === 'share' ? '-share' : '';
-  return `${EXPORT_FILE_PREFIX}-${name}-${date}${share}.json`;
-}
-
-/**
- * The list page's Export (D10): what to take, then how to hand it over —
- * a file download, or the clipboard for pasting into Import on another
- * device. The file is built inside the button press, which the clipboard
- * needs to be allowed. (No system share sheet: user decision, 2026-11-01.)
- * @param {{id: number, name: string}} user
- * @return {!Promise<void>}
- */
-async function openExportDialog(user) {
-  if (isOverlayOpen()) return;
-  let records;
-  try {
-    records = await listAllRecords(user.id);
-  } catch (err) {
-    console.error(LOG_PREFIX, err);
-    showToast(describeError(err), {error: true});
-    return;
-  }
-  const active = records.filter(isActive);
-  const removed = records.length - active.length;
-  const option = (value, label, hint) => makeElement('label', {
-    className: 'pfp-check pfp-choice',
-  }, [
-    makeElement('input', {
-      type: 'radio', name: 'kind', value, checked: value === 'sync',
-      onchange: update,
-    }),
-    makeElement('span', {}, [
-      makeElement('strong', {text: label}),
-      makeElement('span', {className: 'pfp-choice-hint', text: hint}),
-    ]),
-  ]);
-  const syncOption = option('sync', 'Sync / Backup',
-      'Everything, with memos and removals: for your other devices, ' +
-      'or to keep a copy.');
-  const shareOption = option('share', 'Share',
-      'Your saved pages only: for another user.');
-  const memoBox = makeElement('input', {
-    type: 'checkbox', name: 'memos', onchange: update,
-  });
-  const memoField = makeElement('label', {
-    className: 'pfp-check pfp-choice-sub',
-  }, [memoBox, 'Include memos']);
-  const summary = makeElement('p', {className: 'pfp-export-summary'});
-  const kind = () =>
-    (shareOption.querySelector('input').checked ? 'share' : 'sync');
-
-  /** @return {{name: string, json: string}} Built now, for this press. */
-  function build() {
-    const data = exportData(user, records,
-        {kind: kind(), includeMemos: memoBox.checked});
-    return {name: exportFileName(user, kind()),
-      json: JSON.stringify(data, null, 1)};
-  }
-
-  function download() {
-    const {name, json} = build();
-    const href = URL.createObjectURL(
-        new Blob([json], {type: 'application/json'}));
-    const link = makeElement('a', {href, download: name, hidden: true});
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    // Some browsers start the download only after the click returns.
-    setTimeout(() => URL.revokeObjectURL(href), 10000);
-    done('Downloaded.');
-  }
-
-  async function copy() {
-    const {json} = build();
-    try {
-      await navigator.clipboard.writeText(json);
-      done('Copied. Paste it into Import on the other device.');
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-      showToast(`Could not copy: ${err.message || err}`, {error: true});
-    }
-  }
-
-  function done(message) {
-    close();
-    showToast(message, {long: true});
-  }
-
-  // Browser storage protection (D10, in place of a Settings window: user
-  // decision, 2026-11-01). Low on disk space, Chromium and Firefox may
-  // clear a site's data, this list with it; persisted storage is spared.
-  // Asked for only on a press: Firefox shows a permission prompt, and
-  // Chromium decides by how much the site is used.
-  const storage = navigator.storage && navigator.storage.persisted ?
-      navigator.storage : null;
-  const storageText = makeElement('span');
-  const protectButton = makeElement('button', {
-    type: 'button', className: 'pfp-link-button', text: 'Protect',
-    hidden: true, onclick: protect,
-  });
-  const storageLine = makeElement('p', {
-    className: 'pfp-storage-line', hidden: true,
-  }, [storageText, ' ', protectButton]);
-
-  /**
-   * @param {boolean} persisted
-   * @param {boolean=} refused Whether a request was just turned down.
-   */
-  function showStorage(persisted, refused = false) {
-    storageLine.hidden = false;
-    protectButton.hidden = persisted;
-    storageText.textContent = persisted ?
-        'Browser storage: protected. The browser will not clear this ' +
-            'list to free up space.' :
-        refused ?
-        'Browser storage: not protected. The browser said no for now ' +
-            '(it may agree once the site is used more); an export keeps ' +
-            'a copy either way.' :
-        'Browser storage: not protected. Low on disk space, the browser ' +
-            'may clear this list.';
-  }
-
-  async function protect() {
-    protectButton.disabled = true;
-    try {
-      const granted = await storage.persist();
-      showStorage(granted, !granted);
-    } catch (err) {
-      console.warn(LOG_PREFIX, 'storage protection failed', err);
-      showStorage(false, true);
-    } finally {
-      protectButton.disabled = false;
-    }
-  }
-
-  const actions = [
-    makeElement('button', {
-      type: 'button', className: 'button-primary', text: 'Download',
-      onclick: download,
-    }),
-    makeElement('button', {type: 'button', text: 'Copy', onclick: copy}),
-  ];
-
-  function update() {
-    const sharing = kind() === 'share';
-    memoField.hidden = !sharing;
-    summary.textContent = sharing ?
-        `${countOf(active.length, 'page')}, ` +
-            (memoBox.checked ? 'with memos.' : 'without memos.') :
-        `${countOf(active.length, 'page')}` +
-            (removed ? ` and ${countOf(removed, 'removal')}.` : '.');
-    const empty = sharing ? !active.length : !records.length;
-    for (const button of actions) button.disabled = empty;
-  }
-
-  const close = openModal({
-    heading: 'Export Favorite Pages',
-    body: [
-      makeElement('div', {
-        'className': 'pfp-field', 'role': 'radiogroup',
-        'aria-label': 'What to export',
-      }, [syncOption, shareOption, memoField]),
-      summary,
-      storageLine,
-    ],
-    buttons: actions,
-  });
-  if (!close) return;
-  update();
-  if (storage) {
-    storage.persisted().then((persisted) => showStorage(persisted),
-        (err) => console.warn(LOG_PREFIX, 'storage state unknown', err));
-  }
-}
-
 // ==========================================================================
 // === Help (Resolved 58) ===================================================
 // ==========================================================================
-
-/**
- * The list page's Help: how the script is used, in short sections, with
- * the keys drawn as Danbooru draws them, and the README for the rest.
- * Built from text nodes like everything else (no HTML strings). Its last
- * line holds the one switch there is, for the memo band (A1): with no
- * Settings window (Resolved 57), Help is where it is looked for.
- */
-async function openHelpDialog() {
-  if (isOverlayOpen()) return;
-  await app.settingsReady;
-  const memoBandBox = makeElement('input', {
-    type: 'checkbox', name: 'memo-band', checked: app.settings.showMemoBand,
-    onchange: () => {
-      const show = memoBandBox.checked;
-      app.settings = {...app.settings, showMemoBand: show};
-      saveSettings({showMemoBand: show}).catch((err) => {
-        console.error(LOG_PREFIX, err);
-        app.settings = {...app.settings, showMemoBand: !show};
-        memoBandBox.checked = !show;
-        showToast(describeError(err), {error: true});
-      });
-    },
-  });
-  const item = (...parts) => makeElement('li', {}, parts);
-  const section = (title, items) => makeElement('section', {
-    className: 'pfp-help-section',
-  }, [
-    makeElement('h3', {text: title}),
-    makeElement('ul', {}, items),
-  ]);
-  const limit = ENTRY_LIMIT.toLocaleString('en');
-  openModal({
-    heading: 'Favorite Pages help',
-    body: [makeElement('div', {className: 'pfp-help'}, [
-      section('Saving a page', [
-        item('The bookmark in the navbar (or ',
-            ...hotkeyKeys(app.settings.hotkeySave), ') saves the page you ' +
-            'are on, with a title and a memo; on a saved page it edits it.'),
-        item('Double-click it (or hold it on a phone) to save at once, ' +
-            'without the dialog.'),
-        item('A saved page shows its memo at the top: click it for the ' +
-            'whole memo. The box at the end of this window turns it off.'),
-        item('A forum post\'s or comment\'s "…" menu has "Save to ' +
-            'Favorite Pages" too.'),
-        item('New, above, adds any Danbooru address by hand.'),
-        item('A forum topic can open at its latest page, and a report ' +
-            'can end on the latest date: tick the box when saving.'),
-      ]),
-      section('Finding a page', [
-        item('The list button in the navbar (or ',
-            ...hotkeyKeys(app.settings.hotkeyList), ') opens the quick ' +
-            'panel: type to filter, ↑ ↓ and Enter to open, Shift+Enter ' +
-            'for a new tab.'),
-        item('This page lists everything: filter it (',
-            ...hotkeyKeys(FILTER_HOTKEY), '), sort it, and turn its pages.'),
-      ]),
-      section('Arranging the list', [
-        item('The pin keeps a page at the top; new pages go right under ' +
-            'the pinned ones.'),
-        item('In Custom order, drag ≡ to move a page; ⋯ moves it to ' +
-            'another list page or to either end.'),
-        item('Tick pages to remove several at once. After ticking a ' +
-            'whole page, "Select all" takes every match, on every page.'),
-      ]),
-      section('Other devices and backups', [
-        item('Export (', ...hotkeyKeys(EXPORT_HOTKEY), '): Sync / Backup ' +
-            'takes everything, for your other devices or a backup; Share ' +
-            'takes the saved pages only, for another user.'),
-        item('Download the file, or Copy it and paste it into Import on ' +
-            'the other device.'),
-        item('Import (', ...hotkeyKeys(IMPORT_HOTKEY), '): choose the ' +
-            'file, drop it on this page, or paste the text. A preview ' +
-            'shows what would change before you Apply.'),
-        item('Your own Sync export merges (the newer change wins); any ' +
-            'other file only adds pages.'),
-      ]),
-      section('Where your list is kept', [
-        item('In this browser only, for each Danbooru account. Other ' +
-            'browsers and devices have lists of their own: use Export ' +
-            'and Import to carry it over.'),
-        item(`Up to ${limit} pages.`),
-        item('Export → Protect asks the browser not to clear the list ' +
-            'when disk space runs low. Export now and then to keep a ' +
-            'copy.'),
-      ]),
-      makeElement('p', {className: 'pfp-help-more'}, [
-        'More: ',
-        makeElement('a', {
-          href: README_URL, target: '_blank', rel: 'noopener noreferrer',
-          text: 'Favorite Pages on GitHub',
-        }),
-      ]),
-      makeElement('label', {className: 'pfp-check pfp-help-setting'}, [
-        memoBandBox, 'Show memos on saved pages',
-      ]),
-    ])],
-    buttons: [],
-    closeText: 'Close',
-  });
-}
 
 // ==========================================================================
 // === Profile row (PLAN D6) ================================================
@@ -3109,17 +2392,6 @@ async function initProfileRow(user) {
 // ==========================================================================
 // === Keyboard shortcuts page (Resolved 56) ================================
 // ==========================================================================
-
-/**
- * @param {{code: string, shiftKey: boolean}} hotkey
- * @return {!Array<!Node|string>} The keys in Danbooru's own markup:
- *     <kbd class="key">shift</kbd>+<kbd class="key">b</kbd>.
- */
-function hotkeyKeys(hotkey) {
-  const kbd = (text) => makeElement('kbd', {className: 'key', text});
-  const key = kbd(hotkey.code.replace(/^(?:Key|Digit)/, '').toLowerCase());
-  return hotkey.shiftKey ? [kbd('shift'), '+', key] : [key];
-}
 
 /**
  * Danbooru's keyboard shortcuts get a "Favorite Pages" box after
