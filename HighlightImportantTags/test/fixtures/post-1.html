@@ -1,0 +1,1092 @@
+<!doctype html>
+<!--
+  Test fixture for HighlightImportantTags: the sidebar of Danbooru post #1,
+  saved anonymously on 2026-12-01 and cut down to what the script touches.
+  The stylesheet loads from Danbooru when the page is served as
+  danbooru.donmai.us/posts/1; without it the page is unstyled but works.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Danbooru post #1 (fixture)</title>
+<link rel="stylesheet" href="/packs/css/application-6e71804c.css" />
+</head>
+<body lang="en" class="c-posts a-show flex flex-col" spellcheck="false" data-controller="posts" data-action="show" data-layout="sidebar" data-current-user-save-data="false" data-current-user-id="null" data-current-user-name="Anonymous" data-current-user-level="0" data-current-user-level-string="null" data-current-user-theme="light" data-current-user-comment-threshold="-8" data-current-user-default-image-size="large" data-current-user-time-zone="Eastern Time (US &amp; Canada)" data-current-user-per-page="20" data-current-user-is-banned="false" data-current-user-receive-email-notifications="false" data-current-user-new-post-navigation-layout="true" data-current-user-enable-private-favorites="false" data-current-user-show-deleted-children="false" data-current-user-disable-categorized-saved-searches="false" data-current-user-disable-tagged-filenames="false" data-current-user-disable-mobile-gestures="false" data-current-user-enable-safe-mode="false" data-current-user-enable-desktop-mode="false" data-current-user-disable-post-tooltips="false" data-current-user-requires-verification="false" data-current-user-is-verified="false" data-current-user-show-deleted-posts="false" data-current-user-is-approver="false" data-current-user-is-anonymous="true" data-current-user-is-member="false" data-current-user-is-gold="false" data-current-user-is-platinum="false" data-current-user-is-builder="false" data-current-user-is-moderator="false" data-current-user-is-contributor="false" data-current-user-is-restricted="false" data-current-user-is-superadmin="false" data-current-user-is-admin="false" data-cookie-news-ticker="null" data-cookie-hide-upgrade-account-notice="null" data-cookie-hide-verify-account-notice="null" data-cookie-hide-dmail-notice="null" data-cookie-dab="null" data-cookie-show-relationship-previews="null" data-cookie-post-preview-size="null" data-cookie-post-preview-show-votes="null" data-post-id="1" data-post-created-at="2005-05-23T23:35:31.000000-04:00" data-post-uploader-id="1" data-post-score="2789" data-post-last-comment-bumped-at="2026-10-09T12:29:15.339965-04:00" data-post-image-width="459" data-post-image-height="650" data-post-fav-count="2908" data-post-last-noted-at="null" data-post-parent-id="57501" data-post-has-children="false" data-post-approver-id="null" data-post-tag-count-general="63" data-post-tag-count-artist="1" data-post-tag-count-character="1" data-post-tag-count-copyright="2" data-post-file-size="127238" data-post-up-score="2784" data-post-down-score="-11" data-post-is-pending="false" data-post-is-flagged="false" data-post-is-deleted="false" data-post-tag-count="71" data-post-updated-at="2026-11-27T10:46:36.714104-05:00" data-post-is-banned="false" data-post-pixiv-id="null" data-post-last-commented-at="2026-11-20T14:15:14.368771-05:00" data-post-has-active-children="false" data-post-bit-flags="0" data-post-tag-count-meta="4" data-post-has-large="false" data-post-current-image-size="original">
+<div id="page" class="relative flex-1 mx-8 mt-4 sm:mx-2 sm:mt-2">
+<div id="c-posts">
+<div id="a-show">
+<div class="sidebar-container flex sm:flex-col gap-3">
+<aside id="sidebar" class="flex-0 break-words sm:order-2">
+<section id="search-box">
+  <h2>Search</h2>
+
+  <form id="search-box-form" class="flex" action="/posts" accept-charset="UTF-8" method="get">
+
+    <input type="text" name="tags" id="tags" class="flex-auto" data-shortcut="q" data-autocomplete="tag-query" autocapitalize="none" />
+    <input type="hidden" name="z" id="z" value="5" />
+
+    <button id="search-box-submit" type="submit"><svg class="icon svg-icon search-icon" viewBox="0 0 512 512"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#search" /></svg></button>
+</form></section>
+
+
+  <div
+  id="blacklist-box"
+  class="mb-4 card-outlined max-w-full sidebar-blacklist"
+  x-data="blacklistComponent($root)"
+  x-init="blacklist.initialize([&quot;guro&quot;,&quot;scat&quot;,&quot;furry -rating:g&quot;])"
+  x-show="blacklist.visible"
+  x-cloak>
+  <div class="flex items-center gap-1 p-2" x-bind:class="{ &#39;border-b&#39;: !blacklist.collapsed }">
+    <label class="flex items-center gap-1 font-header font-bold cursor-pointer select-none">
+      <input type="checkbox" class="toggle-switch" x-model="blacklist.enabled" x-effect="blacklist.updateIndeterminate($el)" data-shortcut="b">
+      Blacklisted
+    </label>
+
+    <span class="whitespace-nowrap post-count" x-text="blacklist.blacklistedPostCount"></span>
+    <span class="flex items-center flex-grow-1 justify-end gap-1">
+      <div class="popup-menu inline-flex items-center h-full" data-hide-on-click="true">
+  <a class="popup-menu-button default-popup-menu-button" x-data="" x-on:mousedown.prevent="true" x-on:click.prevent="true" href="#">
+      <svg class="icon svg-icon ellipsis-icon" viewBox="0 0 448 512"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#ellipsis" /></svg>
+</a>
+  <ul class="popup-menu-content">
+      <li>          <label class="flex items-center link-color cursor-pointer select-none" x-bind:class="blacklist.autocollapse && 'font-bold'" x-on:click.stop title="Whether enabling blacklists automatically closes the blacklist box">
+            <input type="checkbox" x-model="blacklist.autocollapse" class="w-4 h-full mr-1"><span>Autoclose</span>
+          </label>
+</li>
+      <li>          <label class="flex items-center link-color cursor-pointer select-none" x-bind:class="blacklist.showAll && 'font-bold'" x-on:click.stop title="Show all rules, even those that don't match any posts">
+            <input type="checkbox" x-model="blacklist.showAll" class="w-4 h-full mr-1"><span>Show all</span>
+          </label>
+</li>
+      <li>          <label class="flex items-center link-color cursor-pointer select-none" x-bind:class="blacklist.blurImages && 'font-bold'" x-on:click.stop title="Blur images instead of hiding them">
+            <input type="checkbox" x-model="blacklist.blurImages" class="w-4 h-full mr-1"><span>Blur images</span>
+          </label>
+</li>
+      <li>          <a class="wiki-link flex items-center" target="_blank" href="/wiki_pages/help:blacklists">
+            <svg class="icon svg-icon help-icon" viewBox="0 0 512 512"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#help" /></svg><span>Help</span>
+</a></li>
+  </ul>
+</div>      <a class="inactive-link contents" x-on:click.prevent="blacklist.collapsed = !blacklist.collapsed" href="#">
+        <svg class="icon svg-icon chevron-down-icon transition-transform" viewBox="0 0 448 512" x-bind:class="{ &#39;rotate-180&#39; : blacklist.collapsed }"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#chevron-down" /></svg>
+</a>    </span>
+  </div>
+
+  <div class="thin-scrollbar max-h-360px p-2" x-show="!blacklist.collapsed" x-cloak>
+      <div class="flex items-center gap-1 h-full overflow-hidden "
+           x-data="{ rule: blacklist.rules[0] }"
+           x-bind:data-visible="rule.visible.toString()"
+           x-bind:data-enabled="rule.enabled.toString()"
+           x-show="rule.visible">
+        <input type="checkbox" class="toggle-switch" x-model="rule.enabled">
+        <a title="guro" class="truncate" tabindex="-1" x-bind:class="{ &#39;inactive-link&#39;: !rule.enabled }" x-on:click.prevent="rule.toggle()" href="/posts?tags=guro">guro</a>
+        <span class="whitespace-nowrap post-count" x-text="rule.postCount"></span>
+      </div>
+      <div class="flex items-center gap-1 h-full overflow-hidden "
+           x-data="{ rule: blacklist.rules[1] }"
+           x-bind:data-visible="rule.visible.toString()"
+           x-bind:data-enabled="rule.enabled.toString()"
+           x-show="rule.visible">
+        <input type="checkbox" class="toggle-switch" x-model="rule.enabled">
+        <a title="scat" class="truncate" tabindex="-1" x-bind:class="{ &#39;inactive-link&#39;: !rule.enabled }" x-on:click.prevent="rule.toggle()" href="/posts?tags=scat">scat</a>
+        <span class="whitespace-nowrap post-count" x-text="rule.postCount"></span>
+      </div>
+      <div class="flex items-center gap-1 h-full overflow-hidden "
+           x-data="{ rule: blacklist.rules[2] }"
+           x-bind:data-visible="rule.visible.toString()"
+           x-bind:data-enabled="rule.enabled.toString()"
+           x-show="rule.visible">
+        <input type="checkbox" class="toggle-switch" x-model="rule.enabled">
+        <a title="furry -rating:g" class="truncate" tabindex="-1" x-bind:class="{ &#39;inactive-link&#39;: !rule.enabled }" x-on:click.prevent="rule.toggle()" href="/posts?tags=furry+-rating%3Ag">furry -rating:g</a>
+        <span class="whitespace-nowrap post-count" x-text="rule.postCount"></span>
+      </div>
+</div></div>
+
+
+  <section id="tag-list">
+    <div class="tag-list categorized-tag-list">
+    <h3 class="artist-tag-list">
+      Artist
+    </h3>
+
+    <ul class="artist-tag-list">
+          <li class="flex tag-type-1 " data-tag-name="kyogoku_shin" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/artists/show_or_new?name=kyogoku_shin&amp;z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=kyogoku_shin&amp;z=1">kyogoku shin</a>&nbsp;<span class="post-count" title="646">646</span>
+  </span>
+</li>
+
+
+    </ul>
+    <h3 class="copyright-tag-list">
+      Copyrights
+    </h3>
+
+    <ul class="copyright-tag-list">
+          <li class="flex tag-type-3 " data-tag-name="to_heart_(series)" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/to_heart_(series)?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=to_heart_%28series%29&amp;z=1">to heart (series)</a>&nbsp;<span class="post-count" title="8026">8.0k</span>
+  </span>
+</li>
+
+  <li class="flex tag-type-3 tag-nesting-level-1" data-tag-name="to_heart_2" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/to_heart_2?z=1">?</a>
+  </span>
+
+    <span class="nested-tag-icon text-muted select-none mr-1" style="margin-left: 0.0rem">↳</span>
+
+  <span>
+    <a class="search-tag" href="/posts?tags=to_heart_2&amp;z=1">to heart 2</a>&nbsp;<span class="post-count" title="6465">6.5k</span>
+  </span>
+</li>
+
+
+
+    </ul>
+    <h3 class="character-tag-list">
+      Character
+    </h3>
+
+    <ul class="character-tag-list">
+          <li class="flex tag-type-4 " data-tag-name="kousaka_tamaki" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/kousaka_tamaki?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=kousaka_tamaki&amp;z=1">kousaka tamaki</a>&nbsp;<span class="post-count" title="2200">2.2k</span>
+  </span>
+</li>
+
+
+    </ul>
+    <h3 class="general-tag-list">
+      General
+    </h3>
+
+    <ul class="general-tag-list">
+          <li class="flex tag-type-0 " data-tag-name="1girl" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/1girl?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=1girl&amp;z=1">1girl</a>&nbsp;<span class="post-count" title="8733454">8.7M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="2000s_(style)" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/2000s_(style)?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=2000s_%28style%29&amp;z=1">2000s (style)</a>&nbsp;<span class="post-count" title="21566">21k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name=":p" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/:p?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=%3Ap&amp;z=1">:p</a>&nbsp;<span class="post-count" title="65879">65k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name=";p" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/;p?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=%3Bp&amp;z=1">;p</a>&nbsp;<span class="post-count" title="10935">10k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="animal_ear_fluff" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/animal_ear_fluff?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=animal_ear_fluff&amp;z=1">animal ear fluff</a>&nbsp;<span class="post-count" title="385044">385k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="animal_ears" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/animal_ears?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=animal_ears&amp;z=1">animal ears</a>&nbsp;<span class="post-count" title="1844385">1.8M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="aqua_panties" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/aqua_panties?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=aqua_panties&amp;z=1">aqua panties</a>&nbsp;<span class="post-count" title="3110">3.1k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="blue_bow" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/blue_bow?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=blue_bow&amp;z=1">blue bow</a>&nbsp;<span class="post-count" title="188610">188k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="blush" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/blush?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=blush&amp;z=1">blush</a>&nbsp;<span class="post-count" title="4257682">4.3M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="border" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/border?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=border&amp;z=1">border</a>&nbsp;<span class="post-count" title="271125">271k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="bow" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/bow?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=bow&amp;z=1">bow</a>&nbsp;<span class="post-count" title="1805500">1.8M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="bow_panties" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/bow_panties?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=bow_panties&amp;z=1">bow panties</a>&nbsp;<span class="post-count" title="61507">61k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="breasts" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/breasts?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=breasts&amp;z=1">breasts</a>&nbsp;<span class="post-count" title="5182910">5.2M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="brown_eyes" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/brown_eyes?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=brown_eyes&amp;z=1">brown eyes</a>&nbsp;<span class="post-count" title="1123556">1.1M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="cat_ears" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/cat_ears?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=cat_ears&amp;z=1">cat ears</a>&nbsp;<span class="post-count" title="424467">424k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="cat_girl" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/cat_girl?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=cat_girl&amp;z=1">cat girl</a>&nbsp;<span class="post-count" title="180078">180k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="cat_tail" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/cat_tail?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=cat_tail&amp;z=1">cat tail</a>&nbsp;<span class="post-count" title="231103">231k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="collarbone" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/collarbone?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=collarbone&amp;z=1">collarbone</a>&nbsp;<span class="post-count" title="1144804">1.1M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="colored_stripes" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/colored_stripes?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=colored_stripes&amp;z=1">colored stripes</a>&nbsp;<span class="post-count" title="657">657</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="cowboy_shot" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/cowboy_shot?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=cowboy_shot&amp;z=1">cowboy shot</a>&nbsp;<span class="post-count" title="891599">891k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="groin" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/groin?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=groin&amp;z=1">groin</a>&nbsp;<span class="post-count" title="193849">193k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="hands_up" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/hands_up?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=hands_up&amp;z=1">hands up</a>&nbsp;<span class="post-count" title="291646">291k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="kemonomimi_mode" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/kemonomimi_mode?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=kemonomimi_mode&amp;z=1">kemonomimi mode</a>&nbsp;<span class="post-count" title="55907">55k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="large_breasts" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/large_breasts?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=large_breasts&amp;z=1">large breasts</a>&nbsp;<span class="post-count" title="2352363">2.4M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="long_hair" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/long_hair?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=long_hair&amp;z=1">long hair</a>&nbsp;<span class="post-count" title="6461786">6.5M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="long_sleeves" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/long_sleeves?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=long_sleeves&amp;z=1">long sleeves</a>&nbsp;<span class="post-count" title="2457212">2.5M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="looking_at_viewer" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/looking_at_viewer?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=looking_at_viewer&amp;z=1">looking at viewer</a>&nbsp;<span class="post-count" title="5134555">5.1M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="no_pants" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/no_pants?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=no_pants&amp;z=1">no pants</a>&nbsp;<span class="post-count" title="78377">78k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="one_eye_closed" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/one_eye_closed?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=one_eye_closed&amp;z=1">one eye closed</a>&nbsp;<span class="post-count" title="645559">645k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="orange_background" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/orange_background?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=orange_background&amp;z=1">orange background</a>&nbsp;<span class="post-count" title="46006">46k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="outside_border" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/outside_border?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=outside_border&amp;z=1">outside border</a>&nbsp;<span class="post-count" title="107759">107k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="panties" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/panties?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=panties&amp;z=1">panties</a>&nbsp;<span class="post-count" title="843359">843k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="parted_bangs" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/parted_bangs?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=parted_bangs&amp;z=1">parted bangs</a>&nbsp;<span class="post-count" title="324841">324k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="pink_shirt" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/pink_shirt?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=pink_shirt&amp;z=1">pink shirt</a>&nbsp;<span class="post-count" title="77693">77k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="red_hair" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/red_hair?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=red_hair&amp;z=1">red hair</a>&nbsp;<span class="post-count" title="764632">764k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="red_sailor_collar" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/red_sailor_collar?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=red_sailor_collar&amp;z=1">red sailor collar</a>&nbsp;<span class="post-count" title="10314">10k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="ribbon" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/ribbon?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=ribbon&amp;z=1">ribbon</a>&nbsp;<span class="post-count" title="1506400">1.5M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="sailor_collar" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/sailor_collar?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=sailor_collar&amp;z=1">sailor collar</a>&nbsp;<span class="post-count" title="431618">431k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="school_uniform" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/school_uniform?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=school_uniform&amp;z=1">school uniform</a>&nbsp;<span class="post-count" title="1099676">1.1M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="serafuku" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/serafuku?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=serafuku&amp;z=1">serafuku</a>&nbsp;<span class="post-count" title="403738">403k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="shirt" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/shirt?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=shirt&amp;z=1">shirt</a>&nbsp;<span class="post-count" title="3090297">3.1M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="sidelocks" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/sidelocks?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=sidelocks&amp;z=1">sidelocks</a>&nbsp;<span class="post-count" title="980802">980k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="simple_background" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/simple_background?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=simple_background&amp;z=1">simple background</a>&nbsp;<span class="post-count" title="3029475">3.0M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="smile" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/smile?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=smile&amp;z=1">smile</a>&nbsp;<span class="post-count" title="4339953">4.3M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="solo" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/solo?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=solo&amp;z=1">solo</a>&nbsp;<span class="post-count" title="7321370">7.3M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="standing" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/standing?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=standing&amp;z=1">standing</a>&nbsp;<span class="post-count" title="1385369">1.4M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="straight_hair" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/straight_hair?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=straight_hair&amp;z=1">straight hair</a>&nbsp;<span class="post-count" title="106526">106k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="striped_background" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/striped_background?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=striped_background&amp;z=1">striped background</a>&nbsp;<span class="post-count" title="18554">18k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="striped_clothes" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/striped_clothes?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=striped_clothes&amp;z=1">striped clothes</a>&nbsp;<span class="post-count" title="372805">372k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="striped_panties" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/striped_panties?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=striped_panties&amp;z=1">striped panties</a>&nbsp;<span class="post-count" title="50326">50k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="tail" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/tail?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=tail&amp;z=1">tail</a>&nbsp;<span class="post-count" title="1259695">1.3M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="thigh_gap" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/thigh_gap?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=thigh_gap&amp;z=1">thigh gap</a>&nbsp;<span class="post-count" title="99810">99k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="thighhighs" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/thighhighs?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=thighhighs&amp;z=1">thighhighs</a>&nbsp;<span class="post-count" title="1583338">1.6M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="thighs" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/thighs?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=thighs&amp;z=1">thighs</a>&nbsp;<span class="post-count" title="869836">869k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="tongue" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/tongue?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=tongue&amp;z=1">tongue</a>&nbsp;<span class="post-count" title="579546">579k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="tongue_out" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/tongue_out?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=tongue_out&amp;z=1">tongue out</a>&nbsp;<span class="post-count" title="440040">440k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="two_side_up" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/two_side_up?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=two_side_up&amp;z=1">two side up</a>&nbsp;<span class="post-count" title="257705">257k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="underwear" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/underwear?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=underwear&amp;z=1">underwear</a>&nbsp;<span class="post-count" title="1046958">1.0M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="very_long_hair" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/very_long_hair?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=very_long_hair&amp;z=1">very long hair</a>&nbsp;<span class="post-count" title="1474654">1.5M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="w_arms" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/w_arms?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=w_arms&amp;z=1">w arms</a>&nbsp;<span class="post-count" title="8034">8.0k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="white_border" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/white_border?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=white_border&amp;z=1">white border</a>&nbsp;<span class="post-count" title="171972">171k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="white_panties" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/white_panties?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=white_panties&amp;z=1">white panties</a>&nbsp;<span class="post-count" title="251837">251k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-0 " data-tag-name="white_thighhighs" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/white_thighhighs?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=white_thighhighs&amp;z=1">white thighhighs</a>&nbsp;<span class="post-count" title="365634">365k</span>
+  </span>
+</li>
+
+
+    </ul>
+    <h3 class="meta-tag-list">
+      Meta
+    </h3>
+
+    <ul class="meta-tag-list">
+          <li class="flex tag-type-5 " data-tag-name="bad_id" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/bad_id?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=bad_id&amp;z=1">bad id</a>&nbsp;<span class="post-count" title="1504648">1.5M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-5 " data-tag-name="bad_link" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/bad_link?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=bad_link&amp;z=1">bad link</a>&nbsp;<span class="post-count" title="61230">61k</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-5 " data-tag-name="commentary" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/commentary?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=commentary&amp;z=1">commentary</a>&nbsp;<span class="post-count" title="3405478">3.4M</span>
+  </span>
+</li>
+
+
+          <li class="flex tag-type-5 " data-tag-name="origins" data-is-deprecated="false">
+  <span class="mr-2">
+      <a class="wiki-link" href="/wiki_pages/origins?z=1">?</a>
+  </span>
+
+
+  <span>
+    <a class="search-tag" href="/posts?tags=origins&amp;z=1">origins</a>&nbsp;<span class="post-count" title="793">793</span>
+  </span>
+</li>
+
+
+    </ul>
+</div>
+
+  </section>
+
+  <section id="post-information">
+    <h2>Information</h2>
+
+    <ul>
+      <li id="post-info-id">ID: 1</li>
+
+      <li id="post-info-uploader">
+        Uploader: <a class="user user-admin" data-user-id="1" data-user-name="albert" data-user-level="50" href="/users/1">albert</a>
+        <a href="/posts?tags=user%3Aalbert">»</a>
+      </li>
+
+      <li id="post-info-date">
+        Date: <a href="/posts?tags=date%3A2005-05-23"><time datetime="2005-05-23T23:35-04:00" title="2005-05-23 23:35:31 -0400" class="">over 21 years ago</time></a>
+      </li>
+
+
+      <li id="post-info-size">
+        Size: <a href="https://cdn.donmai.us/original/d3/4e/__kousaka_tamaki_to_heart_and_1_more_drawn_by_kyogoku_shin__d34e4cf0a437a5d65f8e82b7bcd02606.jpg">124 KB .jpg</a>
+        (459x650)
+        <a href="/media_assets/1">»</a>
+      </li>
+
+      <li id="post-info-source">Source: <a rel="external noreferrer nofollow" href="http://www.biwa.ne.jp/~kyogoku/nekotama.jpg">biwa.ne.jp/~kyogoku/nekotama.jpg</a>&nbsp;<a rel="external noreferrer nofollow" href="http://www.biwa.ne.jp/~kyogoku/nekotama.jpg">»</a></li>
+      <li id="post-info-rating">Rating: Sensitive</li>
+
+      <li id="post-info-score">
+        Score: <span class="post-votes inline-flex items-center leading-none gap-1" data-id="1">
+    <a class="post-upvote-link inactive-link" href="/login?url=%2Fposts%2F1"><svg class="icon svg-icon upvote-icon" viewBox="0 0 448 512"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#upvote" /></svg></a>
+
+  <span class="post-score inline-block text-center whitespace-nowrap align-middle min-w-4">
+    <a rel="nofollow" href="/post_votes?search%5Bpost_id%5D=1&amp;variant=compact">2789</a>
+  </span>
+
+    <a class="post-downvote-link inactive-link" href="/login?url=%2Fposts%2F1"><svg class="icon svg-icon downvote-icon" viewBox="0 0 448 512"><use fill="currentColor" href="/packs/static/icons-0757961b5dd359777160.svg#downvote" /></svg></a>
+</span>
+
+      </li>
+
+      <li id="post-info-favorites">
+        Favorites:
+        <span class="post-favcount" data-id="1">
+          <a rel="nofollow" href="/posts/1/favorites">2908</a>
+</span>      </li>
+
+      <li id="post-info-status">
+        Status:
+          Active
+
+      </li>
+    </ul>
+  </section>
+
+  <section id="post-options">
+    <h2>Options</h2>
+
+    <ul>
+        <li id="post-option-resize-to-window">
+          <a class="image-resize-to-window-link" data-shortcut="z" href="#">Resize to window</a>
+        </li>
+
+
+      <li id="post-option-find-similar">
+        <a ref="nofollow" href="/iqdb_queries?post_id=1">Find similar</a>
+      </li>
+
+        <li id="post-option-download">
+          <a download="kousaka tamaki (to heart and 1 more) drawn by kyogoku_shin - d34e4cf0a437a5d65f8e82b7bcd02606.jpg" href="https://cdn.donmai.us/original/d3/4e/__kousaka_tamaki_to_heart_and_1_more_drawn_by_kyogoku_shin__d34e4cf0a437a5d65f8e82b7bcd02606.jpg?download=1">Download</a>
+        </li>
+
+
+
+
+
+
+
+    </ul>
+  </section>
+
+  <section id="post-history">
+    <h2>History</h2>
+    <ul>
+      <li id="post-history-tags"><a href="/post_versions?search%5Bpost_id%5D=1">Tags</a></li>
+      <li id="post-history-pools"><a href="/pool_versions?search%5Bpost_id%5D=1">Pools</a></li>
+      <li id="post-history-notes"><a href="/note_versions?search%5Bpost_id%5D=1">Notes</a></li>
+      <li id="post-history-moderation"><a href="/posts/1/events">Moderation</a></li>
+      <li id="post-history-commentary"><a href="/artist_commentary_versions?search%5Bpost_id%5D=1">Commentary</a></li>
+    </ul>
+  </section>
+
+</aside>
+<section id="content" class="flex-1 min-w-0 sm:order-1">
+<p>(Post image and comments left out of the fixture.)</p>
+</section>
+</div>
+</div>
+</div>
+</div>
+</body>
+</html>
