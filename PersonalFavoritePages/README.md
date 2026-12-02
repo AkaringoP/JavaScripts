@@ -12,6 +12,7 @@ Danbooru's favorites hold posts, and saved searches hold tag searches. This hold
 - **Find it again** in a quick panel (`Shift+L`) that filters as you type, or on the full list page at `/favorite_pages`.
 - **Arrange it your way**: pin pages to the top, drag them into order, add memos.
 - **See why you saved it**: a saved page shows its memo at the top when you open it.
+- **Memos while tagging**: tags with a memo get a flag above the related tags when you upload or edit a post.
 - **Take it with you**: export to a file or the clipboard, import on another device or from another user.
 - **Per account**: each Danbooru account you log in with has a list of its own.
 
@@ -39,6 +40,19 @@ When you open a page you saved with a memo, the memo shows in a one-line band at
 - **Turning it off**: untick **Show memos on saved pages** at the end of the list page's **Help**.
 
 The band uses the entry the navbar button already looks up, so it adds no storage reads or requests. Memos are shown as plain text: an address in a memo is not turned into a link.
+
+## Memos while tagging
+
+On the upload page and a post's edit form, every tag you type that has a memo (on its saved **wiki page**, or its **artist page**) gets a small flag in a row just above the related tags: its category's colour on top, the tag's first four letters down the side. Flags follow the tag box as you type, tick related tags or pick from autocomplete.
+
+- **On a computer**: point at a flag to see its full name; click it (or press Enter on it) to read the memo below the row. Click it again, or ×, to close.
+- **On a phone**: tap a flag to see its name, tap it again to read the memo. Tap elsewhere to put the name away. Hold a flag for a moment and slide along the row to read the names one by one.
+- Under the memo: **Copy memo**, **Edit memo**, **Open page** (in a new tab, so the tags you are typing stay) and **Remove page**.
+- An artist saved both as an artist page and as a wiki page shows one flag with a **2**, and both memos.
+- In the edit window (`Shift+E`), the row sits between "Tags" and the tag box.
+- **Turning it off for a page**: untick **Show this memo while tagging** in that page's save dialog. Memos on searches, pools and other pages never show here; they have the band above.
+
+Flags need two things from Danbooru the first time: an artist page's name, and the category of a tag the page does not show. Both are remembered for a week.
 
 ## Refused pages
 
@@ -93,7 +107,7 @@ Imported files are treated as untrusted: they are checked for size before being 
 
 - When a tag is **aliased**, Danbooru moves its wiki page to the new tag. A saved wiki page for the old tag moves along with it: when you open it, and in a check the list page runs at most once a day (one small request for all your saved wiki pages). A title you wrote yourself stays as it is.
 
-The only requests the script makes are to Danbooru itself: that daily alias check, and the post count of a forum topic you open at its latest page.
+The only requests the script makes are to Danbooru itself: that daily alias check, the post count of a forum topic you open at its latest page, and, for the memos while tagging, the names of saved artists and the categories of tags with memos (each remembered for a week).
 
 ## Keyboard shortcuts
 
@@ -115,6 +129,7 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 ## Changelog
 
+- **v2.1.0** (2026-12-02) — Memos while tagging: tags with a memo get a flag above the related tags on the upload page and the post edit form; open it to read, copy or edit the memo. A per-page switch in the save dialog.
 - **v2.0.0** (2026-12-02) — Rebuilt in TypeScript; everything works as before. The install address moved to the `build` branch (the link above); a 1.x install moves over by itself on an update. On phones: only the round box ticks every row, a row's `≡` handle drags after a short hold so a quick swipe scrolls the page, and the panel keeps the page you tapped highlighted while it opens.
 - **v1.1.0** (2026-12-02) — A saved page shows its memo in a band at the top (click for the whole memo, Edit, Hide; off in Help).
 - **v1.0.0** (2026-11-01) — Initial release: saving from the navbar, `Shift+B` or a message's `…` menu; the list page with pins, custom order and bulk removal; the quick panel (`Shift+L`) and phone drawer; Export / Import; latest forum pages and report dates; aliased wiki pages followed.
