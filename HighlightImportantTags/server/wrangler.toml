@@ -8,3 +8,8 @@ binding = "DB"
 database_name = "hit"
 database_id = "00000000-0000-0000-0000-000000000000"
 migrations_dir = "migrations"
+
+[vars]
+# Danbooru user ids of the admins, comma-separated. TOKEN_SECRET is a secret:
+# set it with `wrangler secret put TOKEN_SECRET`, never here.
+ADMIN_USER_IDS = ""
