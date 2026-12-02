@@ -24,7 +24,9 @@ export type ActiveRecord = PageRecord & {deletedAt: null};
  * @param record Any record.
  * @return Whether the record is not a tombstone.
  */
-export function isActive(record: PageRecord): record is ActiveRecord {
+export function isActive(
+  record: Pick<PageRecord, 'deletedAt'>,
+): record is ActiveRecord {
   return record.deletedAt === null;
 }
 
