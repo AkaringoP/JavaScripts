@@ -46,7 +46,7 @@ The band uses the entry the navbar button already looks up, so it adds no storag
 On the upload page and a post's edit form, every tag you type that has a memo (on its saved **wiki page**, or its **artist page**) gets a small flag in a row just above the related tags: its category's colour on top, the tag's first four letters down the side. Flags follow the tag box as you type, tick related tags or pick from autocomplete.
 
 - **On a computer**: point at a flag to see its full name; click it (or press Enter on it) to read the memo below the row. Click it again, or ×, to close.
-- **On a phone**: tap a flag to see its name, tap it again to read the memo. Tap elsewhere to put the name away. Hold a flag for a moment and slide along the row to read the names one by one.
+- **On a phone**: tap a flag to read its memo; tap it again, or ×, to close. Hold a flag for a moment and slide along the row to read the names one by one; tap the one you stop on to read its memo.
 - Under the memo: **Copy memo**, **Edit memo**, **Open page** (in a new tab, so the tags you are typing stay) and **Remove page**.
 - An artist saved both as an artist page and as a wiki page shows one flag with a **2**, and both memos.
 - In the edit window (`Shift+E`), the row sits between "Tags" and the tag box.

@@ -1,11 +1,12 @@
 // Tag memo flags (A2.8-A2.10, A2.12): the row's flags, their states and
 // how they answer the pointer and the keyboard.
 // - Named (raised 4px, the name line under the row): a mouse over it or
-//   keyboard focus; on a touch screen the first tap.
-// - Open (raised 8px, the memo panel under the row): a click or Enter; on
-//   a touch screen a second tap on the named flag. One at a time. It
-//   closes on its flag again or the panel's close button, never on a tap
-//   elsewhere.
+//   keyboard focus; on a touch screen, scrubbing (below).
+// - Open (raised 8px, the memo panel under the row): a click, Enter or a
+//   tap; the flags are big enough to tap straight to the memo (user
+//   request, 2026-12-02, over the plan's first-tap-names). One at a time.
+//   It closes on its flag again or the panel's close button, never on a
+//   tap elsewhere.
 // - Scrubbing (touch only): resting ~300ms on a flag, then sliding, names
 //   the flag under the finger; the one let go of stays named.
 // - The row scrolls sideways when it overflows: the wheel turns into
@@ -20,6 +21,11 @@ import {makeIcon} from '../ui/icons';
 /** A tap moves no further and lasts no longer (DanbooruInsights' tap). */
 const TAP_MOVE_PX = 15;
 const TAP_MS = 600;
+/**
+ * The click a browser may send after a scrub or a swipe comes this soon;
+ * a later one is a new press.
+ */
+const SKIP_CLICK_MS = 1000;
 /** Resting this long on a flag starts scrubbing. */
 const SCRUB_HOLD_MS = 300;
 /** Near the row's ends while scrubbing, the row scrolls this fast. */
@@ -96,8 +102,8 @@ export function createFlagRow(
   let lastPointer = 'mouse';
   let press: Press | null = null;
   let scrubbing: {pointerId: number; x: number; frame: number} | null = null;
-  /** The click that follows a scrub, or a press that was no tap. */
-  let skipClick = false;
+  /** Until when the click after a scrub or a non-tap press is ignored. */
+  let skipClickUntil = 0;
   /** When the last touch or pen press ended. */
   let touchEndedAt = 0;
   let drawn = '';
@@ -185,7 +191,7 @@ export function createFlagRow(
           text:
             lastPointer === 'mouse'
               ? 'Click to read the memo'
-              : 'Tap again to read the memo',
+              : 'Tap to read the memo',
         }),
       );
     }
@@ -248,6 +254,8 @@ export function createFlagRow(
   strip.addEventListener('pointerdown', event => {
     const button = flagAt(event.target);
     if (!button || event.isPrimary === false) return;
+    // A new press: a click held back for the last one never came.
+    skipClickUntil = 0;
     lastPointer = event.pointerType || 'mouse';
     press = {
       pointerId: event.pointerId,
@@ -296,7 +304,7 @@ export function createFlagRow(
     if (scrubbing) {
       cancelAnimationFrame(scrubbing.frame);
       scrubbing = null;
-      skipClick = true;
+      skipClickUntil = Date.now() + SKIP_CLICK_MS;
     }
   }
 
@@ -321,14 +329,14 @@ export function createFlagRow(
       press.pointerType !== 'mouse' &&
       (press.moved || Date.now() - press.at > TAP_MS)
     ) {
-      skipClick = true;
+      skipClickUntil = Date.now() + SKIP_CLICK_MS;
     }
     endPress();
   });
   document.addEventListener('pointercancel', event => {
     // The browser took the press for a sideways scroll of the row.
     if (press && event.pointerId === press.pointerId) {
-      skipClick = true;
+      skipClickUntil = Date.now() + SKIP_CLICK_MS;
       endPress();
     }
   });
@@ -350,21 +358,18 @@ export function createFlagRow(
     const button = flagAt(event.target);
     if (!button) return;
     const tag = button.dataset.tag!;
-    if (skipClick) {
-      skipClick = false;
+    if (Date.now() < skipClickUntil) {
+      skipClickUntil = 0;
       return;
     }
+    // A click, Enter, Space or a tap: open, or close an open one. A
+    // finger leaves no hover behind, so its flag goes down with it.
     const touch = lastPointer !== 'mouse' && event.detail > 0;
-    if (!touch) {
-      // Mouse, Enter or Space: open, or close an open one.
-      setOpen(open === tag ? null : tag);
-    } else if (open === tag) {
-      setOpen(null);
-      setNamed(null);
-    } else if (named === tag) {
+    if (open !== tag) {
       setOpen(tag);
     } else {
-      setNamed(tag);
+      setOpen(null);
+      if (touch) setNamed(null);
     }
   });
 

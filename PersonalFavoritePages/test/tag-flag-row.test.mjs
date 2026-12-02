@@ -125,34 +125,33 @@ test('the keyboard: focus names, Enter opens, the close button closes',
       assert.equal(panel(pfp), null);
     });
 
-test('touch: the first tap names, the second opens, a third closes',
-    async () => {
-      const pfp = await postPage();
-      tap(pfp, flag(pfp, 'touhou'));
-      assert.equal(states(pfp).touhou, 'named');
-      assert.equal(nameLine(pfp).querySelector('.pfp-flag-hint').textContent,
-          'Tap again to read the memo');
-      assert.equal(panel(pfp), null);
-      tap(pfp, flag(pfp, 'smile'));
-      assert.deepEqual(states(pfp), {zun: '-', touhou: '-', smile: 'named'},
-          'another flag takes the name');
-      tap(pfp, flag(pfp, 'smile'));
-      assert.equal(states(pfp).smile, 'open');
-      assert.ok(panel(pfp));
-      tap(pfp, flag(pfp, 'smile'));
-      assert.equal(panel(pfp), null);
-      assert.equal(states(pfp).smile, '-');
-    });
+test('touch: a tap opens the memo, another closes it', async () => {
+  const pfp = await postPage();
+  tap(pfp, flag(pfp, 'touhou'));
+  assert.equal(states(pfp).touhou, 'open', 'one tap is enough');
+  assert.equal(panel(pfp).querySelector('.pfp-flag-memo-text').textContent,
+      'series memo');
+  tap(pfp, flag(pfp, 'smile'));
+  assert.deepEqual(states(pfp), {zun: '-', touhou: '-', smile: 'open'},
+      'another flag takes over');
+  tap(pfp, flag(pfp, 'smile'));
+  assert.equal(panel(pfp), null);
+  assert.equal(states(pfp).smile, '-', 'no hover left behind');
+});
 
-test('touch: a tap elsewhere puts a name down but leaves a panel open',
+test('touch: a tap elsewhere puts a scrubbed name down, not a memo',
     async () => {
       const pfp = await postPage();
-      tap(pfp, flag(pfp, 'touhou'));
+      pointer(pfp, 'pointerdown', flag(pfp, 'touhou'),
+          {pointerType: 'touch', clientX: 10, clientY: 10});
+      await settle(350);
+      pointer(pfp, 'pointerup', pfp.document,
+          {pointerType: 'touch', clientX: 10, clientY: 10});
+      assert.equal(states(pfp).touhou, 'named');
       pointer(pfp, 'pointerdown', pfp.$('#post_tag_string'),
           {pointerType: 'touch'});
       assert.equal(states(pfp).touhou, '-');
 
-      tap(pfp, flag(pfp, 'touhou'));
       tap(pfp, flag(pfp, 'touhou'));
       assert.equal(states(pfp).touhou, 'open');
       pointer(pfp, 'pointerdown', pfp.$('#post_tag_string'),
@@ -185,6 +184,10 @@ test('touch: resting then sliding names the flag under the finger',
       assert.equal(states(pfp).smile, 'named',
           'the flag let go of stays named; the click after is ignored');
       assert.equal(panel(pfp), null);
+      assert.equal(nameLine(pfp).querySelector('.pfp-flag-hint').textContent,
+          'Tap to read the memo');
+      tap(pfp, flag(pfp, 'smile'));
+      assert.equal(states(pfp).smile, 'open', 'a tap on it opens it');
     });
 
 test('the panel shows memos as text, with their actions', async () => {
