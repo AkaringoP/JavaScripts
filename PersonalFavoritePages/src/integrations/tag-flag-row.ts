@@ -256,9 +256,22 @@ export function createFlagRow(
       panelSlot.replaceChildren();
     } else if (rebuildPanel || !panelSlot.firstChild) {
       panelSlot.replaceChildren(
-        makeMemoPanel(openFlag, {userId, field, close: () => setOpen(null)}),
+        makeMemoPanel(openFlag, {userId, field, close: closePanel}),
       );
     }
+  }
+
+  /**
+   * The panel's ×: as its flag pressed again, nothing stays picked (no
+   * name line; user request, 2026-12-02). From the keyboard, focus goes
+   * back to the flag, so Tab carries on from there.
+   */
+  function closePanel() {
+    const button = buttonOf(open);
+    const fromKeyboard = panelSlot.contains(document.activeElement);
+    setOpen(null);
+    setNamed(null);
+    if (fromKeyboard && button) button.focus({preventScroll: true});
   }
 
   function setNamed(tag: string | null) {

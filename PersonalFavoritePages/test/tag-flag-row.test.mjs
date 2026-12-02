@@ -121,8 +121,27 @@ test('the keyboard: focus names, Enter opens, the close button closes',
       assert.equal(states(pfp).zun, 'named');
       flag(pfp, 'zun').click(); // Enter on a button
       assert.equal(states(pfp).zun, 'open');
+      pfp.$('.pfp-flag-close').focus();
       pfp.$('.pfp-flag-close').click();
       assert.equal(panel(pfp), null);
+      assert.equal(pfp.document.activeElement, flag(pfp, 'zun'),
+          'focus goes back to the flag');
+    });
+
+test('× closes as pressing the flag again does: nothing stays picked',
+    async () => {
+      const pfp = await postPage();
+      tap(pfp, flag(pfp, 'touhou'));
+      assert.equal(states(pfp).touhou, 'open');
+      const close = pfp.$('.pfp-flag-close');
+      const down = new pfp.window.MouseEvent('mousedown',
+          {bubbles: true, cancelable: true});
+      close.dispatchEvent(down);
+      assert.equal(down.defaultPrevented, true, 'the tag box keeps focus');
+      close.click();
+      assert.equal(panel(pfp), null);
+      assert.equal(states(pfp).touhou, '-');
+      assert.equal(nameLine(pfp).hidden, true);
     });
 
 test('touch: a tap opens the memo, another closes it', async () => {
