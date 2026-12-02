@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   loadScript, danbooruBody, NOT_FOUND, LIST_URL, SITE, seededDatabase,
   seed, storedRecords, plain, waitFor, settle, pageReady, press, jsonResponse,
+  pointer,
 } from './harness.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -603,4 +604,79 @@ test('page number helpers read and write ?page=', () => {
   const {probe} = loadScript({url: `${LIST_URL}?page=3`});
   assert.equal(probe('listPageHref')(1), '/favorite_pages');
   assert.equal(probe('listPageHref')(4), '/favorite_pages?page=4');
+});
+
+test('on a phone only the round box selects all, not the line around it',
+    async () => {
+      const pfp = await openList(many(3), {phone: true});
+      const box = pfp.$('.pfp-select-all');
+      assert.equal(box.getAttribute('aria-label'), 'Select all');
+      assert.equal(box.closest('label'), null, 'no label to pass taps on');
+      for (const part of ['.pfp-select-all-text', '.pfp-count-narrow',
+        '.pfp-select-all-line']) {
+        pfp.$(part).click();
+      }
+      assert.equal(pfp.$$('.pfp-select:checked').length, 0);
+      box.click();
+      assert.equal(pfp.$$('.pfp-select:checked').length, 3);
+    });
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const handleOf = (pfp, title) =>
+  rowFor(pfp, title).querySelector('.pfp-handle');
+const lifted = (pfp, title) =>
+  rowFor(pfp, title).classList.contains('pfp-row-dragging');
+
+test('a mouse lifts a row as soon as its handle is pressed', async () => {
+  const pfp = await openList(many(3), {reducedMotion: true});
+  pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 01'));
+  assert.ok(lifted(pfp, 'Page 01'));
+  pointer(pfp, 'pointerup', pfp.document);
+  await waitFor(() => !lifted(pfp, 'Page 01'));
+  assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 01', 'Page 02']);
+});
+
+test('a finger lifts a row only after resting on its handle', async () => {
+  const pfp = await openList(many(3), {reducedMotion: true, phone: true});
+  const handle = handleOf(pfp, 'Page 01');
+  const touchmove = () => {
+    const event = new pfp.window.Event('touchmove',
+        {bubbles: true, cancelable: true});
+    handle.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  pointer(pfp, 'pointerdown', handle, {pointerType: 'touch'});
+  assert.equal(lifted(pfp, 'Page 01'), false);
+  assert.equal(touchmove(), false, 'the page may still scroll');
+  await sleep(120);
+  pointer(pfp, 'pointermove', pfp.document,
+      {pointerType: 'touch', clientY: 4});
+  assert.equal(lifted(pfp, 'Page 01'), false, 'a small wobble is no move');
+  await waitFor(() => lifted(pfp, 'Page 01'));
+  assert.equal(touchmove(), true, 'lifted: the page stays still');
+  pointer(pfp, 'pointerup', pfp.document, {pointerType: 'touch'});
+  await waitFor(() => !lifted(pfp, 'Page 01'));
+  assert.equal(touchmove(), false);
+});
+
+test('a finger that moves or scrolls first never lifts the row', async () => {
+  const pfp = await openList(many(3), {reducedMotion: true, phone: true});
+  pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 01'),
+      {pointerType: 'touch'});
+  pointer(pfp, 'pointermove', pfp.document,
+      {pointerType: 'touch', clientY: 30});
+  pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 02'),
+      {pointerType: 'touch', pointerId: 2});
+  // The browser took this one for a scroll.
+  pointer(pfp, 'pointercancel', pfp.document,
+      {pointerType: 'touch', pointerId: 2});
+  await sleep(400);
+  assert.equal(lifted(pfp, 'Page 01'), false);
+  assert.equal(lifted(pfp, 'Page 02'), false);
+  pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 00'),
+      {pointerType: 'touch', pointerId: 3});
+  pointer(pfp, 'pointerup', pfp.document,
+      {pointerType: 'touch', pointerId: 3});
+  await sleep(400);
+  assert.equal(lifted(pfp, 'Page 00'), false, 'a quick tap is no drag');
 });

@@ -1,15 +1,44 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {danbooruBody, instrumentedSource, loadScript, seededDatabase,
+import {readFileSync} from 'node:fs';
+import {bundleSource, danbooruBody, loadScript, seededDatabase,
   storedRecords} from './harness.mjs';
 
-test('the probe goes in exactly once, before the document-start code', () => {
-  // A Windows checkout (core.autocrlf) has CRLF line ends.
-  const source = instrumentedSource().replace(/\r\n/g, '\n');
-  const probe = source.indexOf('window.pfpProbe');
-  assert.ok(probe > 0);
-  assert.equal(source.indexOf('window.pfpProbe', probe + 1), -1);
-  assert.ok(probe < source.indexOf('retitleListPage();\n  }\n  openLatest'));
+const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+/**
+ * @param {string} source A userscript.
+ * @return {!Object<string, !Array<string>>} Its header, key to values.
+ */
+function header(source) {
+  const block = source.slice(source.indexOf('// ==UserScript=='),
+      source.indexOf('// ==/UserScript=='));
+  const fields = {};
+  for (const [, key, value] of block.matchAll(/^\/\/ @(\S+)\s+(.*)$/gm)) {
+    (fields[key] ??= []).push(value.trim());
+  }
+  return fields;
+}
+
+test('only the test bundle carries the probe', () => {
+  assert.match(bundleSource(), /window\.pfpProbe|\.pfpProbe =/);
+  const published = read('../dist/PersonalFavoritePages.user.js');
+  assert.doesNotMatch(published, /pfpProbe|exposeForTests|new Function/);
+});
+
+test('the published header keeps what tells installs apart', () => {
+  const v1 = header(read('../PersonalFavoritePages.user.js'));
+  const published = header(read('../dist/PersonalFavoritePages.user.js'));
+  for (const key of ['name', 'namespace', 'match', 'run-at', 'grant',
+    'author', 'license', 'icon', 'description']) {
+    assert.deepEqual(published[key], v1[key], key);
+  }
+  const buildUrl = 'https://github.com/AkaringoP/JavaScripts/raw/refs/' +
+      'heads/build/PersonalFavoritePages.user.js';
+  assert.deepEqual(published.updateURL, [buildUrl]);
+  assert.deepEqual(published.downloadURL, [buildUrl]);
+  assert.match(read('../src/version.ts'),
+      new RegExp(`APP_VERSION = '${published.version[0]}'`));
 });
 
 test('the script loads and the probe reaches its scope', () => {

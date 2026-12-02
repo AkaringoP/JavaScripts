@@ -363,3 +363,24 @@ test('Enter in the drawer also replaces the history entry', async () => {
     {method: 'replace', url: `${SITE}/artists/9`},
   ]);
 });
+
+test('the option tapped in the drawer takes the highlight', async () => {
+  const pfp = await open(PAGES, {phone: true});
+  pfp.$('#main-menu .pfp-nav-panel').click();
+  await waitFor(() => optionsOf(pfp).length === 4);
+  assert.equal(activeTitle(pfp), 'Pinned artist');
+  optionsOf(pfp)[2].querySelector('.pfp-option-url').click();
+  assert.equal(activeTitle(pfp), 'Favourite pool');
+  assert.equal(pfp.$$('.pfp-option[aria-selected="true"]').length, 1);
+  assert.deepEqual(pfp.navigations,
+      [{method: 'replace', url: `${SITE}/pools/5`}]);
+});
+
+test('a clicked option in the popover takes the highlight too', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  // The click's own navigation is the browser's; jsdom cannot do it.
+  pfp.document.addEventListener('click', (event) => event.preventDefault());
+  optionsOf(pfp)[3].click();
+  assert.equal(activeTitle(pfp), 'Hololive search');
+});

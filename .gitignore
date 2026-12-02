@@ -34,3 +34,6 @@ checklist.md
 # XSearchAndUpload test harness: outputs and script copies used for comparisons
 XSearchAndUpload/test/out/
 XSearchAndUpload/test/*.user.js
+
+# PersonalFavoritePages: the test build of the bundle (vite build --mode test)
+PersonalFavoritePages/test/.out/

@@ -1,13 +1,14 @@
 /**
- * Loads PersonalFavoritePages.user.js into jsdom for tests.
+ * Loads the userscript bundle into jsdom for tests.
  *
- * The release file has no test hook. A copy of its source gets one line,
- * `window.pfpProbe = (expr) => eval(expr)`, just before the document-start
- * code at the end of the IIFE. A direct eval there sees the script's own
- * scope, so tests reach any function or constant by name without a list
- * that has to follow the code. The release file itself is never changed.
+ * The tests run the test build (`vite build --mode test`, which `npm test`
+ * makes first): the same bundle as the published one, plus the hook from
+ * src/debug.ts, `window.pfpProbe(expression)`, which evaluates an
+ * expression with the script's internal names in scope (the names
+ * src/main.ts hands it). So a test reaches a function or constant by name,
+ * `probe('sanitizeUrl')`, while the published bundle has no such hook.
  *
- * The copy also runs inside a function that binds the name `location` to a
+ * The bundle runs inside a function that binds the name `location` to a
  * stand-in for the window's own: it reads through to the real one, but
  * `replace` and `assign` are recorded in `navigations` instead of leaving
  * the page (jsdom cannot navigate, and its Location cannot be stubbed).
@@ -21,33 +22,38 @@ import {after} from 'node:test';
 import {JSDOM, VirtualConsole} from 'jsdom';
 import {IDBFactory, IDBKeyRange} from 'fake-indexeddb';
 
-const SCRIPT = new URL('../PersonalFavoritePages.user.js', import.meta.url);
+const BUNDLE = new URL('./.out/PersonalFavoritePages.user.js', import.meta.url);
 
 export const SITE = 'https://danbooru.donmai.us';
 export const LIST_URL = `${SITE}/favorite_pages`;
 /** A fixed "now" for records the tests make: 2026-11-01T00:00:00Z. */
 export const BASE_TIME = Date.UTC(2026, 10, 1);
 
-/** The comment that opens the document-start code. */
-const MARKER =
-    '  // The script runs at document-start so the list page can hide';
+/** The bundle's text, read once per test file. */
+let bundle = null;
 
 /**
- * @return {string} The script with the probe inserted.
- * @throws {Error} When the insertion point is missing or not unique, so a
- *     moved comment fails loudly instead of breaking tests for odd reasons.
+ * @return {string} The test build of the userscript.
+ * @throws {Error} When it is missing or has no probe, so a stale or
+ *     production bundle fails loudly instead of breaking tests for odd
+ *     reasons.
  */
-export function instrumentedSource() {
-  const source = readFileSync(SCRIPT, 'utf8');
-  const at = source.indexOf(MARKER);
-  if (at < 0 || source.indexOf(MARKER, at + 1) >= 0) {
-    throw new Error(
-        'test/harness.mjs: the document-start comment was not found ' +
-        'exactly once; update MARKER to match the script');
+export function bundleSource() {
+  if (bundle === null) {
+    let source;
+    try {
+      source = readFileSync(BUNDLE, 'utf8');
+    } catch (err) {
+      throw new Error('test/harness.mjs: no test bundle at test/.out; ' +
+          'run npm test (or npm run build:test) first');
+    }
+    if (!source.includes('pfpProbe')) {
+      throw new Error('test/harness.mjs: test/.out holds a bundle without ' +
+          'the test hook; build it with vite build --mode test');
+    }
+    bundle = source;
   }
-  return source.slice(0, at) +
-      '  window.pfpProbe = (expr) => eval(expr);\n\n' +
-      source.slice(at);
+  return bundle;
 }
 
 /**
@@ -282,7 +288,7 @@ export function loadScript(options = {}) {
     },
   });
   if (before) before(window);
-  window.eval('(function(location) {\n' + instrumentedSource() +
+  window.eval('(function(location) {\n' + bundleSource() +
       '\n}).call(window, window.pfpLocation);');
   loaded.probe = window.pfpProbe;
   return loaded;

@@ -1,0 +1,180 @@
+// The userscript's entry: the boot wire. Every other module holds only
+// declarations at its top level, so nothing runs before this file's body
+// (phase 2, T2.6): document-start work first, then the lifecycle hooks,
+// then init once the document is parsed.
+import {
+  DEFAULT_SETTINGS,
+  LIST_PATH,
+  REJECT_MESSAGES,
+  SORT_STEP,
+} from './config';
+import {
+  app,
+  notifyPagesChanged,
+  overlayClosers,
+  runAll,
+  stateRefreshers,
+} from './registry';
+import {exposeForTests} from './debug';
+import {runDocumentStart} from './boot/document-start';
+import {exportData, exportFileName} from './features/export';
+import {applyImport} from './features/import/apply';
+import {countJsonValues, parseImport} from './features/import/parse';
+import {planAdd, planSync} from './features/import/plan';
+import {initListPage} from './features/list-page';
+import {listPageHref, pageNumberFromUrl} from './features/list-page/address';
+import {movePage, sortOrderBetween} from './features/list-page/move';
+import {titleBeforeList} from './features/list-page/title';
+import {closePopover} from './features/popover';
+import {closeSaveDialog, makeField} from './features/save-dialog';
+import {fetchAliases} from './features/wiki-alias';
+import {updateAliasedWiki} from './integrations/alias';
+import {checkCurrentPage} from './integrations/current-page';
+import {loadSettings, onGlobalKeydown} from './integrations/hotkeys';
+import {initMessageMenus} from './integrations/message-menu';
+import {initNavItem} from './integrations/navbar';
+import {initProfileRow} from './integrations/profile';
+import {initShortcutsHelp} from './integrations/shortcuts';
+import {initSiteMapLink} from './integrations/sitemap';
+import {
+  latestByDefault,
+  localDate,
+  openableUrl,
+  withLatest,
+} from './model/latest';
+import {filterPages, sortPages, typeOfUrl} from './model/order';
+import {suggestTitle} from './model/title';
+import {classify, sanitizeUrl} from './model/url';
+import {getCurrentUser} from './model/user';
+import {requestToPromise, withStore} from './storage/db';
+import {
+  countPages,
+  deletePage,
+  deletePages,
+  findSavedPage,
+  getPageByUrl,
+  listAllRecords,
+  listPages,
+  purgeTombstones,
+  renumberAll,
+  reorderPage,
+  savePage,
+  setPagePinned,
+  updatePage,
+} from './storage/pages';
+import {
+  claimAliasCheck,
+  getSettings,
+  readSettings,
+  restoreAliasCheckTime,
+  saveSettings,
+} from './storage/settings';
+import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
+import {hideToast} from './ui/toast';
+
+// The script runs at document-start (boot/document-start.ts); everything
+// else waits for the parsed document.
+runDocumentStart();
+
+// ==========================================================================
+// === Lifecycle (PLAN D11, Resolved 16) ====================================
+// ==========================================================================
+
+function init(): void {
+  overlayClosers.add(closeSaveDialog);
+  overlayClosers.add(closePopover);
+  overlayClosers.add(hideToast);
+  // Registered on JSON documents too, so the save key can explain why it
+  // does nothing there.
+  document.addEventListener('keydown', onGlobalKeydown);
+  app.settingsReady = loadSettings();
+  if (!isHtmlDocument()) return;
+  ensureStyles();
+  const user = getCurrentUser();
+  // The list page also answers logged-out visitors (with a message).
+  if (location.pathname === LIST_PATH) void initListPage(user);
+  if (!user) return;
+  initNavItem(user);
+  initMessageMenus(user);
+  void initProfileRow(user);
+  initSiteMapLink();
+  initShortcutsHelp();
+  void updateAliasedWiki(user);
+}
+
+// Close overlays before the page goes into the bfcache, and re-read saved
+// state when it comes back (another page may have changed the list).
+window.addEventListener('pagehide', () => runAll(overlayClosers));
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  runAll(overlayClosers);
+  runAll(stateRefreshers);
+});
+
+// Test builds only (vite build --mode test): the names the tests reach
+// (test/harness.mjs). A production build drops this branch and debug.ts.
+if (import.meta.env.MODE === 'test') {
+  exposeForTests({
+    DEFAULT_SETTINGS,
+    LIST_PATH,
+    REJECT_MESSAGES,
+    SORT_STEP,
+    applyImport,
+    checkCurrentPage,
+    claimAliasCheck,
+    classify,
+    countJsonValues,
+    countPages,
+    deletePage,
+    deletePages,
+    exportData,
+    exportFileName,
+    fetchAliases,
+    filterPages,
+    findSavedPage,
+    getCurrentUser,
+    getPageByUrl,
+    getSettings,
+    initNavItem,
+    latestByDefault,
+    listAllRecords,
+    listPageHref,
+    listPages,
+    localDate,
+    makeElement,
+    makeField,
+    movePage,
+    notifyPagesChanged,
+    openableUrl,
+    pageNumberFromUrl,
+    parseImport,
+    planAdd,
+    planSync,
+    purgeTombstones,
+    readSettings,
+    renumberAll,
+    reorderPage,
+    requestToPromise,
+    restoreAliasCheckTime,
+    sanitizeUrl,
+    savePage,
+    saveSettings,
+    setPagePinned,
+    sortOrderBetween,
+    sortPages,
+    suggestTitle,
+    typeOfUrl,
+    updatePage,
+    withLatest,
+    withStore,
+    get titleBeforeList() {
+      return titleBeforeList;
+    },
+  });
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init, {once: true});
+} else {
+  init();
+}

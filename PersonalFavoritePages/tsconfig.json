@@ -1,10 +1,30 @@
 {
+  "extends": "./node_modules/gts/tsconfig-google.json",
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": true,
+    "rootDir": ".",
     "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "composite": false,
     "target": "ESNext",
-    "lib": ["DOM", "DOM.Iterable", "ESNext"]
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": [
+      "DOM",
+      "DOM.Iterable",
+      "ESNext"
+    ],
+    "skipLibCheck": true,
+    "allowSyntheticDefaultImports": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": [
+      "vite/client",
+      "node",
+      "vite-plugin-monkey/client"
+    ]
   },
-  "include": ["PersonalFavoritePages.user.js"]
+  "include": [
+    "src/**/*.ts",
+    "vite.config.ts"
+  ]
 }

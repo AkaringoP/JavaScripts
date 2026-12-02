@@ -1,0 +1,331 @@
+// Constants of the whole script: limits, save-scope rules, page types,
+// latest-state patterns, import limits, element ids and timings
+// (phase 2, T2.4 #1: the v1.x Constants section, moved as it was).
+
+export const LOG_PREFIX = '[PFP]';
+export const SITE_HOST = 'danbooru.donmai.us';
+export const SITE_ORIGIN = `https://${SITE_HOST}`;
+/** Virtual list page, rendered over Danbooru's 404 page (PLAN D5). */
+export const LIST_PATH = '/favorite_pages';
+
+export const DB_NAME = 'PersonalFavoritePagesDB';
+// The IndexedDB version doubles as the record schema version (PLAN D1-5).
+export const DB_VERSION = 1;
+export const STORE_PAGES = 'pages';
+export const STORE_SETTINGS = 'settings';
+export const SETTINGS_KEY = 'global';
+
+// Character limits, shown as counters in the save dialog (Resolved 29,
+// 36). Forum topic titles run up to 200 (forum_topic.rb), which leaves
+// room for a message's author after them.
+export const TITLE_MAX = 300;
+export const MEMO_MAX = 1000;
+/**
+ * Saved pages per account, imported ones included and removals not
+ * counted (Resolved 53): 500 list pages at most, and every export of a
+ * list this size imports again.
+ */
+export const ENTRY_LIMIT = 10000;
+/** The error savePage and applyImport throw at ENTRY_LIMIT. */
+export const FULL_ERROR = 'list full';
+/** Gap between neighbouring sortOrder values (PLAN D8). */
+export const SORT_STEP = 1000;
+/** Tombstones older than this are purged (PLAN D1-6). */
+export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** A fixed hotkey: the physical key and whether Shift is held. */
+export interface Hotkey {
+  code: string;
+  shiftKey: boolean;
+}
+
+/** The sort modes of the list. */
+export type SortMode = 'custom' | 'created' | 'title' | 'type';
+/** A sort direction. */
+export type SortDir = 'asc' | 'desc';
+
+/** The settings in effect. */
+export interface Settings {
+  defaultSort: SortMode;
+  defaultSortDir: SortDir;
+  showMemoBand: boolean;
+}
+
+// The hotkeys are fixed (Resolved 57): there is no Settings window to
+// change them.
+/** Saves the page being viewed, or edits it if it is saved (PLAN D7). */
+export const SAVE_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyB',
+  shiftKey: true,
+});
+/** Opens the panel (PLAN D7). */
+export const LIST_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyL',
+  shiftKey: true,
+});
+/** Focuses the list filter, like Danbooru's own search box key. */
+export const FILTER_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyQ',
+  shiftKey: false,
+});
+// Export and Import's keys, after their first letters (Resolved 56). New
+// has none: n is Danbooru's "g then n" (Notes, shortcuts.js).
+export const EXPORT_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyE',
+  shiftKey: false,
+});
+export const IMPORT_HOTKEY: Readonly<Hotkey> = Object.freeze({
+  code: 'KeyI',
+  shiftKey: false,
+});
+
+// All of them are stored (readSettings).
+export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
+  defaultSort: 'custom',
+  // Ignored by the custom order, which has a single direction (PLAN D8).
+  defaultSortDir: 'desc',
+  // The memo band over a saved page (A1); Help has the box that turns it
+  // off.
+  showMemoBand: true,
+});
+
+/** Sort modes; `dir` is the natural direction a mode starts in. */
+export const SORT_MODES: readonly {
+  value: SortMode;
+  label: string;
+  dir: SortDir;
+}[] = Object.freeze([
+  {value: 'custom', label: 'Custom order', dir: 'asc'},
+  {value: 'created', label: 'Date added', dir: 'desc'},
+  {value: 'title', label: 'Title', dir: 'asc'},
+  {value: 'type', label: 'Type', dir: 'asc'},
+]);
+
+// --- Save-scope rules (PLAN D13, Resolved 11) -----------------------------
+// Removed from every saved URL. api_key / login authenticate a request on
+// their own (session_loader.rb), so keeping them would leak the key through
+// Share exports. commit=Search is noise added by every search form's
+// submit button, and z=1/2/5 only records where a search was started from
+// (tag list links, search box); the server ignores it (Resolved 26).
+export const STRIPPED_PARAMS = new Set(['api_key', 'login', 'commit', 'z']);
+// URLs carrying these are one-time links and are refused outright.
+export const TOKEN_PARAMS = Object.freeze(['email_verification_key']);
+// Post links opened from a search keep the search as ?q=...; dropping it
+// gives one canonical URL per post (Resolved 15).
+export const POST_DETAIL_PATTERN = /^\/posts\/\d+$/;
+export const DATA_EXTENSION_PATTERN = /\.(?:json|xml|atom)$/;
+export const ACCOUNT_SUBPAGES =
+  'email|password|totp|backup_codes|api_keys|change_name';
+// Form pages that stay savable: the upload page and the message composer,
+// often kept with a prefilled query such as ?url= or ?dmail[to_name]=
+// (Resolved 19).
+export const SAVABLE_FORM_PATTERN = /^\/(?:uploads|dmails)\/new$/;
+/** A save-scope rule: paths it matches (but `except`) are refused. */
+export interface DenyRule {
+  reason: RejectReason;
+  pattern: RegExp;
+  except?: RegExp;
+}
+// Matched against the pathname with any data extension removed, so the
+// .json form of a denied page is denied too.
+export const DENY_RULES: readonly DenyRule[] = Object.freeze([
+  {reason: 'token', pattern: /^\/password_reset(?:\/|$)/},
+  {reason: 'auth', pattern: /^\/(?:login|logout|session)(?:\/|$)/},
+  {
+    reason: 'account',
+    pattern: new RegExp(`^/users/\\d+/(?:${ACCOUNT_SUBPAGES})(?:/|$)`),
+  },
+  {reason: 'account', pattern: /^\/(?:api_keys|password)(?:\/|$)/},
+  {reason: 'account', pattern: /^\/users\/(?:\d+\/)?deactivate$/},
+  // Writing and editing forms: Rails' new / edit routes plus the personal
+  // settings page (Resolved 17), except the two that work as tools.
+  {reason: 'form', pattern: /\/(?:new|edit)$/, except: SAVABLE_FORM_PATTERN},
+  {reason: 'form', pattern: /^\/settings$/},
+  {reason: 'self', pattern: new RegExp(`^${LIST_PATH}/?$`)},
+]);
+// body[data-action] values of Danbooru's static error pages (Resolved 15).
+export const ERROR_ACTIONS = new Set(['not-found', 'error']);
+// body[data-action] values of a form page. create / update show up when a
+// failed submit re-renders the form at the collection URL (Resolved 17).
+export const FORM_ACTIONS = new Set(['new', 'edit', 'create', 'update']);
+
+/** Why a URL or page cannot be saved: a REJECT_MESSAGES key. */
+export type RejectReason = keyof typeof REJECT_MESSAGES;
+/** User-facing text for every rejection reason. */
+export const REJECT_MESSAGES = Object.freeze({
+  invalid: 'Not a valid URL.',
+  external: 'Only danbooru.donmai.us pages can be saved.',
+  token: 'This page carries a one-time token.',
+  auth: 'Login and logout pages are not saved.',
+  account: 'Account security pages are not saved.',
+  form: 'Writing and editing forms are not saved.',
+  self: 'This is the Favorite Pages list itself.',
+  errorPage: 'This is an error page.',
+  notHtml: 'Open Favorite Pages and use New to save API addresses.',
+  loggedOut: 'Log in to use Favorite Pages.',
+});
+
+// Page types (PLAN D3, Resolved 24). Danbooru's API help: an index (list)
+// is a plural collection path without an id, a show (single record) adds
+// the id, and searches go in search[...] parameters.
+/** Single records, as [type, path pattern]; first match wins. */
+export const ITEM_TYPES: ReadonlyArray<readonly [string, RegExp]> =
+  Object.freeze([
+    ['post', /^\/posts\/\d+$/],
+    ['pool', /^\/pools\/\d+$/],
+    ['wiki', /^\/wiki_pages\/[^/]+$/],
+    ['artist', /^\/artists\/\d+$/],
+    ['forum', /^\/forum_(?:topics|posts)\/\d+$/],
+    ['user', /^\/(?:users\/\d+|profile)$/],
+    ['comment', /^\/comments\/\d+$/],
+  ]);
+/** The post search, kept apart from other lists as the most saved one. */
+export const POST_SEARCH_PATTERN = /^\/(?:posts)?$/;
+/** Index routes end in a plural collection name. */
+export const PLURAL_PATH_PATTERN = /\/[a-z_]+s$/;
+/** Lists whose collection name is not plural. */
+export const SINGULAR_LIST_PATHS = new Set(['/pools/gallery', '/modqueue']);
+/** Plural-looking paths that are not lists. */
+export const NOT_LIST_PATTERN = /^\/(?:static\/|statistics$)/;
+
+export const TITLE_SUFFIX_PATTERN = /\s*\|\s*Danbooru\s*$/;
+
+// A forum topic saved as ?page=last opens at its newest page (Resolved
+// 34). Danbooru itself has no such address: it shows page 1 for it, and
+// the script moves on to the last page.
+export const FORUM_TOPIC_PATTERN = /^\/forum_topics\/(\d+)$/;
+export const LATEST_PAGE = 'last';
+// Danbooru.config.posts_per_page, which both the topic page and its
+// "page N" link in the forum list (ForumTopic#last_page) go by.
+export const FORUM_POSTS_PER_PAGE = 20;
+// Danbooru's paginate() clamps ?limit= to this.
+export const FORUM_LIMIT_MAX = 1000;
+// A report saved with search[to]=latest ends on tomorrow whenever it opens
+// (Resolved 48): Danbooru counts up to the start of the end date
+// (Aggregatable, to.to_date), so only tomorrow takes in today. Danbooru
+// cannot read the word itself; links and arrivals swap in the date.
+export const REPORT_PATTERN = /^\/reports\/[a-z_]+$/;
+export const REPORT_END_PARAM = 'search[to]';
+export const LATEST_DATE = 'latest';
+
+// An aliased tag's wiki (Resolved 49): the old address and the notice
+// that names the new tag (tag_relationships/_alias_and_implication_list).
+export const WIKI_PAGE_PATH = '/wiki_pages/';
+export const WIKI_PAGE_PATTERN = /^\/wiki_pages\/([^/]+)$/;
+export const ALIAS_NOTICE = 'This tag has been aliased to';
+// The list page's daily check of all saved wiki pages (Resolved 51): at
+// most once a day per browser and account, through /tag_aliases.json.
+// Tags go in batches that keep the address well under the usual 8KB
+// request-line limits, and no more than one response page can hold.
+export const ALIAS_CHECK_KEY = 'aliasCheckedAt';
+export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+export const ALIAS_QUERY_MAX_CHARS = 4000;
+export const ALIAS_QUERY_LIMIT = 1000;
+
+/** The README, the Help window's "More" (Resolved 58). */
+export const README_URL =
+  'https://github.com/AkaringoP/JavaScripts/blob/main/' +
+  'PersonalFavoritePages/README.md';
+
+// Export files (PLAN D10).
+export const EXPORT_SCHEMA_VERSION = 1;
+export const EXPORT_FILE_PREFIX = 'danbooru-favorite-pages';
+
+// Import (PLAN D10, Resolved 36, 53, 60). Files and pasted text are
+// untrusted: nothing over these limits is read, and no field is taken as
+// it is. A file may hold ENTRY_LIMIT saved pages; removals do not count
+// towards that, so the entries overall get a ceiling of their own, and
+// a count of the values in the text turns away a flood of tiny ones
+// before parsing would build them.
+export const IMPORT_MAX_CHARS = 20 * 1024 * 1024;
+export const IMPORT_MAX_ENTRIES = 50000;
+/** An entry holds about a dozen values; this leaves room for more. */
+export const IMPORT_MAX_VALUES = 20 * IMPORT_MAX_ENTRIES;
+export const IMPORT_MAX_URL = 8192;
+/**
+ * How much of an imported text field is read, as a multiple of its limit
+ * in characters: room for characters two code units long and for what
+ * cleaning drops, while a field millions of characters long is never
+ * split into characters whole (Resolved 60).
+ */
+export const IMPORT_TEXT_FACTOR = 4;
+/** The owner's name a file gives, as shown in the preview. */
+export const IMPORT_NAME_MAX = 64;
+/** Record ids as newId() makes them (UUIDs, or the fallback form). */
+export const IMPORT_ID_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+// Characters a file could use to hide or disguise text: control
+// characters (tab and newlines aside) and the bidirectional overrides
+// and isolates that make text read differently from how it is stored.
+export const UNSAFE_TEXT = new RegExp(
+  '[\\u0000-\\u0008\\u000B\\u000C' +
+    '\\u000E-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]',
+  'g',
+);
+/** Removed titles listed in a Sync preview before "…and N more". */
+export const IMPORT_LIST_MAX = 20;
+/** Pause after typing or pasting before the text is read. */
+export const IMPORT_PASTE_DELAY_MS = 250;
+/** Why an imported entry was left out, as the preview says it. */
+export const IMPORT_REASONS = Object.freeze({
+  invalid: 'invalid URLs',
+  external: 'other sites',
+  token: 'one-time tokens',
+  auth: 'login pages',
+  account: 'account security pages',
+  form: 'forms',
+  self: 'the list page itself',
+  malformed: 'malformed',
+  duplicate: 'duplicates',
+});
+
+// Characters that must stay percent-encoded when a URL part is shown
+// decoded, because they would change how the text parses back.
+export const PATH_KEEP_ENCODED = /[/?#%\s]/g;
+export const QUERY_KEEP_ENCODED = /[&=#+%\s]/g;
+
+export const STYLE_ID = 'pfp-style';
+export const LIST_CLOAK_ID = 'pfp-list-cloak';
+// Injected at document-start on LIST_PATH only: hides the 404 page's own
+// content (heading, random post image) until the list replaces it, so it
+// never flashes. Keyed to Danbooru's 404 container, so it hides nothing if
+// the route ever becomes a real Danbooru page (Resolved 25).
+export const LIST_CLOAK_CSS =
+  '#a-not-found:not(.pfp-ready) > * { display: none !important; }';
+export const LATEST_CLOAK_ID = 'pfp-latest-cloak';
+// Hides page 1 of a topic opened as ?page=last while the script looks up
+// its last page, so it does not flash before the move.
+export const LATEST_CLOAK_CSS = '#c-forum-topics { visibility: hidden; }';
+// Danbooru names its main menu links nav-<text> (nav_link_to).
+export const NAV_LINK_ID = 'nav-favorite-pages';
+export const NAV_SAVE_ID = 'nav-favorite-pages-save';
+export const NAV_PANEL_ID = 'nav-favorite-pages-panel';
+export const MEMO_BAND_ID = 'pfp-memo-band';
+/** Danbooru's phone breakpoint (020_base.scss: width <= 660px). */
+export const MOBILE_QUERY = '(max-width: 660px)';
+// Danbooru names subnav links subnav-<text> (subnav_link_to).
+export const SUBNAV_NEW_ID = 'subnav-new';
+export const DIALOG_ID = 'pfp-dialog';
+export const POPOVER_ID = 'pfp-popover';
+export const POPOVER_LIST_ID = 'pfp-popover-list';
+/** Most pages the popover lists at once; the filter narrows the rest. */
+export const POPOVER_LIMIT = 50;
+// Swiping the phone drawer closed (Resolved 46): how far a finger moves
+// before it counts as a swipe, the share of the drawer's width that
+// closes it on release, and the speed (px/ms) of a flick that does too.
+export const SWIPE_START_PX = 10;
+export const SWIPE_CLOSE_SHARE = 0.3;
+export const SWIPE_FLICK_SPEED = 0.5;
+/** The drawer's slide, in and out; matches pfp-drawer-in in GLOBAL_CSS. */
+export const DRAWER_SLIDE_MS = 200;
+// Saving without the dialog (Resolved 47): a second mouse click within
+// this time, or a touch held this long on the navbar save button. The
+// hold time also drives the progress fill (--pfp-hold-ms); the flash
+// after a quick save matches pfp-quick-saved in GLOBAL_CSS.
+export const DOUBLE_CLICK_MS = 250;
+export const LONG_PRESS_MS = 1200;
+export const QUICK_SAVED_MS = 600;
+export const TOAST_ID = 'pfp-toast';
+export const TOAST_MS = 1500;
+export const TOAST_ERROR_MS = 3000;
+/** Pause after typing before an edited URL is checked against the list. */
+export const URL_CHECK_DELAY_MS = 150;
