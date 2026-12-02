@@ -13,3 +13,6 @@ migrations_dir = "migrations"
 # Danbooru user ids of the admins, comma-separated. TOKEN_SECRET is a secret:
 # set it with `wrangler secret put TOKEN_SECRET`, never here.
 ADMIN_USER_IDS = ""
+# Danbooru user id of whoever runs this Worker. Danbooru asks for it in the
+# user agent of requests from hosting providers. Put your own id here.
+OPERATOR_USER_ID = "701499"

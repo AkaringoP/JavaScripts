@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {USER_AGENT, danbooruClient} from '../src/danbooru';
+import {danbooruClient} from '../src/danbooru';
 
 function client(
   respond: (url: string, init?: RequestInit) => Response | Promise<Response>,
@@ -9,7 +9,7 @@ function client(
     seen.push({url: String(input), init});
     return respond(String(input), init);
   }) as typeof fetch;
-  return {api: danbooruClient(fetchFn), seen};
+  return {api: danbooruClient(fetchFn, 701499), seen};
 }
 
 describe('danbooruClient', () => {
@@ -25,7 +25,7 @@ describe('danbooruClient', () => {
       'https://danbooru.donmai.us/posts/1.json?only=id,uploader_id,tag_string',
     );
     expect(new Headers(seen[0].init?.headers).get('User-Agent')).toBe(
-      USER_AGENT,
+      'HighlightImportantTags/0.1.0; user #701499',
     );
   });
 

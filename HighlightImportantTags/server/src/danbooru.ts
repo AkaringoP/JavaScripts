@@ -7,8 +7,14 @@
  */
 
 export const DANBOORU_ORIGIN = 'https://danbooru.donmai.us';
-export const USER_AGENT =
-  'HighlightImportantTags/0.1 (+https://github.com/AkaringoP/JavaScripts)';
+
+/**
+ * Danbooru asks programs on hosting providers to name their operator's
+ * account as `user #<id>` in the user agent (nonamethanks, forum, 2026).
+ */
+export function userAgent(operatorId: number): string {
+  return `HighlightImportantTags/0.1.0; user #${operatorId}`;
+}
 const TIMEOUT_MS = 8000;
 
 export type Fetched<T> =
@@ -42,11 +48,17 @@ export interface Danbooru {
   getUser(id: number): Promise<Fetched<DanbooruUser>>;
 }
 
-export function danbooruClient(fetchFn: typeof fetch): Danbooru {
+export function danbooruClient(
+  fetchFn: typeof fetch,
+  operatorId: number,
+): Danbooru {
   async function get<T>(path: string): Promise<Fetched<T>> {
     try {
       const res = await fetchFn(`${DANBOORU_ORIGIN}${path}`, {
-        headers: {'User-Agent': USER_AGENT, Accept: 'application/json'},
+        headers: {
+          'User-Agent': userAgent(operatorId),
+          Accept: 'application/json',
+        },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
       if (res.ok) return {ok: true, value: (await res.json()) as T};

@@ -5,5 +5,7 @@ declare namespace Cloudflare {
     TOKEN_SECRET: string;
     /** Danbooru user ids of the admins, comma-separated. */
     ADMIN_USER_IDS: string;
+    /** Danbooru user id of whoever runs this Worker, for the user agent. */
+    OPERATOR_USER_ID: string;
   }
 }

@@ -106,7 +106,7 @@ export async function handle(
 export default {
   fetch(request: Request, env: Cloudflare.Env): Promise<Response> {
     return handle(request, env, {
-      danbooru: danbooruClient(fetch),
+      danbooru: danbooruClient(fetch, Number(env.OPERATOR_USER_ID)),
       now: () => Math.floor(Date.now() / 1000),
     });
   },
