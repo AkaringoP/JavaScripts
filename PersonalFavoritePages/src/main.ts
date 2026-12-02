@@ -7,7 +7,6 @@ import {exposeForTests} from './debug';
 
 import {
   LOG_PREFIX,
-  SITE_ORIGIN,
   LIST_PATH,
   DB_NAME,
   DB_VERSION,
@@ -27,12 +26,8 @@ import {
   REJECT_MESSAGES,
   TITLE_SUFFIX_PATTERN,
   FORUM_TOPIC_PATTERN,
-  LATEST_PAGE,
   FORUM_POSTS_PER_PAGE,
   FORUM_LIMIT_MAX,
-  REPORT_PATTERN,
-  REPORT_END_PARAM,
-  LATEST_DATE,
   WIKI_PAGE_PATH,
   WIKI_PAGE_PATTERN,
   ALIAS_NOTICE,
@@ -88,6 +83,28 @@ import {
   toSitePath,
   classify,
 } from './model/url';
+import {
+  getCurrentUser,
+} from './model/user';
+import {
+  clampText,
+  fallbackTitle,
+  extractTitle,
+  findSearchForm,
+  searchSummary,
+  suggestTitle,
+} from './model/title';
+import {
+  isForumTopicUrl,
+  isReportUrl,
+  latestKind,
+  LATEST_LABELS,
+  isLatest,
+  localDate,
+  latestByDefault,
+  openableUrl,
+  withLatest,
+} from './model/latest';
 
 // ==========================================================================
 // === Storage (IndexedDB, PLAN D1) =========================================
@@ -626,18 +643,6 @@ async function restoreAliasCheckTime(userId, time) {
 // ==========================================================================
 
 /**
- * Reads the logged-in account from Danbooru's body attributes. Logged-out
- * pages carry the string "null" (Resolved 1, 15).
- * @return {?{id: number, name: string}}
- */
-function getCurrentUser() {
-  const data = document.body ? document.body.dataset : null;
-  const id = Number(data && data.currentUserId);
-  if (!Number.isSafeInteger(id) || id <= 0) return null;
-  return {id, name: data.currentUserName || ''};
-}
-
-/**
  * Whether the page being viewed can be saved, and its URL if so. Adds the
  * checks that only make sense for an open page (PLAN D13-5).
  * @return {!UrlCheck}
@@ -661,228 +666,6 @@ function checkCurrentPage() {
     return {ok: false, reason: 'form'};
   }
   return checked;
-}
-
-/**
- * Trims and cuts text to `max` characters without splitting surrogate
- * pairs.
- * @param {*} value
- * @param {number} max
- * @return {string}
- */
-function clampText(value, max) {
-  const chars = Array.from(String(value == null ? '' : value).trim());
-  return chars.slice(0, max).join('');
-}
-
-/**
- * Readable title built from the URL itself, for pages without a usable
- * document title (Add URL, API addresses).
- * @param {string} url
- * @return {string}
- */
-function fallbackTitle(url) {
-  const {pathname, search} = new URL(url, SITE_ORIGIN);
-  const decode = (text) => {
-    try {
-      return decodeURIComponent(text);
-    } catch (err) {
-      return text;
-    }
-  };
-  return clampText(
-      decode(pathname) + decode(search.replace(/\+/g, ' ')), TITLE_MAX);
-}
-
-/**
- * Title of the open page without Danbooru's " | Danbooru" suffix
- * (Resolved 15).
- * @param {string} url The page's sanitized URL, used as the fallback.
- * @return {string}
- */
-function extractTitle(url) {
-  const title = clampText(
-      document.title.replace(TITLE_SUFFIX_PATTERN, ''), TITLE_MAX);
-  return title && !/^https?:\/\//.test(title) ? title : fallbackTitle(url);
-}
-
-/**
- * The page's own search form: a GET form from Danbooru's search_form_for
- * with a submit button, whose action is this page. That skips the subnav
- * quick search, which has no submit button (Resolved 15, 16). Read from
- * the attributes: a field named "method" or "action" inside a form takes
- * over form.method and form.action (Resolved 60).
- * @return {?HTMLFormElement}
- */
-function findSearchForm() {
-  const actionPath = (form) => {
-    try {
-      return new URL(form.getAttribute('action') || '', location.href)
-          .pathname;
-    } catch (err) {
-      return '';
-    }
-  };
-  const forms = /** @type {!NodeListOf<!HTMLFormElement>} */ (
-      document.querySelectorAll('form.search-form'));
-  return [...forms].find(
-      (form) =>
-        (form.getAttribute('method') || 'get').toLowerCase() === 'get' &&
-        form.querySelector('[type="submit"]') !== null &&
-        actionPath(form) === location.pathname) ||
-      null;
-}
-
-/**
- * The main condition of a search page: the first text field of its search
- * form (Name, Tag, Tags, ...) that has a value. Read from the saved URL,
- * not the field, so an edited but unsubmitted field cannot leak in.
- * @param {string} url The page's sanitized URL.
- * @return {string} Empty when there is no such form or value.
- */
-function searchSummary(url) {
-  const form = findSearchForm();
-  if (!form) return '';
-  const params = new URL(url).searchParams;
-  const fields = /** @type {!NodeListOf<!HTMLInputElement>} */ (
-      form.querySelectorAll(
-          'input[type="text"][name], input[type="search"][name]'));
-  for (const field of fields) {
-    const value = (params.get(field.name) || '').trim();
-    if (value) return value;
-  }
-  return '';
-}
-
-/**
- * Suggested title for the open page: its document title, plus the main
- * search condition on search pages, so the same page saved with other
- * conditions stays distinguishable, e.g. "Related tags | user:AkaringoP"
- * (Resolved 23).
- * @param {string} url The page's sanitized URL.
- * @return {string}
- */
-function suggestTitle(url) {
-  const base = extractTitle(url);
-  const summary = searchSummary(url);
-  if (!summary || base.toLowerCase().includes(summary.toLowerCase())) {
-    return base;
-  }
-  return clampText(`${base} | ${summary}`, TITLE_MAX);
-}
-
-/**
- * @param {string} url An absolute or site-relative URL.
- * @return {boolean} Whether it is a forum topic's page.
- */
-function isForumTopicUrl(url) {
-  return FORUM_TOPIC_PATTERN.test(new URL(url, SITE_ORIGIN).pathname);
-}
-
-/**
- * @param {string} url An absolute or site-relative URL.
- * @return {boolean} Whether it is one of Danbooru's reports.
- */
-function isReportUrl(url) {
-  return REPORT_PATTERN.test(new URL(url, SITE_ORIGIN).pathname);
-}
-
-/**
- * Pages that can be saved to follow their newest state: a forum topic
- * opens at its last page (Resolved 34), a report ends on the latest date
- * (Resolved 48).
- * @param {string} url An absolute or site-relative URL.
- * @return {?string} 'page', 'date', or null for any other page.
- */
-function latestKind(url) {
-  if (isForumTopicUrl(url)) return 'page';
-  if (isReportUrl(url)) return 'date';
-  return null;
-}
-
-/** The save dialog's checkbox for each latestKind. */
-const LATEST_LABELS = Object.freeze({
-  page: 'Open the latest page',
-  date: 'End on the latest date',
-});
-
-/**
- * @param {string} url An absolute or site-relative URL.
- * @return {boolean} Whether it asks for the newest page (?page=last) or,
- *     on a report, the latest end date.
- */
-function isLatest(url) {
-  const params = new URL(url, SITE_ORIGIN).searchParams;
-  return latestKind(url) === 'date' ?
-      params.get(REPORT_END_PARAM) === LATEST_DATE :
-      params.get('page') === LATEST_PAGE;
-}
-
-/**
- * @param {number} days From today: 0 today, 1 tomorrow.
- * @return {string} That local date as YYYY-MM-DD, the form of Danbooru's
- *     date fields.
- */
-function localDate(days) {
-  const date = new Date();
-  date.setDate(date.getDate() + days);
-  const pad = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-` +
-      pad(date.getDate());
-}
-
-/**
- * Whether a page saved from here follows its newest state unless the
- * dialog's box is unticked: always for a forum topic; for a report only
- * when it already ends today or later (or has no end date), so a range
- * in the past stays as it was.
- * @param {string} url A sanitized URL.
- * @return {boolean}
- */
-function latestByDefault(url) {
-  const kind = latestKind(url);
-  if (kind !== 'date') return kind === 'page';
-  const end = new URL(url).searchParams.get(REPORT_END_PARAM);
-  if (!end || end === LATEST_DATE) return true;
-  // ISO dates compare as text.
-  return /^\d{4}-\d{2}-\d{2}$/.test(end) && end >= localDate(0);
-}
-
-/**
- * The address to open a saved page at: a report's latest end becomes
- * tomorrow's date, so Danbooru never sees the word (Resolved 48). A
- * topic's ?page=last needs the post count, which the topic page fetches
- * on arrival (openLatestForumPage), so it is left for that.
- * @param {string} url A saved URL.
- * @return {string}
- */
-function openableUrl(url) {
-  if (latestKind(url) !== 'date' || !isLatest(url)) return url;
-  const next = new URL(url, SITE_ORIGIN);
-  next.searchParams.set(REPORT_END_PARAM, localDate(1));
-  return next.href;
-}
-
-/**
- * A URL set to follow its newest state, or taken off it (Resolved 34,
- * 48). Off drops ?page=last (page 1) on a topic, and fixes a report's end
- * on the date it would open with now. Other URLs pass through.
- * @param {string} url A sanitized URL.
- * @param {boolean} on
- * @return {string} Still in sanitizeUrl's canonical form.
- */
-function withLatest(url, on) {
-  const kind = latestKind(url);
-  if (!kind || (!on && !isLatest(url))) return url;
-  const next = new URL(url);
-  if (kind === 'date') {
-    next.searchParams.set(REPORT_END_PARAM, on ? LATEST_DATE : localDate(1));
-  } else if (on) {
-    next.searchParams.set('page', LATEST_PAGE);
-  } else {
-    next.searchParams.delete('page');
-  }
-  return next.href;
 }
 
 // ==========================================================================
