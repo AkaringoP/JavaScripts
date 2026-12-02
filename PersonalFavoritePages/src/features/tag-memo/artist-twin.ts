@@ -2,13 +2,11 @@
 // (/artists/<id>) and as its wiki page (/wiki_pages/<name>). Danbooru
 // pairs them by name: WikiPage has_one :artist with the artist's name as
 // the wiki page's title (danbooru/danbooru bbd9f40 wiki_page.rb). Saving
-// one says when the other is saved already: the save dialog before
-// saving, a quick save in its toast. Nothing is refused.
-import {LOG_PREFIX} from '../../config';
+// one while the other is saved moves the saved one here, or saves
+// nothing: an artist is never saved twice (user request, 2026-12-02).
 import type {ActiveRecord} from '../../model/record';
 import type {UserId} from '../../model/user';
 import {listPages} from '../../storage/pages';
-import {showToast} from '../../ui/toast';
 import {artistNames} from './memo-index';
 import {tagFromSavedUrl} from './parse';
 
@@ -57,31 +55,11 @@ export async function findArtistTwin(
 
 /**
  * @param twin
- * @return e.g. `This artist is also saved as its artist page: "ZUN".`
+ * @return e.g. `This artist is already saved as its artist page: "ZUN".`
  */
 export function twinMessage(twin: ArtistTwin): string {
   return (
-    `This artist is also saved as its ${twin.kind} page: ` +
+    `This artist is already saved as its ${twin.kind} page: ` +
     `"${twin.page.title}".`
   );
-}
-
-/**
- * After a save without the dialog (quick save): the toast says so when
- * the artist's other page is saved too.
- * @param userId
- * @param url The saved URL.
- */
-export async function tellArtistTwin(
-  userId: UserId,
-  url: string,
-): Promise<void> {
-  try {
-    const twin = await findArtistTwin(userId, url, Date.now());
-    if (twin) {
-      showToast(`Saved to Favorite Pages. ${twinMessage(twin)}`, {long: true});
-    }
-  } catch (err) {
-    console.warn(LOG_PREFIX, 'artist twin check failed', err);
-  }
 }

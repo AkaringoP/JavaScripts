@@ -33,6 +33,7 @@ import {
 } from '../ui/dom';
 import {showToast} from '../ui/toast';
 import {findArtistTwin, twinMessage} from './tag-memo/artist-twin';
+import type {ArtistTwin} from './tag-memo/artist-twin';
 import {tagFromSavedUrl} from './tag-memo/parse';
 
 /** Set while a dialog is being prepared, so a double press opens one. */
@@ -193,8 +194,9 @@ function renderSaveDialog(
     makeElement('span', {className: 'pfp-url-text', text: shownPath});
   const typeChip = makeElement('span', {className: 'pfp-chip'});
   const urlError = makeElement('p', {className: 'pfp-field-error'});
-  // An artist's other page saved already (A2): said before saving, never
-  // refused (user request, 2026-12-02).
+  // An artist's other page saved already (A2): saving moves it here, or
+  // nothing is saved, so no artist is saved twice (user request,
+  // 2026-12-02).
   const twinNote = makeElement('p', {
     className: 'pfp-field-note',
     'aria-live': 'polite',
@@ -321,7 +323,10 @@ function renderSaveDialog(
   // page's own URL, or openSaveDialog found nothing saved under it).
   let checkedUrl: SanitizedUrl | null = null;
   let checkSeq = 0;
-  let twinSeq = 0;
+  /** The artist's other page, saved already (A2). */
+  let twin: ArtistTwin | null = null;
+  /** The twin's memo put in an empty memo field, until cleared again. */
+  let prefilledMemo: string | null = null;
   let checkTimer: ReturnType<typeof setTimeout> | number = 0;
   let busy = false;
 
@@ -374,27 +379,56 @@ function renderSaveDialog(
   }
 
   /**
-   * Shows whether the artist's other page is saved; new pages only.
-   * @param url Null hides the note.
+   * The artist's other page, for a new wiki or artist page; any other
+   * save has none. A failed check lets the save go on.
+   * @param url
    */
-  function checkTwin(url: SanitizedUrl | null) {
-    const seq = ++twinSeq;
-    twinNote.hidden = true;
-    if (isEdit || url === null) return;
-    findArtistTwin(user.id, url, Date.now())
-      .then(twin => {
-        if (seq !== twinSeq || !twin) return;
-        twinNote.textContent = twinMessage(twin);
-        twinNote.hidden = false;
-      })
-      .catch(err => console.warn(LOG_PREFIX, 'artist twin check failed', err));
+  async function lookUpTwin(url: SanitizedUrl): Promise<ArtistTwin | null> {
+    if (isEdit || !tagFromSavedUrl(url)) return null;
+    try {
+      return await findArtistTwin(user.id, url, Date.now());
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'artist twin check failed', err);
+      return null;
+    }
+  }
+
+  /** Sets the memo field as typing would, so its counter and box follow. */
+  function setMemo(text: string) {
+    memoInput.value = text;
+    memoInput.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+
+  /**
+   * With a twin, the dialog moves it here (Move it here) or saves nothing
+   * (Cancel): its memo fills an empty memo field and its switch the box.
+   * @param next
+   */
+  function setTwin(next: ArtistTwin | null) {
+    twin = next;
+    primary.textContent = twin ? 'Move it here' : isEdit ? 'Update' : 'Save';
+    twinNote.hidden = !twin;
+    if (twin) {
+      twinNote.textContent =
+        `${twinMessage(twin)} Moving it here keeps its memo, place and ` +
+        'pin.';
+      if (memoInput.value.trim() === '' && twin.page.memo) {
+        setMemo(twin.page.memo);
+        prefilledMemo = twin.page.memo;
+      }
+      tagMemoChoice = isTagMemoOn(twin.page);
+      syncTagMemoBox();
+    } else if (prefilledMemo !== null) {
+      if (memoInput.value === prefilledMemo) setMemo('');
+      prefilledMemo = null;
+    }
   }
 
   function scheduleUrlCheck() {
     clearTimeout(checkTimer);
     const seq = ++checkSeq;
     checkedUrl = null;
-    checkTwin(null);
+    setTwin(null);
     const candidate = applyGate();
     updateButtons();
     if (candidate === null) return;
@@ -408,11 +442,12 @@ function renderSaveDialog(
       } catch (err) {
         message = describeError(err);
       }
+      const found = message ? null : await lookUpTwin(candidate);
       if (seq !== checkSeq) return;
       setMessage(urlError, message);
+      setTwin(found);
       if (!message) checkedUrl = candidate;
       updateButtons();
-      if (!message) checkTwin(candidate);
     }, URL_CHECK_DELAY_MS);
   }
 
@@ -436,13 +471,23 @@ function renderSaveDialog(
         : {tagMemo: tagMemoBox.checked}),
     };
     try {
+      const moved = twin;
       if (isEdit) {
         await updatePage(user.id, existing.id, fields);
+      } else if (moved) {
+        // The twin's record takes this URL: its place, pin and dates stay.
+        await updatePage(user.id, moved.page.id, fields);
       } else {
         await savePage(user.id, fields);
       }
       close();
-      showToast(isEdit ? 'Updated.' : 'Saved to Favorite Pages.');
+      showToast(
+        isEdit
+          ? 'Updated.'
+          : moved
+            ? `Moved here from its ${moved.kind} page.`
+            : 'Saved to Favorite Pages.',
+      );
       notifyPagesChanged();
     } catch (err) {
       console.error(LOG_PREFIX, err);
@@ -498,7 +543,19 @@ function renderSaveDialog(
   }
 
   checkedUrl = applyGate();
-  checkTwin(checkedUrl);
+  // A new wiki or artist page waits for its twin check before it can be
+  // saved, so it is never saved beside its twin by a quick Save.
+  if (checkedUrl !== null && !isEdit && tagFromSavedUrl(checkedUrl)) {
+    const initialUrl: SanitizedUrl = checkedUrl;
+    const seq = ++checkSeq;
+    checkedUrl = null;
+    void lookUpTwin(initialUrl).then(found => {
+      if (seq !== checkSeq) return;
+      setTwin(found);
+      checkedUrl = initialUrl;
+      updateButtons();
+    });
+  }
   setMessage(urlError, urlError.textContent);
   setMessage(formError, '');
   updateButtons();

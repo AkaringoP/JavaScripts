@@ -48,7 +48,7 @@ On the upload page and a post's edit form, every tag you type that has a memo (o
 - **On a computer**: point at a flag to see its full name; click it (or press Enter on it) to read the memo below the row. Click it again, or ×, to close.
 - **On a phone**: tap a flag to read its memo; tap it again, or ×, to close. Hold a flag for a moment and slide along the row to read the names one by one; tap the one you stop on to read its memo.
 - Under the memo: **Copy memo**, **Edit memo**, **Open page** (in a new tab, so the tags you are typing stay) and **Remove page**.
-- An artist saved both as an artist page and as a wiki page shows one flag with a **2**, and both memos. Saving one when the other is saved already is pointed out: in the save dialog before you save, or in the toast after a quick save. Saving is never refused.
+- **One entry per artist**: when you save an artist's wiki page while its artist page is saved (or the other way round), the save dialog offers **Move it here** (the saved entry moves to this page with its memo, place and pin) or **Cancel**. A quick save opens the dialog in that case. An artist that is still saved both ways (from before, or by an import) shows one flag with a **2** and both memos.
 - In the edit window (`Shift+E`), the row sits between "Tags" and the tag box.
 - **Turning it off for a page**: untick **Show this memo while tagging** in that page's save dialog. Memos on searches, pools and other pages never show here; they have the band above.
 
