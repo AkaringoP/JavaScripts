@@ -50,6 +50,7 @@ import {initNavItem} from './integrations/navbar';
 import {initProfileRow} from './integrations/profile';
 import {initShortcutsHelp} from './integrations/shortcuts';
 import {initSiteMapLink} from './integrations/sitemap';
+import {initTagFlags} from './integrations/tag-flags';
 import {
   latestByDefault,
   localDate,
@@ -111,6 +112,7 @@ function init(): void {
   if (!user) return;
   initNavItem(user);
   initMessageMenus(user);
+  initTagFlags(user);
   void initProfileRow(user);
   initSiteMapLink();
   initShortcutsHelp();

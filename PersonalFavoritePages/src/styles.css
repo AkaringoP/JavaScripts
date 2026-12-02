@@ -1631,3 +1631,125 @@
     margin-left: auto;
   }
 }
+
+/* === Tag memo flags (A2) ===================================================
+   Index flags standing on a baseline before the related tags: a cap in the
+   tag's category colour over a film of the same colour, the tag's first
+   four characters written top to bottom. Larger for touch. */
+.pfp-tag-flags {
+  margin: 0.5rem 0;
+}
+
+.pfp-tag-flags[hidden] {
+  display: none;
+}
+
+.pfp-flag-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.pfp-flag-row > .pfp-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-bottom: 6px;
+  color: var(--muted-text-color);
+}
+
+.pfp-flag-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding-top: 10px;
+  border-bottom: 1px solid var(--default-border-color);
+  overflow-x: auto;
+}
+
+.pfp-tag-flags .pfp-flag {
+  --pfp-flag-color: var(--muted-text-color);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 22px;
+  height: 56px;
+  min-height: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--pfp-flag-color) 55%, transparent);
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--pfp-flag-color) 16%, transparent);
+  box-shadow: none;
+  color: var(--text-color);
+  font: inherit;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.pfp-tag-flags .pfp-flag:hover,
+.pfp-tag-flags .pfp-flag:active {
+  background: color-mix(in srgb, var(--pfp-flag-color) 16%, transparent);
+  box-shadow: none;
+  color: var(--text-color);
+}
+
+.pfp-tag-flags .pfp-flag:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+@media (pointer: coarse) {
+  .pfp-tag-flags .pfp-flag {
+    width: 26px;
+    height: 64px;
+  }
+}
+
+.pfp-tag-flags .pfp-flag[data-category="0"] {
+  --pfp-flag-color: var(--general-tag-color);
+}
+
+.pfp-tag-flags .pfp-flag[data-category="1"] {
+  --pfp-flag-color: var(--artist-tag-color);
+}
+
+.pfp-tag-flags .pfp-flag[data-category="3"] {
+  --pfp-flag-color: var(--copyright-tag-color);
+}
+
+.pfp-tag-flags .pfp-flag[data-category="4"] {
+  --pfp-flag-color: var(--character-tag-color);
+}
+
+.pfp-tag-flags .pfp-flag[data-category="5"] {
+  --pfp-flag-color: var(--meta-tag-color);
+}
+
+.pfp-flag-cap {
+  flex: none;
+  height: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--pfp-flag-color);
+  color: var(--body-background-color);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.pfp-flag-label {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  writing-mode: vertical-rl;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
