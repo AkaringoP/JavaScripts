@@ -89,9 +89,12 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 | G4 | No colour literals | `grep -nE '#[0-9a-fA-F]{3,8}\b' PersonalFavoritePages/PersonalFavoritePages.user.js \| grep -vi svg` returns nothing | Theme variables only |
 | — | Line length | 80 columns (GJS); only header lines 5, 10, 11 exceed | |
 | — | `innerHTML` | `grep -n innerHTML` finds the `makeElement` comment only | |
+| T | Type check | `cd PersonalFavoritePages && npm run typecheck` reports no errors | `tsc` checkJs on the JSDoc, not strict. Types are JSDoc and cast comments only; runtime code does not change for the checker |
+| U | Tests | `cd PersonalFavoritePages && npm test` all pass | In-repo suite (Testing Notes). CI runs T and U on every push and pull request |
 
 ## Testing Notes
 
+- **In-repo suite** (`test/`, `npm test`, Node 22 `node:test` + jsdom 25 + fake-indexeddb 6): `test/harness.mjs` runs a copy of the script in jsdom with one line added before the document-start code, `window.pfpProbe = (expr) => eval(expr)`. The direct eval sees the script's own scope, so a test reaches any function or constant by name (`probe('sanitizeUrl')`). The release file is never changed; if the marker comment moves, the harness fails loudly. Every task adds tests for what it touches.
 - v1.0 was developed against an automated suite that is **not in this repository**: Node `node:test` + jsdom 25 + fake-indexeddb 6 (130 tests: storage, sanitising, import security and merging, list page, popover / drawer, menus, export, help, review follow-ups), plus headless Chrome probes for computed CSS and pointer drags.
 - The release script has no test hook. The suite reached internals through a `window.pfpDebug` object; a small generator re-inserts it into a **copy** of the release script just before the document-start code, and the tests run against that copy (`PFP_SCRIPT=<copy> node --test phase*.test.mjs`).
 - jsdom pitfalls met so far: stub `matchMedia`, `fetch`, `prompt`, `confirm`, `navigator.clipboard` / `storage`; objects from the page realm need `JSON.parse(JSON.stringify(x))` before `deepEqual`; jsdom `Blob` has no `.text()`; jsdom does not implement a form field named `method` shadowing `form.method`.
@@ -103,6 +106,9 @@ PersonalFavoritePages/
 ├── README.md                        # User-facing
 ├── CLAUDE.md                        # This file
 ├── PersonalFavoritePages.user.js    # The userscript
+├── package.json / package-lock.json # Type check and test tools only (no build)
+├── tsconfig.json                    # checkJs on the userscript
+├── test/                            # harness.mjs + *.test.mjs
 ├── PLAN.md                          # Design log, Resolved decisions (gitignored)
 └── TASK.md                          # Phased task tracking (gitignored)
 ```

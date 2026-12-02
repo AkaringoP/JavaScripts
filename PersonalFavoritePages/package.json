@@ -1,0 +1,14 @@
+{
+  "name": "personalfavoritepages",
+  "private": true,
+  "description": "Type checking and tests for PersonalFavoritePages.user.js (no build)",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.8",
+    "jsdom": "^25.0.1",
+    "typescript": "~5.9.3"
+  }
+}
