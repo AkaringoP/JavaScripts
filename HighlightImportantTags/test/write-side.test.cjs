@@ -318,3 +318,40 @@ test('after three verifications in an hour, the dialog only says when to try aga
   assert.equal(await page.$('text=Send the DMail and verify'), null);
   await context.close();
 });
+
+// No screenshots here: any Playwright screenshot ends the phone's (hover: none).
+test('on a phone, empty outlines appear only after Mark tags is tapped', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    mobile: true,
+    viewport: {width: 390, height: 844},
+    state: state([['bow', 'community', 30]]),
+  });
+  const outline = 'li[data-tag-name="smile"] button.hit-icon';
+  const style = sel => page.$eval(sel, e => [getComputedStyle(e).opacity, getComputedStyle(e).pointerEvents]);
+  assert.deepEqual(await style(outline), ['0', 'none']);
+  assert.equal(await page.$eval('li[data-tag-name="bow"] .hit-icon', e => getComputedStyle(e).opacity), '1');
+  assert.equal(await page.textContent('#tag-list .hit-mode'), 'Mark tags');
+
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await style(outline), ['0.6', 'auto']);
+  assert.equal(await page.textContent('#tag-list .hit-mode'), 'Done');
+
+  await page.tap(outline);
+  await page.waitForTimeout(100);
+  assert.deepEqual(await writes(page), [{op: 'add', tag: 'smile', slot: 'community'}]);
+  assert.equal(await page.textContent('#tag-list .hit-mode'), 'Done', 'stays on for the next tag');
+
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await style('li[data-tag-name="solo"] button.hit-icon'), ['0', 'none']);
+  await context.close();
+});
+
+test('on a desktop, the Mark tags switch is not shown', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  assert.equal(await page.$eval('#tag-list .hit-mode', e => getComputedStyle(e).display), 'none');
+  await context.close();
+});

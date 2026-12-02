@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.2
+// @version      0.2.3
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -123,10 +123,41 @@
     #tag-list li.hit-tight:hover .hit-icon,
     #tag-list .hit-icon:focus-visible,
     #tag-list li.hit-open .hit-icon { opacity: 1; }
+    /*
+     * Without hover (phones), empty outlines on every row would read as
+     * "all marked", so they show only after "Mark tags" in the first
+     * heading is tapped.
+     */
+    #tag-list .hit-mode { display: none; }
     @media (hover: none) {
-      #tag-list .hit-add { opacity: 0.45; }
+      #tag-list .hit-add { opacity: 0; pointer-events: none; }
+      #tag-list.hit-editing .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
       #tag-list button.hit-icon::before { inset: -8px -6px; }
+      #tag-list h3.hit-mode-host { position: relative; }
+      #tag-list .hit-mode {
+        position: absolute;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        padding: 1px 7px;
+        border: 1px solid var(--default-border-color, #ccc);
+        border-radius: 999px;
+        background: var(--body-background-color, #fff);
+        color: var(--muted-text-color, #777892);
+        box-shadow: none;
+        font-size: var(--text-xs, 11px);
+        font-weight: normal;
+        line-height: 1.6;
+      }
+      #tag-list .hit-mode svg { width: 11px; height: 11px; }
+      #tag-list.hit-editing .hit-mode {
+        border-color: var(--link-color, #0075f8);
+        color: var(--link-color, #0075f8);
+      }
     }
     #tag-list li.hit-busy .hit-icon { opacity: 0.4; cursor: wait; }
     @media (prefers-reduced-motion: no-preference) {
@@ -245,6 +276,8 @@
     busy: new Set(),
     /** @type {?{reason: string, expires_at: ?number}} */
     blocked: null,
+    /** On phones: whether the empty outlines are shown. */
+    editing: false,
   };
 
   // ---------------------------------------------------------------------
@@ -883,9 +916,34 @@
     }
   }
 
+  /**
+   * The "Mark tags" / "Done" switch for phones, at the right end of the
+   * tag list's first heading. CSS hides it where hover works.
+   * @param {!Element} tagList
+   */
+  function modeSwitch(tagList) {
+    const heading = tagList.querySelector('h3');
+    if (heading === null) return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'hit-mode';
+    button.setAttribute('aria-pressed', String(page.editing));
+    if (!page.editing) button.append(svgIcon('starOutline'));
+    button.append(page.editing ? 'Done' : 'Mark tags');
+    button.addEventListener('click', () => {
+      page.editing = !page.editing;
+      if (!page.editing) page.menu = null;
+      render();
+    });
+    heading.classList.add('hit-mode-host');
+    heading.append(button);
+  }
+
   /** Removes everything a previous render added. */
   function clear() {
-    document.querySelectorAll('.hit-icon, .hit-menu, .hit-asleep').forEach(e => e.remove());
+    document
+      .querySelectorAll('.hit-icon, .hit-menu, .hit-asleep, .hit-mode')
+      .forEach(e => e.remove());
     document
       .querySelectorAll('li.hit-uploader, li.hit-community, li.hit-open, li.hit-busy, li.hit-tight')
       .forEach(li =>
@@ -945,6 +1003,8 @@
     if (viewerIsUploader() && counts.asleep.length > 0) {
       tagList.prepend(asleepNotice(counts.asleep));
     }
+    tagList.classList.toggle('hit-editing', page.editing);
+    if (canWrite()) modeSwitch(tagList);
     markTight();
   }
 

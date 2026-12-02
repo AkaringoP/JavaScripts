@@ -208,9 +208,15 @@ function movedRows(page) {
   });
 }
 
+/**
+ * Saves a screenshot of one element when HIT_SCREENSHOTS is set. In a phone
+ * context, take it last: after any screenshot, Chromium stops matching
+ * (hover: none) for the rest of the page's life.
+ */
 async function shot(page, name, selector = '#tag-list') {
   if (!SHOTS) return;
-  await page.locator(selector).screenshot({path: path.join(SHOTS, `${name}.png`)});
+  const box = await page.locator(selector).boundingBox();
+  await page.screenshot({path: path.join(SHOTS, `${name}.png`), clip: box, fullPage: true});
 }
 
 module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, movedRows, shot};
