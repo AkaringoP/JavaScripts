@@ -1,0 +1,320 @@
+/**
+ * @fileoverview Phase 3 checks: marking, unmarking, the uploader's menu and
+ * verification, against the fake backend in harness.cjs.
+ *
+ * Run from the repository root:
+ *   node --test HighlightImportantTags/test/*.test.cjs
+ */
+
+const {test, before, after} = require('node:test');
+const assert = require('node:assert/strict');
+const {chromium} = require('playwright');
+const {openPost, marked, shot} = require('./harness.cjs');
+
+const T = 1_800_000_000;
+const UPLOADER = '1';
+const ALICE = '20';
+const TOKEN = {'hit.token.20': {token: 'tok-1', role: 'user', expires_at: 4e9}};
+const UPLOADER_TOKEN = {'hit.token.1': {token: 'tok-1', role: 'user', expires_at: 4e9}};
+
+function state(tags) {
+  return {
+    post_id: 1,
+    limits: {uploader: 3, community: 7},
+    tags: tags.map(([tag, slot, user_id]) => ({tag, slot, user_id, created_at: T})),
+  };
+}
+
+let browser;
+before(async () => {
+  browser = await chromium.launch();
+});
+after(async () => {
+  await browser?.close();
+});
+
+/** Clicks the control at the end of a tag's row. */
+async function clickTag(page, tag) {
+  await page.hover(`li[data-tag-name="${tag}"]`);
+  await page.click(`li[data-tag-name="${tag}"] button.hit-icon`);
+  await page.waitForTimeout(80);
+}
+
+function writes(page) {
+  return page.evaluate(() =>
+    window.__backend.calls.filter(c => c.method === 'POST' && c.path === '/v1/posts/1/tags').map(c => c.body),
+  );
+}
+
+test('a first click asks to verify, sends a DMail to yourself, then marks the tag', async () => {
+  const {page, context, dmails, errors} = await openPost(browser, {viewer: ALICE});
+  await clickTag(page, 'smile');
+  const dialog = page.locator('dialog.hit-dialog');
+  assert.equal(await dialog.isVisible(), true);
+  await shot(page, 'verify-dialog', 'dialog.hit-dialog');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+
+  assert.equal(await dialog.count(), 0, 'the dialog closes on success');
+  assert.equal(dmails.created.length, 1);
+  assert.equal(dmails.created[0].dmail.to_id, 20);
+  assert.match(dmails.created[0].dmail.body, /hit-verify:c-123$/);
+  assert.deepEqual(dmails.csrf, ['test-csrf']);
+  assert.deepEqual(dmails.deleted.map(d => [d.method, d.url.split('/').pop(), d.body]), [
+    ['PUT', '900.json', JSON.stringify({dmail: {is_deleted: true}})],
+  ]);
+
+  const verify = await page.evaluate(() => window.__backend.calls.find(c => c.path === '/v1/auth/verify').body);
+  assert.deepEqual(verify, {challenge: 'c-123', dmail_id: 900, dmail_key: 'key-900'});
+  assert.equal((await page.evaluate(() => window.__gm.store['hit.token.20'])).token, 'tok-1');
+  assert.deepEqual(await writes(page), [{op: 'add', tag: 'smile', slot: 'community'}]);
+  assert.deepEqual((await marked(page)).map(m => m.slice(0, 2)), [['smile', 'community']]);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('with a token, a user removes a community mark but cannot touch an uploader mark', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    state: state([
+      ['smile', 'community', 30],
+      ['cat_ears', 'uploader', 1],
+    ]),
+  });
+  assert.equal(await page.$('li[data-tag-name="cat_ears"] button'), null);
+  await clickTag(page, 'smile');
+  assert.deepEqual(await writes(page), [{op: 'remove', tag: 'smile'}]);
+  assert.deepEqual((await marked(page)).map(m => m[0]), ['cat_ears']);
+  await context.close();
+});
+
+test('the uploader marks into an uploader slot while one is free, then for everyone', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: UPLOADER,
+    store: UPLOADER_TOKEN,
+    state: state([
+      ['blush', 'uploader', 1],
+      ['bow', 'uploader', 1],
+    ]),
+  });
+  assert.equal(
+    await page.getAttribute('li[data-tag-name="smile"] button.hit-icon', 'title'),
+    'Mark as important (uploader)',
+  );
+  await clickTag(page, 'smile');
+  await clickTag(page, 'solo');
+  assert.deepEqual(await writes(page), [
+    {op: 'add', tag: 'smile', slot: 'uploader'},
+    {op: 'add', tag: 'solo', slot: 'community'},
+  ]);
+  await context.close();
+});
+
+test('the uploader gets a menu on marked tags, with full slots explained', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: UPLOADER,
+    store: UPLOADER_TOKEN,
+    state: state([
+      ['blush', 'uploader', 1],
+      ['bow', 'uploader', 1],
+      ['breasts', 'uploader', 1],
+      ['smile', 'community', 30],
+    ]),
+  });
+  await clickTag(page, 'smile');
+  const labels = await page.$$eval('.hit-menu button', bs => bs.map(b => [b.textContent, b.disabled]));
+  assert.deepEqual(labels, [
+    ['Make it an uploader mark', true],
+    ['Remove', false],
+  ]);
+  assert.equal(await page.textContent('.hit-menu .hit-note'), 'Uploader slots are full (3 of 3).');
+  const overflow = await page.$$eval('.hit-menu > *', els =>
+    els.some(e => e.getBoundingClientRect().right > e.closest('li').getBoundingClientRect().right + 1),
+  );
+  assert.equal(overflow, false, 'the menu fits in the row');
+  await shot(page, 'uploader-menu');
+
+  await clickTag(page, 'blush');
+  await page.click('text=Make it a community mark');
+  await page.waitForTimeout(80);
+  assert.deepEqual(await writes(page), [{op: 'move', tag: 'blush', slot: 'community'}]);
+  await context.close();
+});
+
+test('with an asleep mark, the uploader can replace it or release it', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: UPLOADER,
+    store: UPLOADER_TOKEN,
+    state: state([
+      ['blush', 'uploader', 1],
+      ['bow', 'uploader', 1],
+      ['gone_from_post', 'uploader', 1],
+    ]),
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Replace gone_from_post (asleep) with this');
+  await page.waitForTimeout(80);
+  assert.deepEqual(await writes(page), [
+    {op: 'add', tag: 'smile', slot: 'uploader', replace: 'gone_from_post'},
+  ]);
+  assert.equal(await page.$('.hit-asleep'), null);
+  await context.close();
+
+  const again = await openPost(browser, {
+    viewer: UPLOADER,
+    store: UPLOADER_TOKEN,
+    state: state([['gone_from_post', 'uploader', 1]]),
+  });
+  await again.page.click('.hit-asleep >> text=Release');
+  await again.page.waitForTimeout(80);
+  assert.deepEqual(await writes(again.page), [{op: 'remove', tag: 'gone_from_post'}]);
+  await again.context.close();
+});
+
+test('an expired token leads to one new verification, then the write goes through', async () => {
+  const {page, context, dmails} = await openPost(browser, {
+    viewer: ALICE,
+    store: {'hit.token.20': {token: 'old', role: 'user', expires_at: 4e9}},
+  });
+  await clickTag(page, 'smile');
+  assert.equal(await page.locator('dialog.hit-dialog').isVisible(), true);
+  assert.equal(await page.evaluate(() => window.__gm.store['hit.token.20']), undefined);
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.equal(dmails.created.length, 1);
+  const auths = await page.evaluate(() =>
+    window.__backend.calls.filter(c => c.path === '/v1/posts/1/tags').map(c => c.auth),
+  );
+  assert.deepEqual(auths, ['Bearer old', 'Bearer tok-1']);
+  assert.deepEqual((await marked(page)).map(m => m[0]), ['smile']);
+  await context.close();
+});
+
+test('a refused write shows the server\'s message and the state it sent', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  const full = state([['bow', 'community', 30]]);
+  await page.evaluate(s => {
+    window.__backend.forced.push({
+      route: 'POST /v1/posts/1/tags',
+      status: 409,
+      body: {error: 'slots_full', message: 'All slots of that kind are taken.', state: s},
+    });
+  }, full);
+  await clickTag(page, 'smile');
+  assert.equal(await page.textContent('.hit-toast'), 'All slots of that kind are taken.');
+  assert.deepEqual((await marked(page)).map(m => m[0]), ['bow']);
+  await shot(page, 'toast', '.hit-toast');
+
+  await page.evaluate(s => {
+    window.__backend.forced.push({
+      route: 'POST /v1/posts/1/tags',
+      status: 429,
+      body: {error: 'rate_limited', message: 'Too many changes. Try again later.', limit: 'x', retry_after: 300, state: s},
+    });
+  }, full);
+  await clickTag(page, 'smile');
+  assert.equal(await page.textContent('.hit-toast'), 'Too many changes. Try again later. (5 minutes)');
+  await context.close();
+});
+
+test('a blocked user loses the buttons and is told why', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  await page.evaluate(() => {
+    window.__backend.forced.push({
+      route: 'POST /v1/posts/1/tags',
+      status: 403,
+      body: {error: 'blocked', reason: 'Mass removal', expires_at: null, state: window.__backend.state},
+    });
+  });
+  await clickTag(page, 'smile');
+  assert.equal(
+    await page.textContent('.hit-toast'),
+    'Your account is blocked from marking tags (Mass removal), until lifted.',
+  );
+  assert.equal(await page.$('#tag-list button.hit-icon'), null);
+  await context.close();
+});
+
+test('a quick second click on a busy row sends nothing more', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  await page.hover('li[data-tag-name="smile"]');
+  await page.evaluate(() => {
+    const b = document.querySelector('li[data-tag-name="smile"] button.hit-icon');
+    b.click();
+    document.querySelector('li[data-tag-name="smile"] button.hit-icon').click();
+  });
+  await page.waitForTimeout(100);
+  assert.equal((await writes(page)).length, 1);
+  await context.close();
+});
+
+test('verification retries the same DMail while Danbooru is unreachable', async () => {
+  const {page, context, dmails} = await openPost(browser, {viewer: ALICE});
+  await page.evaluate(() => {
+    window.__backend.verifyAnswers.push({status: 502, body: {error: 'danbooru_unavailable'}});
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(2600);
+  const verifies = await page.evaluate(() =>
+    window.__backend.calls.filter(c => c.path === '/v1/auth/verify').map(c => c.body.dmail_id),
+  );
+  assert.deepEqual(verifies, [900, 900]);
+  assert.equal(dmails.created.length, 1);
+  assert.equal(dmails.deleted.length, 1);
+  assert.deepEqual(await writes(page), [{op: 'add', tag: 'smile', slot: 'community'}]);
+  await context.close();
+});
+
+test('a rejected verification says why and still deletes the DMail', async () => {
+  const {page, context, dmails} = await openPost(browser, {viewer: ALICE});
+  await page.evaluate(() => {
+    window.__backend.verifyAnswers.push({
+      status: 403,
+      body: {error: 'account_too_new', eligible_at: 1_800_604_800},
+    });
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.equal(
+    await page.textContent('.hit-dialog .hit-status'),
+    'Accounts can mark tags seven days after sign-up. Yours can from 2027-01-22.',
+  );
+  assert.equal(dmails.deleted.length, 1);
+  assert.deepEqual(await writes(page), []);
+  await page.click('.hit-dialog >> text=Cancel');
+  await page.waitForTimeout(80);
+  assert.equal(await page.$('dialog.hit-dialog'), null);
+  await context.close();
+});
+
+test('a refused DMail stops before the server is asked', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    dmailCreate: () => ({status: 403, body: {success: false}}),
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.match(await page.textContent('.hit-dialog .hit-status'), /^Danbooru refused to send the DMail/);
+  const verifies = await page.evaluate(() => window.__backend.calls.filter(c => c.path === '/v1/auth/verify'));
+  assert.deepEqual(verifies, []);
+  await context.close();
+});
+
+test('after three verifications in an hour, the dialog only says when to try again', async () => {
+  const now = Date.now();
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: {'hit.verifyAttempts': [now - 50 * 60e3, now - 20 * 60e3, now - 60e3]},
+  });
+  await clickTag(page, 'smile');
+  assert.equal(
+    await page.textContent('.hit-dialog .hit-status'),
+    'You have tried several times already. Try again in 10 minutes.',
+  );
+  assert.equal(await page.$('text=Send the DMail and verify'), null);
+  await context.close();
+});

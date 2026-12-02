@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.1.0
+// @version      0.2.0
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -13,14 +13,19 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
+// @grant        GM_deleteValue
 // @connect      hit-api.akaringop.workers.dev
 // @run-at       document-end
 // ==/UserScript==
 
 /**
- * @fileoverview Read side (TASK.md, Phase 2): fetches a post's marks from the
- * backend and draws them in the sidebar tag list. Marking and unmarking come
- * in Phase 3.
+ * @fileoverview Draws a post's important tags in the sidebar and lets
+ * logged-in users mark and unmark them (TASK.md, Phases 2 and 3).
+ *
+ * The backend holds the marks and enforces every rule; this script only
+ * draws what the backend answers. Writing needs a token, which the backend
+ * gives out after the user sends a DMail with a one-time code to themself
+ * (TASK.md, section 4).
  */
 
 (() => {
@@ -28,14 +33,25 @@
 
   const API_ORIGIN = 'https://hit-api.akaringop.workers.dev';
   const TIMEOUT_MS = 8000;
-  /** After a failed request, wait this long before asking again. */
+  /** After a failed read, wait this long before asking again. */
   const BACKOFF_MS = 10 * 60 * 1000;
-  const BACKOFF_KEY = 'hit.backoffUntil';
+  const KEY_BACKOFF = 'hit.backoffUntil';
+  const KEY_ATTEMPTS = 'hit.verifyAttempts';
+  const tokenKey = userId => `hit.token.${userId}`;
+  /** Verifications a browser may start: [count, window in ms]. */
+  const ATTEMPT_BUDGET = [
+    [3, 60 * 60 * 1000],
+    [6, 24 * 60 * 60 * 1000],
+  ];
+  /** Waits before asking the backend again with the same DMail. */
+  const VERIFY_RETRY_MS = [2000, 5000, 15000];
+  const TOAST_MS = 5000;
 
   /**
    * Danbooru's palette variables do not change with the theme, so each
    * theme picks its own. Danbooru resolves "auto" to a concrete theme on
-   * <body> before scripts run.
+   * <body> before scripts run. Danbooru styles every <button>, so the
+   * icon buttons reset that.
    */
   const GLOBAL_CSS = `
     body {
@@ -52,22 +68,63 @@
       --hit-lock-ink: var(--yellow-2, #ead084);
     }
     #tag-list li.hit-community,
-    #tag-list li.hit-uploader {
-      border-radius: 3px;
-    }
+    #tag-list li.hit-uploader { border-radius: 3px; }
     #tag-list li.hit-community { background: var(--hit-star-bg); }
     #tag-list li.hit-uploader { background: var(--hit-lock-bg); }
-    .hit-icon {
+    #tag-list li.hit-open { flex-wrap: wrap; }
+    #tag-list .hit-icon {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       flex: none;
-      margin-left: auto;
+      margin: 0 0 0 auto;
       padding: 0 4px;
+      min-width: 22px;
+      border: 0;
+      border-radius: 3px;
+      background: none;
+      box-shadow: none;
+      color: var(--muted-text-color, #777892);
+      line-height: 1;
     }
-    .hit-icon svg { width: 13px; height: 13px; }
-    li.hit-community .hit-icon { color: var(--hit-star-ink); }
-    li.hit-uploader .hit-icon { color: var(--hit-lock-ink); }
+    #tag-list button.hit-icon { cursor: pointer; }
+    #tag-list button.hit-icon:hover { background: rgba(127, 127, 127, 0.18); }
+    #tag-list button.hit-icon:focus-visible {
+      outline: 2px solid var(--link-color, #0075f8);
+      outline-offset: 1px;
+    }
+    #tag-list .hit-icon svg { width: 13px; height: 13px; }
+    #tag-list li.hit-community .hit-icon { color: var(--hit-star-ink); }
+    #tag-list li.hit-uploader .hit-icon { color: var(--hit-lock-ink); }
+    #tag-list .hit-add { opacity: 0; }
+    #tag-list li:hover .hit-add,
+    #tag-list .hit-add:focus-visible { opacity: 1; }
+    @media (hover: none) {
+      #tag-list .hit-add { opacity: 0.45; }
+      #tag-list .hit-icon { min-width: 28px; min-height: 24px; }
+    }
+    #tag-list li.hit-busy .hit-icon { opacity: 0.4; cursor: wait; }
+    @media (prefers-reduced-motion: no-preference) {
+      #tag-list .hit-add { transition: opacity 0.15s ease; }
+    }
+    .hit-menu {
+      flex-basis: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 4px 0 6px 16px;
+    }
+    .hit-menu button { white-space: normal; text-align: left; }
+    .hit-note {
+      flex-basis: 100%;
+      color: var(--muted-text-color, #777892);
+      font-size: var(--text-xs, 11px);
+    }
     .hit-asleep {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 6px;
       margin: 0 0 8px;
       padding: 6px 8px;
       border: 1px solid var(--default-border-color, #e8e8ec);
@@ -75,17 +132,54 @@
       font-size: var(--text-xs, 11px);
       line-height: 1.5;
     }
-    .hit-asleep code { margin-right: 4px; }
+    .hit-toast {
+      position: fixed;
+      left: max(12px, env(safe-area-inset-left, 0px));
+      bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      max-width: min(26rem, calc(100vw - 24px));
+      z-index: 10000;
+      padding: 8px 12px;
+      border: 1px solid var(--default-border-color, #ccc);
+      border-radius: 6px;
+      background: var(--body-background-color, #fff);
+      color: var(--text-color, #000);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+      font-size: var(--text-sm, 12px);
+      line-height: 1.5;
+    }
+    dialog.hit-dialog {
+      max-width: min(28rem, calc(100vw - 32px));
+      padding: 16px 18px;
+      border: 1px solid var(--default-border-color, #ccc);
+      border-radius: 8px;
+      background: var(--body-background-color, #fff);
+      color: var(--text-color, #000);
+      line-height: 1.5;
+    }
+    dialog.hit-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+    .hit-dialog h2 { margin: 0 0 8px; font-size: var(--text-lg, 16px); }
+    .hit-dialog p { margin: 0 0 8px; }
+    .hit-dialog .hit-status { min-height: 1.5em; color: var(--muted-text-color, #777892); }
+    .hit-dialog .hit-status.hit-error { color: var(--error-color, #c00004); }
+    .hit-dialog .hit-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
   `;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ICON_PATHS = {
-    community:
+  const ICONS = {
+    star:
       'M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6' +
       'L1.33 6.15l4.61-.67z',
-    uploader:
+    starOutline:
+      'M8 1.3l2.06 4.18 4.61.67-3.34 3.25.79 4.6L8 11.83 3.88 14l.79-4.6' +
+      'L1.33 6.15l4.61-.67zm0 2.7L6.79 6.45l-2.7.39 1.96 1.91-.47 2.69' +
+      'L8 10.17l2.42 1.27-.47-2.69 1.96-1.91-2.7-.39z',
+    lock:
       'M4.5 7V5a3.5 3.5 0 017 0v2h.5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 ' +
       '01-1-1V8a1 1 0 011-1h.5zM6 7h4V5a2 2 0 00-4 0v2z',
+    lockOutline:
+      'M4.5 7V5a3.5 3.5 0 017 0v2h.5a1 1 0 011 1v5a1 1 0 01-1 1H4a1 1 0 ' +
+      '01-1-1V8a1 1 0 011-1h.5zM6 7h4V5a2 2 0 00-4 0v2zM4.4 8.4v4.2h7.2' +
+      'V8.4z',
   };
 
   /**
@@ -98,32 +192,150 @@
    */
   let Mark;
 
-  /** @typedef {{post_id: number, tags: !Array<!Mark>}} */
+  /**
+   * @typedef {{
+   *   post_id: number,
+   *   tags: !Array<!Mark>,
+   *   limits: {uploader: number, community: number},
+   * }}
+   */
   let PostState;
 
   /**
-   * Reads the post and the viewer from Danbooru's <body> data attributes.
-   * @return {?{postId: number, uploaderId: number, viewerId: ?number}}
+   * @typedef {{status: number, body: ?Object}} status 0 means no answer.
    */
-  function readPage() {
-    const data = document.body.dataset;
-    const postId = Number(data.postId);
-    if (!Number.isInteger(postId) || postId <= 0) return null;
-    const viewerId = Number(data.currentUserId);
-    return {
-      postId,
-      uploaderId: Number(data.postUploaderId),
-      viewerId: Number.isInteger(viewerId) && viewerId > 0 ? viewerId : null,
-    };
-  }
+  let ApiResult;
+
+  /** Everything the page knows; set once in main(). */
+  const page = {
+    postId: 0,
+    uploaderId: 0,
+    /** @type {?number} */
+    viewerId: null,
+    /** @type {?PostState} */
+    state: null,
+    /** @type {?string} The tag whose menu is open. */
+    menu: null,
+    /** @type {!Set<string>} Tags with a request in flight. */
+    busy: new Set(),
+    /** @type {?{reason: string, expires_at: ?number}} */
+    blocked: null,
+  };
+
+  // ---------------------------------------------------------------------
+  // Storage
 
   /** @return {boolean} */
   function isBackingOff() {
-    return Number(GM_getValue(BACKOFF_KEY, 0)) > Date.now();
+    return Number(GM_getValue(KEY_BACKOFF, 0)) > Date.now();
   }
 
   function backOff() {
-    GM_setValue(BACKOFF_KEY, Date.now() + BACKOFF_MS);
+    GM_setValue(KEY_BACKOFF, Date.now() + BACKOFF_MS);
+  }
+
+  /**
+   * @param {number} userId
+   * @return {?string} A token that has not expired.
+   */
+  function storedToken(userId) {
+    const saved = GM_getValue(tokenKey(userId), null);
+    const valid =
+      saved !== null &&
+      typeof saved.token === 'string' &&
+      saved.expires_at * 1000 > Date.now();
+    return valid ? saved.token : null;
+  }
+
+  /** @param {number} userId */
+  function dropToken(userId) {
+    GM_deleteValue(tokenKey(userId));
+  }
+
+  /**
+   * How long until another verification may start, or 0.
+   * @return {number} Milliseconds.
+   */
+  function attemptWait() {
+    const now = Date.now();
+    const times = GM_getValue(KEY_ATTEMPTS, []).filter(
+      t => now - t < ATTEMPT_BUDGET[ATTEMPT_BUDGET.length - 1][1],
+    );
+    const waits = ATTEMPT_BUDGET.map(([max, span]) => {
+      const inWindow = times.filter(t => now - t < span).sort((a, b) => a - b);
+      return inWindow.length < max ? 0 : inWindow[inWindow.length - max] + span - now;
+    });
+    return Math.max(0, ...waits);
+  }
+
+  function recordAttempt() {
+    const day = ATTEMPT_BUDGET[ATTEMPT_BUDGET.length - 1][1];
+    const now = Date.now();
+    const times = GM_getValue(KEY_ATTEMPTS, []).filter(t => now - t < day);
+    GM_setValue(KEY_ATTEMPTS, [...times, now]);
+  }
+
+  // ---------------------------------------------------------------------
+  // Requests
+
+  /**
+   * Calls the backend.
+   * @param {string} method
+   * @param {string} path
+   * @param {?Object=} body
+   * @param {?string=} token
+   * @return {!Promise<!ApiResult>}
+   */
+  function api(method, path, body = null, token = null) {
+    const headers = {};
+    if (body !== null) headers['Content-Type'] = 'application/json';
+    if (token !== null) headers.Authorization = `Bearer ${token}`;
+    return new Promise(resolve => {
+      GM_xmlhttpRequest({
+        method,
+        url: `${API_ORIGIN}${path}`,
+        headers,
+        data: body === null ? undefined : JSON.stringify(body),
+        timeout: TIMEOUT_MS,
+        onload: res => {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(res.responseText);
+          } catch {
+            parsed = null;
+          }
+          resolve({status: res.status, body: parsed});
+        },
+        onerror: () => resolve({status: 0, body: null}),
+        ontimeout: () => resolve({status: 0, body: null}),
+      });
+    });
+  }
+
+  /**
+   * A same-origin request to Danbooru that carries the user's session. In
+   * Firefox a content script's own fetch() goes out as the extension, which
+   * Danbooru's CSRF check refuses; `content.fetch` goes out as the page.
+   * @param {string} path
+   * @param {!Object} init
+   * @return {!Promise<!Response>}
+   */
+  function danbooruFetch(path, init) {
+    /* global content */
+    const pageFetch =
+      typeof content !== 'undefined' && content && typeof content.fetch === 'function'
+        ? content.fetch.bind(content)
+        : fetch;
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content ?? '';
+    return pageFetch(`${location.origin}${path}`, {
+      credentials: 'same-origin',
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'X-CSRF-Token': csrf,
+      },
+    });
   }
 
   /**
@@ -145,31 +357,8 @@
     );
   }
 
-  /**
-   * Fetches the post's marks. Resolves null on any failure.
-   * @param {number} postId
-   * @return {!Promise<?PostState>}
-   */
-  function fetchState(postId) {
-    return new Promise(resolve => {
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url: `${API_ORIGIN}/v1/posts/${postId}`,
-        timeout: TIMEOUT_MS,
-        onload: res => {
-          if (res.status !== 200) return resolve(null);
-          try {
-            const state = JSON.parse(res.responseText);
-            resolve(isPostState(state) ? state : null);
-          } catch {
-            resolve(null);
-          }
-        },
-        onerror: () => resolve(null),
-        ontimeout: () => resolve(null),
-      });
-    });
-  }
+  // ---------------------------------------------------------------------
+  // Small pieces of UI
 
   /**
    * @param {number} seconds
@@ -178,6 +367,310 @@
   function formatDate(seconds) {
     return new Date(seconds * 1000).toISOString().slice(0, 10);
   }
+
+  /**
+   * @param {number} ms
+   * @return {string}
+   */
+  function formatWait(ms) {
+    const minutes = Math.ceil(ms / 60000);
+    if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+    const hours = Math.ceil(minutes / 60);
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+
+  /**
+   * @param {string} name A key of ICONS.
+   * @return {!Element}
+   */
+  function svgIcon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('fill', 'currentColor');
+    path.setAttribute('fill-rule', 'evenodd');
+    path.setAttribute('d', ICONS[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  /**
+   * @param {string} label
+   * @param {function()} onClick
+   * @param {{disabled: (boolean|undefined), danger: (boolean|undefined)}=} opts
+   * @return {!Element}
+   */
+  function textButton(label, onClick, opts = {}) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = opts.danger
+      ? 'button-outline-danger button-xs'
+      : 'button-outline-primary button-xs';
+    button.textContent = label;
+    button.disabled = Boolean(opts.disabled);
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  let toastTimer = 0;
+
+  /** @param {string} text */
+  function toast(text) {
+    document.querySelector('.hit-toast')?.remove();
+    const box = document.createElement('div');
+    box.className = 'hit-toast';
+    box.setAttribute('role', 'status');
+    box.textContent = text;
+    document.body.append(box);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => box.remove(), TOAST_MS);
+  }
+
+  // ---------------------------------------------------------------------
+  // Verification (TASK.md, section 4)
+
+  const VERIFY_MESSAGES = {
+    not_logged_in: 'Danbooru refused to send the DMail. Check that you are logged in and that your account can send DMails.',
+    dmail_limit: 'Danbooru\'s DMail limit was reached. Try again in a few minutes.',
+    dmail_failed: 'The DMail could not be sent. Try again later.',
+    danbooru_unavailable: 'The server could not reach Danbooru. Try again later.',
+    no_answer: 'The server did not answer. Try again later.',
+    challenge_expired: 'The code expired before it was checked. Start again.',
+    invalid_challenge: 'The code was not valid. Start again.',
+    dmail_rejected: 'The DMail did not match (dmail_rejected). Please report this in the forum thread.',
+    too_many_attempts: 'Too many attempts. Try again later.',
+    not_configured: 'The server is not set up yet. Try again later.',
+  };
+
+  /**
+   * @param {!Object} body An error answer from /v1/auth/verify.
+   * @return {string}
+   */
+  function verifyMessage(body) {
+    if (body.error === 'account_too_new' && body.eligible_at) {
+      return `Accounts can mark tags seven days after sign-up. Yours can from ${formatDate(body.eligible_at)}.`;
+    }
+    if (body.error === 'blocked') {
+      const until = body.expires_at ? `until ${formatDate(body.expires_at)}` : 'until lifted';
+      return `Your account is blocked from marking tags (${body.reason}), ${until}.`;
+    }
+    return VERIFY_MESSAGES[body.error] ?? `Verification failed (${body.error}).`;
+  }
+
+  /**
+   * Sends the DMail, has the backend check it, then deletes it.
+   * @param {number} userId
+   * @param {function(string)} progress
+   * @return {!Promise<{token: ?string, error: ?string}>}
+   */
+  async function runVerification(userId, progress) {
+    progress('Getting a one-time code…');
+    const challenge = await api('POST', '/v1/auth/challenge', {user_id: userId});
+    if (challenge.status !== 200 || typeof challenge.body?.challenge !== 'string') {
+      return {token: null, error: verifyMessage(challenge.body ?? {error: 'no_answer'})};
+    }
+    const code = challenge.body.challenge;
+
+    progress('Sending the DMail to yourself…');
+    recordAttempt();
+    let dmail;
+    try {
+      const res = await danbooruFetch('/dmails.json', {
+        method: 'POST',
+        body: JSON.stringify({
+          dmail: {
+            to_id: userId,
+            title: 'Highlight Important Tags verification',
+            body:
+              'This DMail verifies your account for the Highlight Important Tags ' +
+              'userscript. It is deleted right after the check.\n\n' +
+              `hit-verify:${code}`,
+          },
+        }),
+      });
+      if (res.status === 429) return {token: null, error: VERIFY_MESSAGES.dmail_limit};
+      if (res.status === 401 || res.status === 403 || res.redirected) {
+        return {token: null, error: VERIFY_MESSAGES.not_logged_in};
+      }
+      dmail = res.ok ? await res.json() : null;
+    } catch {
+      dmail = null;
+    }
+    if (!dmail || !Number.isInteger(dmail.id) || typeof dmail.key !== 'string') {
+      return {token: null, error: VERIFY_MESSAGES.dmail_failed};
+    }
+
+    try {
+      progress('Checking the DMail…');
+      const request = {challenge: code, dmail_id: dmail.id, dmail_key: dmail.key};
+      let answer = await api('POST', '/v1/auth/verify', request);
+      for (const wait of VERIFY_RETRY_MS) {
+        if (answer.status !== 0 && answer.status !== 502) break;
+        progress('Danbooru is slow to answer, trying again…');
+        await new Promise(r => setTimeout(r, wait));
+        answer = await api('POST', '/v1/auth/verify', request);
+      }
+      if (answer.status === 200 && typeof answer.body?.token === 'string') {
+        GM_setValue(tokenKey(userId), {
+          token: answer.body.token,
+          role: answer.body.role,
+          expires_at: answer.body.expires_at,
+        });
+        return {token: answer.body.token, error: null};
+      }
+      return {token: null, error: verifyMessage(answer.body ?? {error: 'no_answer'})};
+    } finally {
+      // The DMail goes whether or not the check passed.
+      danbooruFetch(`/dmails/${dmail.id}.json`, {
+        method: 'PUT',
+        body: JSON.stringify({dmail: {is_deleted: true}}),
+      }).catch(() => {});
+    }
+  }
+
+  /**
+   * Asks the user to verify, then runs it. Resolves the token, or null if
+   * the user closed the dialog or it failed.
+   * @param {number} userId
+   * @return {!Promise<?string>}
+   */
+  function verifyDialog(userId) {
+    return new Promise(resolve => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'hit-dialog';
+      dialog.setAttribute('aria-labelledby', 'hit-dialog-title');
+
+      const title = document.createElement('h2');
+      title.id = 'hit-dialog-title';
+      title.textContent = 'Verify your Danbooru account';
+      const what = document.createElement('p');
+      what.textContent =
+        'To mark tags, Highlight Important Tags needs to know which account ' +
+        'you are. It will send a DMail from your account to yourself with a ' +
+        'one-time code, have its server check it, and delete it right away.';
+      const not = document.createElement('p');
+      not.textContent =
+        'The server gets the code and nothing else: no password, no API key, ' +
+        'no cookie. You stay verified in this browser for 90 days.';
+      const status = document.createElement('p');
+      status.className = 'hit-status';
+      status.setAttribute('role', 'status');
+      const actions = document.createElement('div');
+      actions.className = 'hit-actions';
+
+      let token = null;
+      const close = textButton('Cancel', () => dialog.close());
+      const start = document.createElement('button');
+      start.type = 'button';
+      start.className = 'button-primary button-sm';
+      start.textContent = 'Send the DMail and verify';
+      actions.append(close, start);
+      dialog.append(title, what, not, status, actions);
+
+      const wait = attemptWait();
+      if (wait > 0) {
+        status.textContent = `You have tried several times already. Try again in ${formatWait(wait)}.`;
+        status.classList.add('hit-error');
+        start.remove();
+      }
+
+      start.addEventListener('click', async () => {
+        start.disabled = true;
+        close.disabled = true;
+        status.classList.remove('hit-error');
+        const result = await runVerification(userId, text => {
+          status.textContent = text;
+        });
+        close.disabled = false;
+        if (result.token) {
+          token = result.token;
+          dialog.close();
+          return;
+        }
+        status.textContent = result.error;
+        status.classList.add('hit-error');
+        const left = attemptWait();
+        if (left > 0) start.remove();
+        else start.disabled = false;
+        start.textContent = 'Try again';
+      });
+
+      dialog.addEventListener('close', () => {
+        dialog.remove();
+        resolve(token);
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+
+  /**
+   * @param {number} userId
+   * @return {!Promise<?string>}
+   */
+  async function getToken(userId) {
+    return storedToken(userId) ?? verifyDialog(userId);
+  }
+
+  // ---------------------------------------------------------------------
+  // Writing
+
+  /**
+   * Shows what a refused write means.
+   * @param {!ApiResult} res
+   */
+  function explain(res) {
+    const body = res.body ?? {};
+    if (res.status === 0) {
+      toast('The server did not answer. Try again.');
+    } else if (body.error === 'rate_limited') {
+      toast(`${body.message} (${formatWait(body.retry_after * 1000)})`);
+    } else if (body.error === 'blocked') {
+      page.blocked = {reason: body.reason, expires_at: body.expires_at};
+      toast(verifyMessage(body));
+    } else {
+      toast(body.message ?? `The change failed (${res.status}).`);
+    }
+  }
+
+  /**
+   * Sends one write and redraws from the answer. On 401 the token is
+   * dropped and the user is asked to verify again, once.
+   * @param {string} tag The row to show as busy.
+   * @param {!Object} body
+   */
+  async function write(tag, body) {
+    const userId = page.viewerId;
+    if (userId === null || page.busy.has(tag)) return;
+    page.menu = null;
+    page.busy.add(tag);
+    render();
+    try {
+      let token = await getToken(userId);
+      if (token === null) return;
+      const path = `/v1/posts/${page.postId}/tags`;
+      let res = await api('POST', path, body, token);
+      if (res.status === 401) {
+        dropToken(userId);
+        token = await getToken(userId);
+        if (token === null) return;
+        res = await api('POST', path, body, token);
+      }
+      if (res.status === 200 && isPostState(res.body)) {
+        page.state = res.body;
+      } else {
+        if (isPostState(res.body?.state)) page.state = res.body.state;
+        explain(res);
+      }
+    } finally {
+      page.busy.delete(tag);
+      render();
+    }
+  }
+
+  // ---------------------------------------------------------------------
+  // Drawing
 
   /**
    * @param {!Mark} mark
@@ -189,98 +682,244 @@
       : `Important tag · added by user #${mark.user_id} on ${formatDate(mark.created_at)}`;
   }
 
+  /** @return {boolean} */
+  function viewerIsUploader() {
+    return page.viewerId !== null && page.viewerId === page.uploaderId;
+  }
+
+  /** @return {boolean} */
+  function canWrite() {
+    return page.viewerId !== null && page.blocked === null;
+  }
+
   /**
-   * @param {!Mark} mark
+   * Counts and asleep marks, from the state and the tags on the page.
+   * @param {!Set<string>} onPage
+   */
+  function summary(onPage) {
+    const tags = page.state.tags;
+    const uploader = tags.filter(m => m.slot === 'uploader');
+    return {
+      uploaderHeld: uploader.length,
+      communityHeld: tags.filter(m => m.slot === 'community').length,
+      asleep: uploader.filter(m => !onPage.has(m.tag)),
+      limits: page.state.limits ?? {uploader: 3, community: 7},
+    };
+  }
+
+  /**
+   * What clicking an unmarked or marked tag does (TASK.md, section 7).
+   * @param {string} tag
+   * @param {?Mark} mark
+   * @param {!Object} counts From summary().
+   */
+  function onIconClick(tag, mark, counts) {
+    if (!mark) {
+      if (!viewerIsUploader()) return write(tag, {op: 'add', tag, slot: 'community'});
+      if (counts.uploaderHeld < counts.limits.uploader) {
+        return write(tag, {op: 'add', tag, slot: 'uploader'});
+      }
+      if (counts.asleep.length > 0) {
+        page.menu = page.menu === tag ? null : tag;
+        return render();
+      }
+      return write(tag, {op: 'add', tag, slot: 'community'});
+    }
+    if (viewerIsUploader()) {
+      page.menu = page.menu === tag ? null : tag;
+      return render();
+    }
+    if (mark.slot === 'community') return write(tag, {op: 'remove', tag});
+    return undefined;
+  }
+
+  /**
+   * The uploader's choices for one row.
+   * @param {string} tag
+   * @param {?Mark} mark
+   * @param {!Object} counts
    * @return {!Element}
    */
-  function icon(mark) {
-    const span = document.createElement('span');
-    span.className = 'hit-icon';
-    span.title = describe(mark);
-    span.setAttribute('role', 'img');
-    span.setAttribute('aria-label', describe(mark));
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('fill', 'currentColor');
-    path.setAttribute('fill-rule', 'evenodd');
-    path.setAttribute('d', ICON_PATHS[mark.slot]);
-    svg.append(path);
-    span.append(svg);
-    return span;
+  function menuFor(tag, mark, counts) {
+    const box = document.createElement('div');
+    box.className = 'hit-menu';
+    if (!mark) {
+      for (const sleeping of counts.asleep) {
+        box.append(
+          textButton(`Replace ${sleeping.tag} (asleep) with this`, () =>
+            write(tag, {op: 'add', tag, slot: 'uploader', replace: sleeping.tag}),
+          ),
+        );
+      }
+      box.append(textButton('Mark as a community tag', () => write(tag, {op: 'add', tag, slot: 'community'})));
+      return box;
+    }
+    let why = null;
+    if (mark.slot === 'community') {
+      const full = counts.uploaderHeld >= counts.limits.uploader;
+      if (full) {
+        why =
+          counts.asleep.length > 0
+            ? 'Release an asleep uploader mark first.'
+            : `Uploader slots are full (${counts.uploaderHeld} of ${counts.limits.uploader}).`;
+      }
+      box.append(
+        textButton('Make it an uploader mark', () => write(tag, {op: 'move', tag, slot: 'uploader'}), {
+          disabled: full,
+        }),
+      );
+    } else {
+      const full = counts.communityHeld >= counts.limits.community;
+      if (full) {
+        why = `Community slots are full (${counts.communityHeld} of ${counts.limits.community}).`;
+      }
+      box.append(
+        textButton('Make it a community mark', () => write(tag, {op: 'move', tag, slot: 'community'}), {
+          disabled: full,
+        }),
+      );
+    }
+    box.append(textButton('Remove', () => write(tag, {op: 'remove', tag}), {danger: true}));
+    if (why) {
+      const note = document.createElement('span');
+      note.className = 'hit-note';
+      note.textContent = why;
+      box.append(note);
+    }
+    return box;
+  }
+
+  /**
+   * The icon or button at the end of one row.
+   * @param {string} tag
+   * @param {?Mark} mark
+   * @param {!Object} counts
+   * @return {?Element}
+   */
+  function control(tag, mark, counts) {
+    const uploader = viewerIsUploader();
+    const actionable =
+      canWrite() && (!mark || mark.slot === 'community' || uploader);
+    if (!mark && !actionable) return null;
+
+    let iconName;
+    let label;
+    if (mark) {
+      iconName = mark.slot === 'uploader' ? 'lock' : 'star';
+      label = describe(mark);
+      if (actionable && (uploader || mark.slot === 'community')) {
+        label += uploader ? ' · click for options' : ' · click to remove';
+      }
+    } else if (uploader && counts.uploaderHeld < counts.limits.uploader) {
+      iconName = 'lockOutline';
+      label = 'Mark as important (uploader)';
+    } else {
+      iconName = 'starOutline';
+      label = 'Mark as important';
+    }
+
+    const el = document.createElement(actionable ? 'button' : 'span');
+    el.className = mark ? 'hit-icon' : 'hit-icon hit-add';
+    el.title = label;
+    el.setAttribute('aria-label', `${tag}: ${label}`);
+    el.append(svgIcon(iconName));
+    if (actionable) {
+      el.type = 'button';
+      el.setAttribute('aria-expanded', String(page.menu === tag));
+      el.addEventListener('click', () => onIconClick(tag, mark, counts));
+    } else {
+      el.setAttribute('role', 'img');
+    }
+    return el;
   }
 
   /** Removes everything a previous render added. */
   function clear() {
-    document.querySelectorAll('.hit-icon, .hit-asleep').forEach(e => e.remove());
+    document.querySelectorAll('.hit-icon, .hit-menu, .hit-asleep').forEach(e => e.remove());
     document
-      .querySelectorAll('li.hit-uploader, li.hit-community')
-      .forEach(li => li.classList.remove('hit-uploader', 'hit-community'));
+      .querySelectorAll('li.hit-uploader, li.hit-community, li.hit-open, li.hit-busy')
+      .forEach(li => li.classList.remove('hit-uploader', 'hit-community', 'hit-open', 'hit-busy'));
   }
 
   /**
-   * The uploader's own marks whose tag is not on the post: shown to the
-   * uploader only, above the tag list.
+   * The uploader's own marks whose tag is not on the post, shown to the
+   * uploader only, each with a button to release it.
    * @param {!Array<!Mark>} asleep
    * @return {!Element}
    */
   function asleepNotice(asleep) {
     const box = document.createElement('div');
     box.className = 'hit-asleep';
-    box.append('Your important tags that are not on this post now: ');
+    box.append('Your important tags that are not on this post now:');
     for (const mark of asleep) {
       const code = document.createElement('code');
       code.textContent = mark.tag;
       box.append(code);
+      if (canWrite()) {
+        box.append(
+          textButton('Release', () => write(mark.tag, {op: 'remove', tag: mark.tag}), {
+            disabled: page.busy.has(mark.tag),
+          }),
+        );
+      }
     }
     return box;
   }
 
-  /**
-   * Draws the marks. Safe to call again with a newer state.
-   * @param {!PostState} state
-   * @param {{uploaderId: number, viewerId: ?number}} page
-   */
-  function render(state, page) {
+  /** Draws page.state. Safe to call any number of times. */
+  function render() {
     const tagList = document.getElementById('tag-list');
-    if (tagList === null) return;
+    if (tagList === null || page.state === null) return;
     clear();
 
-    const marks = new Map(state.tags.map(m => [m.tag, m]));
-    const shown = new Set();
-    for (const li of tagList.querySelectorAll('li[data-tag-name]')) {
-      const mark = marks.get(li.dataset.tagName);
-      if (mark === undefined) continue;
-      li.classList.add(mark.slot === 'uploader' ? 'hit-uploader' : 'hit-community');
-      li.append(icon(mark));
-      shown.add(mark.tag);
+    const rows = [...tagList.querySelectorAll('li[data-tag-name]')];
+    const onPage = new Set(rows.map(li => li.dataset.tagName));
+    const marks = new Map(page.state.tags.map(m => [m.tag, m]));
+    const counts = summary(onPage);
+
+    for (const li of rows) {
+      const tag = li.dataset.tagName;
+      const mark = marks.get(tag) ?? null;
+      if (mark) li.classList.add(mark.slot === 'uploader' ? 'hit-uploader' : 'hit-community');
+      if (page.busy.has(tag)) li.classList.add('hit-busy');
+      const el = control(tag, mark, counts);
+      if (el) li.append(el);
+      if (page.menu === tag) {
+        li.classList.add('hit-open');
+        li.append(menuFor(tag, mark, counts));
+      }
     }
 
-    const asleep = state.tags.filter(
-      m => m.slot === 'uploader' && !shown.has(m.tag),
-    );
-    if (page.viewerId !== null && page.viewerId === page.uploaderId && asleep.length > 0) {
-      tagList.prepend(asleepNotice(asleep));
+    if (viewerIsUploader() && counts.asleep.length > 0) {
+      tagList.prepend(asleepNotice(counts.asleep));
     }
   }
 
+  // ---------------------------------------------------------------------
+
   async function main() {
     if (typeof GM_xmlhttpRequest !== 'function') return;
-    const page = readPage();
-    if (page === null || document.getElementById('tag-list') === null) return;
-    if (isBackingOff()) return;
+    const data = document.body.dataset;
+    const postId = Number(data.postId);
+    if (!Number.isInteger(postId) || postId <= 0) return;
+    if (document.getElementById('tag-list') === null || isBackingOff()) return;
 
-    const state = await fetchState(page.postId);
-    if (state === null) {
+    const viewerId = Number(data.currentUserId);
+    page.postId = postId;
+    page.uploaderId = Number(data.postUploaderId);
+    page.viewerId = Number.isInteger(viewerId) && viewerId > 0 ? viewerId : null;
+
+    const res = await api('GET', `/v1/posts/${postId}`);
+    if (res.status !== 200 || !isPostState(res.body)) {
       backOff();
       return;
     }
+    page.state = res.body;
 
     const style = document.createElement('style');
     style.textContent = GLOBAL_CSS;
     document.head.append(style);
-    render(state, page);
+    render();
   }
 
   main();
