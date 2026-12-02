@@ -126,14 +126,16 @@ HighlightImportantTags/
   TASK.ko.md                           이 파일
   HighlightImportantTags.user.js       단일 파일 유저스크립트 (GJS), 이 저장소의 대부분 프로젝트와 같음
   README.md  CLAUDE.md  CHANGELOG.md   Phase 5에서 작성
+  phase0/worker-check.user.js          임시, Phase 0 확인 D
   server/                              Cloudflare Worker, TypeScript (GTS)
     wrangler.toml
     migrations/0001_init.sql
     src/index.ts                       라우팅, 응답
     src/rules.ts                       칸 규칙 (순수 함수)
+    src/store.ts                       D1 읽기·쓰기, 쓰기 하나당 batch 하나
     src/auth.ts                        챌린지, DMail 확인, 토큰
     src/danbooru.ts                    Danbooru 호출 두 가지
-    test/*.test.ts                     vitest + @cloudflare/vitest-pool-workers
+    test/*.test.ts                     vitest + @cloudflare/vitest-plugin
     package.json
   test/                                저장한 포스트 페이지를 대상으로 한 유저스크립트 Playwright 검사
 ```
@@ -691,30 +693,39 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
+  스크립트 준비됨: `phase0/worker-check.user.js`. 테스트 Worker를 `GM_xmlhttpRequest`와 페이지의 `fetch()`
+  (CSP에 막힐 것으로 예상)로 각각 호출하고 두 결과를 상자에 보여줌. 데스크톱과 휴대폰 실행 결과 대기 중.
+  결과를 기록한 뒤 스크립트는 삭제.
+
 A가 실패하면 4장을 대체 방안으로 바꿉니다. C가 실패하고 해결할 수 없으면 백엔드가 스스로 아무것도 확인할
 수 없으므로 계획을 다시 생각해야 합니다. 중단하고 보고합니다.
 
 ### Phase 1 — 백엔드
 
-- [ ] `server/` 골격: wrangler, TypeScript, gts, Workers pool을 쓰는 vitest.
-- [ ] 마이그레이션 `0001_init.sql`. 생성한 데이터로 채워서 기록 한 줄의 바이트 수를 "저장 데이터의 증가"의
+- [x] `server/` 골격: wrangler, TypeScript, gts, `@cloudflare/vitest-plugin`(`@cloudflare/vitest-pool-workers`의
+  새 이름)을 쓰는 vitest. npm 10이 vitest 5의 선택적 Vite devtools 피어에서 멈추므로 `.npmrc`에
+  `legacy-peer-deps`를 설정.
+- [x] 마이그레이션 `0001_init.sql`.
+- [ ] 생성한 데이터로 채워서 기록 한 줄의 바이트 수를 "저장 데이터의 증가"의
   추정치와 비교해 실측.
-- [ ] `rules.ts`와 테스트(테스트 먼저): 칸 제한, 업로더 잠금, 다른 유저의 해제, 중복 지정, 마지막 칸을
+- [x] `rules.ts`, `store.ts`와 테스트: 칸 제한, 업로더 잠금, 다른 유저의 해제, 중복 지정, 마지막 칸을
   두고 경쟁하는 두 추가. 태그가 포스트에서 빠지는 경우: 일반 지정은 다음 추가 때 정리, 업로더 지정은
   유지되고 계속 세며 업로더가 놓아줌. 양방향 전환: 업로더 전용, 대상 칸 가득 참, 전환 후 소유자와 날짜,
   마지막 칸을 두고 경쟁하는 두 전환.
 - [ ] `auth.ts`와 테스트: 챌린지와 토큰 왕복, 만료, 변조. DMail 확인이 `from_id != to_id`, 틀리거나 낡은
   챌린지, 다른 유저용 챌린지를 거부. 너무 새 계정. IP별·유저 id별 시도 제한이 Danbooru 호출 전에 확인됨.
 - [ ] `danbooru.ts`, fetch 모킹: 404, 5xx, 타임아웃.
-- [ ] 엔드포인트와 입력 검증.
-- [ ] "1시간 창"과 테스트: 되돌리기가 소유자, 날짜, 종류를 복원. 1시간 이후, 다른 유저가 그 태그를 바꾼
-  뒤, 남이 업로더 지정을 되돌리려는 경우에는 복원 없음. 이력 묶기와 최종 결과 없는 묶음. 되돌린 해제는
-  세지 않음.
-- [ ] "트랜잭션과 동시성"의 규칙과 테스트: 이력 없는 지정이나 그 반대가 없음, 실패한 문장이 아무것도 남기지
+- [ ] 엔드포인트와 입력 검증. 완료: `GET /v1/posts/{id}`와 `…/history`. 남은 것: `auth.ts`가 필요한 쓰기 경로.
+- [x] "1시간 창"과 테스트: 되돌리기가 소유자, 날짜, 종류를 복원. 1시간 이후, 다른 유저가 그 태그를 바꾼
+  뒤, 남이 업로더 지정을 되돌리려는 경우에는 복원 없음. 이력 묶기와 최종 결과 없는 묶음.
+- [x] "트랜잭션과 동시성"의 규칙과 테스트: 이력 없는 지정이나 그 반대가 없음, 실패한 문장이 아무것도 남기지
   않음, `replace`가 붙은 `add`는 전부 아니면 전무, 반복 요청.
-- [ ] 6장의 제한과 테스트: 전체 쓰기, 남의 지정 해제, 같은 포스트의 같은 태그 변경. 종료일이 있는 차단과
-  없는 차단. 동결.
+- [ ] 6장의 제한과 테스트: 전체 쓰기, 남의 지정 해제, 같은 포스트의 같은 태그 변경. 되돌린 해제는 세지
+  않음. 종료일이 있는 차단과 없는 차단. 동결.
 - [ ] `TOKEN_SECRET`은 Worker 시크릿으로, `ADMIN_USER_IDS`는 설정에. 배포.
+
+알려진 빈틈: 일반 칸으로의 전환은 정리(prune)를 하지 않으므로, 잠든 일반 지정이 그 포스트의 다음 추가 전까지
+7칸에 계속 셈. 드물고, 다음 추가 때 사라짐.
 
 ### Phase 2 — 유저스크립트, 조회
 

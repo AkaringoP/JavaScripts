@@ -1,0 +1,350 @@
+/**
+ * @fileoverview Reads and writes marks in D1.
+ *
+ * Each write is one `db.batch()`, which D1 runs as one transaction. Every
+ * statement that changes something carries its own condition, so a check
+ * made in an earlier call cannot go stale, and its history event is written
+ * under the same condition. See TASK.md, "Transactions and concurrency".
+ */
+
+import {
+  ErrorCode,
+  LIMITS,
+  Mark,
+  MarkEvent,
+  Post,
+  Slot,
+  checkAdd,
+  checkMove,
+  checkReplace,
+  isValidTag,
+  mergeHistory,
+  otherSlot,
+  staleCommunityTags,
+  undoMark,
+  HistoryEntry,
+} from './rules';
+
+export interface PostState {
+  post_id: number;
+  tags: Mark[];
+  limits: typeof LIMITS;
+}
+
+export type WriteResult =
+  | {ok: true; state: PostState}
+  | {ok: false; error: ErrorCode; state: PostState};
+
+const STATE_SQL =
+  'SELECT tag, slot, user_id, created_at FROM important_tags ' +
+  'WHERE post_id = ? ORDER BY created_at, tag';
+
+const EVENT_COLUMNS =
+  'post_id, tag, slot, action, cause, user_id, mark_user_id, ' +
+  'mark_created_at, created_at';
+
+/** How many recent events the history is merged from. */
+const HISTORY_SCAN = 500;
+
+function stateOf(postId: number, rows: Mark[]): PostState {
+  return {post_id: postId, tags: rows, limits: LIMITS};
+}
+
+function stateStatement(db: D1Database, postId: number): D1PreparedStatement {
+  return db.prepare(STATE_SQL).bind(postId);
+}
+
+export async function readState(
+  db: D1Database,
+  postId: number,
+): Promise<PostState> {
+  const {results} = await stateStatement(db, postId).all<Mark>();
+  return stateOf(postId, results);
+}
+
+export async function readHistory(
+  db: D1Database,
+  postId: number,
+  limit = 50,
+): Promise<HistoryEntry[]> {
+  const {results} = await db
+    .prepare(
+      `SELECT * FROM (SELECT * FROM events WHERE post_id = ? ORDER BY id DESC LIMIT ${HISTORY_SCAN}) ORDER BY id`,
+    )
+    .bind(postId)
+    .all<MarkEvent>();
+  return mergeHistory(results).slice(0, limit);
+}
+
+async function failure(
+  db: D1Database,
+  postId: number,
+  error: ErrorCode,
+): Promise<WriteResult> {
+  return {ok: false, error, state: await readState(db, postId)};
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (
+    error instanceof Error && /UNIQUE constraint failed/.test(error.message)
+  );
+}
+
+/** Removes stale community marks, logging each as a `prune`. */
+function pruneStatements(
+  db: D1Database,
+  postId: number,
+  tags: readonly string[],
+  now: number,
+): D1PreparedStatement[] {
+  if (tags.length === 0) return [];
+  const where = `post_id = ? AND slot = 'community' AND tag IN (${tags.map(() => '?').join(', ')})`;
+  return [
+    db
+      .prepare(
+        `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', 'prune', 0, user_id, created_at, ? FROM important_tags WHERE ${where}`,
+      )
+      .bind(now, postId, ...tags),
+    db
+      .prepare(`DELETE FROM important_tags WHERE ${where}`)
+      .bind(postId, ...tags),
+  ];
+}
+
+/**
+ * Removes one mark if `allowed` holds for it, logging the removal first under
+ * the same condition. `allowed` is SQL over the mark's columns; its
+ * parameters follow the post id and tag.
+ */
+function removeStatements(
+  db: D1Database,
+  postId: number,
+  tag: string,
+  allowed: string,
+  allowedParams: unknown[],
+  cause: 'user' | 'admin',
+  actorId: number,
+  now: number,
+): D1PreparedStatement[] {
+  const where = `post_id = ? AND tag = ? AND (${allowed})`;
+  return [
+    db
+      .prepare(
+        `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', ?, ?, user_id, created_at, ? FROM important_tags WHERE ${where}`,
+      )
+      .bind(cause, actorId, now, postId, tag, ...allowedParams),
+    db
+      .prepare(`DELETE FROM important_tags WHERE ${where}`)
+      .bind(postId, tag, ...allowedParams),
+  ];
+}
+
+export interface AddRequest {
+  post: Post;
+  tag: string;
+  slot: Slot;
+  userId: number;
+  now: number;
+  /** An asleep uploader mark of the user's own to drop in the same step. */
+  replace?: string;
+}
+
+/**
+ * Adds a mark. Prunes stale community marks first. If the user removed this
+ * tag within the hour, the mark comes back as it was instead.
+ */
+export async function addMark(
+  db: D1Database,
+  req: AddRequest,
+): Promise<WriteResult> {
+  const {post, tag, slot, userId, now, replace} = req;
+  const checked = checkAdd(post, tag, slot, userId);
+  if (checked) return failure(db, post.id, checked);
+
+  const [marksResult, lastResult] = await db.batch<Mark | MarkEvent>([
+    stateStatement(db, post.id),
+    db
+      .prepare(
+        'SELECT * FROM events WHERE post_id = ? AND tag = ? ORDER BY id DESC LIMIT 1',
+      )
+      .bind(post.id, tag),
+  ]);
+  const marks = marksResult.results as Mark[];
+  const last = (lastResult.results[0] as MarkEvent | undefined) ?? null;
+
+  if (marks.some(m => m.tag === tag)) {
+    return {ok: false, error: 'already_marked', state: stateOf(post.id, marks)};
+  }
+  if (replace !== undefined) {
+    const replaceError = checkReplace(marks, replace, slot, post, userId);
+    if (replaceError) {
+      return {ok: false, error: replaceError, state: stateOf(post.id, marks)};
+    }
+  }
+
+  const restored = undoMark(last, userId, post.uploaderId, now);
+  const mark: Mark = restored ?? {tag, slot, user_id: userId, created_at: now};
+  const statements = [
+    ...pruneStatements(db, post.id, staleCommunityTags(marks, post), now),
+    ...(replace === undefined
+      ? []
+      : removeStatements(
+          db,
+          post.id,
+          replace,
+          "slot = 'uploader' AND user_id = ?",
+          [userId],
+          'user',
+          userId,
+          now,
+        )),
+  ];
+  const insertIndex = statements.length;
+  statements.push(
+    db
+      .prepare(
+        'INSERT INTO important_tags (post_id, tag, slot, user_id, created_at) ' +
+          'SELECT ?1, ?2, ?3, ?4, ?5 ' +
+          'WHERE (SELECT COUNT(*) FROM important_tags WHERE post_id = ?1 AND slot = ?3) < ?6',
+      )
+      .bind(
+        post.id,
+        tag,
+        mark.slot,
+        mark.user_id,
+        mark.created_at,
+        LIMITS[mark.slot],
+      ),
+    db
+      .prepare(
+        `INSERT INTO events (${EVENT_COLUMNS}) ` +
+          "SELECT post_id, tag, slot, 'add', ?, ?, user_id, created_at, ? FROM important_tags " +
+          'WHERE post_id = ? AND tag = ? AND user_id = ? AND created_at = ?',
+      )
+      .bind(
+        restored ? 'undo' : 'user',
+        userId,
+        now,
+        post.id,
+        tag,
+        mark.user_id,
+        mark.created_at,
+      ),
+    stateStatement(db, post.id),
+  );
+
+  try {
+    const results = await db.batch<Mark>(statements);
+    const state = stateOf(post.id, results[results.length - 1].results);
+    return results[insertIndex].meta.changes === 1
+      ? {ok: true, state}
+      : {ok: false, error: 'slots_full', state};
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return failure(db, post.id, 'already_marked');
+    }
+    throw error;
+  }
+}
+
+export interface RemoveRequest {
+  postId: number;
+  tag: string;
+  userId: number;
+  isAdmin: boolean;
+  now: number;
+}
+
+/**
+ * Removes a mark. A community mark can be removed by anyone, an uploader mark
+ * only by its owner, any mark by an admin. Removing a mark that is not there
+ * is not an error.
+ */
+export async function removeMark(
+  db: D1Database,
+  req: RemoveRequest,
+): Promise<WriteResult> {
+  const {postId, tag, userId, isAdmin, now} = req;
+  if (!isValidTag(tag)) return failure(db, postId, 'invalid_tag');
+
+  const results = await db.batch<Mark>([
+    ...removeStatements(
+      db,
+      postId,
+      tag,
+      "slot = 'community' OR user_id = ? OR ?",
+      [userId, isAdmin ? 1 : 0],
+      isAdmin ? 'admin' : 'user',
+      userId,
+      now,
+    ),
+    stateStatement(db, postId),
+  ]);
+  const state = stateOf(postId, results[2].results);
+  const locked =
+    results[1].meta.changes === 0 && state.tags.some(m => m.tag === tag);
+  return locked
+    ? {ok: false, error: 'uploader_slot_locked', state}
+    : {ok: true, state};
+}
+
+export interface MoveRequest {
+  postId: number;
+  /** Needed for a move to the uploader slot, else null. */
+  post: Post | null;
+  tag: string;
+  target: Slot;
+  userId: number;
+  now: number;
+}
+
+/**
+ * Turns a mark into the other kind. Only the uploader can: a move to the
+ * uploader slot is checked against the post, a move to the community slot
+ * against the mark's owner. The mark keeps its date and the uploader owns it.
+ */
+export async function moveMark(
+  db: D1Database,
+  req: MoveRequest,
+): Promise<WriteResult> {
+  const {postId, post, tag, target, userId, now} = req;
+  const checked = checkMove(post, tag, target, userId);
+  if (checked) return failure(db, postId, checked);
+
+  const where =
+    'post_id = ?1 AND tag = ?2 AND slot = ?3 ' +
+    "AND (?4 = 'uploader' OR user_id = ?5) " +
+    'AND (SELECT COUNT(*) FROM important_tags WHERE post_id = ?1 AND slot = ?4) < ?6';
+  const params = [
+    postId,
+    tag,
+    otherSlot(target),
+    target,
+    userId,
+    LIMITS[target],
+  ];
+  const results = await db.batch<Mark>([
+    db
+      .prepare(
+        `INSERT INTO events (${EVENT_COLUMNS}) ` +
+          `SELECT post_id, tag, ?4, 'move', 'user', ?5, user_id, created_at, ?7 FROM important_tags WHERE ${where}`,
+      )
+      .bind(...params, now),
+    db
+      .prepare(
+        `UPDATE important_tags SET slot = ?4, user_id = ?5 WHERE ${where}`,
+      )
+      .bind(...params),
+    stateStatement(db, postId),
+  ]);
+  const state = stateOf(postId, results[2].results);
+  if (results[1].meta.changes === 1) return {ok: true, state};
+
+  const mark = state.tags.find(m => m.tag === tag);
+  if (mark === undefined) return {ok: false, error: 'not_marked', state};
+  if (mark.slot === target) return {ok: true, state};
+  if (target === 'community' && mark.user_id !== userId) {
+    return {ok: false, error: 'uploader_slot_locked', state};
+  }
+  return {ok: false, error: 'slots_full', state};
+}
