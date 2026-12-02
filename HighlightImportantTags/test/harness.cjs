@@ -10,6 +10,7 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const SCRIPT = fs.readFileSync(path.join(ROOT, 'HighlightImportantTags.user.js'), 'utf8');
 const FIXTURE = fs.readFileSync(path.join(__dirname, 'fixtures', 'post-1.html'), 'utf8');
+const NOT_FOUND = fs.readFileSync(path.join(__dirname, 'fixtures', 'not-found.html'), 'utf8');
 /**
  * Danbooru's stylesheet, saved locally. Headless Chromium often gets
  * Cloudflare's challenge instead of the file, so pass a copy to see the real
@@ -25,9 +26,18 @@ const NOW_S = Math.floor(Date.now() / 1000);
  * without checking rules; tests queue `forced` answers for refusals.
  * Runs in the page.
  */
-function fakeBackend({state, store, answer}) {
+function fakeBackend({state, store, answer, admin, history}) {
   const api = 'https://hit-api.akaringop.workers.dev';
-  const backend = {state, calls: [], forced: [], validToken: 'tok-1', verifyAnswers: []};
+  const backend = {
+    state,
+    calls: [],
+    forced: [],
+    validToken: 'tok-1',
+    verifyAnswers: [],
+    history,
+    /** Answers to admin routes, by "METHOD /v1/admin/...": one, or a queue. */
+    admin,
+  };
   window.__backend = backend;
   window.__gm = {store: {...store}};
   window.GM_getValue = (k, d) => (k in window.__gm.store ? window.__gm.store[k] : d);
@@ -43,6 +53,13 @@ function fakeBackend({state, store, answer}) {
     if (forced >= 0) return backend.forced.splice(forced, 1)[0];
     const viewer = Number(document.body.dataset.currentUserId);
     if (method === 'GET' && p === '/v1/posts/1') return answer ?? reply(200, backend.state);
+    if (method === 'GET' && p === '/v1/posts/1/history') return reply(200, backend.history);
+    if (p.startsWith('/v1/admin/')) {
+      if (auth !== `Bearer ${backend.validToken}`) return reply(401, {error: 'unauthorized'});
+      const answer = backend.admin[`${method} ${p}`];
+      const next = Array.isArray(answer) ? answer.shift() : answer;
+      return next ?? reply(404, {error: 'not_found'});
+    }
     if (p === '/v1/auth/challenge') return reply(200, {challenge: 'c-123'});
     if (p === '/v1/auth/verify') {
       return (
@@ -98,6 +115,9 @@ function fakeBackend({state, store, answer}) {
  * @param {boolean} [opts.mobile] A touch phone: no hover.
  * @param {number} [opts.sidebarWidth] Fix the sidebar's width in px, as
  *     Danbooru's stylesheet does on desktops (245px from 1080px up).
+ * @param {string} [opts.path] '/posts/1' (default) or '/important_tags'.
+ * @param {object} [opts.admin] Answers to admin routes, see fakeBackend.
+ * @param {Array} [opts.history] The post's merged history.
  * @param {function(object): object} [opts.dmailCreate] Answers the DMail
  *     POST; gets the parsed body, returns {status, body}.
  */
@@ -112,6 +132,9 @@ async function openPost(browser, opts) {
   page.on('pageerror', e => errors.push(String(e)));
   await page.route('https://danbooru.donmai.us/posts/1', route =>
     route.fulfill({contentType: 'text/html', body: FIXTURE}),
+  );
+  await page.route('https://danbooru.donmai.us/important_tags', route =>
+    route.fulfill({status: 404, contentType: 'text/html', body: NOT_FOUND}),
   );
   if (CSS) {
     await page.route('https://danbooru.donmai.us/packs/css/**', route =>
@@ -136,8 +159,10 @@ async function openPost(browser, opts) {
     state: opts.state ?? {post_id: 1, tags: [], limits: {uploader: 3, community: 7}},
     store: opts.store ?? {},
     answer: opts.answer ?? null,
+    admin: opts.admin ?? {},
+    history: opts.history ?? [],
   });
-  await page.goto('https://danbooru.donmai.us/posts/1', {waitUntil: 'domcontentloaded'});
+  await page.goto(`https://danbooru.donmai.us${opts.path ?? '/posts/1'}`, {waitUntil: 'domcontentloaded'});
   await page.evaluate(
     ({viewer, theme, sidebarWidth}) => {
       if (sidebarWidth) {
@@ -172,7 +197,7 @@ async function openPost(browser, opts) {
   }
   // Row sizes before the script, to check that it moves nothing.
   await page.evaluate(() => {
-    window.__rowsBefore = [...document.querySelectorAll('#tag-list li[data-tag-name]')].map(li => {
+    window.__rowsBefore = !document.getElementById('tag-list') ? [] : [...document.querySelectorAll('#tag-list li[data-tag-name]')].map(li => {
       const r = li.getBoundingClientRect();
       return [li.dataset.tagName, Math.round(r.width), Math.round(r.height)];
     });
@@ -216,7 +241,10 @@ function movedRows(page) {
 async function shot(page, name, selector = '#tag-list') {
   if (!SHOTS) return;
   const box = await page.locator(selector).boundingBox();
-  await page.screenshot({path: path.join(SHOTS, `${name}.png`), clip: box, fullPage: true});
+  // boundingBox() is relative to the viewport, a full-page clip to the document.
+  const [x, y] = await page.evaluate(() => [scrollX, scrollY]);
+  const clip = {...box, x: box.x + x, y: box.y + y};
+  await page.screenshot({path: path.join(SHOTS, `${name}.png`), clip, fullPage: true});
 }
 
 module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, movedRows, shot};

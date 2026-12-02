@@ -2,7 +2,7 @@
  * @fileoverview Phase 2 checks: what the userscript draws, for each viewer.
  *
  * Run from the repository root:
- *   node --test HighlightImportantTags/test/*.test.cjs
+ *   node --test --test-concurrency=1 HighlightImportantTags/test/*.test.cjs
  * Needs Playwright with Chromium (preinstalled in the cloud sessions).
  */
 
@@ -49,8 +49,8 @@ test('shows marked tags on the post, with their kind and tooltip, read-only when
     ['cat_ears', 'uploader', LOCKED],
     ['school_uniform', 'community', 'Important tag · added by user #730921 on 2027-01-15'],
   ]);
-  assert.equal(await page.$('#tag-list button'), null, 'no buttons for anonymous viewers');
-  assert.equal(await page.$('.hit-asleep'), null);
+  assert.equal(await page.locator('#tag-list button').count(), 0, 'no buttons for anonymous viewers');
+  assert.equal(await page.locator('.hit-asleep').count(), 0);
   await shot(page, 'light');
   await context.close();
 });
@@ -64,7 +64,7 @@ test('tells the uploader, and only the uploader, about asleep uploader marks', a
   await uploader.context.close();
 
   const other = await openPost(browser, {state: STATE, viewer: '482113'});
-  assert.equal(await other.page.$('.hit-asleep'), null);
+  assert.equal(await other.page.locator('.hit-asleep').count(), 0);
   await other.context.close();
 });
 
@@ -72,7 +72,7 @@ test('draws nothing and backs off for ten minutes when the backend fails', async
   for (const answer of ['timeout', 'error', {status: 502, body: {error: 'x'}}, {status: 200, body: {nope: 1}}]) {
     const {page, context, errors} = await openPost(browser, {state: STATE, answer, viewer: '20'});
     assert.deepEqual(await marked(page), [], JSON.stringify(answer));
-    assert.equal(await page.$('#tag-list button'), null);
+    assert.equal(await page.locator('#tag-list button').count(), 0);
     const until = await page.evaluate(() => window.__gm.store['hit.backoffUntil']);
     const wait = until - (await page.evaluate(() => Date.now()));
     assert.ok(wait > 9.9 * 60e3 && wait <= 10 * 60e3, `${JSON.stringify(answer)}: ${wait}`);

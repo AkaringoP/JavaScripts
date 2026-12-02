@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.3
+// @version      0.3.0
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
 // @match        *://danbooru.donmai.us/posts/*
 // @match        *://safebooru.donmai.us/posts/*
+// @match        *://danbooru.donmai.us/important_tags
+// @match        *://safebooru.donmai.us/important_tags
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js
@@ -20,7 +22,9 @@
 
 /**
  * @fileoverview Draws a post's important tags in the sidebar and lets
- * logged-in users mark and unmark them (TASK.md, Phases 2 and 3).
+ * logged-in users mark and unmark them (TASK.md, Phases 2 and 3). Adds the
+ * post's history of marks, the admins' controls, and an admin page at
+ * /important_tags (Phase 4).
  *
  * The backend holds the marks and enforces every rule; this script only
  * draws what the backend answers. Writing needs a token, which the backend
@@ -213,6 +217,31 @@
       line-height: 1.5;
     }
     dialog.hit-dialog::backdrop { background: rgba(0, 0, 0, 0.5); }
+    dialog.hit-history { width: min(34rem, calc(100vw - 32px)); max-width: none; }
+    .hit-history-list { margin: 0 0 8px; padding: 0; list-style: none; max-height: 60vh; overflow-y: auto; }
+    .hit-history-list > li { padding: 6px 0; border-bottom: 1px solid var(--default-border-color, #e8e8ec); }
+    .hit-history-list .hit-when { color: var(--muted-text-color, #777892); font-size: var(--text-xs, 11px); }
+    .hit-change { display: inline-flex; align-items: center; gap: 2px; margin-right: 8px; }
+    .hit-change svg { width: 11px; height: 11px; }
+    .hit-kind-community svg { color: var(--hit-star-ink); }
+    .hit-kind-uploader svg { color: var(--hit-lock-ink); }
+    .hit-change.hit-gone { text-decoration: line-through; }
+    .hit-admin-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+    .hit-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
+    .hit-form input[type="text"] { flex: 1 1 12rem; min-width: 0; }
+    #hit-admin { max-width: 60rem; }
+    #hit-admin h1 { font-size: var(--text-xl, 21px); margin: 0 0 12px; }
+    #hit-admin h2 { font-size: var(--text-lg, 16px); margin: 20px 0 8px; }
+    #hit-admin table { border-collapse: collapse; font-size: var(--text-sm, 12px); }
+    #hit-admin th, #hit-admin td {
+      padding: 3px 10px 3px 0;
+      text-align: left;
+      border-bottom: 1px solid var(--default-border-color, #e8e8ec);
+      font-variant-numeric: tabular-nums;
+    }
+    #hit-admin .hit-scroll { overflow-x: auto; }
+    #hit-admin .hit-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    #hit-admin .hit-frozen { color: var(--error-color, #c00004); font-weight: bold; }
     .hit-dialog h2 { margin: 0 0 8px; font-size: var(--text-lg, 16px); }
     .hit-dialog p { margin: 0 0 8px; }
     .hit-dialog .hit-status { min-height: 1.5em; color: var(--muted-text-color, #777892); }
@@ -308,6 +337,29 @@
   /** @param {number} userId */
   function dropToken(userId) {
     GM_deleteValue(tokenKey(userId));
+  }
+
+  /**
+   * Whether the stored token says admin. Only shows or hides controls: the
+   * server decides on every request.
+   * @param {?number} userId
+   * @return {boolean}
+   */
+  function isAdmin(userId) {
+    return userId !== null && storedToken(userId) !== null &&
+      GM_getValue(tokenKey(userId), null)?.role === 'admin';
+  }
+
+  /** Admin powers need a token from the last day; leave a margin. */
+  const ADMIN_TOKEN_MS = 23.5 * 60 * 60 * 1000;
+
+  /**
+   * @param {number} userId
+   * @return {boolean}
+   */
+  function hasFreshAdminToken(userId) {
+    const saved = GM_getValue(tokenKey(userId), null);
+    return isAdmin(userId) && Date.now() - (saved.verified_at ?? 0) < ADMIN_TOKEN_MS;
   }
 
   /**
@@ -574,6 +626,7 @@
           token: answer.body.token,
           role: answer.body.role,
           expires_at: answer.body.expires_at,
+          verified_at: Date.now(),
         });
         return {token: answer.body.token, error: null};
       }
@@ -693,28 +746,46 @@
   }
 
   /**
-   * Sends one write and redraws from the answer. On 401 the token is
-   * dropped and the user is asked to verify again, once.
+   * A request with the user's token. On 401 (expired, or an admin token
+   * older than a day) the token is dropped and the user verifies again,
+   * once. Admin requests verify first when the token is too old.
+   * @param {number} userId
+   * @param {string} method
+   * @param {string} path
+   * @param {?Object=} body
+   * @param {boolean=} admin
+   * @return {!Promise<?ApiResult>} null if the user did not verify.
+   */
+  async function authed(userId, method, path, body = null, admin = false) {
+    if (admin && !hasFreshAdminToken(userId)) dropToken(userId);
+    let token = await getToken(userId);
+    if (token === null) return null;
+    let res = await api(method, path, body, token);
+    if (res.status === 401) {
+      dropToken(userId);
+      token = await getToken(userId);
+      if (token === null) return null;
+      res = await api(method, path, body, token);
+    }
+    return res;
+  }
+
+  /**
+   * Sends one write and redraws from the answer.
    * @param {string} tag The row to show as busy.
    * @param {!Object} body
+   * @param {boolean=} admin An admin power is needed (another user's
+   *     uploader mark).
    */
-  async function write(tag, body) {
+  async function write(tag, body, admin = false) {
     const userId = page.viewerId;
     if (userId === null || page.busy.has(tag)) return;
     page.menu = null;
     page.busy.add(tag);
     render();
     try {
-      let token = await getToken(userId);
-      if (token === null) return;
-      const path = `/v1/posts/${page.postId}/tags`;
-      let res = await api('POST', path, body, token);
-      if (res.status === 401) {
-        dropToken(userId);
-        token = await getToken(userId);
-        if (token === null) return;
-        res = await api('POST', path, body, token);
-      }
+      const res = await authed(userId, 'POST', `/v1/posts/${page.postId}/tags`, body, admin);
+      if (res === null) return;
       if (res.status === 200 && isPostState(res.body)) {
         page.state = res.body;
       } else {
@@ -783,7 +854,7 @@
       }
       return write(tag, {op: 'add', tag, slot: 'community'});
     }
-    if (viewerIsUploader()) {
+    if (viewerIsUploader() || (mark.slot === 'uploader' && isAdmin(page.viewerId))) {
       page.menu = page.menu === tag ? null : tag;
       return render();
     }
@@ -810,6 +881,13 @@
         );
       }
       box.append(textButton('Mark as a community tag', () => write(tag, {op: 'add', tag, slot: 'community'})));
+      return box;
+    }
+    if (!viewerIsUploader()) {
+      // An admin on another user's uploader mark.
+      box.append(
+        textButton('Remove (admin)', () => write(tag, {op: 'remove', tag}, true), {danger: true}),
+      );
       return box;
     }
     let why = null;
@@ -857,7 +935,8 @@
   function control(tag, mark, counts) {
     const uploader = viewerIsUploader();
     const actionable =
-      canWrite() && (!mark || mark.slot === 'community' || uploader);
+      canWrite() &&
+      (!mark || mark.slot === 'community' || uploader || isAdmin(page.viewerId));
     if (!mark && !actionable) return null;
 
     let iconName;
@@ -865,8 +944,9 @@
     if (mark) {
       iconName = mark.slot === 'uploader' ? 'lock' : 'star';
       label = describe(mark);
-      if (actionable && (uploader || mark.slot === 'community')) {
-        label += uploader ? ' · click for options' : ' · click to remove';
+      if (actionable) {
+        label +=
+          uploader || mark.slot === 'uploader' ? ' · click for options' : ' · click to remove';
       }
     } else if (uploader && counts.uploaderHeld < counts.limits.uploader) {
       iconName = 'lockOutline';
@@ -1009,9 +1089,496 @@
   }
 
   // ---------------------------------------------------------------------
+  // History and admin tools (TASK.md, section 6)
+
+  /**
+   * @param {number} seconds
+   * @return {string} Local date and time.
+   */
+  function formatTime(seconds) {
+    return new Date(seconds * 1000).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  }
+
+  /**
+   * @param {string} tag
+   * @param {string} slot
+   * @param {boolean=} gone
+   * @return {!Element}
+   */
+  function change(tag, slot, gone = false) {
+    const span = document.createElement('span');
+    span.className = `hit-change hit-kind-${slot}${gone ? ' hit-gone' : ''}`;
+    span.title = slot === 'uploader' ? 'uploader mark' : 'community mark';
+    span.append(svgIcon(slot === 'uploader' ? 'lock' : 'star'), tag.replace(/_/g, ' '));
+    return span;
+  }
+
+  /**
+   * @param {number} userId
+   * @return {!Element}
+   */
+  function userLink(userId) {
+    const a = document.createElement('a');
+    a.href = `/users/${userId}`;
+    a.textContent = userId === 0 ? 'cleanup' : `user #${userId}`;
+    return a;
+  }
+
+  /**
+   * An empty dialog with a title and a Close button.
+   * @param {string} titleText
+   * @param {string=} extraClass
+   * @return {{dialog: !Element, body: !Element}}
+   */
+  function openDialog(titleText, extraClass = '') {
+    const dialog = document.createElement('dialog');
+    dialog.className = `hit-dialog ${extraClass}`.trim();
+    const title = document.createElement('h2');
+    title.textContent = titleText;
+    const body = document.createElement('div');
+    const actions = document.createElement('div');
+    actions.className = 'hit-actions';
+    actions.append(textButton('Close', () => dialog.close()));
+    dialog.append(title, body, actions);
+    dialog.addEventListener('close', () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+    return {dialog, body};
+  }
+
+  /**
+   * @param {!ApiResult} res
+   * @return {string}
+   */
+  function adminError(res) {
+    if (res.status === 0) return 'The server did not answer. Try again.';
+    if (res.status === 404) return 'The server does not have this yet. Deploy the latest backend.';
+    if (res.body?.error === 'not_admin') return 'Your account is not an admin.';
+    return res.body?.message ?? `The request failed (${res.body?.error ?? res.status}).`;
+  }
+
+  /**
+   * A small form to block a user, shown inside `container`.
+   * @param {number} adminId
+   * @param {number} userId
+   * @param {!Element} container
+   */
+  function blockForm(adminId, userId, container) {
+    container.querySelector('.hit-form')?.remove();
+    const form = document.createElement('form');
+    form.className = 'hit-form';
+    const reason = document.createElement('input');
+    reason.type = 'text';
+    reason.id = `hit-block-reason-${userId}`;
+    reason.placeholder = 'Reason, shown to the user';
+    reason.maxLength = 200;
+    reason.required = true;
+    reason.setAttribute('aria-label', 'Reason');
+    const days = document.createElement('select');
+    days.id = `hit-block-days-${userId}`;
+    days.setAttribute('aria-label', 'Duration');
+    for (const [value, label] of [['1', '1 day'], ['7', '7 days'], ['30', '30 days'], ['', 'Until lifted']]) {
+      const option = document.createElement('option');
+      option.value = value;
+      option.textContent = label;
+      days.append(option);
+    }
+    days.value = '7';
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    submit.className = 'button-danger button-xs';
+    submit.textContent = `Block user #${userId}`;
+    const status = document.createElement('span');
+    status.className = 'hit-note';
+    form.append(reason, days, submit, status);
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      const body = {user_id: userId, reason: reason.value.trim()};
+      if (days.value) body.days = Number(days.value);
+      const res = await authed(adminId, 'POST', '/v1/admin/blocks', body, true);
+      submit.disabled = false;
+      if (res === null) return;
+      status.textContent =
+        res.status === 200
+          ? `Blocked ${res.body.expires_at ? `until ${formatDate(res.body.expires_at)}` : 'until lifted'}.`
+          : adminError(res);
+      if (res.status === 200) submit.disabled = true;
+    });
+    container.append(form);
+    reason.focus();
+  }
+
+  /**
+   * Previews, then applies, a revert of a user's changes since a time.
+   * @param {number} adminId
+   * @param {number} userId
+   * @param {number} since Unix seconds.
+   * @param {!Element} container
+   */
+  async function revertFlow(adminId, userId, since, container) {
+    container.querySelector('.hit-form')?.remove();
+    const box = document.createElement('div');
+    box.className = 'hit-form';
+    const status = document.createElement('span');
+    status.className = 'hit-note';
+    status.textContent = 'Working out what would change…';
+    box.append(status);
+    container.append(box);
+
+    const preview = await authed(
+      adminId, 'POST', '/v1/admin/reverts', {user_id: userId, since, dry_run: true}, true,
+    );
+    if (preview === null) return box.remove();
+    if (preview.status !== 200) {
+      status.textContent = adminError(preview);
+      return undefined;
+    }
+    const items = preview.body.items;
+    const skipped = preview.body.skipped;
+    if (items.length === 0) {
+      status.textContent = `Nothing to revert since ${formatTime(since)}${skipped ? ` (${skipped} changed by others since)` : ''}.`;
+      return undefined;
+    }
+    status.textContent =
+      `${items.length} tag${items.length === 1 ? '' : 's'} on ` +
+      `${new Set(items.map(i => i.post_id)).size} post(s) would go back to how they were before ` +
+      `${formatTime(since)}${skipped ? `; ${skipped} changed by others since are left alone` : ''}.`;
+    const go = textButton(`Revert user #${userId}`, async () => {
+      go.disabled = true;
+      const counts = {reverted: 0, slots_full: 0, changed_since: 0};
+      let cursor = 0;
+      do {
+        const res = await authed(
+          adminId, 'POST', '/v1/admin/reverts', {user_id: userId, since, cursor}, true,
+        );
+        if (res === null || res.status !== 200) {
+          status.textContent = res === null ? 'Stopped.' : adminError(res);
+          return;
+        }
+        res.body.items.forEach(i => counts[i.outcome]++);
+        cursor = res.body.cursor;
+        status.textContent = `Reverted ${counts.reverted} so far…`;
+      } while (cursor !== null);
+      status.textContent =
+        `Reverted ${counts.reverted}.` +
+        (counts.slots_full ? ` ${counts.slots_full} did not fit their slots any more.` : '') +
+        (counts.changed_since ? ` ${counts.changed_since} had changed meanwhile.` : '');
+    }, {danger: true});
+    box.append(go);
+    return undefined;
+  }
+
+  /**
+   * Block and revert buttons for one user, for admins.
+   * @param {number} adminId
+   * @param {number} userId
+   * @param {number} since Default start of a revert.
+   * @return {!Element}
+   */
+  function adminRow(adminId, userId, since) {
+    const row = document.createElement('div');
+    row.className = 'hit-admin-row';
+    row.append(
+      textButton('Block…', () => blockForm(adminId, userId, row), {danger: true}),
+      textButton(`Revert since ${formatTime(since)}…`, () => revertFlow(adminId, userId, since, row)),
+    );
+    return row;
+  }
+
+  /** Opens the post's history of marks. */
+  async function historyDialog() {
+    const {body} = openDialog('Important tags history', 'hit-history');
+    const status = document.createElement('p');
+    status.className = 'hit-status';
+    status.textContent = 'Loading…';
+    body.append(status);
+
+    const res = await api('GET', `/v1/posts/${page.postId}/history`);
+    if (res.status !== 200 || !Array.isArray(res.body)) {
+      status.textContent = 'The history could not be loaded. Try again later.';
+      return;
+    }
+    if (res.body.length === 0) {
+      status.textContent = 'No tags on this post have been marked yet.';
+      return;
+    }
+    status.textContent =
+      'Changes by one user within an hour are shown together, as their net result.';
+    const admin = isAdmin(page.viewerId) ? page.viewerId : null;
+    const list = document.createElement('ul');
+    list.className = 'hit-history-list';
+    for (const entry of res.body) {
+      const li = document.createElement('li');
+      const when = document.createElement('div');
+      when.className = 'hit-when';
+      when.append(userLink(entry.user_id), ` · ${formatTime(entry.from)}`);
+      if (entry.to !== entry.from) when.append(` – ${formatTime(entry.to)}`);
+      const what = document.createElement('div');
+      for (const a of entry.added) what.append(change(a.tag, a.slot));
+      for (const r of entry.removed) what.append(change(r.tag, r.slot, true));
+      for (const c of entry.converted) {
+        what.append(change(c.tag, c.to), `(was ${c.from === 'uploader' ? 'uploader' : 'community'}) `);
+      }
+      li.append(when, what);
+      if (admin !== null && entry.user_id !== 0 && entry.user_id !== admin) {
+        li.append(adminRow(admin, entry.user_id, entry.from));
+      }
+      list.append(li);
+    }
+    body.append(list);
+  }
+
+  /** Adds "Important tags" to the sidebar's History links. */
+  function historyLink() {
+    const list = document.querySelector('#post-history ul');
+    if (list === null || document.getElementById('post-history-important-tags')) return;
+    const li = document.createElement('li');
+    li.id = 'post-history-important-tags';
+    const a = document.createElement('a');
+    a.href = '#';
+    a.textContent = 'Important tags';
+    a.addEventListener('click', event => {
+      event.preventDefault();
+      historyDialog();
+    });
+    li.append(a);
+    list.append(li);
+  }
+
+  // ---------------------------------------------------------------------
+  // Admin page at /important_tags, drawn over Danbooru's 404 page
+
+  /**
+   * @param {!Array<string>} headings
+   * @param {!Array<!Array<(string|number|!Node)>>} rows
+   * @return {!Element}
+   */
+  function table(headings, rows) {
+    const wrap = document.createElement('div');
+    wrap.className = 'hit-scroll';
+    const t = document.createElement('table');
+    const head = t.createTHead().insertRow();
+    for (const h of headings) {
+      const th = document.createElement('th');
+      th.textContent = h;
+      head.append(th);
+    }
+    const tbody = t.createTBody();
+    for (const row of rows) {
+      const tr = tbody.insertRow();
+      for (const cell of row) tr.insertCell().append(cell);
+    }
+    wrap.append(t);
+    return wrap;
+  }
+
+  /**
+   * @param {string} text
+   * @return {!Element}
+   */
+  function heading(text) {
+    const h = document.createElement('h2');
+    h.textContent = text;
+    return h;
+  }
+
+  /**
+   * One user's counts, recent changes and the admin actions.
+   * @param {number} adminId
+   * @param {number} userId
+   * @param {!Element} target
+   */
+  async function showUser(adminId, userId, target) {
+    target.textContent = 'Loading…';
+    const res = await authed(adminId, 'GET', `/v1/admin/users/${userId}`, null, true);
+    target.textContent = '';
+    if (res === null) return;
+    if (res.status !== 200) {
+      target.textContent = adminError(res);
+      return;
+    }
+    const u = res.body;
+    const title = document.createElement('h2');
+    title.append('User ', userLink(userId));
+    const counts = document.createElement('p');
+    counts.textContent =
+      `${u.counts.events ?? 0} changes (${u.counts.events_7d ?? 0} in 7 days): ` +
+      `${u.counts.adds ?? 0} adds, ${u.counts.removes ?? 0} removals, ` +
+      `${u.counts.others_removed ?? 0} of other users' marks removed.`;
+    target.append(title, counts);
+    if (u.block) {
+      const blocked = document.createElement('p');
+      blocked.className = 'hit-frozen';
+      blocked.textContent = `Blocked: ${u.block.reason}, ${u.block.expires_at ? `until ${formatDate(u.block.expires_at)}` : 'until lifted'}.`;
+      target.append(blocked);
+    }
+    const day = Math.floor(Date.now() / 1000) - 86400;
+    target.append(
+      adminRow(adminId, userId, day),
+      table(
+        ['When', 'Post', 'Tag', 'What'],
+        u.recent.map(e => {
+          const post = document.createElement('a');
+          post.href = `/posts/${e.post_id}`;
+          post.textContent = `#${e.post_id}`;
+          return [formatTime(e.created_at), post, change(e.tag, e.slot), `${e.action} (${e.cause})`];
+        }),
+      ),
+    );
+  }
+
+  /**
+   * @param {number} adminId
+   * @param {!Element} root
+   * @param {number} days
+   */
+  async function drawAdmin(adminId, root, days) {
+    root.textContent = '';
+    const title = document.createElement('h1');
+    title.textContent = 'Important tags: admin';
+    root.append(title);
+    const res = await authed(adminId, 'GET', `/v1/admin/overview?days=${days}`, null, true);
+    if (res === null) {
+      root.append('Verify to see this page.');
+      return;
+    }
+    if (res.status !== 200) {
+      root.append(adminError(res));
+      return;
+    }
+    const o = res.body;
+
+    const bar = document.createElement('div');
+    bar.className = 'hit-bar';
+    const state = document.createElement('span');
+    if (o.frozen) {
+      state.className = 'hit-frozen';
+      state.textContent = 'Changes are frozen for everyone.';
+    } else {
+      state.textContent = 'Changes are open.';
+    }
+    const freeze = textButton(o.frozen ? 'Unfreeze' : 'Freeze all changes', async () => {
+      freeze.disabled = true;
+      const r = await authed(adminId, 'POST', '/v1/admin/freeze', {on: !o.frozen}, true);
+      if (r !== null && r.status !== 200) toast(adminError(r));
+      drawAdmin(adminId, root, days);
+    }, {danger: !o.frozen});
+    const range = document.createElement('select');
+    range.id = 'hit-admin-days';
+    range.setAttribute('aria-label', 'Period');
+    for (const d of [7, 30, 90]) {
+      const option = document.createElement('option');
+      option.value = String(d);
+      option.textContent = `Last ${d} days`;
+      range.append(option);
+    }
+    range.value = String(days);
+    range.addEventListener('change', () => drawAdmin(adminId, root, Number(range.value)));
+    bar.append(state, freeze, range);
+    root.append(bar);
+
+    const userBox = document.createElement('div');
+    const lookup = document.createElement('form');
+    lookup.className = 'hit-form';
+    const idInput = document.createElement('input');
+    idInput.type = 'text';
+    idInput.id = 'hit-admin-user';
+    idInput.inputMode = 'numeric';
+    idInput.placeholder = 'Danbooru user id';
+    idInput.setAttribute('aria-label', 'Danbooru user id');
+    const show = document.createElement('button');
+    show.type = 'submit';
+    show.className = 'button-outline-primary button-xs';
+    show.textContent = 'Show user';
+    lookup.append(idInput, show);
+    lookup.addEventListener('submit', event => {
+      event.preventDefault();
+      const id = Number(idInput.value.trim().replace(/^#/, ''));
+      if (Number.isInteger(id) && id > 0) showUser(adminId, id, userBox);
+    });
+    const userButton = userId => textButton(`#${userId}`, () => showUser(adminId, userId, userBox));
+
+    root.append(
+      heading('Blocked users'),
+      o.blocks.length === 0
+        ? document.createTextNode('Nobody is blocked.')
+        : table(
+          ['User', 'Reason', 'Until', 'By', ''],
+          o.blocks.map(b => [
+            userLink(b.user_id),
+            b.reason,
+            b.expires_at ? formatDate(b.expires_at) : 'lifted by hand',
+            `#${b.created_by}`,
+            textButton('Unblock', async () => {
+              const r = await authed(adminId, 'DELETE', `/v1/admin/blocks/${b.user_id}`, null, true);
+              if (r !== null && r.status !== 200) toast(adminError(r));
+              drawAdmin(adminId, root, days);
+            }),
+          ]),
+        ),
+      heading('Look up a user'),
+      lookup,
+      userBox,
+      heading('Changes by day'),
+      table(
+        ['Day (UTC)', 'Added', 'Removed', "Others' removed", 'Converted'],
+        o.daily.map(d => [d.day, d.adds, d.removes, d.others_removed, d.moves]),
+      ),
+      heading('Most changes'),
+      table(['User', 'Changes'], o.top_writers.map(w => [userButton(w.user_id), w.n])),
+      heading("Most removals of other users' marks"),
+      table(['User', 'Removals'], o.top_removers.map(w => [userButton(w.user_id), w.n])),
+      heading('Busiest posts'),
+      table(
+        ['Post', 'Changes'],
+        o.busiest_posts.map(p => {
+          const a = document.createElement('a');
+          a.href = `/posts/${p.post_id}`;
+          a.textContent = `#${p.post_id}`;
+          return [a, p.n];
+        }),
+      ),
+      heading('Verifications by day'),
+      table(['Day (UTC)', 'Outcome', 'Count'], o.auth.map(a => [a.day, a.outcome, a.n])),
+    );
+  }
+
+  /** Replaces Danbooru's 404 page at /important_tags with the admin page. */
+  function adminPage() {
+    const notFound = document.getElementById('a-not-found');
+    if (notFound === null) return;
+    const viewerId = Number(document.body.dataset.currentUserId);
+    const style = document.createElement('style');
+    style.textContent = GLOBAL_CSS;
+    document.head.append(style);
+    document.title = 'Important tags admin | Danbooru';
+    const root = document.createElement('div');
+    root.id = 'hit-admin';
+    notFound.replaceChildren(root);
+
+    if (!Number.isInteger(viewerId) || viewerId <= 0) {
+      root.textContent = 'Log in to see this page.';
+      return;
+    }
+    if (storedToken(viewerId) !== null && !isAdmin(viewerId)) {
+      root.textContent = 'This page is for Highlight Important Tags admins.';
+      return;
+    }
+    drawAdmin(viewerId, root, 7);
+  }
+
+  // ---------------------------------------------------------------------
 
   async function main() {
     if (typeof GM_xmlhttpRequest !== 'function') return;
+    if (location.pathname === '/important_tags') {
+      adminPage();
+      return;
+    }
     const data = document.body.dataset;
     const postId = Number(data.postId);
     if (!Number.isInteger(postId) || postId <= 0) return;
@@ -1033,6 +1600,7 @@
     style.textContent = GLOBAL_CSS;
     document.head.append(style);
     render();
+    historyLink();
 
     let resizeTimer = 0;
     window.addEventListener('resize', () => {

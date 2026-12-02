@@ -3,7 +3,7 @@
  * verification, against the fake backend in harness.cjs.
  *
  * Run from the repository root:
- *   node --test HighlightImportantTags/test/*.test.cjs
+ *   node --test --test-concurrency=1 HighlightImportantTags/test/*.test.cjs
  */
 
 const {test, before, after} = require('node:test');
@@ -82,7 +82,7 @@ test('with a token, a user removes a community mark but cannot touch an uploader
       ['cat_ears', 'uploader', 1],
     ]),
   });
-  assert.equal(await page.$('li[data-tag-name="cat_ears"] button'), null);
+  assert.equal(await page.locator('li[data-tag-name="cat_ears"] button').count(), 0);
   await clickTag(page, 'smile');
   assert.deepEqual(await writes(page), [{op: 'remove', tag: 'smile'}]);
   assert.deepEqual((await marked(page)).map(m => m[0]), ['cat_ears']);
@@ -158,7 +158,7 @@ test('with an asleep mark, the uploader can replace it or release it', async () 
   assert.deepEqual(await writes(page), [
     {op: 'add', tag: 'smile', slot: 'uploader', replace: 'gone_from_post'},
   ]);
-  assert.equal(await page.$('.hit-asleep'), null);
+  assert.equal(await page.locator('.hit-asleep').count(), 0);
   await context.close();
 
   const again = await openPost(browser, {
@@ -232,7 +232,7 @@ test('a blocked user loses the buttons and is told why', async () => {
     await page.textContent('.hit-toast'),
     'Your account is blocked from marking tags (Mass removal), until lifted.',
   );
-  assert.equal(await page.$('#tag-list button.hit-icon'), null);
+  assert.equal(await page.locator('#tag-list button.hit-icon').count(), 0);
   await context.close();
 });
 
@@ -286,7 +286,7 @@ test('a rejected verification says why and still deletes the DMail', async () =>
   assert.deepEqual(await writes(page), []);
   await page.click('.hit-dialog >> text=Cancel');
   await page.waitForTimeout(80);
-  assert.equal(await page.$('dialog.hit-dialog'), null);
+  assert.equal(await page.locator('dialog.hit-dialog').count(), 0);
   await context.close();
 });
 
@@ -315,7 +315,7 @@ test('after three verifications in an hour, the dialog only says when to try aga
     await page.textContent('.hit-dialog .hit-status'),
     'You have tried several times already. Try again in 10 minutes.',
   );
-  assert.equal(await page.$('text=Send the DMail and verify'), null);
+  assert.equal(await page.locator('text=Send the DMail and verify').count(), 0);
   await context.close();
 });
 
