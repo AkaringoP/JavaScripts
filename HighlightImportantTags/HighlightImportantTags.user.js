@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.1
+// @version      0.2.2
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -76,23 +76,40 @@
     #tag-list li.hit-community { background: var(--hit-star-bg); }
     #tag-list li.hit-uploader { background: var(--hit-lock-bg); }
     #tag-list li.hit-open { flex-wrap: wrap; }
+    /*
+     * The icon sits over the right end of the row's first line and takes no
+     * room, so no tag wraps and no row grows. Where a tag's first line
+     * reaches that far (.hit-tight), the icon shows only on hover.
+     */
+    #tag-list li[data-tag-name] { position: relative; }
     #tag-list .hit-icon {
+      position: absolute;
+      top: 0;
+      right: 0;
+      height: 1.25em;
+      height: 1lh;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      flex: none;
-      margin: 0 0 0 auto;
-      padding: 0 4px;
-      min-width: 22px;
+      margin: 0;
+      padding: 0 3px;
+      min-width: 0;
       border: 0;
       border-radius: 3px;
-      background: none;
+      background: var(--body-background-color, #fff);
       box-shadow: none;
       color: var(--muted-text-color, #777892);
       line-height: 1;
     }
+    #tag-list li.hit-community .hit-icon { background: var(--hit-star-bg); }
+    #tag-list li.hit-uploader .hit-icon { background: var(--hit-lock-bg); }
     #tag-list button.hit-icon { cursor: pointer; }
-    #tag-list button.hit-icon:hover { background: rgba(127, 127, 127, 0.18); }
+    #tag-list button.hit-icon::before {
+      content: "";
+      position: absolute;
+      inset: -3px -2px;
+    }
+    #tag-list button.hit-icon:hover svg { transform: scale(1.2); }
     #tag-list button.hit-icon:focus-visible {
       outline: 2px solid var(--link-color, #0075f8);
       outline-offset: 1px;
@@ -100,16 +117,20 @@
     #tag-list .hit-icon svg { width: 13px; height: 13px; }
     #tag-list li.hit-community .hit-icon { color: var(--hit-star-ink); }
     #tag-list li.hit-uploader .hit-icon { color: var(--hit-lock-ink); }
-    #tag-list .hit-add { opacity: 0; }
+    #tag-list .hit-add,
+    #tag-list li.hit-tight .hit-icon { opacity: 0; }
     #tag-list li:hover .hit-add,
-    #tag-list .hit-add:focus-visible { opacity: 1; }
+    #tag-list li.hit-tight:hover .hit-icon,
+    #tag-list .hit-icon:focus-visible,
+    #tag-list li.hit-open .hit-icon { opacity: 1; }
     @media (hover: none) {
       #tag-list .hit-add { opacity: 0.45; }
-      #tag-list .hit-icon { min-width: 28px; min-height: 24px; }
+      #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
+      #tag-list button.hit-icon::before { inset: -8px -6px; }
     }
     #tag-list li.hit-busy .hit-icon { opacity: 0.4; cursor: wait; }
     @media (prefers-reduced-motion: no-preference) {
-      #tag-list .hit-add { transition: opacity 0.15s ease; }
+      #tag-list .hit-icon { transition: opacity 0.15s ease; }
     }
     .hit-menu {
       flex-basis: 100%;
@@ -837,12 +858,39 @@
     return el;
   }
 
+  /**
+   * Marks rows whose first line runs into the icon, so the icon there shows
+   * only on hover instead of covering the end of the tag.
+   */
+  function markTight() {
+    for (const li of document.querySelectorAll('#tag-list li[data-tag-name]')) {
+      const icon = li.querySelector(':scope > .hit-icon');
+      const text = li.querySelector('a.search-tag')?.parentElement;
+      if (!icon || !text) {
+        li.classList.remove('hit-tight');
+        continue;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const rects = [...range.getClientRects()].filter(r => r.width > 0);
+      if (rects.length === 0) continue;
+      const firstTop = Math.min(...rects.map(r => r.top));
+      const firstLineEnd = Math.max(
+        ...rects.filter(r => r.top < firstTop + 4).map(r => r.right),
+      );
+      const iconStart = icon.getBoundingClientRect().left;
+      li.classList.toggle('hit-tight', firstLineEnd > iconStart - 2);
+    }
+  }
+
   /** Removes everything a previous render added. */
   function clear() {
     document.querySelectorAll('.hit-icon, .hit-menu, .hit-asleep').forEach(e => e.remove());
     document
-      .querySelectorAll('li.hit-uploader, li.hit-community, li.hit-open, li.hit-busy')
-      .forEach(li => li.classList.remove('hit-uploader', 'hit-community', 'hit-open', 'hit-busy'));
+      .querySelectorAll('li.hit-uploader, li.hit-community, li.hit-open, li.hit-busy, li.hit-tight')
+      .forEach(li =>
+        li.classList.remove('hit-uploader', 'hit-community', 'hit-open', 'hit-busy', 'hit-tight'),
+      );
   }
 
   /**
@@ -897,6 +945,7 @@
     if (viewerIsUploader() && counts.asleep.length > 0) {
       tagList.prepend(asleepNotice(counts.asleep));
     }
+    markTight();
   }
 
   // ---------------------------------------------------------------------
@@ -924,6 +973,12 @@
     style.textContent = GLOBAL_CSS;
     document.head.append(style);
     render();
+
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(markTight, 150);
+    });
   }
 
   main();

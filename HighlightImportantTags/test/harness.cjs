@@ -95,11 +95,17 @@ function fakeBackend({state, store, answer}) {
  * @param {object} [opts.store] GM storage to start with.
  * @param {boolean} [opts.groupingTags] Add GroupingTags-style circles first.
  * @param {object} [opts.viewport]
+ * @param {boolean} [opts.mobile] A touch phone: no hover.
+ * @param {number} [opts.sidebarWidth] Fix the sidebar's width in px, as
+ *     Danbooru's stylesheet does on desktops (245px from 1080px up).
  * @param {function(object): object} [opts.dmailCreate] Answers the DMail
  *     POST; gets the parsed body, returns {status, body}.
  */
 async function openPost(browser, opts) {
-  const context = await browser.newContext({viewport: opts.viewport ?? {width: 1280, height: 900}});
+  const context = await browser.newContext({
+    viewport: opts.viewport ?? {width: 1280, height: 900},
+    ...(opts.mobile ? {isMobile: true, hasTouch: true} : {}),
+  });
   const page = await context.newPage();
   const errors = [];
   const dmails = {created: [], deleted: [], csrf: []};
@@ -133,7 +139,13 @@ async function openPost(browser, opts) {
   });
   await page.goto('https://danbooru.donmai.us/posts/1', {waitUntil: 'domcontentloaded'});
   await page.evaluate(
-    ({viewer, theme}) => {
+    ({viewer, theme, sidebarWidth}) => {
+      if (sidebarWidth) {
+        const sidebar = document.getElementById('sidebar');
+        sidebar.style.width = `${sidebarWidth}px`;
+        sidebar.style.minWidth = `${sidebarWidth}px`;
+        sidebar.style.maxWidth = `${sidebarWidth}px`;
+      }
       if (viewer) document.body.dataset.currentUserId = viewer;
       if (theme) document.body.dataset.currentUserTheme = theme;
       const meta = document.createElement('meta');
@@ -141,7 +153,7 @@ async function openPost(browser, opts) {
       meta.content = 'test-csrf';
       document.head.append(meta);
     },
-    {viewer: opts.viewer, theme: opts.theme},
+    {viewer: opts.viewer, theme: opts.theme, sidebarWidth: opts.sidebarWidth},
   );
   if (opts.groupingTags) {
     await page.evaluate(() => {
@@ -158,6 +170,13 @@ async function openPost(browser, opts) {
       }
     });
   }
+  // Row sizes before the script, to check that it moves nothing.
+  await page.evaluate(() => {
+    window.__rowsBefore = [...document.querySelectorAll('#tag-list li[data-tag-name]')].map(li => {
+      const r = li.getBoundingClientRect();
+      return [li.dataset.tagName, Math.round(r.width), Math.round(r.height)];
+    });
+  });
   await page.addScriptTag({content: SCRIPT});
   await page.waitForTimeout(100);
   return {page, context, errors, dmails};
@@ -176,9 +195,22 @@ function marked(page) {
   );
 }
 
+/** Rows whose size changed since before the script ran. */
+function movedRows(page) {
+  return page.evaluate(() => {
+    const now = new Map(
+      [...document.querySelectorAll('#tag-list li[data-tag-name]')].map(li => {
+        const r = li.getBoundingClientRect();
+        return [li.dataset.tagName, [Math.round(r.width), Math.round(r.height)]];
+      }),
+    );
+    return window.__rowsBefore.filter(([tag, w, h]) => now.get(tag)?.[0] !== w || now.get(tag)?.[1] !== h);
+  });
+}
+
 async function shot(page, name, selector = '#tag-list') {
   if (!SHOTS) return;
   await page.locator(selector).screenshot({path: path.join(SHOTS, `${name}.png`)});
 }
 
-module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, shot};
+module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, movedRows, shot};

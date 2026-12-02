@@ -9,7 +9,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const {FIXTURE, SCRIPT, openPost, marked, shot} = require('./harness.cjs');
+const {FIXTURE, SCRIPT, openPost, marked, movedRows, shot} = require('./harness.cjs');
 
 const T = 1_800_000_000;
 const STATE = {
@@ -122,6 +122,59 @@ test('keeps clear of GroupingTags circles, on a phone too', async () => {
   );
   assert.equal(sideways, false);
   await shot(page, 'phone-grouping-tags');
+  await context.close();
+});
+
+test('moves no row and wraps no tag, on a 245px desktop sidebar and on a phone', async () => {
+  const many = {
+    ...STATE,
+    tags: [...STATE.tags, {tag: 'bra', slot: 'community', user_id: 5, created_at: T}],
+  };
+  for (const opts of [
+    {viewer: '20', sidebarWidth: 245},
+    {viewer: '1', sidebarWidth: 245},
+    {viewer: '20', mobile: true, viewport: {width: 390, height: 844}},
+  ]) {
+    const {page, context} = await openPost(browser, {state: many, ...opts});
+    assert.deepEqual(await movedRows(page), [], JSON.stringify(opts));
+    await context.close();
+  }
+});
+
+test('on a row whose text reaches the icon, shows the icon only on hover', async () => {
+  const long = {
+    ...STATE,
+    tags: [
+      {tag: 'striped_background', slot: 'community', user_id: 5, created_at: T},
+      {tag: '1girl', slot: 'community', user_id: 5, created_at: T},
+    ],
+  };
+  const {page, context} = await openPost(browser, {state: long});
+  assert.deepEqual(await page.$$eval('li.hit-tight', lis => lis.length), 0);
+  // Narrow the sidebar until that tag just fits on one line, as on a desktop.
+  await page.evaluate(() => {
+    const sidebar = document.getElementById('sidebar');
+    const text = document.querySelector('li[data-tag-name="striped_background"] a.search-tag').parentElement;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const end = Math.max(...[...range.getClientRects()].map(r => r.right));
+    const width = Math.ceil(end - sidebar.getBoundingClientRect().left) + 4;
+    Object.assign(sidebar.style, {width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px`});
+    window.dispatchEvent(new Event('resize'));
+  });
+  await page.waitForTimeout(300);
+  const tight = await page.$$eval('li.hit-tight', lis => lis.map(li => li.dataset.tagName));
+  assert.deepEqual(tight, ['striped_background']);
+  const opacity = () =>
+    page.$eval('li[data-tag-name="striped_background"] .hit-icon', e => getComputedStyle(e).opacity);
+  assert.equal(await opacity(), '0');
+  await page.hover('li[data-tag-name="striped_background"]');
+  await page.waitForTimeout(250);
+  assert.equal(await opacity(), '1');
+  assert.equal(
+    await page.$eval('li[data-tag-name="1girl"] .hit-icon', e => getComputedStyle(e).opacity),
+    '1',
+  );
   await context.close();
 });
 
