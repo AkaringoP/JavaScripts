@@ -46,7 +46,9 @@ describe('verification routes', () => {
     const danbooru = danbooruFor(() => challenge);
     const res = await post('/v1/auth/challenge', {user_id: ME}, danbooru);
     challenge = ((await res.json()) as {challenge: string}).challenge;
-    expect(challenge).toBe(await issueChallenge('test-secret', ME, NOW));
+    expect(challenge).toBe(
+      await issueChallenge('test-secret-of-at-least-32-characters', ME, NOW),
+    );
 
     const verified = await post(
       '/v1/auth/verify',
@@ -65,7 +67,11 @@ describe('verification routes', () => {
     expect(
       (await post('/v1/auth/verify', {challenge: 1}, danbooru)).status,
     ).toBe(400);
-    const challenge = await issueChallenge('test-secret', ME, NOW);
+    const challenge = await issueChallenge(
+      'test-secret-of-at-least-32-characters',
+      ME,
+      NOW,
+    );
     const res = await post(
       '/v1/auth/verify',
       {challenge, dmail_id: 1, dmail_key: 'k'},
@@ -73,5 +79,20 @@ describe('verification routes', () => {
     );
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({error: 'dmail_rejected'});
+  });
+});
+
+describe('without TOKEN_SECRET', () => {
+  it('refuses every POST', async () => {
+    const res = await handle(
+      new Request('https://hit.test/v1/auth/challenge', {
+        method: 'POST',
+        body: JSON.stringify({user_id: ME}),
+      }),
+      {...env, TOKEN_SECRET: ''},
+      {danbooru: danbooruFor(() => ''), now: () => NOW},
+    );
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({error: 'not_configured'});
   });
 });

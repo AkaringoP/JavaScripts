@@ -16,7 +16,7 @@ import {
 } from '../src/auth';
 import {Danbooru, DanbooruDmail, Fetched} from '../src/danbooru';
 
-const SECRET = 'test-secret';
+const SECRET = 'test-secret-of-at-least-32-characters';
 const NOW = 1_800_000_000;
 const ME = 701499;
 const OLD_ACCOUNT = '2020-01-01T00:00:00.000-05:00';

@@ -57,6 +57,11 @@ export async function handle(
   const url = new URL(request.url);
   const now = deps.now();
 
+  // Without the secret anyone could sign tokens, so refuse every write.
+  if (request.method === 'POST' && (env.TOKEN_SECRET ?? '').length < 32) {
+    return fail(503, 'not_configured');
+  }
+
   if (request.method === 'POST' && url.pathname === '/v1/auth/challenge') {
     const userId = positiveInt((await body(request)).user_id);
     if (userId === null) return fail(400, 'invalid_request');

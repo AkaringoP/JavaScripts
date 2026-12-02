@@ -10,7 +10,7 @@ export default defineConfig(async () => {
         miniflare: {
           bindings: {
             TEST_MIGRATIONS: migrations,
-            TOKEN_SECRET: 'test-secret',
+            TOKEN_SECRET: 'test-secret-of-at-least-32-characters',
             ADMIN_USER_IDS: '10',
           },
         },

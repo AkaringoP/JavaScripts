@@ -39,7 +39,7 @@ async function write(
   const headers: Record<string, string> = {};
   if (userId !== null) {
     const {token} = await issueToken(
-      'test-secret',
+      'test-secret-of-at-least-32-characters',
       userId,
       opts.issuedAt ?? NOW,
     );
