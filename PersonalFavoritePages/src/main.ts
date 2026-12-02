@@ -27,6 +27,14 @@ import {movePage, sortOrderBetween} from './features/list-page/move';
 import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
+import {
+  CATEGORY,
+  flagLabel,
+  matchMemos,
+  sortFlags,
+  splitTagInput,
+  tagFromSavedUrl,
+} from './features/tag-memo/parse';
 import {fetchAliases} from './features/wiki-alias';
 import {updateAliasedWiki} from './integrations/alias';
 import {checkCurrentPage} from './integrations/current-page';
@@ -115,6 +123,7 @@ window.addEventListener('pageshow', event => {
 // (test/harness.mjs). A production build drops this branch and debug.ts.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
+    CATEGORY,
     DEFAULT_SETTINGS,
     LIST_PATH,
     REJECT_MESSAGES,
@@ -131,6 +140,7 @@ if (import.meta.env.MODE === 'test') {
     exportFileName,
     fetchAliases,
     filterPages,
+    flagLabel,
     findSavedPage,
     getCurrentUser,
     getPageByUrl,
@@ -143,6 +153,7 @@ if (import.meta.env.MODE === 'test') {
     localDate,
     makeElement,
     makeField,
+    matchMemos,
     movePage,
     notifyPagesChanged,
     openableUrl,
@@ -160,9 +171,12 @@ if (import.meta.env.MODE === 'test') {
     savePage,
     saveSettings,
     setPagePinned,
+    sortFlags,
     sortOrderBetween,
     sortPages,
+    splitTagInput,
     suggestTitle,
+    tagFromSavedUrl,
     typeOfUrl,
     updatePage,
     withLatest,
