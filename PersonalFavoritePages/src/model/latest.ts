@@ -110,7 +110,7 @@ export function openableUrl(url: string): string {
  * @param url A sanitized URL.
  * @return Still in sanitizeUrl's canonical form.
  */
-export function withLatest(url: string, on: boolean): string {
+export function withLatest<T extends string>(url: T, on: boolean): T {
   const kind = latestKind(url);
   if (!kind || (!on && !isLatest(url))) return url;
   const next = new URL(url);
@@ -121,5 +121,6 @@ export function withLatest(url: string, on: boolean): string {
   } else {
     next.searchParams.delete('page');
   }
-  return next.href;
+  // The result keeps sanitizeUrl's canonical form, so it is still a T.
+  return next.href as T;
 }

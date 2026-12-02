@@ -39,9 +39,23 @@ export interface Hotkey {
   shiftKey: boolean;
 }
 
+/** The sort modes of the list. */
+export type SortMode = 'custom' | 'created' | 'title' | 'type';
+/** A sort direction. */
+export type SortDir = 'asc' | 'desc';
+
+/** The settings in effect. */
+export interface Settings {
+  hotkeySave: Hotkey;
+  hotkeyList: Hotkey;
+  defaultSort: SortMode;
+  defaultSortDir: SortDir;
+  showMemoBand: boolean;
+}
+
 // The hotkeys are fixed (Resolved 57); only the order is ever stored
 // (readSettings).
-export const DEFAULT_SETTINGS = Object.freeze({
+export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   hotkeySave: Object.freeze({code: 'KeyB', shiftKey: true}),
   hotkeyList: Object.freeze({code: 'KeyL', shiftKey: true}),
   defaultSort: 'custom',
@@ -51,6 +65,18 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // off.
   showMemoBand: true,
 });
+
+/** Sort modes; `dir` is the natural direction a mode starts in. */
+export const SORT_MODES: readonly {
+  value: SortMode;
+  label: string;
+  dir: SortDir;
+}[] = Object.freeze([
+  {value: 'custom', label: 'Custom order', dir: 'asc'},
+  {value: 'created', label: 'Date added', dir: 'desc'},
+  {value: 'title', label: 'Title', dir: 'asc'},
+  {value: 'type', label: 'Type', dir: 'asc'},
+]);
 
 // --- Save-scope rules (PLAN D13, Resolved 11) -----------------------------
 // Removed from every saved URL. api_key / login authenticate a request on
