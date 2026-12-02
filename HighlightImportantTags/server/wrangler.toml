@@ -3,11 +3,11 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
-# Created with `wrangler d1 create hit`; put the id it prints here.
+# Created with `wrangler d1 create hit` on 2026-12-02.
 [[d1_databases]]
 binding = "DB"
 database_name = "hit"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "92b28404-e57b-466f-92ad-864bad4c623d"
 migrations_dir = "migrations"
 
 [vars]
