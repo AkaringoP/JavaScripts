@@ -290,26 +290,32 @@ test('a topic or report counts as saved whatever page or date it shows',
           'an exact match comes first');
     });
 
-test('settings: only a known order is kept, damage falls back', async () => {
+test('settings: only the order and the memo band switch are kept, damage ' +
+    'falls back', async () => {
   const indexedDB = new IDBFactory();
   const {pfp} = storage({indexedDB});
   const read = (row) => plain(pfp.probe('readSettings')(row));
   const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
+  assert.equal(defaults.showMemoBand, true, 'the band is on by default');
   for (const damaged of [null, [], 'x', {defaultSort: 'nope',
-    defaultSortDir: 'up', hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
+    defaultSortDir: 'up', showMemoBand: 'no',
+    hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
     assert.deepEqual(read(damaged), defaults);
   }
-  assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc'}),
-      {...defaults, defaultSort: 'title', defaultSortDir: 'desc'});
+  assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
+    showMemoBand: false}), {...defaults, defaultSort: 'title',
+    defaultSortDir: 'desc', showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSort: 'type'});
+  await pfp.probe('saveSettings')({showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
   const other = storage({indexedDB}).pfp;
-  assert.deepEqual(plain(await other.probe('getSettings')()),
-      {...defaults, defaultSort: 'type', defaultSortDir: 'desc'});
+  assert.deepEqual(plain(await other.probe('getSettings')()), {...defaults,
+    defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false});
   const row = await pfp.probe('withStore')('settings', 'readonly',
       (store) => pfp.probe('requestToPromise')(store.get('global')));
   assert.deepEqual(plain(row.value),
-      {defaultSort: 'type', defaultSortDir: 'desc'}, 'nothing else stored');
+      {defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false},
+      'nothing else stored');
 });
 
 test('the daily alias check is claimed once a day per account', async () => {
