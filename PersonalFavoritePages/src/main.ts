@@ -130,6 +130,14 @@ import {
 import {
   isPlainObject,
 } from './model/json';
+import {
+  app,
+  overlays,
+  stateRefreshers,
+  overlayClosers,
+  runAll,
+  notifyPagesChanged,
+} from './registry';
 
 // ==========================================================================
 // === Model (PLAN D2, D3, D13) =============================================
@@ -363,11 +371,9 @@ function describeError(err) {
 
 /** Set while a dialog is being prepared, so a double press opens one. */
 let saveDialogPending = false;
-/** @type {?function(): void} Tears down the open save dialog. */
-let activeDialogClose = null;
 
 function closeSaveDialog() {
-  if (activeDialogClose) activeDialogClose();
+  if (overlays.dialogClose) overlays.dialogClose();
 }
 
 /**
@@ -435,14 +441,14 @@ function openModal({heading, body, buttons, onClose, closeText = 'Cancel'}) {
     if (!overlay.isConnected) return;
     stopFitting();
     overlay.remove();
-    activeDialogClose = null;
+    overlays.dialogClose = null;
     if (onClose) onClose();
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
       returnFocus.focus({preventScroll: true});
     }
   }
 
-  activeDialogClose = close;
+  overlays.dialogClose = close;
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   // The first control that shows (a hidden file input cannot take it).
@@ -781,7 +787,7 @@ function renderSaveDialog(user, {url, title, memo, existing, editable}) {
     checkSeq++;
     stopFitting();
     overlay.remove();
-    activeDialogClose = null;
+    overlays.dialogClose = null;
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
       returnFocus.focus({preventScroll: true});
     }
@@ -791,7 +797,7 @@ function renderSaveDialog(user, {url, title, memo, existing, editable}) {
   setMessage(urlError, urlError.textContent);
   setMessage(formError, '');
   updateButtons();
-  activeDialogClose = close;
+  overlays.dialogClose = close;
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   titleInput.focus();
@@ -802,15 +808,9 @@ function renderSaveDialog(user, {url, title, memo, existing, editable}) {
 // === Quick-jump popover (PLAN D7) =========================================
 // ==========================================================================
 
-/**
- * Tears down the open popover.
- * @type {?function({leaveHistory?: boolean}=): void}
- */
-let activePopoverClose = null;
-
 /** For pagehide and bfcache restores: never touches the history. */
 function closePopover() {
-  if (activePopoverClose) activePopoverClose({leaveHistory: true});
+  if (overlays.popoverClose) overlays.popoverClose({leaveHistory: true});
 }
 
 /**
@@ -953,7 +953,7 @@ function renderPopover(user, {drawer, focusFilter}) {
 
   async function load() {
     try {
-      await settingsReady;
+      await app.settingsReady;
       ({mode, dir} = defaultOrder());
       showOrder();
       pages = sortPages(await listPages(user.id), mode, dir);
@@ -1215,7 +1215,7 @@ function renderPopover(user, {drawer, focusFilter}) {
     stopFitting();
     window.removeEventListener('popstate', onPopState);
     overlay.remove();
-    activePopoverClose = null;
+    overlays.popoverClose = null;
     if (historyEntry && !leaveHistory) {
       historyEntry = false;
       history.back();
@@ -1227,7 +1227,7 @@ function renderPopover(user, {drawer, focusFilter}) {
 
   setMessage('');
   showOrder();
-  activePopoverClose = close;
+  overlays.popoverClose = close;
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   if (drawer) {
@@ -1331,14 +1331,6 @@ function addSwipeToClose(panel, onClose) {
 // === Hotkeys (PLAN D7) ====================================================
 // ==========================================================================
 
-/** Settings in effect; replaced once the stored ones have loaded. */
-/**
- * @type {{hotkeySave: !Hotkey, hotkeyList: !Hotkey, defaultSort: string,
- *     defaultSortDir: string, showMemoBand: boolean}}
- */
-let settings = DEFAULT_SETTINGS;
-/** Settles once `settings` holds the stored values (or the defaults). */
-let settingsReady = Promise.resolve();
 
 /**
  * Which setting holds each hotkey, and what it does. `run` returns whether
@@ -1386,7 +1378,7 @@ function isHotkeyEvent(event) {
 function onGlobalKeydown(event) {
   if (!isHotkeyEvent(event)) return;
   const action = HOTKEY_ACTIONS.find(
-      ({settingKey}) => matchesHotkey(event, settings[settingKey]));
+      ({settingKey}) => matchesHotkey(event, app.settings[settingKey]));
   if (action && action.run()) event.preventDefault();
 }
 
@@ -1442,7 +1434,7 @@ async function quickSaveCurrentPage() {
 
 async function loadSettings() {
   try {
-    settings = await getSettings();
+    app.settings = await getSettings();
   } catch (err) {
     console.warn(LOG_PREFIX, 'settings unavailable, using defaults', err);
   }
@@ -1598,9 +1590,9 @@ function sortPages(pages, mode, dir) {
  * @return {{mode: string, dir: string}}
  */
 function defaultOrder() {
-  const known = SORT_MODES.some(({value}) => value === settings.defaultSort);
-  const mode = known ? settings.defaultSort : SORT_MODES[0].value;
-  return {mode, dir: mode === 'custom' ? 'asc' : settings.defaultSortDir};
+  const known = SORT_MODES.some(({value}) => value === app.settings.defaultSort);
+  const mode = known ? app.settings.defaultSort : SORT_MODES[0].value;
+  return {mode, dir: mode === 'custom' ? 'asc' : app.settings.defaultSortDir};
 }
 
 /**
@@ -1611,7 +1603,7 @@ function defaultOrder() {
  * @param {string} dir 'asc' or 'desc'.
  */
 function rememberOrder(mode, dir) {
-  settings = {...settings, defaultSort: mode, defaultSortDir: dir};
+  app.settings = {...app.settings, defaultSort: mode, defaultSortDir: dir};
   saveSettings({defaultSort: mode, defaultSortDir: dir}).catch(
       (err) => console.warn(LOG_PREFIX, 'could not save the order', err));
 }
@@ -1619,7 +1611,7 @@ function rememberOrder(mode, dir) {
 /** @return {string} What an account with no saved pages is told. */
 function emptyListMessage() {
   return 'No favorite pages yet. Press ' +
-      `${formatHotkey(settings.hotkeySave)} on any page to save it.`;
+      `${formatHotkey(app.settings.hotkeySave)} on any page to save it.`;
 }
 
 /**
@@ -1765,7 +1757,7 @@ async function initListPage(user) {
     // Before the wait, so the header does not shift once the list shows.
     initListSubnav(user);
     initImportDrop(user);
-    await settingsReady;
+    await app.settingsReady;
     const view = createListView(user);
     root.replaceChildren(view.element);
     stateRefreshers.add(view.reload);
@@ -3304,15 +3296,15 @@ async function openExportDialog(user) {
  */
 async function openHelpDialog() {
   if (isOverlayOpen()) return;
-  await settingsReady;
+  await app.settingsReady;
   const memoBandBox = makeElement('input', {
-    type: 'checkbox', name: 'memo-band', checked: settings.showMemoBand,
+    type: 'checkbox', name: 'memo-band', checked: app.settings.showMemoBand,
     onchange: () => {
       const show = memoBandBox.checked;
-      settings = {...settings, showMemoBand: show};
+      app.settings = {...app.settings, showMemoBand: show};
       saveSettings({showMemoBand: show}).catch((err) => {
         console.error(LOG_PREFIX, err);
-        settings = {...settings, showMemoBand: !show};
+        app.settings = {...app.settings, showMemoBand: !show};
         memoBandBox.checked = !show;
         showToast(describeError(err), {error: true});
       });
@@ -3331,7 +3323,7 @@ async function openHelpDialog() {
     body: [makeElement('div', {className: 'pfp-help'}, [
       section('Saving a page', [
         item('The bookmark in the navbar (or ',
-            ...hotkeyKeys(settings.hotkeySave), ') saves the page you ' +
+            ...hotkeyKeys(app.settings.hotkeySave), ') saves the page you ' +
             'are on, with a title and a memo; on a saved page it edits it.'),
         item('Double-click it (or hold it on a phone) to save at once, ' +
             'without the dialog.'),
@@ -3345,7 +3337,7 @@ async function openHelpDialog() {
       ]),
       section('Finding a page', [
         item('The list button in the navbar (or ',
-            ...hotkeyKeys(settings.hotkeyList), ') opens the quick ' +
+            ...hotkeyKeys(app.settings.hotkeyList), ') opens the quick ' +
             'panel: type to filter, ↑ ↓ and Enter to open, Shift+Enter ' +
             'for a new tab.'),
         item('This page lists everything: filter it (',
@@ -4263,7 +4255,7 @@ async function addShortcutsBox(root) {
       (node) => node.textContent.trim() === 'Favorite Groups');
   // Any other dialog: not the shortcuts.
   if (!heading || !heading.parentElement) return;
-  await settingsReady;
+  await app.settingsReady;
   if (root.querySelector(`.${SHORTCUTS_SECTION_CLASS}`)) return;
   const item = (hotkey, text) =>
     makeElement('li', {}, [...hotkeyKeys(hotkey), ` ${text}`]);
@@ -4272,8 +4264,8 @@ async function addShortcutsBox(root) {
   }, [
     makeElement('h2', {text: 'Favorite Pages'}),
     makeElement('ul', {className: 'space-y-2'}, [
-      item(settings.hotkeySave, 'Save this page (or edit it)'),
-      item(settings.hotkeyList, 'Open the Favorite Pages panel'),
+      item(app.settings.hotkeySave, 'Save this page (or edit it)'),
+      item(app.settings.hotkeyList, 'Open the Favorite Pages panel'),
       item(EXPORT_HOTKEY, 'Export (list page)'),
       item(IMPORT_HOTKEY, 'Import (list page)'),
     ]),
@@ -4354,7 +4346,7 @@ function trackCurrentPage(user, button) {
     }
     showSavedState(
         button, saved !== null, checked.ok ? null : checked.reason);
-    await settingsReady;
+    await app.settingsReady;
     showMemoBand(saved ? saved.memo : '');
   };
   stateRefreshers.add(update);
@@ -4499,9 +4491,9 @@ function initNavItem(user) {
       panelPointer = '';
     },
   }, [makeIcon('list')]);
-  settingsReady.then(() => {
+  app.settingsReady.then(() => {
     panelButton.title = 'Open the Favorite Pages panel ' +
-        `(${formatHotkey(settings.hotkeyList)})`;
+        `(${formatHotkey(app.settings.hotkeyList)})`;
   });
   // Desktop: save, panel, link (Resolved 38, 39). The phone menu moves the
   // panel button to the row's right end with CSS order.
@@ -4601,7 +4593,7 @@ function createMemoBand() {
  *     saved.
  */
 function showMemoBand(memo) {
-  if (!memo || memoBandHidden || !settings.showMemoBand) {
+  if (!memo || memoBandHidden || !app.settings.showMemoBand) {
     if (memoBand) memoBand.element.remove();
     return;
   }
@@ -5138,31 +5130,6 @@ function openLatestReport() {
 // ==========================================================================
 // === Lifecycle (PLAN D11, Resolved 16) ====================================
 // ==========================================================================
-// Danbooru has no Turbo: every navigation is a full page load, so init()
-// runs once per page. Back/forward can restore a page from the bfcache with
-// its DOM as it was left; the hooks below re-sync it.
-
-/** UI that shows saved state registers here to be re-read on restore. */
-const stateRefreshers = new Set();
-/** Transient UI (dialogs, popovers, toasts) registers its close here. */
-const overlayClosers = new Set();
-
-/** @param {!Set<function(): void>} callbacks */
-function runAll(callbacks) {
-  for (const callback of callbacks) {
-    try {
-      callback();
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-    }
-  }
-}
-
-/** Re-syncs every saved-state indicator after the list changed. */
-function notifyPagesChanged() {
-  runAll(stateRefreshers);
-}
-
 function init() {
   overlayClosers.add(closeSaveDialog);
   overlayClosers.add(closePopover);
@@ -5170,7 +5137,7 @@ function init() {
   // Registered on JSON documents too, so the save key can explain why it
   // does nothing there.
   document.addEventListener('keydown', onGlobalKeydown);
-  settingsReady = loadSettings();
+  app.settingsReady = loadSettings();
   if (!isHtmlDocument()) return;
   ensureStyles();
   const user = getCurrentUser();
