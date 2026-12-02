@@ -1,0 +1,428 @@
+// Tag memo flags (A2.8-A2.10, A2.12): the row's flags, their states and
+// how they answer the pointer and the keyboard.
+// - Named (raised 4px, the name line under the row): a mouse over it or
+//   keyboard focus; on a touch screen the first tap.
+// - Open (raised 8px, the memo panel under the row): a click or Enter; on
+//   a touch screen a second tap on the named flag. One at a time. It
+//   closes on its flag again or the panel's close button, never on a tap
+//   elsewhere.
+// - Scrubbing (touch only): resting ~300ms on a flag, then sliding, names
+//   the flag under the finger; the one let go of stays named.
+// - The row scrolls sideways when it overflows: the wheel turns into
+//   sideways scrolling until an end is reached, and cut-off ends fade.
+import {flagLabel} from '../features/tag-memo/parse';
+import {flagMeta, makeMemoPanel} from '../features/tag-memo/panel';
+import type {PanelFlag} from '../features/tag-memo/panel';
+import type {UserId} from '../model/user';
+import {makeElement} from '../ui/dom';
+import {makeIcon} from '../ui/icons';
+
+/** A tap moves no further and lasts no longer (DanbooruInsights' tap). */
+const TAP_MOVE_PX = 15;
+const TAP_MS = 600;
+/** Resting this long on a flag starts scrubbing. */
+const SCRUB_HOLD_MS = 300;
+/** Near the row's ends while scrubbing, the row scrolls this fast. */
+const SCRUB_EDGE_PX = 28;
+const SCRUB_SCROLL_PX = 6;
+
+/** One flag: a tag in the box that has memos. */
+export type Flag = PanelFlag;
+
+/** The row and how to draw flags in it. */
+export interface FlagRow {
+  element: HTMLElement;
+  render: (flags: readonly Flag[]) => void;
+}
+
+/** A pointer pressed on a flag, until it lifts. */
+interface Press {
+  pointerId: number;
+  pointerType: string;
+  x: number;
+  y: number;
+  at: number;
+  moved: boolean;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/**
+ * @param flag
+ * @return Its button: the category cap (with the count when two pages
+ *     hold memos for it) over the film with the tag's first characters.
+ */
+function makeFlag(flag: Flag): HTMLElement {
+  const count = flag.memos.length;
+  return makeElement(
+    'button',
+    {
+      // Never `submit`: the flags sit inside the upload and edit forms.
+      type: 'button',
+      className: 'pfp-flag',
+      'data-category': flag.category ?? 'unknown',
+      'data-tag': flag.tag,
+      'aria-label': `Memo for ${flag.tag}`,
+      'aria-expanded': 'false',
+      // Pressing a flag keeps the tag box's focus and caret.
+      onmousedown: (event: MouseEvent) => event.preventDefault(),
+    },
+    [
+      makeElement('span', {
+        className: 'pfp-flag-cap',
+        text: count > 1 ? String(count) : '',
+      }),
+      makeElement('span', {
+        className: 'pfp-flag-label',
+        text: flagLabel(flag.tag),
+      }),
+    ],
+  );
+}
+
+/**
+ * @param userId
+ * @param field The tag box.
+ * @return The row: a bookmark, the flags on their baseline, the name line
+ *     and the memo panel.
+ */
+export function createFlagRow(
+  userId: UserId,
+  field: HTMLTextAreaElement,
+): FlagRow {
+  let flags: readonly Flag[] = [];
+  let named: string | null = null;
+  let open: string | null = null;
+  /** How the last flag was pressed: the name line's hint follows it. */
+  let lastPointer = 'mouse';
+  let press: Press | null = null;
+  let scrubbing: {pointerId: number; x: number; frame: number} | null = null;
+  /** The click that follows a scrub, or a press that was no tap. */
+  let skipClick = false;
+  /** When the last touch or pen press ended. */
+  let touchEndedAt = 0;
+  let drawn = '';
+
+  const strip = makeElement('div', {
+    className: 'pfp-flag-strip',
+    role: 'group',
+    'aria-label': 'Favorite Pages memos for these tags',
+  });
+  const nameLine = makeElement('div', {
+    className: 'pfp-flag-name-line',
+    hidden: true,
+  });
+  const panelSlot = makeElement('div', {className: 'pfp-flag-panel-slot'});
+  const element = makeElement(
+    'div',
+    {id: 'pfp-tag-flags', className: 'pfp-tag-flags', hidden: true},
+    [
+      makeElement('div', {className: 'pfp-flag-row'}, [
+        makeIcon('bookmark'),
+        strip,
+      ]),
+      nameLine,
+      panelSlot,
+    ],
+  );
+
+  const flagOf = (tag: string | null) =>
+    tag === null ? undefined : flags.find(flag => flag.tag === tag);
+  const buttonOf = (tag: string | null) =>
+    [...strip.querySelectorAll<HTMLElement>('.pfp-flag')].find(
+      button => button.dataset.tag === tag,
+    );
+  const flagAt = (target: EventTarget | null) =>
+    target instanceof Element ? target.closest<HTMLElement>('.pfp-flag') : null;
+
+  /** Scrolls the row, not the page, until the flag is in view. */
+  function reveal(tag: string | null) {
+    const button = buttonOf(tag);
+    if (!button) return;
+    const left = button.offsetLeft;
+    const right = left + button.offsetWidth;
+    if (left < strip.scrollLeft) {
+      strip.scrollLeft = left;
+    } else if (right > strip.scrollLeft + strip.clientWidth) {
+      strip.scrollLeft = right - strip.clientWidth;
+    }
+    fade();
+  }
+
+  /** Fades the ends the row's scrolling has cut off. */
+  function fade() {
+    const max = strip.scrollWidth - strip.clientWidth;
+    strip.classList.toggle('pfp-fade-start', max > 0 && strip.scrollLeft > 0);
+    strip.classList.toggle(
+      'pfp-fade-end',
+      max > 0 && strip.scrollLeft < max - 1,
+    );
+  }
+
+  /** Puts the flags, the name line and the panel in their states. */
+  function show({rebuildPanel = false} = {}) {
+    for (const button of strip.querySelectorAll<HTMLElement>('.pfp-flag')) {
+      const tag = button.dataset.tag;
+      button.dataset.state =
+        tag === open ? 'open' : tag === named ? 'named' : '';
+      button.setAttribute('aria-expanded', String(tag === open));
+    }
+    const name = flagOf(named);
+    nameLine.hidden = !name || named === open;
+    if (name && named !== open) {
+      nameLine.replaceChildren(
+        makeElement('strong', {
+          className: 'pfp-flag-name',
+          'data-category': name.category ?? 'unknown',
+          text: name.tag,
+        }),
+        ' ',
+        makeElement('span', {className: 'pfp-flag-meta', text: flagMeta(name)}),
+        makeElement('span', {
+          className: 'pfp-flag-hint',
+          text:
+            lastPointer === 'mouse'
+              ? 'Click to read the memo'
+              : 'Tap again to read the memo',
+        }),
+      );
+    }
+    const openFlag = flagOf(open);
+    if (!openFlag) {
+      panelSlot.replaceChildren();
+    } else if (rebuildPanel || !panelSlot.firstChild) {
+      panelSlot.replaceChildren(
+        makeMemoPanel(openFlag, {userId, field, close: () => setOpen(null)}),
+      );
+    }
+  }
+
+  function setNamed(tag: string | null) {
+    if (tag === named) return;
+    named = tag;
+    show();
+    reveal(tag);
+  }
+
+  function setOpen(tag: string | null) {
+    open = tag;
+    if (tag !== null) named = tag;
+    show({rebuildPanel: true});
+    reveal(tag);
+  }
+
+  // --- Mouse and keyboard (A2.8) ---
+  strip.addEventListener('pointerover', event => {
+    const button = flagAt(event.target);
+    if (button && event.pointerType === 'mouse') {
+      setNamed(button.dataset.tag!);
+    }
+  });
+  strip.addEventListener('pointerout', event => {
+    const button = flagAt(event.target);
+    if (
+      button &&
+      event.pointerType === 'mouse' &&
+      !button.contains(event.relatedTarget as Node | null) &&
+      named === button.dataset.tag &&
+      document.activeElement !== button
+    ) {
+      setNamed(null);
+    }
+  });
+  strip.addEventListener('focusin', event => {
+    const button = flagAt(event.target);
+    // Focus a tap brings is the tap's business (first names, second opens).
+    if (button && Date.now() - touchEndedAt > TAP_MS) {
+      setNamed(button.dataset.tag!);
+    }
+  });
+  strip.addEventListener('focusout', event => {
+    const button = flagAt(event.target);
+    if (button && named === button.dataset.tag) setNamed(null);
+  });
+
+  // --- Touch: two taps (A2.9) and scrubbing (A2.10) ---
+  strip.addEventListener('pointerdown', event => {
+    const button = flagAt(event.target);
+    if (!button || event.isPrimary === false) return;
+    lastPointer = event.pointerType || 'mouse';
+    press = {
+      pointerId: event.pointerId,
+      pointerType: lastPointer,
+      x: event.clientX,
+      y: event.clientY,
+      at: Date.now(),
+      moved: false,
+      timer:
+        lastPointer === 'mouse'
+          ? undefined
+          : setTimeout(() => startScrub(button), SCRUB_HOLD_MS),
+    };
+  });
+
+  function startScrub(button: HTMLElement) {
+    if (!press || press.moved) return;
+    scrubbing = {pointerId: press.pointerId, x: press.x, frame: 0};
+    setNamed(button.dataset.tag!);
+    scrubbing.frame = requestAnimationFrame(edgeScroll);
+  }
+
+  /** Names the flag under the finger. */
+  function scrubTo(x: number, y: number) {
+    const button = flagAt(document.elementFromPoint?.(x, y) ?? null);
+    if (button && strip.contains(button)) setNamed(button.dataset.tag!);
+  }
+
+  /** Near an end of the row, scrubbing scrolls it. */
+  function edgeScroll() {
+    if (!scrubbing) return;
+    const box = strip.getBoundingClientRect();
+    if (scrubbing.x < box.left + SCRUB_EDGE_PX) {
+      strip.scrollLeft -= SCRUB_SCROLL_PX;
+    } else if (scrubbing.x > box.right - SCRUB_EDGE_PX) {
+      strip.scrollLeft += SCRUB_SCROLL_PX;
+    }
+    fade();
+    scrubbing.frame = requestAnimationFrame(edgeScroll);
+  }
+
+  function endPress() {
+    if (press) clearTimeout(press.timer);
+    if (press && press.pointerType !== 'mouse') touchEndedAt = Date.now();
+    press = null;
+    if (scrubbing) {
+      cancelAnimationFrame(scrubbing.frame);
+      scrubbing = null;
+      skipClick = true;
+    }
+  }
+
+  document.addEventListener('pointermove', event => {
+    if (!press || event.pointerId !== press.pointerId) return;
+    if (scrubbing) {
+      scrubbing.x = event.clientX;
+      scrubTo(event.clientX, event.clientY);
+      return;
+    }
+    if (
+      Math.hypot(event.clientX - press.x, event.clientY - press.y) > TAP_MOVE_PX
+    ) {
+      press.moved = true;
+      clearTimeout(press.timer);
+    }
+  });
+  document.addEventListener('pointerup', event => {
+    if (!press || event.pointerId !== press.pointerId) return;
+    // A press too long or too far is no tap (TapTracker, 15px / 600ms).
+    if (
+      press.pointerType !== 'mouse' &&
+      (press.moved || Date.now() - press.at > TAP_MS)
+    ) {
+      skipClick = true;
+    }
+    endPress();
+  });
+  document.addEventListener('pointercancel', event => {
+    // The browser took the press for a sideways scroll of the row.
+    if (press && event.pointerId === press.pointerId) {
+      skipClick = true;
+      endPress();
+    }
+  });
+  // Once scrubbing, the finger's moves name flags instead of scrolling;
+  // before that the row scrolls sideways (touch-action: pan-x).
+  strip.addEventListener(
+    'touchmove',
+    event => {
+      if (scrubbing) event.preventDefault();
+    },
+    {passive: false},
+  );
+  strip.addEventListener('contextmenu', event => {
+    if (press && press.pointerType !== 'mouse') event.preventDefault();
+  });
+
+  strip.addEventListener('click', event => {
+    const button = flagAt(event.target);
+    if (!button) return;
+    const tag = button.dataset.tag!;
+    if (skipClick) {
+      skipClick = false;
+      return;
+    }
+    const touch = lastPointer !== 'mouse' && event.detail > 0;
+    if (!touch) {
+      // Mouse, Enter or Space: open, or close an open one.
+      setOpen(open === tag ? null : tag);
+    } else if (open === tag) {
+      setOpen(null);
+      setNamed(null);
+    } else if (named === tag) {
+      setOpen(tag);
+    } else {
+      setNamed(tag);
+    }
+  });
+
+  // A tap anywhere else puts a named flag down (an open panel stays). The
+  // tap itself goes on to whatever it was meant for.
+  document.addEventListener(
+    'pointerdown',
+    event => {
+      if (
+        event.pointerType !== 'mouse' &&
+        named !== null &&
+        named !== open &&
+        !element.contains(event.target as Node)
+      ) {
+        setNamed(null);
+      }
+    },
+    true,
+  );
+
+  // --- Sideways scrolling (A2.12) ---
+  strip.addEventListener(
+    'wheel',
+    event => {
+      const max = strip.scrollWidth - strip.clientWidth;
+      if (max <= 0 || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) {
+        return;
+      }
+      const atEnd =
+        (event.deltaY < 0 && strip.scrollLeft <= 0) ||
+        (event.deltaY > 0 && strip.scrollLeft >= max - 1);
+      // At an end the page scrolls on, as it would without the row.
+      if (atEnd) return;
+      event.preventDefault();
+      strip.scrollLeft += event.deltaY;
+      fade();
+    },
+    {passive: false},
+  );
+  strip.addEventListener('scroll', fade, {passive: true});
+
+  return {
+    element,
+    render(next) {
+      // Redrawn only when something shown changed, so a flag being
+      // pressed or hovered is not replaced under the pointer.
+      const key = JSON.stringify(
+        next.map(f => [f.tag, f.category, f.memos.map(m => m.page.id)]),
+      );
+      if (key === drawn) return;
+      drawn = key;
+      const before = new Set(flags.map(flag => flag.tag));
+      flags = next;
+      if (!flagOf(named)) named = null;
+      if (!flagOf(open)) open = null;
+      element.hidden = flags.length === 0;
+      strip.replaceChildren(...flags.map(makeFlag));
+      show({rebuildPanel: true});
+      // A flag that just appeared comes into view.
+      const added = flags.find(flag => !before.has(flag.tag));
+      reveal(added ? added.tag : open);
+      fade();
+    },
+  };
+}

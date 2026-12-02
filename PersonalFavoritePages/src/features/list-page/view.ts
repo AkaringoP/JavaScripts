@@ -9,12 +9,12 @@ import {isPinned} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
 import type {User} from '../../model/user';
-import {notifyPagesChanged} from '../../registry';
-import {deletePage, listPages, setPagePinned} from '../../storage/pages';
+import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
 import {showToast} from '../../ui/toast';
 import {emptyListMessage, rememberOrder} from '../order';
+import {removeSavedPage} from '../remove-page';
 import {openSaveDialog} from '../save-dialog';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
@@ -456,17 +456,7 @@ export function createListView(user: User): ListView {
   }
 
   async function removePage(page: ActiveRecord): Promise<void> {
-    if (!window.confirm(`Remove "${page.title}" from Favorite Pages?`)) {
-      return;
-    }
-    try {
-      await deletePage(user.id, page.id);
-      showToast('Removed from Favorite Pages.');
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-      showToast(describeError(err), {error: true});
-    }
-    notifyPagesChanged();
+    await removeSavedPage(user.id, page);
   }
 
   /**

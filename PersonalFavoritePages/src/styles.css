@@ -1659,6 +1659,7 @@
 }
 
 .pfp-flag-strip {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -1667,10 +1668,11 @@
   padding-top: 10px;
   border-bottom: 1px solid var(--default-border-color);
   overflow-x: auto;
+  /* Sideways swipes scroll the row; a resting finger scrubs it. */
+  touch-action: pan-x;
 }
 
 .pfp-tag-flags .pfp-flag {
-  --pfp-flag-color: var(--muted-text-color);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -1689,6 +1691,10 @@
   font: inherit;
   overflow: hidden;
   cursor: pointer;
+  transition: transform 120ms ease;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .pfp-tag-flags .pfp-flag:hover,
@@ -1710,25 +1716,10 @@
   }
 }
 
-.pfp-tag-flags .pfp-flag[data-category="0"] {
-  --pfp-flag-color: var(--general-tag-color);
-}
 
-.pfp-tag-flags .pfp-flag[data-category="1"] {
-  --pfp-flag-color: var(--artist-tag-color);
-}
 
-.pfp-tag-flags .pfp-flag[data-category="3"] {
-  --pfp-flag-color: var(--copyright-tag-color);
-}
 
-.pfp-tag-flags .pfp-flag[data-category="4"] {
-  --pfp-flag-color: var(--character-tag-color);
-}
 
-.pfp-tag-flags .pfp-flag[data-category="5"] {
-  --pfp-flag-color: var(--meta-tag-color);
-}
 
 .pfp-flag-cap {
   flex: none;
@@ -1752,4 +1743,193 @@
   font-size: 11px;
   line-height: 1;
   white-space: nowrap;
+}
+
+.pfp-tag-flags [data-category] {
+  --pfp-flag-color: var(--muted-text-color);
+}
+
+.pfp-tag-flags [data-category="0"] {
+  --pfp-flag-color: var(--general-tag-color);
+}
+
+.pfp-tag-flags [data-category="1"] {
+  --pfp-flag-color: var(--artist-tag-color);
+}
+
+.pfp-tag-flags [data-category="3"] {
+  --pfp-flag-color: var(--copyright-tag-color);
+}
+
+.pfp-tag-flags [data-category="4"] {
+  --pfp-flag-color: var(--character-tag-color);
+}
+
+.pfp-tag-flags [data-category="5"] {
+  --pfp-flag-color: var(--meta-tag-color);
+}
+
+/* States: named (a mouse over it, focus, a first tap, scrubbing) and open
+   (its memo below). Placed after :hover so they win. */
+.pfp-tag-flags .pfp-flag[data-state="named"] {
+  transform: translateY(-4px);
+  border-color: var(--pfp-flag-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pfp-flag-color) 35%, transparent);
+}
+
+.pfp-tag-flags .pfp-flag[data-state="open"] {
+  transform: translateY(-8px);
+  border-color: var(--pfp-flag-color);
+  background: color-mix(in srgb, var(--pfp-flag-color) 34%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pfp-tag-flags .pfp-flag {
+    transition: none;
+  }
+}
+
+/* The row's cut-off ends fade (a mask, so it suits any background). */
+.pfp-flag-strip.pfp-fade-start {
+  mask-image: linear-gradient(to right, transparent, black 24px);
+}
+
+.pfp-flag-strip.pfp-fade-end {
+  mask-image: linear-gradient(to left, transparent, black 24px);
+}
+
+.pfp-flag-strip.pfp-fade-start.pfp-fade-end {
+  mask-image: linear-gradient(to right, transparent, black 24px,
+      black calc(100% - 24px), transparent);
+}
+
+.pfp-flag-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--pfp-flag-color);
+}
+
+.pfp-flag-name[data-category="unknown"] {
+  color: var(--text-color);
+}
+
+.pfp-flag-meta,
+.pfp-flag-hint {
+  color: var(--muted-text-color);
+  font-size: 11px;
+}
+
+.pfp-flag-name-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.pfp-flag-name-line[hidden] {
+  display: none;
+}
+
+.pfp-flag-hint {
+  margin-left: auto;
+}
+
+/* The memo panel: under the row, not a dialog. */
+.pfp-flag-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 6px 10px 12px;
+  border: 1px solid var(--default-border-color);
+  border-radius: 6px;
+  background: var(--card-background-color);
+}
+
+.pfp-flag-panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.pfp-flag-panel-head .pfp-flag-name {
+  flex: 1 1 auto;
+}
+
+.pfp-flag-memo {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pfp-flag-memo-text {
+  margin: 0;
+  color: var(--text-color);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.pfp-flag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  font-size: 12px;
+}
+
+.pfp-flag-panel button.pfp-flag-action,
+.pfp-flag-panel a.pfp-flag-action,
+.pfp-flag-panel button.pfp-flag-close {
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--link-color);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pfp-flag-panel button.pfp-flag-action:hover,
+.pfp-flag-panel a.pfp-flag-action:hover {
+  background: transparent;
+  color: var(--link-hover-color);
+}
+
+.pfp-flag-panel button.pfp-flag-remove {
+  margin-left: auto;
+  color: var(--error-color);
+}
+
+.pfp-flag-panel button.pfp-flag-remove:hover {
+  color: var(--error-hover-color);
+}
+
+.pfp-flag-panel button.pfp-flag-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 36px;
+  padding: 0;
+  color: var(--muted-text-color);
+}
+
+.pfp-flag-panel .pfp-flag-close .pfp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.pfp-flag-panel button:focus-visible,
+.pfp-flag-panel a:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
 }

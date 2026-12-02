@@ -13,23 +13,16 @@ import {
   lookUpCategories,
 } from '../features/tag-memo/memo-index';
 import type {TagMemo} from '../features/tag-memo/memo-index';
-import {
-  flagLabel,
-  matchMemos,
-  sortFlags,
-  splitTagInput,
-} from '../features/tag-memo/parse';
+import {matchMemos, sortFlags, splitTagInput} from '../features/tag-memo/parse';
 import type {User} from '../model/user';
 import {stateRefreshers} from '../registry';
 import {readTagCache} from '../storage/tag-cache';
-import {makeElement} from '../ui/dom';
-import {makeIcon} from '../ui/icons';
+import {createFlagRow} from './tag-flag-row';
 
 const TAG_FIELD = '#post_tag_string';
 const RELATED_TAGS = '#related-tags-container';
 const TAG_COUNTER = `[data-tag-counter][data-for="${TAG_FIELD}"]`;
 const EDIT_DIALOG = '#edit-dialog';
-const ROW_ID = 'pfp-tag-flags';
 /** Typing settles for this long before the flags follow. */
 const INPUT_DELAY_MS = 150;
 /**
@@ -37,20 +30,6 @@ const INPUT_DELAY_MS = 150;
  * event reports (another script setting the value, a form reset).
  */
 const POLL_MS = 1000;
-
-/** One flag: a tag in the box that has memos. */
-export interface Flag {
-  tag: string;
-  /** TAG_CATEGORY, or null while unknown (a neutral flag). */
-  category: number | null;
-  memos: readonly TagMemo[];
-}
-
-/** The row and how to draw flags in it. */
-interface FlagRow {
-  element: HTMLElement;
-  render: (flags: readonly Flag[]) => void;
-}
 
 /**
  * @param root
@@ -67,74 +46,6 @@ function categoriesOnPage(root: ParentNode): Map<string, number> {
     if (match && tag && !found.has(tag)) found.set(tag, Number(match[1]));
   }
   return found;
-}
-
-/**
- * @param flag
- * @return Its button: the category cap (with the count when two pages
- *     hold memos for it) over the film with the tag's first characters.
- */
-function makeFlag(flag: Flag): HTMLElement {
-  const count = flag.memos.length;
-  return makeElement(
-    'button',
-    {
-      // Never `submit`: the flags sit inside the upload and edit forms.
-      type: 'button',
-      className: 'pfp-flag',
-      'data-category': flag.category === null ? 'unknown' : flag.category,
-      'data-tag': flag.tag,
-      title: flag.tag,
-      'aria-label': `Memo for ${flag.tag}`,
-      'aria-expanded': 'false',
-      // Pressing a flag keeps the tag box's focus and caret.
-      onmousedown: (event: MouseEvent) => event.preventDefault(),
-    },
-    [
-      makeElement('span', {
-        className: 'pfp-flag-cap',
-        text: count > 1 ? String(count) : '',
-      }),
-      makeElement('span', {
-        className: 'pfp-flag-label',
-        text: flagLabel(flag.tag),
-      }),
-    ],
-  );
-}
-
-/** @return The row: a bookmark, then the flags standing on a baseline. */
-function createFlagRow(): FlagRow {
-  const strip = makeElement('div', {
-    className: 'pfp-flag-strip',
-    role: 'group',
-    'aria-label': 'Favorite Pages memos for these tags',
-  });
-  const element = makeElement(
-    'div',
-    {id: ROW_ID, className: 'pfp-tag-flags', hidden: true},
-    [
-      makeElement('div', {className: 'pfp-flag-row'}, [
-        makeIcon('bookmark'),
-        strip,
-      ]),
-    ],
-  );
-  let drawn = '';
-  return {
-    element,
-    render(flags) {
-      // Redrawn only when something shown changed, so a flag being
-      // pressed or hovered is not replaced under the pointer.
-      const key = JSON.stringify(
-        flags.map(f => [f.tag, f.category, f.memos.map(m => m.page.id)]),
-      );
-      if (key === drawn) return;
-      drawn = key;
-      element.hidden = flags.length === 0;
-      strip.replaceChildren(...flags.map(makeFlag));
-    },
-  };
 }
 
 /**
@@ -164,7 +75,7 @@ export function initTagFlags(user: User): void {
     console.warn(LOG_PREFIX, 'no #related-tags-container: memo flags left out');
     return;
   }
-  const row = createFlagRow();
+  const row = createFlagRow(user.id, field);
   placeRow(row.element, field);
 
   let index = new Map<string, TagMemo[]>();
