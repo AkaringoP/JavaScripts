@@ -58,7 +58,7 @@ export async function buildMemoIndex(
  * @return Name by id: cached ones, then the rest in one lookup (cached
  *     for next time). A failed lookup leaves those artists unnamed.
  */
-async function artistNames(
+export async function artistNames(
   userId: UserId,
   ids: number[],
   now: number,

@@ -125,6 +125,17 @@
   white-space: nowrap;
 }
 
+.pfp-field-note {
+  margin: 0;
+  color: var(--muted-text-color);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+
+.pfp-field-note[hidden] {
+  display: none;
+}
+
 .pfp-field-error,
 .pfp-form-error {
   margin: 0;

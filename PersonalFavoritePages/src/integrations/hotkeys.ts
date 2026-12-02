@@ -3,6 +3,7 @@ import {LIST_HOTKEY, LOG_PREFIX, REJECT_MESSAGES, SAVE_HOTKEY} from '../config';
 import type {Hotkey} from '../config';
 import {openPopover} from '../features/popover';
 import {openSaveDialog} from '../features/save-dialog';
+import {tellArtistTwin} from '../features/tag-memo/artist-twin';
 import {getCurrentUser} from '../model/user';
 import {suggestTitle} from '../model/title';
 import {app, notifyPagesChanged} from '../registry';
@@ -70,12 +71,14 @@ export async function quickSaveCurrentPage(): Promise<boolean> {
       saveCurrentPage();
       return false;
     }
-    await savePage(user.id, {
+    const saved = await savePage(user.id, {
       url: defaultSaveUrl(checked.url),
       title: suggestTitle(checked.url),
     });
     showToast('Saved to Favorite Pages.');
     notifyPagesChanged();
+    // No dialog to say it before: the toast says it after (A2).
+    void tellArtistTwin(user.id, saved.url);
     return true;
   } catch (err) {
     console.error(LOG_PREFIX, err);

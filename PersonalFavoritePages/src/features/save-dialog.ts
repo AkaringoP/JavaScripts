@@ -32,6 +32,7 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {findArtistTwin, twinMessage} from './tag-memo/artist-twin';
 import {tagFromSavedUrl} from './tag-memo/parse';
 
 /** Set while a dialog is being prepared, so a double press opens one. */
@@ -192,6 +193,13 @@ function renderSaveDialog(
     makeElement('span', {className: 'pfp-url-text', text: shownPath});
   const typeChip = makeElement('span', {className: 'pfp-chip'});
   const urlError = makeElement('p', {className: 'pfp-field-error'});
+  // An artist's other page saved already (A2): said before saving, never
+  // refused (user request, 2026-12-02).
+  const twinNote = makeElement('p', {
+    className: 'pfp-field-note',
+    'aria-live': 'polite',
+    hidden: true,
+  });
   // Shown for forum topics and reports only (latestKind); ticked when the
   // URL asks for the newest page or the latest end date.
   const latestBox = makeElement('input', {
@@ -278,6 +286,7 @@ function renderSaveDialog(
         makeElement('span', {className: 'pfp-url-row'}, [urlView, typeChip]),
         urlError,
       ),
+      twinNote,
       // Outside the URL field: an editable one is itself a <label>.
       latestField,
       tagMemoField,
@@ -312,6 +321,7 @@ function renderSaveDialog(
   // page's own URL, or openSaveDialog found nothing saved under it).
   let checkedUrl: SanitizedUrl | null = null;
   let checkSeq = 0;
+  let twinSeq = 0;
   let checkTimer: ReturnType<typeof setTimeout> | number = 0;
   let busy = false;
 
@@ -363,10 +373,28 @@ function renderSaveDialog(
     scheduleUrlCheck();
   }
 
+  /**
+   * Shows whether the artist's other page is saved; new pages only.
+   * @param url Null hides the note.
+   */
+  function checkTwin(url: SanitizedUrl | null) {
+    const seq = ++twinSeq;
+    twinNote.hidden = true;
+    if (isEdit || url === null) return;
+    findArtistTwin(user.id, url, Date.now())
+      .then(twin => {
+        if (seq !== twinSeq || !twin) return;
+        twinNote.textContent = twinMessage(twin);
+        twinNote.hidden = false;
+      })
+      .catch(err => console.warn(LOG_PREFIX, 'artist twin check failed', err));
+  }
+
   function scheduleUrlCheck() {
     clearTimeout(checkTimer);
     const seq = ++checkSeq;
     checkedUrl = null;
+    checkTwin(null);
     const candidate = applyGate();
     updateButtons();
     if (candidate === null) return;
@@ -384,6 +412,7 @@ function renderSaveDialog(
       setMessage(urlError, message);
       if (!message) checkedUrl = candidate;
       updateButtons();
+      if (!message) checkTwin(candidate);
     }, URL_CHECK_DELAY_MS);
   }
 
@@ -469,6 +498,7 @@ function renderSaveDialog(
   }
 
   checkedUrl = applyGate();
+  checkTwin(checkedUrl);
   setMessage(urlError, urlError.textContent);
   setMessage(formError, '');
   updateButtons();
