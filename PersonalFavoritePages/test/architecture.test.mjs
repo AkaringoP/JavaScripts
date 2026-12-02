@@ -173,6 +173,33 @@ test('no innerHTML, no @ts-nocheck', () => {
   assert.deepEqual(found, []);
 });
 
+/** Each brand, and the one module whose gate may make it. */
+const BRAND_MAKERS = new Map([
+  ['SanitizedUrl', 'model/url.ts'],  // sanitizeUrl
+  ['UserId', 'model/user.ts'],  // getCurrentUser
+]);
+
+test('a brand is cast to only by its gate', () => {
+  const found = [];
+  for (const file of files) {
+    const source = parsed.get(file);
+    const walk = (node) => {
+      if ((ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+          ts.isTypeReferenceNode(node.type) &&
+          ts.isIdentifier(node.type.typeName)) {
+        const maker = BRAND_MAKERS.get(node.type.typeName.text);
+        if (maker && maker !== file) {
+          const {line} = source.getLineAndCharacterOfPosition(node.getStart());
+          found.push(`${file}:${line + 1} as ${node.type.typeName.text}`);
+        }
+      }
+      ts.forEachChild(node, walk);
+    };
+    walk(source);
+  }
+  assert.deepEqual(found, []);
+});
+
 test('fetch only in the modules that make the two requests', () => {
   const found = new Set();
   for (const file of files) {

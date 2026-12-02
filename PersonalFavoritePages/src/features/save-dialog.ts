@@ -55,7 +55,7 @@ export async function openSaveDialog({
   memo = '',
   editable = false,
 }: {
-  url?: string;
+  url?: SanitizedUrl | '';
   title?: string;
   memo?: string;
   editable?: boolean;
@@ -65,12 +65,10 @@ export async function openSaveDialog({
   if (!url && !editable) return;
   saveDialogPending = true;
   try {
-    const existing = url
-      ? await findSavedPage(user.id, url as SanitizedUrl)
-      : null;
+    const existing = url ? await findSavedPage(user.id, url) : null;
     if (!isOverlayOpen()) {
       renderSaveDialog(user, {
-        url: url as SanitizedUrl,
+        url,
         title,
         memo,
         existing,

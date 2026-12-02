@@ -14,7 +14,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 | LocateInGallery | JS | None (single file) | Gallery page location finder |
 | MobileNoteAssist | JS | None (single file) | Mobile note assistant *(moved to AkaringoP/Danbooru-Mobile-Note-Assist — `.user.js` retained as transition stub for legacy install URL)* |
 | NextRandomPost | JS | None (single file) | Random post navigation |
-| PersonalFavoritePages | JS | None (single file) | Per-account list of saved Danbooru pages in IndexedDB: memos, pins, custom order, quick panel, export / import (see `PersonalFavoritePages/CLAUDE.md`) |
+| PersonalFavoritePages | TS | Vite + vite-plugin-monkey | Per-account list of saved Danbooru pages in IndexedDB: memos, pins, custom order, quick panel, export / import (see `PersonalFavoritePages/CLAUDE.md`) |
 | PixivSearchAndUpload | TS | Vite + vite-plugin-monkey | Runs on pixiv's mobile pages; Danbooru-presence bars and an upload button. Also on Danbooru's upload pages, for the notice when an upload from pixiv is sniped. Phones only for now; the built `.user.js` is committed (see `PixivSearchAndUpload/CLAUDE.md`) |
 | PostTimeline | JS | None (single file) | Post timeline (source publish date, asset upload, post creation) |
 | XSearchAndUpload | JS | None (single file) | Runs on x.com / twitter.com; Danbooru-presence bar under tweet images and one-click upload button. Also on Danbooru's upload pages, for the notice when an upload from X is sniped |
@@ -23,7 +23,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 - All scripts are Tampermonkey userscripts
 - Browser environment only (Node.js APIs unavailable)
 - JS projects: single `.user.js` file output (no bundler)
-- TS projects (DanbooruInsights, GroupingTags, PixivSearchAndUpload): built with Vite, output to `dist/` directory. PixivSearchAndUpload also copies its bundle next to its sources and commits it
+- TS projects (DanbooruInsights, GroupingTags, PersonalFavoritePages, PixivSearchAndUpload): built with Vite, output to `dist/` directory. PixivSearchAndUpload also copies its bundle next to its sources and commits it
 
 ## Code Style
 - JavaScript: Follow [GJS (Google JavaScript Style Guide)](https://google.github.io/styleguide/jsguide.html)

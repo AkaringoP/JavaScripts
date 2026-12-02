@@ -1,6 +1,6 @@
 import {defineConfig} from 'vite';
 import monkey from 'vite-plugin-monkey';
-import {APP_VERSION} from './src/version';
+import {APP_VERSION} from './src/version.ts';
 
 const RAW_URL = 'https://github.com/AkaringoP/JavaScripts/raw/refs/heads';
 
