@@ -7,7 +7,6 @@ import {exposeForTests} from './debug';
 
 import {
   LOG_PREFIX,
-  SITE_HOST,
   SITE_ORIGIN,
   LIST_PATH,
   DB_NAME,
@@ -22,21 +21,10 @@ import {
   SORT_STEP,
   TOMBSTONE_TTL_MS,
   DEFAULT_SETTINGS,
-  STRIPPED_PARAMS,
-  TOKEN_PARAMS,
-  POST_DETAIL_PATTERN,
-  DATA_EXTENSION_PATTERN,
-  ACCOUNT_SUBPAGES,
   SAVABLE_FORM_PATTERN,
-  DENY_RULES,
   ERROR_ACTIONS,
   FORM_ACTIONS,
   REJECT_MESSAGES,
-  ITEM_TYPES,
-  POST_SEARCH_PATTERN,
-  PLURAL_PATH_PATTERN,
-  SINGULAR_LIST_PATHS,
-  NOT_LIST_PATTERN,
   TITLE_SUFFIX_PATTERN,
   FORUM_TOPIC_PATTERN,
   LATEST_PAGE,
@@ -66,8 +54,6 @@ import {
   IMPORT_LIST_MAX,
   IMPORT_PASTE_DELAY_MS,
   IMPORT_REASONS,
-  PATH_KEEP_ENCODED,
-  QUERY_KEEP_ENCODED,
   STYLE_ID,
   LIST_CLOAK_ID,
   LIST_CLOAK_CSS,
@@ -96,6 +82,12 @@ import {
   URL_CHECK_DELAY_MS,
 } from './config';
 import GLOBAL_CSS from './styles.css?inline';
+import {
+  sanitizeUrl,
+  decodeReadable,
+  toSitePath,
+  classify,
+} from './model/url';
 
 // ==========================================================================
 // === Storage (IndexedDB, PLAN D1) =========================================
@@ -634,16 +626,6 @@ async function restoreAliasCheckTime(userId, time) {
 // ==========================================================================
 
 /**
- * Result of the save gate: `url` is set when ok, otherwise `reason` holds a
- * REJECT_MESSAGES key.
- * @typedef {{
- *   ok: boolean,
- *   url?: string,
- *   reason?: string,
- * }} UrlCheck
- */
-
-/**
  * Reads the logged-in account from Danbooru's body attributes. Logged-out
  * pages carry the string "null" (Resolved 1, 15).
  * @return {?{id: number, name: string}}
@@ -653,84 +635,6 @@ function getCurrentUser() {
   const id = Number(data && data.currentUserId);
   if (!Number.isSafeInteger(id) || id <= 0) return null;
   return {id, name: data.currentUserName || ''};
-}
-
-/**
- * The single gate every saved URL passes through (PLAN D13): same-site
- * check, deny rules, and clean-up into one canonical form. Query strings
- * are always re-serialized so equal searches compare equal.
- * @param {*} input An absolute URL or a site-relative path.
- * @return {!UrlCheck}
- */
-function sanitizeUrl(input) {
-  const text = String(input == null ? '' : input).trim();
-  if (!text) return {ok: false, reason: 'invalid'};
-  let url;
-  try {
-    url = new URL(text, SITE_ORIGIN);
-  } catch (err) {
-    return {ok: false, reason: 'invalid'};
-  }
-  if (url.protocol === 'http:' && url.host === SITE_HOST) {
-    url.protocol = 'https:';
-  }
-  // The scheme as well: a blob: URL made on the site has the site's
-  // origin, yet is no Danbooru page (Resolved 60).
-  if (url.protocol !== 'https:' || url.origin !== SITE_ORIGIN) {
-    return {ok: false, reason: 'external'};
-  }
-  if (TOKEN_PARAMS.some((name) => url.searchParams.has(name))) {
-    return {ok: false, reason: 'token'};
-  }
-  // One canonical path for '/wiki_pages/help:home' and
-  // '/wiki_pages/help%3Ahome' (the setter re-encodes what it must).
-  url.pathname = decodeReadable(url.pathname, PATH_KEEP_ENCODED);
-  const path = url.pathname.replace(DATA_EXTENSION_PATTERN, '');
-  const rule = DENY_RULES.find(({pattern, except}) =>
-    pattern.test(path) && !(except && except.test(path)));
-  if (rule) return {ok: false, reason: rule.reason};
-
-  const isPostDetail = POST_DETAIL_PATTERN.test(url.pathname);
-  const kept = [...url.searchParams].filter(([name, value]) =>
-    !STRIPPED_PARAMS.has(name) &&
-    !(isPostDetail && name === 'q') &&
-    !(name.startsWith('search[') && value.trim() === ''));
-  url.search = new URLSearchParams(kept).toString();
-  url.hash = '';
-  url.username = '';
-  url.password = '';
-  return {ok: true, url: url.href};
-}
-
-/**
- * Decodes percent-escapes so a URL part reads naturally, except the
- * characters in `keepEncoded`.
- * @param {string} text
- * @param {!RegExp} keepEncoded A global character-class pattern.
- * @return {string}
- */
-function decodeReadable(text, keepEncoded) {
-  return text.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-    try {
-      return decodeURIComponent(run)
-          .replace(keepEncoded, (char) => encodeURIComponent(char));
-    } catch (err) {
-      return run;  // Not valid UTF-8: leave it as it was.
-    }
-  });
-}
-
-/**
- * The site-relative "internal link" form of a saved URL, as shown in the
- * UI (e.g. /posts?tags=user:AkaringoP). Feeding it back to sanitizeUrl
- * gives the same saved URL.
- * @param {string} url An absolute same-site URL.
- * @return {string}
- */
-function toSitePath(url) {
-  const {pathname, search} = new URL(url, SITE_ORIGIN);
-  return decodeReadable(pathname, PATH_KEEP_ENCODED) +
-      decodeReadable(search, QUERY_KEEP_ENCODED);
 }
 
 /**
@@ -757,27 +661,6 @@ function checkCurrentPage() {
     return {ok: false, reason: 'form'};
   }
   return checked;
-}
-
-/**
- * Type of a saved URL: 'api', a single-record type (ITEM_TYPES),
- * 'post-search', 'list' (search results and other index pages) or
- * 'other' (PLAN D3, Resolved 24).
- * @param {string} url An absolute or site-relative URL.
- * @return {string}
- */
-function classify(url) {
-  const {pathname, searchParams} = new URL(url, SITE_ORIGIN);
-  if (DATA_EXTENSION_PATTERN.test(pathname)) return 'api';
-  const path = pathname.replace(/\/+$/, '') || '/';
-  const item = ITEM_TYPES.find(([, pattern]) => pattern.test(path));
-  if (item) return item[0];
-  if (POST_SEARCH_PATTERN.test(path)) return 'post-search';
-  const hasSearch =
-      [...searchParams.keys()].some((name) => name.startsWith('search['));
-  const isIndex = SINGULAR_LIST_PATHS.has(path) ||
-      (PLURAL_PATH_PATTERN.test(path) && !NOT_LIST_PATTERN.test(path));
-  return hasSearch || isIndex ? 'list' : 'other';
 }
 
 /**

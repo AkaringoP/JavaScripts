@@ -71,9 +71,15 @@ export const ACCOUNT_SUBPAGES =
 // often kept with a prefilled query such as ?url= or ?dmail[to_name]=
 // (Resolved 19).
 export const SAVABLE_FORM_PATTERN = /^\/(?:uploads|dmails)\/new$/;
+/** A save-scope rule: paths it matches (but `except`) are refused. */
+export interface DenyRule {
+  reason: RejectReason;
+  pattern: RegExp;
+  except?: RegExp;
+}
 // Matched against the pathname with any data extension removed, so the
 // .json form of a denied page is denied too.
-export const DENY_RULES = Object.freeze([
+export const DENY_RULES: readonly DenyRule[] = Object.freeze([
   {reason: 'token', pattern: /^\/password_reset(?:\/|$)/},
   {reason: 'auth', pattern: /^\/(?:login|logout|session)(?:\/|$)/},
   {
@@ -94,6 +100,8 @@ export const ERROR_ACTIONS = new Set(['not-found', 'error']);
 // failed submit re-renders the form at the collection URL (Resolved 17).
 export const FORM_ACTIONS = new Set(['new', 'edit', 'create', 'update']);
 
+/** Why a URL or page cannot be saved: a REJECT_MESSAGES key. */
+export type RejectReason = keyof typeof REJECT_MESSAGES;
 /** User-facing text for every rejection reason. */
 export const REJECT_MESSAGES = Object.freeze({
   invalid: 'Not a valid URL.',
@@ -111,19 +119,17 @@ export const REJECT_MESSAGES = Object.freeze({
 // Page types (PLAN D3, Resolved 24). Danbooru's API help: an index (list)
 // is a plural collection path without an id, a show (single record) adds
 // the id, and searches go in search[...] parameters.
-/**
- * Single records; first match wins.
- * @type {!ReadonlyArray<[string, !RegExp]>}
- */
-export const ITEM_TYPES = Object.freeze([
-  ['post', /^\/posts\/\d+$/],
-  ['pool', /^\/pools\/\d+$/],
-  ['wiki', /^\/wiki_pages\/[^/]+$/],
-  ['artist', /^\/artists\/\d+$/],
-  ['forum', /^\/forum_(?:topics|posts)\/\d+$/],
-  ['user', /^\/(?:users\/\d+|profile)$/],
-  ['comment', /^\/comments\/\d+$/],
-]);
+/** Single records, as [type, path pattern]; first match wins. */
+export const ITEM_TYPES: ReadonlyArray<readonly [string, RegExp]> =
+  Object.freeze([
+    ['post', /^\/posts\/\d+$/],
+    ['pool', /^\/pools\/\d+$/],
+    ['wiki', /^\/wiki_pages\/[^/]+$/],
+    ['artist', /^\/artists\/\d+$/],
+    ['forum', /^\/forum_(?:topics|posts)\/\d+$/],
+    ['user', /^\/(?:users\/\d+|profile)$/],
+    ['comment', /^\/comments\/\d+$/],
+  ]);
 /** The post search, kept apart from other lists as the most saved one. */
 export const POST_SEARCH_PATTERN = /^\/(?:posts)?$/;
 /** Index routes end in a plural collection name. */
