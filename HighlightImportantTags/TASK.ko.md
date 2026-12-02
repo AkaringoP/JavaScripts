@@ -133,6 +133,8 @@ HighlightImportantTags/
     src/index.ts                       라우팅, 응답
     src/rules.ts                       칸 규칙 (순수 함수)
     src/store.ts                       D1 읽기·쓰기, 쓰기 하나당 batch 하나
+    src/limits.ts                      동결, 차단, 유저별 제한
+    src/writes.ts                      쓰기 경로: 토큰, 제한, Danbooru, store
     src/auth.ts                        챌린지, DMail 확인, 토큰
     src/danbooru.ts                    Danbooru 호출 두 가지
     test/*.test.ts                     vitest + @cloudflare/vitest-plugin
@@ -676,7 +678,7 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   응답은 `created_at`을 유저의 시간대(`+09:00`)로, 익명 응답은 `-05:00`으로 줌. 시각은 문자열이 아니라
   시점(`Date.parse`)으로 비교할 것.
 - [ ] **B. 빈 Worker 배포** (`wrangler deploy`), 호스트명 기록.
-- [ ] **C. Worker → Danbooru.** 배포된 Worker에서 `/posts/1.json?only=id,uploader_id,tag_string`과
+- [x] **C. Worker → Danbooru.** 2026-12-02, user agent에 운영자를 넣은 뒤 통과. 배포된 Worker에서 `/posts/1.json?only=id,uploader_id,tag_string`과
   확인 A의 DMail URL을, 용도를 알 수 있는 `User-Agent`로 조회. 둘 다 200이어야 함. Cloudflare가 막으면
   설계를 바꾸기 전에 `cf-ray` id를 가지고 관리자에게 문의(forum #464592).
 
@@ -694,8 +696,9 @@ D1이 보장하는 것(Cloudflare 문서, 2026-12-01 검색): 데이터베이스
   답변, 2026-12-02: 호스팅 업체(Cloudflare Workers 포함)에서의 API 사용에 관한 nonamethanks의 포럼 글 안내.
   user agent에 운영자 계정 id를 `user #<id>` 형태로 넣을 것(예: `MyDanbooruBot/0.1.0; user #123`). 남의 id를
   쓰면 IP 대역 전체가 차단됨. 그래도 막히면 봇, user agent, 호스팅 업체를 보내면 허용 목록에 추가해 줌.
-  Worker는 이제 `HighlightImportantTags/0.1.0; user #<OPERATOR_USER_ID>`를 보냄(`wrangler.toml`). 다음: 이
-  user agent로 테스트 Worker를 다시 실행.
+  Worker는 이제 `HighlightImportantTags/0.1.0; user #<OPERATOR_USER_ID>`를 보냄(`wrangler.toml`).
+
+  재실행, 2026-12-02, `HighlightImportantTags/0.1.0; user #701499`: `200`. 통과.
 - [ ] **D. 유저스크립트 → Worker.** 포스트 페이지에서 `GM_xmlhttpRequest`로 Worker를 호출하는 세 줄짜리
   스크립트가 Tampermonkey와 Violentmonkey, 데스크톱과 모바일에서 동작.
 
@@ -727,8 +730,9 @@ A가 실패하면 4장을 대체 방안으로 바꿉니다. C가 실패하고 �
 - [x] `auth.ts`와 테스트: 챌린지와 토큰 왕복, 만료, 변조. DMail 확인이 `from_id != to_id`, 틀리거나 낡은
   챌린지, 다른 유저용 챌린지를 거부. 너무 새 계정. IP별·유저 id별 시도 제한이 Danbooru 호출 전에 확인됨.
 - [x] `danbooru.ts`, fetch 모킹: 404, 403, Cloudflare 확인 페이지(`cf-mitigated`), 5xx, 네트워크 오류나 타임아웃.
-- [ ] 엔드포인트와 입력 검증. 완료: `GET /v1/posts/{id}`, `…/history`, `POST /v1/auth/challenge`,
-  `POST /v1/auth/verify`. 남은 것: `caller()`, `checkWrite()`, store를 엮는 쓰기 경로. Danbooru의 `getPost`가 필요.
+- [x] 엔드포인트와 입력 검증: `GET /v1/posts/{id}`, `…/history`, `POST /v1/auth/challenge`,
+  `POST /v1/auth/verify`, `POST /v1/posts/{id}/tags`(`writes.ts`). 오류 본문은 `{error, message, …, state}`,
+  성공은 상태 자체.
 - [x] "1시간 창"과 테스트: 되돌리기가 소유자, 날짜, 종류를 복원. 1시간 이후, 다른 유저가 그 태그를 바꾼
   뒤, 남이 업로더 지정을 되돌리려는 경우에는 복원 없음. 이력 묶기와 최종 결과 없는 묶음.
 - [x] "트랜잭션과 동시성"의 규칙과 테스트: 이력 없는 지정이나 그 반대가 없음, 실패한 문장이 아무것도 남기지
@@ -741,6 +745,8 @@ A가 실패하면 4장을 대체 방안으로 바꿉니다. C가 실패하고 �
 코딩하며 정한 것(위에 명시되지 않은 것):
 
 - 관리자는 유저별 제한과 동결에 걸리지 않음.
+- 일반 쓰기 경로에서의 관리자 권한(아무 지정이나 해제, 제한 면제)도 하루 안에 발급된 토큰이 필요. 그보다 오래된
+  토큰이면 관리자도 일반 유저로 동작.
 - 인증 시도는 거절된 것을 포함해 모두 IP별 제한에 셈. 막힌 상태에서 계속 시도하면 막힘이 이어짐.
 - Danbooru에서 밴된 계정은 인증 시 `dmail_rejected`. 밴된 유저는 애초에 DMail을 보낼 수 없으므로, 그 사이에
   밴된 경우만 해당.

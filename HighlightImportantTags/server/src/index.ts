@@ -1,13 +1,14 @@
 /**
- * @fileoverview Entry point of the hit-api Worker: the read routes and the
- * two verification routes. The write routes come next (TASK.md, Phase 1).
+ * @fileoverview Entry point of the hit-api Worker. Routes are listed in
+ * TASK.md, section 5, "Endpoints".
  */
 
-import {adminIds, issueChallenge, verify} from './auth';
+import {adminIds, caller, issueChallenge, verify} from './auth';
 import {Danbooru, danbooruClient} from './danbooru';
 import {readHistory, readState} from './store';
+import {handleWrite} from './writes';
 
-const POST_ROUTE = /^\/v1\/posts\/(\d{1,10})(\/history)?$/;
+const POST_ROUTE = /^\/v1\/posts\/(\d{1,10})(\/history|\/tags)?$/;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -94,13 +95,29 @@ export async function handle(
   }
 
   const match = POST_ROUTE.exec(url.pathname);
-  if (request.method !== 'GET' || match === null) {
-    return fail(404, 'not_found');
-  }
+  const route = `${request.method} ${match?.[2] ?? ''}`;
+  if (match === null) return fail(404, 'not_found');
   const postId = Number(match[1]);
-  return match[2]
-    ? json(await readHistory(env.DB, postId))
-    : json(await readState(env.DB, postId));
+  switch (route) {
+    case 'GET ':
+      return json(await readState(env.DB, postId));
+    case 'GET /history':
+      return json(await readHistory(env.DB, postId));
+    case 'POST /tags': {
+      const admins = adminIds(env.ADMIN_USER_IDS);
+      const who = await caller(request, env.TOKEN_SECRET, admins, now);
+      return handleWrite(
+        env.DB,
+        deps.danbooru,
+        who,
+        postId,
+        await body(request),
+        now,
+      );
+    }
+    default:
+      return fail(404, 'not_found');
+  }
 }
 
 export default {
