@@ -41,6 +41,19 @@ test('the published header keeps what tells installs apart', () => {
       new RegExp(`APP_VERSION = '${published.version[0]}'`));
 });
 
+test('the old install path hands installs over to the build branch', () => {
+  // The transition release (T2T): an install from the old path takes it as
+  // an update, then updates from the build branch to the release there.
+  const v1 = header(read('../PersonalFavoritePages.user.js'));
+  const published = header(read('../dist/PersonalFavoritePages.user.js'));
+  assert.deepEqual(v1.updateURL, published.updateURL);
+  assert.deepEqual(v1.downloadURL, published.downloadURL);
+  const parts = (version) => version.split('.').map(Number);
+  const [old, release] = [parts(v1.version[0]), parts(published.version[0])];
+  const diff = release.map((n, i) => n - (old[i] ?? 0)).find((d) => d !== 0);
+  assert.ok(diff > 0, `${v1.version[0]} < ${published.version[0]}`);
+});
+
 test('the script loads and the probe reaches its scope', () => {
   const {probe} = loadScript();
   assert.equal(typeof probe('makeElement'), 'function');
