@@ -4,7 +4,7 @@
 
 A userscript that keeps a per-account list of Danbooru **pages** (searches, wiki pages, forum topics, reports, users, API addresses…) with a title, a memo, pins and a custom order. `@grant none`, `@run-at document-start`, `danbooru.donmai.us` only.
 
-**v2 is TypeScript** (phase 2): strict sources in `src/`, one module per responsibility (Code Structure), built by Vite (vite-plugin-monkey) into the one-file bundle `dist/PersonalFavoritePages.user.js` and published from the `build` branch (Build and Deploy). `PersonalFavoritePages.user.js` at the package root is the v1.x release at the old install path: frozen at 1.1.0 until the transition release (T2T) changes its two URL lines, then kept so installs that have not moved yet still find it.
+**v2 is TypeScript** (phase 2): strict sources in `src/`, one module per responsibility (Code Structure), built by Vite (vite-plugin-monkey) into the one-file bundle `dist/PersonalFavoritePages.user.js` and published from the `build` branch (Build and Deploy). `PersonalFavoritePages.user.js` at the package root is the transition release (v1.1.1) at the old install path: the v1.1.0 body with its update URLs pointing at the build branch, so a 1.x install updates to it and then to the release there.
 
 - **Storage**: the browser's IndexedDB on the Danbooru origin, separately per account (`body[data-current-user-id]`). Nothing leaves the browser except two same-origin Danbooru requests (see Key Design Decisions).
 - **Entry points**: navbar save button (`Shift+B`; double-click / long-press saves without the dialog), navbar panel button (`Shift+L` popover; a drawer on phones), a forum post's or comment's `…` menu, the list page's **New**, the site map and the profile statistics row.
@@ -83,7 +83,7 @@ Comments cite `Resolved N` and `PLAN Dn` from the design log, and `T2.x` for whe
 - **Three builds** (`vite build --mode …`): production → `dist/PersonalFavoritePages.user.js`, update and download URLs on the `build` branch; development (`npm run build:dev`) → `dist/dev/`, named "(dev)" with its own namespace so it installs beside the release, URLs on `testbuild`, version `APP_VERSION.<UTC yyyymmddhhmm>`; test (`npm run build:test`) → `test/.out/`, with the test hook. `build.cssMinify: false` keeps `src/styles.css` as written.
 - **Release**: merging to `main` runs `build.yml`; its `build-personalfavoritepages` job (lint, type check, tests, build) uploads the bundle and `deploy` publishes it to the `build` branch together with GroupingTags (`force_orphan`, so `deploy` waits for both). The release URL is `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/build/PersonalFavoritePages.user.js`.
 - **Development builds**: `.github/workflows/pfp-testbuild.yml` (see Working Principles).
-- **The old install path** (`PersonalFavoritePages/PersonalFavoritePages.user.js` on `main`) is not built. Do not delete it: installs that have not moved yet get the transition release (T2T) from it.
+- **The old install path** (`PersonalFavoritePages/PersonalFavoritePages.user.js` on `main`) is not built and never changes again: it is the transition release 1.1.1 (T2T), whose `@updateURL` / `@downloadURL` are the build branch's. Do not delete it: installs that have not checked for updates yet still move over through it. `harness.test.mjs` checks it points where the release is and has the lower version.
 
 ## Evaluator Rubric (run before declaring done)
 
@@ -115,7 +115,7 @@ CI: `build.yml` runs T, L, U and B on pull requests to `main` and pushes to `mai
 PersonalFavoritePages/
 ├── README.md                        # User-facing
 ├── CLAUDE.md                        # This file
-├── PersonalFavoritePages.user.js    # v1.x release at the old install path (frozen until T2T)
+├── PersonalFavoritePages.user.js    # Transition release 1.1.1 at the old install path (never delete)
 ├── src/                             # TypeScript sources (Code Structure) and styles.css
 ├── vite.config.ts                   # Builds and the userscript header (production, development, test)
 ├── package.json / package-lock.json # Vite, gts, TypeScript, jsdom, fake-indexeddb

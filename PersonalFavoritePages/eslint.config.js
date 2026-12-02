@@ -20,8 +20,8 @@ export default defineConfig([
   // Ignore build output and ESLint's own config file (which gts's TS
   // parser tries to parse as a script despite `type: "module"` in
   // package.json). Also left out: the v1.x userscript at the old install
-  // path (kept as it is until the transition release, T2T) and the
-  // node:test suite (plain .mjs in the Google JavaScript style).
+  // path (the transition release, T2T) and the node:test suite (plain .mjs
+  // in the Google JavaScript style).
   {
     ignores: [
       ...gtsIgnores,
