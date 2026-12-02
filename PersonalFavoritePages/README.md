@@ -11,6 +11,7 @@ Danbooru's favorites hold posts, and saved searches hold tag searches. This hold
 - **Save the page you are on** from the navbar or with `Shift+B` — or without any dialog, by double-clicking the button (holding it on a phone).
 - **Find it again** in a quick panel (`Shift+L`) that filters as you type, or on the full list page at `/favorite_pages`.
 - **Arrange it your way**: pin pages to the top, drag them into order, add memos.
+- **See why you saved it**: a saved page shows its memo at the top when you open it.
 - **Take it with you**: export to a file or the clipboard, import on another device or from another user.
 - **Per account**: each Danbooru account you log in with has a list of its own.
 
@@ -27,6 +28,19 @@ A few kinds of page can follow their newest state, set by a box in the save dial
 
 - **Forum topics** can open at their **latest page** (on by default).
 - **Reports** (`/reports/…`) can **end on the latest date**, so a report you saved last month still includes today (on by default when the report already runs up to today).
+
+## The memo on a saved page
+
+When you open a page you saved with a memo, the memo shows in a one-line band at the top of the page. A forum topic saved at its latest page shows it on every page of the topic.
+
+- **Click the band** to read the whole memo, line breaks and all; click again to fold it.
+- **Edit** opens the save dialog for the page, and the band follows what you save.
+- **Hide** puts the band away until you leave the page.
+- **Turning it off**: untick **Show memos on saved pages** at the end of the list page's **Help**.
+
+The band uses the entry the navbar button already looks up, so it adds no storage reads or requests. Memos are shown as plain text: an address in a memo is not turned into a link.
+
+## Refused pages
 
 Pages that make no sense to keep are refused with a short reason: login and account-security pages, editing forms, one-time links, error pages, and other sites. Clutter such as `api_key`, `login`, `commit=Search` and the `z=` search marker is removed from saved addresses, so the same search is never saved twice.
 
@@ -101,6 +115,7 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 ## Changelog
 
+- **v1.1.0** (2026-12-02) — A saved page shows its memo in a band at the top (click for the whole memo, Edit, Hide; off in Help).
 - **v1.0.0** (2026-11-01) — Initial release: saving from the navbar, `Shift+B` or a message's `…` menu; the list page with pins, custom order and bulk removal; the quick panel (`Shift+L`) and phone drawer; Export / Import; latest forum pages and report dates; aliased wiki pages followed.
 
 ## License

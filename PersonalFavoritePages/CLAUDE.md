@@ -6,6 +6,7 @@ A userscript that keeps a per-account list of Danbooru **pages** (searches, wiki
 
 - **Storage**: the browser's IndexedDB on the Danbooru origin, separately per account (`body[data-current-user-id]`). Nothing leaves the browser except two same-origin Danbooru requests (see Key Design Decisions).
 - **Entry points**: navbar save button (`Shift+B`; double-click / long-press saves without the dialog), navbar panel button (`Shift+L` popover; a drawer on phones), a forum post's or comment's `…` menu, the list page's **New**, the site map and the profile statistics row.
+- **Memo band** (v1.1.0): a saved page with a memo shows it in a one-line band at the top of `#page` (click for the whole memo, Edit, Hide); Help's checkbox turns it off.
 - **List page** `/favorite_pages`: a virtual page drawn over Danbooru's own 404 page (there is no such Danbooru route).
 - **Export / Import**: JSON files or clipboard text; Sync (merge your own export) or Add (anything else, only adds).
 
@@ -31,7 +32,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 - **document-start code is minimal**: only the list-page cloak (`LIST_CLOAK_CSS`, lifted in `initListPage`'s `finally`), the tab title, and the latest-forum-page / latest-report redirects run before the DOM exists. Everything else waits for `DOMContentLoaded`. Keep it that way, or the 404 page flashes (Resolved 25).
 - **Hotkeys** match `event.code` (the Korean IME reports ㅠ for Shift+B), skip typing targets, repeats, IME composition and open overlays. Every overlay stops `keydown` propagation so Danbooru's shortcuts and ours never fire behind it.
 - **Colours only from Danbooru's semantic CSS variables** in `GLOBAL_CSS` (G4). The toast alone has system-colour fallbacks, because it also shows on JSON documents where Danbooru's stylesheet is absent.
-- **Danbooru markup the script depends on** (breaks if Danbooru changes it; each place logs a `[PFP]` warning and degrades): `#a-not-found` (404 page), `#nav` / `#main-menu` / `#nav-more`, `table.user-statistics` (Favorite Groups row), `div.popup-menu > ul.popup-menu-content` (tippy takes the `<ul>` on first open, so the item is added on the press; only the menu holding the message's Copy Link — `a.forum-post-copy-link` / `a.comment-copy-link` — counts, because a message being edited also holds the DText editor's own popup menus), `/static/site_map` Profile list, `/static/keyboard_shortcuts` (also loaded into a jQuery UI `.ui-dialog` by the `?` key), the wiki alias notice (`#wiki-page-body > p.fineprint`), Danbooru's paginator classes (its delegated handler on `.paginator-ellipsis` reloads the page, so ours stops propagation).
+- **Danbooru markup the script depends on** (breaks if Danbooru changes it; each place logs a `[PFP]` warning and degrades): `#a-not-found` (404 page), `#nav` / `#main-menu` / `#nav-more`, `#page` (the memo band goes in as its first child; layouts/default.html.erb), `table.user-statistics` (Favorite Groups row), `div.popup-menu > ul.popup-menu-content` (tippy takes the `<ul>` on first open, so the item is added on the press; only the menu holding the message's Copy Link — `a.forum-post-copy-link` / `a.comment-copy-link` — counts, because a message being edited also holds the DText editor's own popup menus), `/static/site_map` Profile list, `/static/keyboard_shortcuts` (also loaded into a jQuery UI `.ui-dialog` by the `?` key), the wiki alias notice (`#wiki-page-body > p.fineprint`), Danbooru's paginator classes (its delegated handler on `.paginator-ellipsis` reloads the page, so ours stops propagation).
 - **Firefox for Android quirks**: `navigator.vibrate` is a no-op (the quick-save flash is the feedback); a tap on empty space is retargeted to a nearby button, so list rows carry an empty click listener.
 
 ## Code Structure
@@ -52,8 +53,9 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 | Import: reading and merging (~5790) | `parseImport`, `readImportedPage`, `countJsonValues`, `planSync`, `planAdd`, `applyImport` |
 | Import: dialog and drop zone (~6228) | `openImportDialog`, `initImportDrop` |
 | Profile row / Shortcuts / Site map (~6558) | `initProfileRow`, `initShortcutsHelp`, `initSiteMapLink` |
-| Navbar item (~6710) | `initNavItem`, `addQuickSave`, saved-state tracking |
-| Message menu item (~6914) | `…` menu item, message title and memo excerpt |
+| Navbar item (~6905) | `initNavItem`, `addQuickSave`, saved-state tracking (`trackCurrentPage`: one lookup for the button and the memo band) |
+| Memo band (~7115) | `showMemoBand`, `createMemoBand` (A1): shut / open, Edit, Hide; redrawn through `stateRefreshers` |
+| Message menu item (~7215) | `…` menu item, message title and memo excerpt |
 | Aliased wiki pages (~7140) | On-visit move, daily list check (`checkWikiAliases`, `fetchAliases`) |
 | Latest forum page / report (~7350) | document-start redirects |
 | Lifecycle (~7419) | `init`, bfcache `pagehide` / `pageshow`, `notifyPagesChanged` |
@@ -62,7 +64,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 
 - **DB** `PersonalFavoritePagesDB` version 1 (the version doubles as the record schema version).
   - `pages` (keyPath `id`): `{id, userId, url, title, memo, type, sortOrder, pinned, createdAt, updatedAt, deletedAt}`. Indexes `by_user`, `by_user_url` (**unique** `[userId, url]`), `by_user_created`, `by_user_order`. `type` is informative; the UI recomputes it from the URL with `classify`.
-  - `settings` (keyPath `key`): `global` = `{defaultSort, defaultSortDir}` only (the hotkeys are fixed), and `aliasCheckedAt:<userId>` = last daily alias check.
+  - `settings` (keyPath `key`): `global` = `{defaultSort, defaultSortDir, showMemoBand}` only (the hotkeys are fixed; `readSettings` passes only known fields, so a new setting is added there and in `saveSettings`), and `aliasCheckedAt:<userId>` = last daily alias check.
 - **Removals are tombstones** (`deletedAt` set) so Sync exports carry them to other devices; purged after 30 days when the list page opens. Saving a removed URL revives its record (same id).
 - **Order**: `sortOrder` with gaps of 1000; a drop takes the midpoint, `renumberAll` re-spaces when gaps run out. New pages go to the top of the unpinned part. **Pinned pages come first in every order** and moves never cross the pinned / unpinned boundary.
 - **Limits**: title 300 / memo 1,000 characters, **10,000 saved pages per account** (imports included, removals not counted).
@@ -76,7 +78,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 - **Aliased wiki pages** (Resolved 49, 51): a saved wiki page for an aliased tag moves to the new tag's wiki when opened, and in a daily list-page check (`/tag_aliases.json`, batched, claimed in one transaction so two tabs ask once). A title the user wrote is kept.
 - **Sync merge** (Resolved 9, D10): per record, the newer `updatedAt` wins (title, memo, order, pin, removal). A page removed here later stays removed; the same URL saved on two devices becomes one record under the id saved first; a URL change that would collide is left out. Add mode ignores pins, removals and ids in the file and adds a block under the pinned pages.
 - **Phones** (Resolved 39, 43–46, 50): ≤ 660px the list becomes cards (round select mark, `⋯` with Edit / Remove, `≡` drag handle on the right); the panel is a right-edge drawer with its own history entry (Back closes it) and swipe-to-close. Dialogs follow the visual viewport (on-screen keyboard, zoom).
-- **No Settings window** (Resolved 57): the order last picked is remembered automatically; the hotkeys are fixed. Storage protection (`navigator.storage.persist()`, only on a button press) lives in Export.
+- **No Settings window** (Resolved 57): the order last picked is remembered automatically; the hotkeys are fixed. Storage protection (`navigator.storage.persist()`, only on a button press) lives in Export; the memo band's switch is the checkbox at the end of Help.
 - **Selection across pages** (Resolved 54): ticking a whole list page offers "Select all N" (Gmail style); unticking any row returns to the visible rows, and removal says how many are out of sight.
 
 ## Evaluator Rubric (run before declaring done)
@@ -94,7 +96,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 
 ## Testing Notes
 
-- **In-repo suite** (`test/`, `npm test`, Node 22 `node:test` + jsdom 25 + fake-indexeddb 6), one file per area: `storage`, `import` (reading, merging, Apply, export round trip), `model`, `alias-latest`, `list-page`, `panel` (popover and drawer), `save` (dialog, navbar, quick save), `menus` (message `…` menu, profile row, site map, shortcuts), `export`, `import-dialog`, `help`, plus `sanitize-url`, `make-element`, `sort-filter`, `export-file-name`, `list-title` and `harness`. About 230 tests in about 12 s. Phase 2 (TypeScript) must keep this suite passing against the bundle.
+- **In-repo suite** (`test/`, `npm test`, Node 22 `node:test` + jsdom 25 + fake-indexeddb 6), one file per area: `storage`, `import` (reading, merging, Apply, export round trip), `model`, `alias-latest`, `list-page`, `panel` (popover and drawer), `save` (dialog, navbar, quick save), `menus` (message `…` menu, profile row, site map, shortcuts), `export`, `import-dialog`, `help`, plus `sanitize-url`, `make-element`, `sort-filter`, `export-file-name`, `list-title`, `memo-band` and `harness`. About 240 tests in about 13 s. Phase 2 (TypeScript) must keep this suite passing against the bundle.
 - **Harness** (`test/harness.mjs`): runs a copy of the script in jsdom with one line added before the document-start code, `window.pfpProbe = (expr) => eval(expr)`. The direct eval sees the script's own scope, so a test reaches any function or constant by name (`probe('sanitizeUrl')`). The release file is never changed; if the marker comment moves, the harness fails loudly. The copy runs inside a function that binds `location` to a stand-in, so `location.replace` / `assign` are recorded in `navigations` instead of leaving the page. Stubs for `fetch` (recorded in `requests`), `confirm` / `prompt` (`dialogs`), the clipboard, `navigator.storage`, `window.open`, blob URLs and the phone layout query. `danbooruBody` and `NOT_FOUND` follow Danbooru's navbar, layout and 404 markup (danbooru/danbooru `bbd9f40`); test files that need more Danbooru markup say which templates they follow. `seededDatabase` gives a page records that are stored before it loads; two loads sharing one `indexedDB` are two tabs (or a reload) of one browser.
 - **Writing tests**: drive the UI through the DOM and assert on the DOM, stored records and the recorded stubs. Use `probe` for setup and for functions without a UI, not for private UI state, so the tests survive the module split. Every task adds tests for what it touches; a test that finds a bug is reported, not left failing.
 - **Out of jsdom's reach**: layout and computed CSS, pointer drags, real touch and the drawer's swipe. Those stay with headless Chrome probes (Playwright is in cloud sessions) and the manual G3 checks.

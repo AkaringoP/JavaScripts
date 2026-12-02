@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Personal Favorite Pages
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.3
+// @version      1.1.0
 // @description  Save frequently used Danbooru pages per account, with memos, a custom order and quick navigation.
 // @author       AkaringoP
 // @license      MIT
@@ -61,6 +61,9 @@
     defaultSort: 'custom',
     // Ignored by the custom order, which has a single direction (PLAN D8).
     defaultSortDir: 'desc',
+    // The memo band over a saved page (A1); Help has the box that turns it
+    // off.
+    showMemoBand: true,
   });
 
   // --- Save-scope rules (PLAN D13, Resolved 11) -----------------------------
@@ -251,6 +254,7 @@
   const NAV_LINK_ID = 'nav-favorite-pages';
   const NAV_SAVE_ID = 'nav-favorite-pages-save';
   const NAV_PANEL_ID = 'nav-favorite-pages-panel';
+  const MEMO_BAND_ID = 'pfp-memo-band';
   /** Danbooru's phone breakpoint (020_base.scss: width <= 660px). */
   const MOBILE_QUERY = '(max-width: 660px)';
   // Danbooru names subnav links subnav-<text> (subnav_link_to).
@@ -957,6 +961,83 @@
 
     .pfp-saved .pfp-bookmark-plus {
       display: none;
+    }
+
+    /* Memo band (A1): a saved page's memo at the top of #page, one line
+       tall until opened. Danbooru's notice colours make it read as a note
+       in every theme; its buttons drop the global button look, as the
+       navbar's do. */
+    .pfp-memo-band {
+      display: flex;
+      align-items: flex-start;
+      gap: 2px;
+      box-sizing: border-box;
+      margin: 0 0 var(--pfp-gap);
+      padding: 2px;
+      border: 1px solid var(--notice-info-border-color);
+      border-radius: var(--pfp-radius);
+      background: var(--notice-info-background);
+      color: var(--text-color);
+      font-size: 0.9em;
+      line-height: 1.5;
+    }
+
+    .pfp-memo-band button {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      margin: 0;
+      padding: 2px 6px;
+      border: 0;
+      border-radius: var(--pfp-radius);
+      background: transparent;
+      box-shadow: none;
+      color: var(--link-color);
+      font: inherit;
+      line-height: inherit;
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .pfp-memo-band button:hover,
+    .pfp-memo-band button:active {
+      background: transparent;
+      box-shadow: none;
+      color: var(--link-hover-color);
+    }
+
+    .pfp-memo-band button:focus-visible {
+      outline: 2px solid var(--focus-ring-color);
+      outline-offset: -2px;
+    }
+
+    .pfp-memo-band .pfp-memo-band-toggle,
+    .pfp-memo-band .pfp-memo-band-toggle:hover {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: var(--text-color);
+    }
+
+    .pfp-memo-band .pfp-icon {
+      width: 1.15em;
+      height: 1.5em;
+      color: var(--link-color);
+    }
+
+    .pfp-memo-band-text {
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+
+    .pfp-memo-band-open .pfp-memo-band-text {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    .pfp-memo-band .pfp-memo-band-action {
+      flex: none;
     }
 
     @media (prefers-reduced-motion: no-preference) {
@@ -1801,6 +1882,22 @@
         min-height: 44px;
       }
 
+      /* Touch-sized buttons; the shut band centres its one line in
+         them, the open one keeps its lines from the top. */
+      .pfp-memo-band {
+        align-items: center;
+      }
+
+      .pfp-memo-band button {
+        align-items: center;
+        min-height: 44px;
+      }
+
+      .pfp-memo-band.pfp-memo-band-open,
+      .pfp-memo-band.pfp-memo-band-open button {
+        align-items: flex-start;
+      }
+
       /* Phone menu: [save] Favorite Pages ... [panel]. The row takes the
          rest of its line and the panel button, which slides the drawer in
          from that side, goes to the right end (Resolved 39). */
@@ -2268,11 +2365,11 @@
   }
 
   /**
-   * The settings a stored row gives. Only the order last picked is ever
-   * stored (Resolved 37); the hotkeys stay the defaults, as there is no
-   * Settings window to change them (Resolved 57). Anything unknown or
-   * damaged in the row falls back to its default, so it cannot break the
-   * list (Resolved 60).
+   * The settings a stored row gives. Only the order last picked (Resolved
+   * 37) and the memo band's switch (A1) are ever stored; the hotkeys stay
+   * the defaults, as there is no Settings window to change them (Resolved
+   * 57). Anything unknown or damaged in the row falls back to its default,
+   * so it cannot break the list (Resolved 60).
    * @param {*} stored
    * @return {!Object}
    */
@@ -2285,13 +2382,16 @@
       defaultSort: knownSort ? row.defaultSort : DEFAULT_SETTINGS.defaultSort,
       defaultSortDir: knownDir ?
           row.defaultSortDir : DEFAULT_SETTINGS.defaultSortDir,
+      showMemoBand: typeof row.showMemoBand === 'boolean' ?
+          row.showMemoBand : DEFAULT_SETTINGS.showMemoBand,
     };
   }
 
   /**
-   * Stores the order last picked, the only setting kept (Resolved 37).
-   * @param {{defaultSort?: string,
-   *     defaultSortDir?: string}} partial
+   * Stores the order last picked or the memo band's switch, the only
+   * settings kept (Resolved 37, A1).
+   * @param {{defaultSort?: string, defaultSortDir?: string,
+   *     showMemoBand?: boolean}} partial
    * @return {!Promise<!Object>} The full settings now in effect.
    */
   function saveSettings(partial) {
@@ -2302,6 +2402,7 @@
       await requestToPromise(store.put({key: SETTINGS_KEY, value: {
         defaultSort: next.defaultSort,
         defaultSortDir: next.defaultSortDir,
+        showMemoBand: next.showMemoBand,
       }}));
       return next;
     });
@@ -3876,7 +3977,7 @@
   /** Settings in effect; replaced once the stored ones have loaded. */
   /**
    * @type {{hotkeySave: !Hotkey, hotkeyList: !Hotkey, defaultSort: string,
-   *     defaultSortDir: string}}
+   *     defaultSortDir: string, showMemoBand: boolean}}
    */
   let settings = DEFAULT_SETTINGS;
   /** Settles once `settings` holds the stored values (or the defaults). */
@@ -5780,11 +5881,26 @@
   /**
    * The list page's Help: how the script is used, in short sections, with
    * the keys drawn as Danbooru draws them, and the README for the rest.
-   * Built from text nodes like everything else (no HTML strings).
+   * Built from text nodes like everything else (no HTML strings). Its last
+   * line holds the one switch there is, for the memo band (A1): with no
+   * Settings window (Resolved 57), Help is where it is looked for.
    */
   async function openHelpDialog() {
     if (isOverlayOpen()) return;
     await settingsReady;
+    const memoBandBox = makeElement('input', {
+      type: 'checkbox', name: 'memo-band', checked: settings.showMemoBand,
+      onchange: () => {
+        const show = memoBandBox.checked;
+        settings = {...settings, showMemoBand: show};
+        saveSettings({showMemoBand: show}).catch((err) => {
+          console.error(LOG_PREFIX, err);
+          settings = {...settings, showMemoBand: !show};
+          memoBandBox.checked = !show;
+          showToast(describeError(err), {error: true});
+        });
+      },
+    });
     const item = (...parts) => makeElement('li', {}, parts);
     const section = (title, items) => makeElement('section', {
       className: 'pfp-help-section',
@@ -5802,6 +5918,8 @@
               'are on, with a title and a memo; on a saved page it edits it.'),
           item('Double-click it (or hold it on a phone) to save at once, ' +
               'without the dialog.'),
+          item('A saved page shows its memo at the top: click it for the ' +
+              'whole memo. The box at the end of this window turns it off.'),
           item('A forum post\'s or comment\'s "…" menu has "Save to ' +
               'Favorite Pages" too.'),
           item('New, above, adds any Danbooru address by hand.'),
@@ -5851,6 +5969,9 @@
             href: README_URL, target: '_blank', rel: 'noopener noreferrer',
             text: 'Favorite Pages on GitHub',
           }),
+        ]),
+        makeElement('label', {className: 'pfp-check pfp-help-setting'}, [
+          memoBandBox, 'Show memos on saved pages',
         ]),
       ])],
       buttons: [],
@@ -6803,23 +6924,29 @@
   }
 
   /**
-   * Keeps the save button in step with the list: now, and after every
-   * save, removal or bfcache restore.
+   * Keeps the save button and the memo band in step with the list: now,
+   * and after every save, removal or bfcache restore. Both come from the
+   * one lookup the button needs anyway (A1), so the band costs no extra
+   * storage read or request.
    * @param {{id: number}} user
    * @param {!HTMLElement} button
    */
   function trackCurrentPage(user, button) {
     const update = async () => {
       const checked = checkCurrentPage();
-      let saved = false;
+      /** @type {?Object} */
+      let saved = null;
       if (checked.ok) {
         try {
-          saved = (await findSavedPage(user.id, checked.url)) !== null;
+          saved = await findSavedPage(user.id, checked.url);
         } catch (err) {
           console.error(LOG_PREFIX, err);
         }
       }
-      showSavedState(button, saved, checked.ok ? null : checked.reason);
+      showSavedState(
+          button, saved !== null, checked.ok ? null : checked.reason);
+      await settingsReady;
+      showMemoBand(saved ? saved.memo : '');
     };
     stateRefreshers.add(update);
     update();
@@ -6982,6 +7109,106 @@
       menu.appendChild(item);
     }
     if (button) trackCurrentPage(user, button);
+  }
+
+  // ==========================================================================
+  // === Memo band (A1) =======================================================
+  // ==========================================================================
+  // A saved page shows its memo in a band at the top of Danbooru's content,
+  // so "why did I save this?" is answered where it is asked. One line until
+  // it is clicked; Hide puts it away until the page is left; Help turns it
+  // off for good. The memo may come from another user's file: text only,
+  // links left as text.
+
+  /** The band, once made; updated in place so focus stays where it is. */
+  let memoBand = null;
+  /** Set by Hide: the band stays away until the next page load. */
+  let memoBandHidden = false;
+  /** Whether a missing #page has been reported, so it is only once. */
+  let memoBandWarned = false;
+
+  /**
+   * @return {{element: !HTMLElement, show: function(string): void}} The
+   *     band and how to put a memo in it.
+   */
+  function createMemoBand() {
+    let memo = '';
+    let expanded = false;
+    const text = makeElement('span', {className: 'pfp-memo-band-text'});
+    const toggle = makeElement('button', {
+      type: 'button',
+      className: 'pfp-memo-band-toggle',
+      onclick: () => {
+        expanded = !expanded;
+        draw();
+      },
+    }, [makeIcon('bookmark'), text]);
+    const action = (label, name, onclick) => makeElement('button', {
+      'type': 'button',
+      'className': 'pfp-memo-band-action',
+      'title': name,
+      'aria-label': name,
+      'text': label,
+      onclick,
+    });
+    const element = makeElement('div', {
+      'id': MEMO_BAND_ID,
+      'className': 'pfp-memo-band pfp-saved',
+      'role': 'note',
+      'aria-label': 'Favorite Pages memo',
+    }, [
+      toggle,
+      action('Edit', 'Edit memo', () => saveCurrentPage()),
+      action('Hide', 'Hide memo', () => {
+        memoBandHidden = true;
+        element.remove();
+      }),
+    ]);
+
+    /** Shut, the first line, with an ellipsis when more lines follow. */
+    function draw() {
+      const lines = memo.split('\n');
+      text.textContent = expanded ? memo :
+          lines.length > 1 ? `${lines[0]} …` : lines[0];
+      element.classList.toggle('pfp-memo-band-open', expanded);
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.title = expanded ? 'Show the first line only' :
+          'Show the whole memo';
+    }
+
+    return {
+      element,
+      show(next) {
+        memo = next;
+        draw();
+      },
+    };
+  }
+
+  /**
+   * Shows `memo` in the band as the first thing in Danbooru's #page, or
+   * takes the band away when there is none to show.
+   * @param {string} memo The saved page's memo; empty when the page is not
+   *     saved.
+   */
+  function showMemoBand(memo) {
+    if (!memo || memoBandHidden || !settings.showMemoBand) {
+      if (memoBand) memoBand.element.remove();
+      return;
+    }
+    const page = document.getElementById('page');
+    if (!page) {
+      if (!memoBandWarned) {
+        console.warn(LOG_PREFIX, '#page not found; the memo is not shown');
+        memoBandWarned = true;
+      }
+      return;
+    }
+    memoBand = memoBand || createMemoBand();
+    memoBand.show(memo);
+    if (page.firstElementChild !== memoBand.element) {
+      page.prepend(memoBand.element);
+    }
   }
 
   // ==========================================================================
