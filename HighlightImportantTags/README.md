@@ -1,0 +1,108 @@
+# Danbooru Highlight Important Tags
+
+A UserScript for [Danbooru](https://danbooru.donmai.us/) that lets users mark the few tags a post really needs — "this post is about this", "this tag must be here" — and shows those marks to everyone who runs the script.
+
+Every post has **10 marks**: **3 for its uploader** and **7 for everyone else**. The idea comes from pixiv, where the tags an artist sets on upload cannot be changed by others. The feature was first suggested on Danbooru in [topic #28983](https://danbooru.donmai.us/forum_topics/28983); this script is a working version of it.
+
+## At a Glance
+
+- **Shared.** Marks are kept on a small server, so everyone with the script sees the same ones. Reading needs no login.
+- **Two kinds.** Community marks are a **yellow** row with a ☆ star; any verified user can add or remove them. Uploader marks are a **purple** row with a 🔒 lock; only the uploader can change them.
+- **Leaves the tag list alone.** The icons sit over the end of each row and take no room, so no tag wraps and no row moves.
+- **Undo.** Re-mark a tag within an hour of removing it yourself and the old mark comes back as it was, with its original owner and date.
+- **History.** *History → Important tags* in the sidebar shows who changed what, merged per user per hour like Danbooru's own tag history.
+- Desktop and phone. Light and dark themes.
+
+## Install
+
+1. Install a UserScript manager: **[Tampermonkey](https://www.tampermonkey.net/)** (recommended) or **[Violentmonkey](https://violentmonkey.github.io/)**.
+2. **[Click here to install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js)**
+3. Confirm the installation. The script talks to one server, `hit-api.akaringop.workers.dev`, which the manager lists as a connection.
+
+## Usage
+
+### Seeing marks
+
+Open any post. Marked tags are highlighted in the sidebar tag list. Hover an icon for who marked it and when.
+
+### Marking (logged-in users)
+
+- **Desktop**: hover a tag row and click the outline at its right end. Click a star to remove it.
+- **Phone**: tap **☆ Mark tags** at the right of the first tag heading; the outlines appear. Tap one to mark. **Done** hides them again.
+- **Uploaders** see a 🔒 outline while one of their 3 slots is free. Clicking one of their marked tags opens a small menu: convert it to the other kind, or remove it.
+- When a slot kind is full, the server says so and nothing changes.
+
+### When a marked tag leaves the post
+
+Anyone can edit a post's tags, so a marked tag may be removed and come back later.
+
+| | Uploader mark | Community mark |
+|---|---|---|
+| While the tag is gone | Kept but hidden, and still holds its slot | Hidden; dropped at the next mark on the post |
+| When the tag returns | Shown again as it was | Shown again only if it was not dropped |
+
+Only the uploader is told about their hidden marks, in a line above the tag list with a **Release** button. With all 3 uploader slots held and one hidden, marking a tag offers to replace the hidden one.
+
+### Verification
+
+The first time you mark a tag in a browser, the script asks you to verify your account. It then:
+
+1. gets a one-time code from the server,
+2. sends a **DMail from your account to yourself** with that code,
+3. lets the server read that one DMail by its share link to confirm it was you,
+4. deletes the DMail, whether or not the check passed.
+
+The server sees the code and nothing else: no password, no API key, no cookie. You stay verified in that browser for 90 days. Danbooru accounts need to be at least 7 days old.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Changes by one user | 30 per 10 minutes, 300 per day |
+| Removing other users' marks | 20 per hour, 60 per day (undone ones don't count) |
+| Changes to the same tag on the same post | 4 per day |
+| Verifications started in one browser | 3 per hour, 6 per day |
+
+## Privacy
+
+The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and a hash of the IP address made with a key that changes every day, for 30 days, only to limit repeated attempts. It does not store names, DMail contents, tokens or which posts anyone viewed.
+
+## For the operator
+
+The server is a Cloudflare Worker with a D1 database, in [`server/`](server). Admins are the Danbooru user ids in `server/wrangler.toml` (`ADMIN_USER_IDS`).
+
+### Deploying
+
+From `server/`, on a machine logged in with `npx wrangler login`:
+
+```
+npm ci
+npx wrangler d1 migrations apply hit --remote   # only when a migration was added
+npx wrangler deploy
+```
+
+Setting up from nothing: `npx wrangler d1 create hit` and put its id in `wrangler.toml`; apply the migrations; set the signing key with
+
+```
+node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put TOKEN_SECRET
+```
+
+and deploy. Until the key is set the server refuses every write. Set `OPERATOR_USER_ID` to your own Danbooru id: Danbooru asks for it in the user agent of requests from hosting providers.
+
+### Moderating
+
+Admins verify like everyone else; admin actions need a verification from the last 24 hours and the script asks again when needed.
+
+- **History → Important tags** on a post: **Block…** a user (with a reason shown to them, for 1, 7 or 30 days or until lifted) or **Revert since…** their changes from that point on (a preview first; tags someone else changed afterwards are left alone).
+- **`/important_tags`** on Danbooru: the admin page. Freeze all changes, see and lift blocks, look a user up, and see changes by day, the most active users and posts, and verification results.
+- **Rotating `TOKEN_SECRET`** (`wrangler secret put TOKEN_SECRET` with a new value) logs everyone out. Last resort.
+
+## Development
+
+- Userscript checks (Playwright with Chromium, from the repository root):
+  `node --test --test-concurrency=1 HighlightImportantTags/test/*.test.cjs`
+- Server checks, from `server/`: `npm run check` (lint, types, tests in the Workers runtime).
+
+## License
+
+MIT
