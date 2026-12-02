@@ -41,6 +41,9 @@ export default defineConfig(({mode}) => {
   return {
     build: {
       outDir: mode === 'test' ? 'test/.out' : isDev ? 'dist/dev' : 'dist',
+      // styles.css goes in as written: minifying it reorders declarations,
+      // and the bundle stays readable like the rest of the script.
+      cssMinify: false,
     },
     plugins: [
       monkey({

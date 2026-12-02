@@ -90,7 +90,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 | G1 | Syntax | `node -e "new Function(require('fs').readFileSync('PersonalFavoritePages/PersonalFavoritePages.user.js','utf8'))"` | IIFE userscript; catches `GLOBAL_CSS` backtick traps |
 | G2 | Userscript metadata | Manual: reinstall in Tampermonkey, `@version` recognised, no permission prompt | `@grant none` |
 | G3 | Behaviour | Manual on PC Chrome + Tampermonkey and Android Firefox: save (dialog, quick save, `…` menu), list page (filter, sort, pin, drag, select, remove), popover / drawer, Export / Import | User-run |
-| G4 | No colour literals | `grep -nE '#[0-9a-fA-F]{3,8}\b' PersonalFavoritePages/PersonalFavoritePages.user.js \| grep -vi svg` returns nothing | Theme variables only |
+| G4 | No colour literals | `grep -nE '#[0-9a-fA-F]{3,8}\b' PersonalFavoritePages/src/styles.css PersonalFavoritePages/src/*.ts \| grep -vi svg` returns nothing | Theme variables only. The CSS lives in `src/styles.css` (imported `?inline`; `build.cssMinify: false` keeps it as written) |
 | — | Line length | 80 columns (GJS); only header lines 5, 10, 11 exceed | |
 | — | `innerHTML` | `grep -n innerHTML` finds the `makeElement` comment only | |
 | T | Type check | `cd PersonalFavoritePages && npm run typecheck` reports no errors | Strict `tsc` (gts config) on `src/` and `vite.config.ts`. `src/main.ts` is `@ts-nocheck` until phase 2 empties it |
