@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.0
+// @version      0.2.1
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -52,20 +52,24 @@
    * theme picks its own. Danbooru resolves "auto" to a concrete theme on
    * <body> before scripts run. Danbooru styles every <button>, so the
    * icon buttons reset that.
+   *
+   * Community marks are highlighter yellow and uploader marks purple. Green
+   * is left alone: the "highlight recently added tags" script and Danbooru's
+   * own diffs use it for added tags, and red for removed ones.
    */
   const GLOBAL_CSS = `
     body {
-      --hit-star-bg: var(--green-0, #e8fce9);
-      --hit-star-ink: var(--green-5, #008e23);
-      --hit-lock-bg: var(--yellow-1, #f7e7c3);
-      --hit-lock-ink: var(--yellow-6, #705d00);
+      --hit-star-bg: #fff0a0;
+      --hit-star-ink: #7a6400;
+      --hit-lock-bg: var(--purple-1, #ece5f8);
+      --hit-lock-ink: var(--purple-6, #9000df);
     }
     body[data-current-user-theme="dark"],
     body[data-current-user-theme="halloween_night"] {
-      --hit-star-bg: var(--green-8, #003708);
-      --hit-star-ink: var(--green-3, #35c64a);
-      --hit-lock-bg: var(--yellow-8, #382d00);
-      --hit-lock-ink: var(--yellow-2, #ead084);
+      --hit-star-bg: #3d3400;
+      --hit-star-ink: var(--yellow-2, #ead084);
+      --hit-lock-bg: var(--purple-8, #421765);
+      --hit-lock-ink: var(--purple-3, #c797ff);
     }
     #tag-list li.hit-community,
     #tag-list li.hit-uploader { border-radius: 3px; }
