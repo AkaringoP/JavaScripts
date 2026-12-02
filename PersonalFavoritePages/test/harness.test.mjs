@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {instrumentedSource, loadScript} from './harness.mjs';
 
 test('the probe goes in exactly once, before the document-start code', () => {
-  const source = instrumentedSource();
+  // A Windows checkout (core.autocrlf) has CRLF line ends.
+  const source = instrumentedSource().replace(/\r\n/g, '\n');
   const probe = source.indexOf('window.pfpProbe');
   assert.ok(probe > 0);
   assert.equal(source.indexOf('window.pfpProbe', probe + 1), -1);
