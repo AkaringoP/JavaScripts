@@ -43,7 +43,6 @@ import {
   IMPORT_LIST_MAX,
   IMPORT_PASTE_DELAY_MS,
   IMPORT_REASONS,
-  STYLE_ID,
   LIST_CLOAK_ID,
   LIST_CLOAK_CSS,
   LATEST_CLOAK_ID,
@@ -52,7 +51,6 @@ import {
   NAV_SAVE_ID,
   NAV_PANEL_ID,
   MEMO_BAND_ID,
-  MOBILE_QUERY,
   SUBNAV_NEW_ID,
   DIALOG_ID,
   POPOVER_ID,
@@ -65,9 +63,6 @@ import {
   DOUBLE_CLICK_MS,
   LONG_PRESS_MS,
   QUICK_SAVED_MS,
-  TOAST_ID,
-  TOAST_MS,
-  TOAST_ERROR_MS,
   URL_CHECK_DELAY_MS,
 } from './config';
 import GLOBAL_CSS from './styles.css?inline';
@@ -138,6 +133,29 @@ import {
   runAll,
   notifyPagesChanged,
 } from './registry';
+import {
+  isHtmlDocument,
+  injectStyles,
+  ensureStyles,
+  makeElement,
+  isMobileLayout,
+  fitToVisualViewport,
+  prefersReducedMotion,
+  isOverlayOpen,
+  trapFocus,
+  describeError,
+} from './ui/dom';
+import {
+  showToast,
+  hideToast,
+} from './ui/toast';
+import {
+  makeIcon,
+  makeSelectBox,
+} from './ui/icons';
+import {
+  openModal,
+} from './ui/modal';
 
 // ==========================================================================
 // === Model (PLAN D2, D3, D13) =============================================
@@ -170,202 +188,6 @@ function checkCurrentPage() {
 }
 
 // ==========================================================================
-// === UI primitives ========================================================
-// ==========================================================================
-
-/** @return {boolean} False on JSON / XML responses (PLAN D13). */
-function isHtmlDocument() {
-  return document.contentType.includes('html');
-}
-
-/**
- * @param {string} id
- * @param {string} css
- */
-function injectStyles(id, css) {
-  if (document.getElementById(id)) return;
-  const parent = document.head || document.documentElement;
-  if (!parent) {
-    // At document-start even <html> may not exist yet in some managers.
-    // Waiting for DOMContentLoaded would be after the first paint, so the
-    // style goes in the moment <html> does (Resolved 25).
-    const observer = new MutationObserver(() => {
-      if (!document.documentElement) return;
-      observer.disconnect();
-      injectStyles(id, css);
-    });
-    observer.observe(document, {childList: true});
-    return;
-  }
-  const style = document.createElement('style');
-  style.id = id;
-  style.textContent = css;
-  parent.appendChild(style);
-}
-
-function ensureStyles() {
-  injectStyles(STYLE_ID, GLOBAL_CSS);
-}
-
-/**
- * Builds an element without innerHTML, so saved titles and memos (which
- * may come from another user's file, PLAN D10) always render as text.
- * The return type follows the tag name, so a form control comes back as
- * itself (`.value`, `.checked`) for the type checker.
- * @template {keyof HTMLElementTagNameMap} K
- * @param {K} tag
- * @param {!Object=} props `className`, `text`, `on<event>` listeners, or
- *     attributes (true sets an empty attribute; false and null are skipped).
- * @param {!Array<?(!Node|string)>=} children Null entries are skipped.
- * @return {!HTMLElementTagNameMap[K]}
- */
-function makeElement(tag, props = {}, children = []) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === false || value == null) continue;
-    if (key === 'className') {
-      node.className = value;
-    } else if (key === 'text') {
-      node.textContent = value;
-    } else if (key.startsWith('on')) {
-      node.addEventListener(key.slice(2), value);
-    } else {
-      node.setAttribute(key, value === true ? '' : String(value));
-    }
-  }
-  node.append(...children.filter((child) => child != null));
-  return node;
-}
-
-/** @return {boolean} Whether Danbooru shows its phone layout (menu). */
-function isMobileLayout() {
-  return Boolean(window.matchMedia) &&
-      window.matchMedia(MOBILE_QUERY).matches;
-}
-
-/**
- * Keeps a fixed overlay over the part of the page actually on screen. On
- * phones the on-screen keyboard and pinch zoom shrink and shift the
- * visual viewport while position: fixed follows the layout viewport, so
- * a dialog could sit half under the keyboard or off the side
- * (Resolved 45).
- * @param {!HTMLElement} overlay
- * @return {function(): void} Stops following.
- */
-function fitToVisualViewport(overlay) {
-  const viewport = window.visualViewport;
-  if (!viewport) return () => {};
-  const fit = () => {
-    Object.assign(overlay.style, {
-      inset: 'auto',
-      left: `${viewport.offsetLeft}px`,
-      top: `${viewport.offsetTop}px`,
-      width: `${viewport.width}px`,
-      height: `${viewport.height}px`,
-    });
-  };
-  fit();
-  viewport.addEventListener('resize', fit);
-  viewport.addEventListener('scroll', fit);
-  return () => {
-    viewport.removeEventListener('resize', fit);
-    viewport.removeEventListener('scroll', fit);
-  };
-}
-
-/** @return {boolean} Whether the viewer asked the OS for less motion. */
-function prefersReducedMotion() {
-  return Boolean(window.matchMedia) &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-/** @return {boolean} Whether a dialog or popover of ours is open. */
-function isOverlayOpen() {
-  return document.querySelector('.pfp-overlay') !== null;
-}
-
-/**
- * Keeps Tab inside `container` while a modal is open.
- * @param {!KeyboardEvent} event
- * @param {!Element} container
- */
-function trapFocus(event, container) {
-  // Typed as buttons: only `disabled` (undefined on links) and focus()
-  // are read.
-  const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
-      container.querySelectorAll(
-          'input, textarea, select, button, a[href]:not([tabindex="-1"])'));
-  const focusable = [...controls].filter((node) => !node.disabled);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
-let toastTimer = 0;
-
-/**
- * Shows a short message at the top right; a new one replaces the last.
- * Works on JSON documents too, where Danbooru's styles are absent.
- * @param {string} message
- * @param {{error?: boolean, long?: boolean}=} options
- *     `long` keeps a notice up as long as an error, to be read in full.
- */
-function showToast(message, {error = false, long = false} = {}) {
-  ensureStyles();
-  let toast = document.getElementById(TOAST_ID);
-  if (!toast) {
-    toast = makeElement('div', {
-      'id': TOAST_ID,
-      'className': 'pfp-toast',
-      'role': 'status',
-      'aria-live': 'polite',
-      'onclick': hideToast,
-    });
-    document.body.appendChild(toast);
-  }
-  toast.textContent = message;
-  toast.classList.toggle('pfp-toast-error', error);
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(
-      hideToast, error || long ? TOAST_ERROR_MS : TOAST_MS);
-}
-
-function hideToast() {
-  clearTimeout(toastTimer);
-  const toast = document.getElementById(TOAST_ID);
-  if (toast) toast.remove();
-}
-
-/**
- * @param {*} err A storage error.
- * @return {string} What to tell the user about it.
- */
-function describeError(err) {
-  const message = String((err && err.message) || '');
-  const rejected = /^url rejected: (\w+)$/.exec(message);
-  if (rejected) return REJECT_MESSAGES[rejected[1]] || message;
-  if (message === 'url already saved') {
-    return 'Another saved page already uses this URL.';
-  }
-  if (message === 'page not found') return 'This page was already removed.';
-  if (message === FULL_ERROR) {
-    return `Favorite Pages is full (${ENTRY_LIMIT.toLocaleString('en')} ` +
-        'pages). Remove some to save more.';
-  }
-  if (err && err.name === 'QuotaExceededError') {
-    return 'Browser storage is full.';
-  }
-  return 'Could not access browser storage.';
-}
-
-// ==========================================================================
 // === Save dialog (PLAN D4) ================================================
 // ==========================================================================
 
@@ -374,90 +196,6 @@ let saveDialogPending = false;
 
 function closeSaveDialog() {
   if (overlays.dialogClose) overlays.dialogClose();
-}
-
-/**
- * A modal in the save dialog's frame, for the list page's Export, Import
- * and Help (D10): the same backdrop rule, Esc, Tab kept inside, fit
- * to the part of the screen that shows, focus handed back on close. It
- * takes the save dialog's slot, so pagehide closes it as well.
- * @param {{heading: string, body: !Array<?Node>, buttons: !Array<?Node>,
- *     onClose?: function(): void,
- *     closeText?: string}} spec Buttons in Danbooru's order
- *     (primary first); Cancel (or `closeText`) is added at the end.
- *     `onClose` runs however the modal closes.
- * @return {?function()} Closes the modal; null when another overlay is
- *     open already.
- */
-function openModal({heading, body, buttons, onClose, closeText = 'Cancel'}) {
-  if (isOverlayOpen()) return null;
-  ensureStyles();
-  const returnFocus = document.activeElement;
-  const form = makeElement('form', {
-    'className': 'pfp-dialog',
-    'role': 'dialog',
-    'aria-modal': 'true',
-    'aria-labelledby': 'pfp-dialog-heading',
-    'novalidate': true,
-    'onsubmit': (event) => event.preventDefault(),
-    'onkeydown': (event) => {
-      // Keep Danbooru's shortcuts and ours out of the modal.
-      event.stopPropagation();
-      if (event.isComposing) return;
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        close();
-      } else if (event.key === 'Tab') {
-        trapFocus(event, form);
-      }
-    },
-  }, [
-    makeElement('h2', {
-      id: 'pfp-dialog-heading', className: 'pfp-dialog-heading',
-      text: heading,
-    }),
-    ...body,
-    makeElement('div', {className: 'pfp-dialog-buttons'}, [
-      ...buttons,
-      makeElement('button', {type: 'button', text: closeText,
-        onclick: () => close()}),
-    ]),
-  ]);
-  // Same backdrop rule as the save dialog: press and release on it.
-  let pressedBackdrop = false;
-  const overlay = makeElement('div', {
-    id: DIALOG_ID,
-    className: 'pfp-overlay',
-    onpointerdown: (event) => {
-      pressedBackdrop = event.target === overlay;
-    },
-    onclick: (event) => {
-      if (pressedBackdrop && event.target === overlay) close();
-    },
-  }, [form]);
-  let stopFitting = () => {};
-
-  function close() {
-    if (!overlay.isConnected) return;
-    stopFitting();
-    overlay.remove();
-    overlays.dialogClose = null;
-    if (onClose) onClose();
-    if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
-      returnFocus.focus({preventScroll: true});
-    }
-  }
-
-  overlays.dialogClose = close;
-  document.body.appendChild(overlay);
-  stopFitting = fitToVisualViewport(overlay);
-  // The first control that shows (a hidden file input cannot take it).
-  // Typed as buttons: only hidden, disabled and focus() are read.
-  const controls = /** @type {!NodeListOf<!HTMLButtonElement>} */ (
-      form.querySelectorAll('input, select, textarea, button'));
-  const first = [...controls].find((node) => !node.hidden && !node.disabled);
-  if (first) first.focus();
-  return close;
 }
 
 /**
@@ -1447,84 +1185,6 @@ async function loadSettings() {
 function formatHotkey(hotkey) {
   const key = hotkey.code.replace(/^(?:Key|Digit)/, '');
   return hotkey.shiftKey ? `Shift+${key}` : key;
-}
-
-// ==========================================================================
-// === Icons ================================================================
-// ==========================================================================
-// Inline SVG so no glyph depends on the viewer's fonts; strokes and fills
-// use currentColor to follow the theme.
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const ICON_SHAPES = Object.freeze({
-  // Three bars: the list's drag handle, at the row's right end.
-  lines: [['path', {d: 'M5 8h14M5 12h14M5 16h14'}]],
-  // The phone list's round select mark, ticked or partly ticked: drawn
-  // with their ink centred on 12,12 so they sit in the middle of the
-  // circle (Resolved 50).
-  check: [['path', {d: 'M6 12.5l4 4 8-9'}]],
-  dash: [['path', {d: 'M7 12h10'}]],
-  // A pushpin: pinned to the top (Resolved 52). CSS fills its head when
-  // pinned; the needle is a line either way.
-  pin: [
-    ['path', {d: 'M8.5 3h7l-1 2.5V10l3 3v2h-11v-2l3-3V5.5z'}],
-    ['path', {d: 'M12 15v6'}],
-  ],
-  edit: [['path', {d: 'M4 20h4L19 9l-4-4L4 16z M13.5 6.5l4 4'}]],
-  remove: [['path', {d: 'M6 6l12 12M18 6L6 18'}]],
-  prev: [['path', {d: 'M15 5l-7 7 7 7'}]],
-  // A note: the phone list's memo button.
-  memo: [['path', {d: 'M5 4h14v16H5z M8.5 9h7M8.5 13h7M8.5 17h4'}]],
-  // Bulleted lines: the navbar's panel button.
-  list: [
-    ['path', {d: 'M9 6h11M9 12h11M9 18h11'}],
-    ['circle', {cx: 4.5, cy: 6, r: 1.3}],
-    ['circle', {cx: 4.5, cy: 12, r: 1.3}],
-    ['circle', {cx: 4.5, cy: 18, r: 1.3}],
-  ],
-  next: [['path', {d: 'M9 5l7 7-7 7'}]],
-  more: [
-    ['circle', {cx: 5, cy: 12, r: 1.8}], ['circle', {cx: 12, cy: 12, r: 1.8}],
-    ['circle', {cx: 19, cy: 12, r: 1.8}],
-  ],
-  // A bookmark with a plus; once saved, CSS fills it and hides the plus.
-  bookmark: [
-    ['path', {'d': 'M6 3.5h12V21l-6-4-6 4z', 'class': 'pfp-bookmark-body'}],
-    ['path', {'d': 'M12 7v6M9 10h6', 'class': 'pfp-bookmark-plus'}],
-  ],
-});
-
-/**
- * @param {string} name A key of ICON_SHAPES.
- * @return {!SVGElement}
- */
-function makeIcon(name) {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', `pfp-icon pfp-icon-${name}`);
-  svg.setAttribute('aria-hidden', 'true');
-  for (const [tag, attrs] of ICON_SHAPES[name]) {
-    const shape = document.createElementNS(SVG_NS, tag);
-    for (const [key, value] of Object.entries(attrs)) {
-      shape.setAttribute(key, String(value));
-    }
-    svg.appendChild(shape);
-  }
-  return svg;
-}
-
-/**
- * A select checkbox with the round mark the phone list draws in its place
- * (Resolved 50); desktops show the checkbox itself.
- * @param {!HTMLInputElement} input
- * @return {!HTMLElement}
- */
-function makeSelectBox(input) {
-  return makeElement('span', {className: 'pfp-select-box'}, [
-    input,
-    makeElement('span', {'className': 'pfp-select-mark',
-      'aria-hidden': 'true'}, [makeIcon('check'), makeIcon('dash')]),
-  ]);
 }
 
 // ==========================================================================
