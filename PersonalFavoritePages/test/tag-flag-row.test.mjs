@@ -293,3 +293,15 @@ test('Remove page removes it, the flag goes, the caret comes back',
       assert.equal(pfp.$('#pfp-toast').textContent,
           'Removed from Favorite Pages.');
     });
+
+test('only an overflowing row takes sideways swipes', async () => {
+  const pfp = await postPage();
+  const strip = pfp.$('.pfp-flag-strip');
+  assert.equal(strip.classList.contains('pfp-overflowing'), false,
+      'three flags fit: a swipe scrolls the page');
+  Object.defineProperty(strip, 'scrollWidth', {value: 900});
+  Object.defineProperty(strip, 'clientWidth', {value: 300});
+  strip.dispatchEvent(new pfp.window.Event('scroll'));
+  assert.equal(strip.classList.contains('pfp-overflowing'), true);
+  assert.ok(strip.classList.contains('pfp-fade-end'));
+});

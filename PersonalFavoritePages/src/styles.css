@@ -143,6 +143,11 @@
   cursor: pointer;
 }
 
+.pfp-check.pfp-disabled {
+  color: var(--muted-text-color);
+  cursor: default;
+}
+
 .pfp-check input {
   margin: 0;
 }
@@ -1668,8 +1673,14 @@
   padding-top: 10px;
   border-bottom: 1px solid var(--default-border-color);
   overflow-x: auto;
-  /* Sideways swipes scroll the row; a resting finger scrubs it. */
-  touch-action: pan-x;
+  overflow-y: hidden;
+  /* A swipe scrolls the page; sideways only once the row overflows (a
+     resting finger scrubs it either way). */
+  touch-action: pan-y;
+}
+
+.pfp-flag-strip.pfp-overflowing {
+  touch-action: pan-x pan-y;
 }
 
 .pfp-tag-flags .pfp-flag {

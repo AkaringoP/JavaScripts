@@ -39,6 +39,12 @@ async function submit(pfp) {
 
 const box = (pfp) => pfp.$('input[name=tagMemo]');
 
+function writeMemo(pfp, text) {
+  const memo = pfp.$('textarea[name=memo]');
+  memo.value = text;
+  memo.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
+}
+
 function toggle(pfp, input, checked) {
   input.checked = checked;
   input.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
@@ -58,6 +64,7 @@ test('the dialog offers the switch on wiki and artist pages only',
         const label = box(pfp).closest('label');
         assert.equal(label.hidden, !shown, url);
         assert.equal(label.textContent, 'Show this memo while tagging');
+        writeMemo(pfp, 'a memo');
         assert.equal(box(pfp).checked, true, `${url}: on for a new page`);
         pfp.close();
       }
@@ -74,12 +81,49 @@ test('saving with the switch on stores nothing; off stores false',
 
       pfp = await ready(WIKI);
       await openByKey(pfp);
+      writeMemo(pfp, 'twin tails');
       toggle(pfp, box(pfp), false);
       await submit(pfp);
       [record] = await storedRecords(pfp);
       assert.equal(record.tagMemo, false);
       pfp.close();
     });
+
+test('with no memo the switch is off and cannot be ticked', async () => {
+  const pfp = await ready(WIKI);
+  await openByKey(pfp);
+  assert.equal(box(pfp).disabled, true, 'a new page starts with no memo');
+  assert.equal(box(pfp).checked, false);
+  assert.ok(box(pfp).closest('label').classList.contains('pfp-disabled'));
+  writeMemo(pfp, '   ');
+  assert.equal(box(pfp).disabled, true, 'spaces are no memo');
+  writeMemo(pfp, 'twin tails');
+  assert.equal(box(pfp).disabled, false);
+  assert.equal(box(pfp).checked, true, 'on, as a new page is');
+  toggle(pfp, box(pfp), false);
+  writeMemo(pfp, '');
+  assert.equal(box(pfp).disabled, true);
+  writeMemo(pfp, 'again');
+  assert.equal(box(pfp).checked, false, 'back as it was chosen');
+  pfp.close();
+});
+
+test('clearing the memo leaves the stored switch as it was', async () => {
+  const indexedDB = await seededDatabase([
+    {url: WIKI, title: 'Miku', memo: 'twin tails', tagMemo: false},
+  ]);
+  const pfp = await ready(WIKI, {indexedDB});
+  await waitFor(() =>
+    pfp.$('#nav-favorite-pages-save').classList.contains('pfp-saved'));
+  await openByKey(pfp);
+  writeMemo(pfp, '');
+  assert.equal(box(pfp).disabled, true);
+  await submit(pfp);
+  const [record] = await storedRecords(pfp);
+  assert.equal(record.memo, '');
+  assert.equal(record.tagMemo, false);
+  pfp.close();
+});
 
 test('editing shows the stored switch and turning it on drops the field',
     async () => {

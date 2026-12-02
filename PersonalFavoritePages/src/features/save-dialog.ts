@@ -206,16 +206,30 @@ function renderSaveDialog(
   ]);
   // Shown for wiki and artist pages only (tagFromSavedUrl): their memo
   // shows as a flag while tagging the tag it is about (A2). On unless
-  // this page was saved with it off.
+  // this page was saved with it off. With no memo there is nothing to
+  // show: the box is off and cannot be ticked until a memo is written,
+  // then it comes back as it was (user request, 2026-12-02).
   const tagMemoBox = makeElement('input', {
     type: 'checkbox',
     name: 'tagMemo',
     checked: isEdit ? isTagMemoOn(existing) : true,
+    onchange: () => {
+      tagMemoChoice = tagMemoBox.checked;
+    },
   });
+  let tagMemoChoice = tagMemoBox.checked;
   const tagMemoField = makeElement('label', {className: 'pfp-check'}, [
     tagMemoBox,
     makeElement('span', {text: 'Show this memo while tagging'}),
   ]);
+  const syncTagMemoBox = () => {
+    const empty = memoInput.value.trim() === '';
+    tagMemoBox.disabled = empty;
+    tagMemoBox.checked = !empty && tagMemoChoice;
+    tagMemoField.classList.toggle('pfp-disabled', empty);
+  };
+  memoInput.addEventListener('input', syncTagMemoBox);
+  syncTagMemoBox();
   const formError = makeElement('p', {
     className: 'pfp-form-error',
     role: 'alert',
@@ -386,8 +400,11 @@ function renderSaveDialog(
       url: checkedUrl,
       title: titleInput.value,
       memo: memoInput.value,
-      // Only for the pages the box is shown on; others keep theirs.
-      ...(tagMemoField.hidden ? {} : {tagMemo: tagMemoBox.checked}),
+      // Only for the pages the box is shown on, and with a memo; others
+      // keep what they have.
+      ...(tagMemoField.hidden || tagMemoBox.disabled
+        ? {}
+        : {tagMemo: tagMemoBox.checked}),
     };
     try {
       if (isEdit) {

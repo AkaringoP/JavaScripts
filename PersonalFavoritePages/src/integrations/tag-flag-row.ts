@@ -151,6 +151,9 @@ export function createFlagRow(
   /** Fades the ends the row's scrolling has cut off. */
   function fade() {
     const max = strip.scrollWidth - strip.clientWidth;
+    // Only an overflowing row takes sideways swipes; any other lets a
+    // swipe that starts on it scroll the page (user request, 2026-12-02).
+    strip.classList.toggle('pfp-overflowing', max > 0);
     strip.classList.toggle('pfp-fade-start', max > 0 && strip.scrollLeft > 0);
     strip.classList.toggle(
       'pfp-fade-end',
@@ -330,7 +333,8 @@ export function createFlagRow(
     }
   });
   // Once scrubbing, the finger's moves name flags instead of scrolling;
-  // before that the row scrolls sideways (touch-action: pan-x).
+  // before that a swipe scrolls the page, or an overflowing row sideways
+  // (touch-action in styles.css).
   strip.addEventListener(
     'touchmove',
     event => {
@@ -401,6 +405,13 @@ export function createFlagRow(
     {passive: false},
   );
   strip.addEventListener('scroll', fade, {passive: true});
+  // The row's width changes with the window, and when the edit dialog
+  // takes the form.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(fade).observe(strip);
+  } else {
+    window.addEventListener('resize', fade);
+  }
 
   return {
     element,
