@@ -20,7 +20,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 
 - **Self-verify after each edit**: run G1 (below) right away, not only at the end. It also catches a backtick inside `GLOBAL_CSS`, which silently ends the template literal.
 - **CSS is verified by computed values, not by reading rules**: Danbooru's global `button`, `form`, `table.striped` rules out-cascade naive selectors. Check the real computed style in headless Chrome (localhost page, phone widths via `<iframe width=360>`), never trust "the rule is there".
-- **Phones are verified by the user**: the reference devices are Windows Chrome + Tampermonkey and Android Firefox + a userscript manager. Tampermonkey updates from the `@updateURL` branch, so a change must be pushed before the user can check it on a phone.
+- **Phones are verified by the user**: the reference devices are Windows Chrome + Tampermonkey and Android Firefox + a userscript manager. Tampermonkey updates from the `@updateURL` branch, so a change must be pushed before the user can check it on a phone. During development the user runs the **(dev) variant from the `testbuild` branch** (`https://github.com/AkaringoP/JavaScripts/raw/refs/heads/testbuild/PersonalFavoritePages.user.js`): every push to a `claude/**`, `feature/**` or `hotfix/**` branch that touches this project runs type check, lint and tests and republishes it (`.github/workflows/pfp-testbuild.yml`; the latest push wins). Its version carries the build time (`2.0.0.202612021230`), so each push arrives as an update.
 - **Commit / merge / push each need explicit approval** (memory `feedback_commit_approval`).
 - **`@version` bump on every functional change** (patch = fix, minor = feature). README Changelog lists major / minor versions only (memory `feedback_changelog_policy`).
 
@@ -95,7 +95,7 @@ Root CLAUDE.md covers the universal principles (search before reading, report be
 | — | `innerHTML` | `grep -n innerHTML` finds the `makeElement` comment only | |
 | T | Type check | `cd PersonalFavoritePages && npm run typecheck` reports no errors | Strict `tsc` (gts config) on `src/` and `vite.config.ts`. `src/main.ts` is `@ts-nocheck` until phase 2 empties it |
 | L | Lint | `cd PersonalFavoritePages && npm run lint` | gts (eslint + prettier) on `src/`; `src/main.ts`, the v1.x file and `test/` are left out (`eslint.config.js`) |
-| U | Tests | `cd PersonalFavoritePages && npm test` all pass | Builds the test bundle and the production bundle first (`pretest`), then the suite (Testing Notes). CI runs T and U on pull requests to `main` and pushes to `main` |
+| U | Tests | `cd PersonalFavoritePages && npm test` all pass | Builds the test bundle and the production bundle first (`pretest`), then the suite (Testing Notes). CI runs T and U on pull requests to `main` and pushes to `main` (`build.yml`), and T, L and U on pushes to working branches (`pfp-testbuild.yml`) |
 | B | Build | `cd PersonalFavoritePages && npm run build` | `dist/PersonalFavoritePages.user.js`; G1 and G4 apply to it and to `src/` |
 
 ## Testing Notes
@@ -118,7 +118,7 @@ PersonalFavoritePages/
 ├── package.json / package-lock.json # Vite, gts, TypeScript, jsdom, fake-indexeddb
 ├── tsconfig.json                    # Strict, gts base
 ├── eslint.config.js / .prettierrc.json # gts lint (copied from Danbooru-Mobile-Note-Assist)
-├── dist/                            # Build output (ignored): PersonalFavoritePages.user.js, dev/
+├── dist/                            # Build output (ignored): PersonalFavoritePages.user.js (→ build branch), dev/ (→ testbuild)
 ├── test/                            # harness.mjs + *.test.mjs; .out/ = test bundle (ignored)
 ├── PLAN.md                          # Design log, Resolved decisions (gitignored)
 └── TASK.md                          # Phased task tracking (gitignored)

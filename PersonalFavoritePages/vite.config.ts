@@ -2,20 +2,36 @@ import {defineConfig} from 'vite';
 import monkey from 'vite-plugin-monkey';
 import {APP_VERSION} from './src/version';
 
+const RAW_URL = 'https://github.com/AkaringoP/JavaScripts/raw/refs/heads';
+
 /**
- * The production bundle's home: the monorepo's build branch, at its root
- * next to the other projects' bundles. Existing installs move here through
- * the old path's transition release (T2T).
+ * Where each published build lives, at the branch's root: production on
+ * the monorepo's build branch next to the other projects' bundles (existing
+ * installs move here through the old path's transition release, T2T), the
+ * development variant on testbuild, which every push to a working branch
+ * replaces (.github/workflows/pfp-testbuild.yml).
  */
-const BUILD_URL =
-  'https://github.com/AkaringoP/JavaScripts/raw/refs/heads/build/' +
-  'PersonalFavoritePages.user.js';
+const PUBLISH_URL = {
+  production: `${RAW_URL}/build/PersonalFavoritePages.user.js`,
+  development: `${RAW_URL}/testbuild/PersonalFavoritePages.user.js`,
+};
+
+/**
+ * The development variant's version: APP_VERSION plus the build's UTC time
+ * as a fourth part (2.0.0.202612021230), so Tampermonkey takes each new
+ * testbuild as an update.
+ */
+function devVersion(): string {
+  const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 12);
+  return `${APP_VERSION}.${stamp}`;
+}
 
 // Three builds:
-//   production  (vite build)                     → dist/, published
-//   development (vite build --mode development) → dist/dev/, a variant with
-//               its own name and namespace that installs beside the real one
-//               (turn one of them off: both would draw their UI)
+//   production  (vite build)                     → dist/, published on build
+//   development (vite build --mode development) → dist/dev/, published on
+//               testbuild: a variant with its own name and namespace that
+//               installs beside the real one (turn one of them off: both
+//               would draw their UI; they share the saved pages)
 //   test        (vite build --mode test)        → test/.out/, the bundle the
 //               tests run, with the hook from src/debug.ts
 // @name, @namespace, @match, @run-at and @grant match the v1.x header to the
@@ -37,7 +53,7 @@ export default defineConfig(({mode}) => {
           namespace: isDev
             ? 'https://github.com/AkaringoP/personal-favorite-pages-dev'
             : 'https://github.com/AkaringoP',
-          version: APP_VERSION,
+          version: isDev ? devVersion() : APP_VERSION,
           description:
             'Save frequently used Danbooru pages per account, with memos, ' +
             'a custom order and quick navigation.',
@@ -45,10 +61,8 @@ export default defineConfig(({mode}) => {
           license: 'MIT',
           match: ['*://danbooru.donmai.us/*'],
           icon: 'https://danbooru.donmai.us/favicon.ico',
-          // The dev variant has no publish branch yet (T2.10): installed by
-          // hand, it updates from nowhere.
-          updateURL: isDev ? undefined : BUILD_URL,
-          downloadURL: isDev ? undefined : BUILD_URL,
+          updateURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
+          downloadURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
           'run-at': 'document-start',
           grant: 'none',
         },
