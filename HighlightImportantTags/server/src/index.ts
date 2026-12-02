@@ -3,6 +3,7 @@
  * TASK.md, section 5, "Endpoints".
  */
 
+import {handleAdmin} from './admin';
 import {adminIds, caller, issueChallenge, verify} from './auth';
 import {Danbooru, danbooruClient} from './danbooru';
 import {readHistory, readState} from './store';
@@ -57,8 +58,11 @@ export async function handle(
   const url = new URL(request.url);
   const now = deps.now();
 
-  // Without the secret anyone could sign tokens, so refuse every write.
-  if (request.method === 'POST' && (env.TOKEN_SECRET ?? '').length < 32) {
+  // Without the secret anyone could sign tokens, so refuse everything that
+  // reads a token or writes.
+  const needsSecret =
+    request.method !== 'GET' || url.pathname.startsWith('/v1/admin/');
+  if (needsSecret && (env.TOKEN_SECRET ?? '').length < 32) {
     return fail(503, 'not_configured');
   }
 
@@ -97,6 +101,13 @@ export async function handle(
     );
     if (result.ok) return json(result);
     return fail(AUTH_STATUS[result.error] ?? 403, result.error, result.detail);
+  }
+
+  if (url.pathname.startsWith('/v1/admin/')) {
+    const admins = adminIds(env.ADMIN_USER_IDS);
+    const who = await caller(request, env.TOKEN_SECRET, admins, now);
+    const b = request.method === 'GET' ? {} : await body(request);
+    return (await handleAdmin(request, env.DB, who, url, b, now))!;
   }
 
   const match = POST_ROUTE.exec(url.pathname);
