@@ -235,7 +235,11 @@ export async function findGistsWithFile(
     const more = /<[^>]*>;\s*rel="next"/.test(answer.headers.get('link') ?? '');
     if (!more || list.length < 100) break;
   }
-  return found.sort((a, b) => a.createdAt - b.createdAt);
+  // Two made in the same second: every device picks the same one.
+  return found.sort(
+    (a, b) =>
+      a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  );
 }
 
 /**

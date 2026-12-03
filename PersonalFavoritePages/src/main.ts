@@ -125,7 +125,24 @@ import {
 } from './storage/settings';
 import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
 import {hideToast} from './ui/toast';
+import {
+  SyncFileError,
+  dataFileName,
+  unseal,
+  seal,
+  sealedKeyId,
+} from './features/sync/cipher';
 import {GitHubError, failureOf} from './features/sync/github';
+import {
+  checkKey,
+  findKey,
+  forgetLocalKey,
+  readLocalKey,
+  recreateDataGist,
+  saveLocalKey,
+  setUpKey,
+  startAfresh,
+} from './features/sync/key';
 import {
   createGist,
   deleteGist,
@@ -182,7 +199,20 @@ window.addEventListener('pageshow', event => {
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
     GitHubError,
+    SyncFileError,
+    checkKey,
     createGist,
+    dataFileName,
+    findKey,
+    forgetLocalKey,
+    unseal,
+    readLocalKey,
+    recreateDataGist,
+    saveLocalKey,
+    seal,
+    sealedKeyId,
+    setUpKey,
+    startAfresh,
     deleteGist,
     failureOf,
     findGistsWithFile,

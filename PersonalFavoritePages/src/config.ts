@@ -515,3 +515,17 @@ export const GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com';
 export const GIST_LIST_PAGES = 30;
 /** One request to GitHub, at most. */
 export const GITHUB_TIMEOUT_MS = 30_000;
+/**
+ * The key Gist's file (feature E, E.3): how a device finds the key Gist
+ * another made. Found by this name, as the user can edit a description.
+ */
+export const SYNC_KEY_FILE = 'pfp-sync-key.json';
+/** The two secret Gists' descriptions, as the user's Gist list shows them. */
+export const SYNC_KEY_GIST_DESCRIPTION =
+  'Danbooru Personal Favorite Pages: sync key (keep private)';
+export const SYNC_DATA_GIST_DESCRIPTION =
+  'Danbooru Personal Favorite Pages: synced list (encrypted)';
+/** The data Gist's first file (a Gist needs one), for whoever opens it. */
+export const SYNC_DATA_README = 'pfp-sync-readme.md';
+/** The manager's storage key of this device's copy of the sync key. */
+export const SYNC_KEY_VALUE = 'syncKey';

@@ -18,6 +18,8 @@
  * app/views/static/not_found.html.erb, app/views/layouts/default.html.erb.
  */
 import {readFileSync} from 'node:fs';
+import {webcrypto} from 'node:crypto';
+import {CompressionStream, DecompressionStream} from 'node:stream/web';
 import {after} from 'node:test';
 import {JSDOM, VirtualConsole} from 'jsdom';
 import {IDBFactory, IDBKeyRange} from 'fake-indexeddb';
@@ -222,6 +224,12 @@ export function loadScript(options = {}) {
 
   window.indexedDB = indexedDB;
   window.IDBKeyRange = IDBKeyRange;
+  // What the browsers have and jsdom lacks: Web Crypto's subtle, the
+  // (de)compression streams and the text codecs (sync, feature E).
+  Object.defineProperty(window, 'crypto', {value: webcrypto,
+    configurable: true});
+  Object.assign(window, {CompressionStream, DecompressionStream,
+    TextEncoder, TextDecoder});
   window.matchMedia = (query) => ({
     media: query,
     matches: (phone && query.includes('max-width: 660px')) ||
