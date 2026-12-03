@@ -449,6 +449,26 @@
   text-decoration: none;
 }
 
+/* The button to press next in the sync window glows until it is pressed
+   (user request, 2026-12-04): a ring of its own colour that spreads and
+   fades. None for those who ask for less motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .pfp-dialog .pfp-sync-next {
+    animation: pfp-sync-glow 1.6s ease-out infinite;
+  }
+}
+
+@keyframes pfp-sync-glow {
+  0% {
+    box-shadow: 0 0 0 0 var(--button-primary-background-color);
+  }
+
+  70%,
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+
 /* Export's storage protection line, apart from the export itself. */
 .pfp-storage-line {
   margin: 0;

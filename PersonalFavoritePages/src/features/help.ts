@@ -25,11 +25,13 @@ export type HelpTab = 'help' | 'settings';
  *   them, and the README has the rest.
  * - Settings: every switch, in one place, never folded away.
  * Built from text nodes like everything else (no HTML strings).
- * @param options `tab` is the one shown first.
+ * @param options `tab` is the one shown first; `toSync` puts the focus on
+ *     the sync row, for a sync window's Cancel coming back here.
  */
 export async function openHelpDialog({
   tab = 'help',
-}: {tab?: HelpTab} = {}): Promise<void> {
+  toSync = false,
+}: {tab?: HelpTab; toSync?: boolean} = {}): Promise<void> {
   if (isOverlayOpen()) return;
   await app.settingsReady;
   const item = (...parts: (Node | string)[]) => makeElement('li', {}, parts);
@@ -230,7 +232,11 @@ export async function openHelpDialog({
   ]);
   const panels: Record<HelpTab, HTMLElement> = {
     help: helpPanel,
-    settings: makeSettingsPanel(),
+    settings: makeSettingsPanel({
+      // A sync window opened from here goes back here on Cancel.
+      back: () => void openHelpDialog({tab: 'settings', toSync: true}),
+      focusSync: toSync,
+    }),
   };
   const names: Record<HelpTab, string> = {help: 'Help', settings: 'Settings'};
   const order: HelpTab[] = ['help', 'settings'];

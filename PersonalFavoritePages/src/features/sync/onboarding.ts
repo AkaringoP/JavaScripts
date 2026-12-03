@@ -21,6 +21,8 @@ import {syncErrorText} from './messages';
 import {startSync} from './run';
 
 const HEADING = 'Sync through GitHub';
+/** Marks the button to press next: it glows until pressed (styles.css). */
+const NEXT = 'pfp-sync-next';
 
 /** A link that opens on GitHub in a new tab. */
 const gitHubLink = (href: string, text: string, className = '') =>
@@ -44,17 +46,23 @@ const linkButton = (text: string, onclick: () => void) =>
 /**
  * Opens the window that turns sync on for the account.
  * @param user
- * @param reconnect Sync is on and its token expires or was refused: a new
- *     token, through the same steps.
+ * @param options `reconnect`: sync is on and its token expires or was
+ *     refused, so a new token, through the same steps. `back` runs when
+ *     the user cancels before the end (back to Help & Settings); Close at
+ *     the end closes the window only.
  * @return Nothing; does nothing when sync is on already (unless
  *     `reconnect`) or another window is open.
  */
-export function openSyncDialog(user: User, {reconnect = false} = {}): void {
+export function openSyncDialog(
+  user: User,
+  {reconnect = false, back}: {reconnect?: boolean; back?: () => void} = {},
+): void {
   if (Boolean(syncTokenFor(user.id)) !== reconnect) return;
   const connected = reconnect ? null : readConnection();
   const view = makeElement('div', {className: 'pfp-sync'});
   const actions = makeElement('span', {className: 'pfp-sync-actions'});
   let closed = false;
+  let done = false;
   // Each step bumps it; an answer for an earlier step is dropped.
   let step = 0;
   const close = openModal({
@@ -64,6 +72,9 @@ export function openSyncDialog(user: User, {reconnect = false} = {}): void {
     onClose: () => {
       closed = true;
       step++;
+    },
+    onCancel: () => {
+      if (!done) back?.();
     },
   });
   if (!close) return;
@@ -131,7 +142,7 @@ export function openSyncDialog(user: User, {reconnect = false} = {}): void {
       [
         makeElement('button', {
           type: 'button',
-          className: 'button-primary',
+          className: `button-primary ${NEXT}`,
           text: 'Connect with GitHub',
           onclick: () => void deviceCode(),
         }),
@@ -176,6 +187,22 @@ export function openSyncDialog(user: User, {reconnect = false} = {}): void {
     }
     if (mine !== step) return;
     const code = grant.userCode;
+    const copy = (copied: () => void, failed: () => void) =>
+      navigator.clipboard.writeText(code).then(copied, failed);
+    const openGitHub = gitHubLink(
+      grant.page,
+      'Open GitHub',
+      `button-primary pfp-button-link ${NEXT}`,
+    );
+    // The code goes along on the clipboard; it stays shown here too, for
+    // typing (pasting on a phone may fill GitHub's first box only).
+    openGitHub.addEventListener('click', () => {
+      openGitHub.classList.remove(NEXT);
+      void copy(
+        () => showToast('Code copied'),
+        () => {},
+      );
+    });
     const shown = show(
       [
         para('Enter this code on GitHub, then approve "PFP Sync":'),
@@ -189,16 +216,15 @@ export function openSyncDialog(user: User, {reconnect = false} = {}): void {
         linkButton('Use a token instead', () => pasteToken()),
       ],
       [
-        gitHubLink(grant.page, 'Open GitHub', 'button-primary pfp-button-link'),
+        openGitHub,
         makeElement('button', {
           type: 'button',
           text: 'Copy code',
-          onclick: () => {
-            navigator.clipboard.writeText(code).then(
+          onclick: () =>
+            void copy(
               () => showToast('Code copied'),
               () => showToast('Could not copy: type the code', {error: true}),
-            );
-          },
+            ),
         }),
       ],
     );
@@ -357,6 +383,7 @@ export function openSyncDialog(user: User, {reconnect = false} = {}): void {
             ),
           ]),
     ]);
+    done = true;
     if (closeButton) closeButton.textContent = 'Close';
     closeButton?.focus();
   }

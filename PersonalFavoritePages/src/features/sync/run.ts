@@ -295,9 +295,11 @@ export async function syncAccount(
 }
 
 /**
- * Starts sync on a page: one sync as it opens, then one after each change
- * to the list, once it has been quiet SYNC_DEBOUNCE_MS. A sync another tab
- * is running is tried again a little later.
+ * Starts sync on a page: one sync as it opens, and again whenever the tab
+ * comes back into view or out of the back-forward cache (a phone keeps
+ * tabs for days; isSyncDue keeps both to the same schedule), then one
+ * after each change to the list, once it has been quiet SYNC_DEBOUNCE_MS.
+ * A sync another tab is running is tried again a little later.
  * @param user
  * @return Stops following the changes (for tests).
  */
@@ -329,10 +331,24 @@ export function startSync(user: User): () => void {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => run('change', 0), SYNC_DEBOUNCE_MS);
   };
+  const onShow = (event: Event) => {
+    // A first load's pageshow: that sync has run already.
+    if (
+      event.type === 'pageshow' &&
+      !(event as PageTransitionEvent).persisted
+    ) {
+      return;
+    }
+    if (document.visibilityState === 'visible') run('open', 0);
+  };
   pageWriteListeners.add(onWrite);
+  document.addEventListener('visibilitychange', onShow);
+  window.addEventListener('pageshow', onShow);
   run('open', 0);
   return () => {
     pageWriteListeners.delete(onWrite);
+    document.removeEventListener('visibilitychange', onShow);
+    window.removeEventListener('pageshow', onShow);
     window.clearTimeout(timer);
     window.clearTimeout(retry);
   };

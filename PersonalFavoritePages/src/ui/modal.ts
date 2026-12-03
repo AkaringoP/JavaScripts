@@ -16,7 +16,9 @@ import {
  * takes the save dialog's slot, so pagehide closes it as well.
  * @param spec Buttons in Danbooru's order
  *     (primary first); Cancel (or `closeText`) is added at the end.
- *     `onClose` runs however the modal closes.
+ *     `onClose` runs however the modal closes; `onCancel` after it, only
+ *     when the user closed it (Cancel, Esc, the backdrop), not the code
+ *     (the returned function, a page leaving).
  * @return Closes the modal; null when another overlay is open already.
  */
 export function openModal({
@@ -24,12 +26,14 @@ export function openModal({
   body,
   buttons,
   onClose,
+  onCancel,
   closeText = 'Cancel',
 }: {
   heading: string;
   body: (Node | null)[];
   buttons: (Node | null)[];
   onClose?: () => void;
+  onCancel?: () => void;
   closeText?: string;
 }): (() => void) | null {
   if (isOverlayOpen()) return null;
@@ -50,7 +54,7 @@ export function openModal({
         if (event.isComposing) return;
         if (event.key === 'Escape') {
           event.preventDefault();
-          close();
+          close(true);
         } else if (event.key === 'Tab') {
           trapFocus(event, form);
         }
@@ -68,7 +72,7 @@ export function openModal({
         makeElement('button', {
           type: 'button',
           text: closeText,
-          onclick: () => close(),
+          onclick: () => close(true),
         }),
       ]),
     ],
@@ -84,14 +88,14 @@ export function openModal({
         pressedBackdrop = event.target === overlay;
       },
       onclick: (event: MouseEvent) => {
-        if (pressedBackdrop && event.target === overlay) close();
+        if (pressedBackdrop && event.target === overlay) close(true);
       },
     },
     [form],
   );
   let stopFitting = () => {};
 
-  function close() {
+  function close(byUser = false) {
     if (!overlay.isConnected) return;
     stopFitting();
     overlay.remove();
@@ -100,9 +104,10 @@ export function openModal({
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
       returnFocus.focus({preventScroll: true});
     }
+    if (byUser && onCancel) onCancel();
   }
 
-  overlays.dialogClose = close;
+  overlays.dialogClose = () => close();
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   // The first control that shows (a hidden file input cannot take it).
@@ -112,5 +117,5 @@ export function openModal({
   );
   const first = [...controls].find(node => !node.hidden && !node.disabled);
   if (first) first.focus();
-  return close;
+  return () => close();
 }

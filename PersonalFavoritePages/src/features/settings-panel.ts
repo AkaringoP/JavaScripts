@@ -91,8 +91,15 @@ function settingRow(
   );
 }
 
-/** @return The Settings tab's content. */
-export function makeSettingsPanel(): HTMLElement {
+/**
+ * @param options For the sync row (makeSyncSection): `back` reopens
+ *     Help & Settings, `focusSync` focuses the row.
+ * @return The Settings tab's content.
+ */
+export function makeSettingsPanel({
+  back,
+  focusSync = false,
+}: {back?: () => void; focusSync?: boolean} = {}): HTMLElement {
   const switches = SWITCHES.map(({key, name, note}) => {
     const box = makeElement('input', {
       type: 'checkbox',
@@ -129,7 +136,7 @@ export function makeSettingsPanel(): HTMLElement {
       'How many saved pages each page of this list shows.',
       rows,
     ),
-    ...(user ? [makeSyncSection(user)] : []),
+    ...(user ? [makeSyncSection(user, {back, focus: focusSync})] : []),
     makeElement('p', {
       className: 'pfp-settings-footer',
       text: 'Changes are saved at once, in this browser.',

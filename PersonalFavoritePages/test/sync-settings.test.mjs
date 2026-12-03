@@ -58,9 +58,10 @@ async function synced(github, device = browser(), pages = [
 }
 
 /** The list page with Help & Settings open on Settings. */
-async function settingsOf(github, device) {
+async function settingsOf(github, device, options = {}) {
   const pfp = await open(github, device, {url: LIST_URL,
-    title: 'Page not found | Danbooru', body: danbooruBody(NOT_FOUND)});
+    title: 'Page not found | Danbooru', body: danbooruBody(NOT_FOUND),
+    ...options});
   await waitFor(() => pfp.$('.pfp-list'));
   pfp.$$('.pfp-subnav-action')
       .find((b) => b.textContent === 'Help & Settings').click();
@@ -377,3 +378,92 @@ test('Export, Import and Help say Backup, and Help points to sync',
       assert.match(pfp.$('.pfp-import-preview').textContent,
           /a Backup of this account/);
     });
+
+// --------------------------------------------------------------------------
+// Back to Settings (user request, 2026-12-04)
+
+/** Help & Settings shows again on its Settings tab, the sync row focused. */
+async function backInSettings(pfp, focused) {
+  await waitFor(() => pfp.$('.pfp-dialog-heading')?.textContent ===
+    'Help & Settings');
+  assert.equal(pfp.$('#pfp-tab-settings').getAttribute('aria-selected'),
+      'true');
+  await waitFor(() => pfp.document.activeElement?.textContent === focused);
+  assert.ok(row(pfp).contains(pfp.document.activeElement));
+}
+
+test('Cancel, Esc or the backdrop in a window the sync row opened goes back ' +
+    'to Settings; Close at the end closes', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  // GitHub's 5 s between polls, made short.
+  const pfp = await settingsOf(github, device, {before: (window) => {
+    const real = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms = 0, ...rest) =>
+      real(fn, ms >= 5000 && ms <= 15000 ? 30 : ms, ...rest);
+  }});
+  const openSync = async () => {
+    rowButton(pfp, 'Turn on…').click();
+    await waitFor(() => pfp.$('.pfp-dialog-heading')?.textContent ===
+      'Sync through GitHub');
+  };
+  await openSync();
+  dialogButton(pfp, 'Cancel').click();
+  await backInSettings(pfp, 'Turn on…');
+  await openSync();
+  dialogButton(pfp, 'Connect with GitHub').click();
+  await waitFor(() => pfp.$('.pfp-sync-code'));
+  pfp.$('#pfp-dialog form').dispatchEvent(new pfp.window.KeyboardEvent(
+      'keydown', {key: 'Escape', bubbles: true}));
+  await backInSettings(pfp, 'Turn on…');
+  await openSync();
+  const overlay = pfp.$('#pfp-dialog');
+  overlay.dispatchEvent(new pfp.window.MouseEvent('pointerdown',
+      {bubbles: true}));
+  overlay.dispatchEvent(new pfp.window.MouseEvent('click', {bubbles: true}));
+  await backInSettings(pfp, 'Turn on…');
+  assert.equal(github.gists.size, 0, 'nothing was connected');
+  // To the end: Close closes, Help & Settings stays shut.
+  await openSync();
+  github.polls = ['pending'];
+  dialogButton(pfp, 'Connect with GitHub').click();
+  await waitFor(() => /Sync is on/.test(pfp.$('.pfp-sync')?.textContent));
+  dialogButton(pfp, 'Close').click();
+  await settle(10);
+  assert.equal(pfp.$('#pfp-dialog'), null);
+});
+
+test('Turn off… goes back to Settings on Cancel, and closes once sync is off',
+    async () => {
+      const github = new FakeGitHub();
+      const {device} = await synced(github);
+      const pfp = await settingsOf(github, device);
+      rowButton(pfp, 'Turn off…').click();
+      await waitFor(() => dialogButton(pfp, 'Turn off'));
+      dialogButton(pfp, 'Cancel').click();
+      await backInSettings(pfp, 'Sync now');
+      assert.ok(connection(device), 'still on');
+      rowButton(pfp, 'Turn off…').click();
+      await waitFor(() => dialogButton(pfp, 'Turn off'));
+      dialogButton(pfp, 'Turn off').click();
+      await waitFor(() => toast(pfp) === 'Sync is off.');
+      await settle(10);
+      assert.equal(pfp.$('#pfp-dialog'), null);
+    });
+
+test('a sync window opened elsewhere, or closed by the page leaving, does ' +
+    'not open Help & Settings', async () => {
+  const github = new FakeGitHub();
+  const pfp = await open(github, browser());
+  pfp.probe('openSyncDialog')(USER);
+  await waitFor(() => dialogButton(pfp, 'Cancel'));
+  dialogButton(pfp, 'Cancel').click();
+  await settle(10);
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  const list = await settingsOf(github, browser());
+  rowButton(list, 'Turn on…').click();
+  await waitFor(() => dialogButton(list, 'Connect with GitHub'));
+  list.window.dispatchEvent(new list.window.Event('pagehide'));
+  await settle(10);
+  assert.equal(list.$('#pfp-dialog'), null);
+});

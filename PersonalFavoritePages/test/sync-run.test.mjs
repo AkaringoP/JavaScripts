@@ -444,3 +444,49 @@ test('writes to the pages store, and only those, call the listeners',
       }).catch(() => {});
       assert.equal(calls, 1);
     });
+
+test('a tab coming back into view, or out of the back-forward cache, syncs ' +
+    'when one is due', async () => {
+  const github = new FakeGitHub();
+  const one = open(github, browser());
+  await seed(one, [{url: '/posts?tags=a'}]);
+  await connect(one);
+  await sync(one);
+  const stop = one.probe('startSync')(USER);
+  const reads = () => github.seen.filter((r) => r.method === 'GET').length;
+  const settled = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return reads();
+  };
+  const start = await settled();
+  const {document, window} = one.window;
+  const shown = () => document.dispatchEvent(new window.Event('visibilitychange'));
+  const restored = (persisted) => window.dispatchEvent(Object.defineProperty(
+      new window.Event('pageshow'), 'persisted', {value: persisted}));
+  // Synced a moment ago: nothing is due.
+  shown();
+  restored(true);
+  assert.equal(await settled(), start);
+  const longAgo = () => one.probe('withStore')('settings', 'readwrite',
+      async (store) => {
+        const row = await one.probe('requestToPromise')(store.get('sync:1'));
+        row.value.triedAt = Date.now() - 300_000;
+        await one.probe('requestToPromise')(store.put(row));
+      });
+  // A first load's pageshow is not a return.
+  await longAgo();
+  restored(false);
+  assert.equal(await settled(), start);
+  shown();
+  const afterShown = await settled();
+  assert.ok(afterShown > start, 'back in view: synced');
+  await longAgo();
+  restored(true);
+  assert.ok(await settled() > afterShown, 'out of the cache: synced');
+  // Stopped: no more.
+  stop();
+  await longAgo();
+  const before = reads();
+  shown();
+  assert.equal(await settled(), before);
+});

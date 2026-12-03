@@ -50,9 +50,15 @@ export function outcomeText(outcome: SyncOutcome): string | null {
 
 /**
  * @param user
+ * @param options `back` reopens Help & Settings: the windows the row
+ *     opens go back to it on Cancel. `focus` puts the focus on the row's
+ *     first button once it is drawn (coming back that way).
  * @return The section, filled in once the sync state has been read.
  */
-export function makeSyncSection(user: User): HTMLElement {
+export function makeSyncSection(
+  user: User,
+  {back, focus = false}: {back?: () => void; focus?: boolean} = {},
+): HTMLElement {
   const section = makeElement('div', {
     className: 'pfp-setting pfp-sync-setting',
   });
@@ -114,7 +120,7 @@ export function makeSyncSection(user: User): HTMLElement {
       buttons.push(
         button(
           'Turn on…',
-          handOver(() => openSyncDialog(user)),
+          handOver(() => openSyncDialog(user, {back})),
         ),
       );
     } else {
@@ -137,7 +143,7 @@ export function makeSyncSection(user: User): HTMLElement {
         buttons.push(
           button(
             'Connect again…',
-            handOver(() => openSyncDialog(user, {reconnect: true})),
+            handOver(() => openSyncDialog(user, {reconnect: true, back})),
             'button-primary',
           ),
         );
@@ -174,7 +180,7 @@ export function makeSyncSection(user: User): HTMLElement {
       buttons.push(
         button(
           'Turn off…',
-          handOver(() => openTurnOffDialog(user)),
+          handOver(() => openTurnOffDialog(user, {back})),
         ),
       );
     }
@@ -189,6 +195,11 @@ export function makeSyncSection(user: User): HTMLElement {
       ]),
       makeElement('span', {className: 'pfp-sync-buttons'}, buttons),
     );
+    if (focus) {
+      focus = false;
+      // After the modal's own first focus, and once the row is in it.
+      window.setTimeout(() => buttons[0]?.focus());
+    }
   }
   void draw();
   return section;
@@ -198,8 +209,12 @@ export function makeSyncSection(user: User): HTMLElement {
  * Asks before turning sync off for the account, and whether the Gists
  * go too.
  * @param user
+ * @param back Runs when the user cancels (back to Help & Settings).
  */
-export function openTurnOffDialog(user: User): void {
+export function openTurnOffDialog(
+  user: User,
+  {back}: {back?: () => void} = {},
+): void {
   const connection = readConnection();
   if (!connection || !syncTokenFor(user.id)) return;
   const others = connection.accounts.filter(id => id !== user.id).length;
@@ -287,5 +302,6 @@ export function openTurnOffDialog(user: User): void {
       ]),
     ],
     buttons: [turnOff],
+    onCancel: back,
   });
 }
