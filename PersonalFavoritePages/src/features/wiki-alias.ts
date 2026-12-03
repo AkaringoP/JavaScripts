@@ -8,6 +8,7 @@ import {
   ALIAS_QUERY_LIMIT,
   ALIAS_QUERY_MAX_CHARS,
   LOG_PREFIX,
+  SEARCH_LIST_MAX,
   TITLE_MAX,
   WIKI_PAGE_PATH,
   WIKI_PAGE_PATTERN,
@@ -159,7 +160,7 @@ export async function fetchAliases(
     if (
       batch &&
       size + cost <= ALIAS_QUERY_MAX_CHARS &&
-      batch.length < ALIAS_QUERY_LIMIT
+      batch.length < SEARCH_LIST_MAX
     ) {
       batch.push(tag);
       size += cost;

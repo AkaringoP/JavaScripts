@@ -1,8 +1,29 @@
 // Tag memo flags (A2.1): the pure rules. Which tags the tag box holds,
 // which saved pages are about a tag, and how flags are labelled and
-// ordered. No DOM, no storage. Danbooru's rules are from
-// danbooru/danbooru bbd9f40 (post_edit.rb, tag_category.rb, routes.rb).
+// ordered. No DOM, no storage. The tag box is read as Danbooru's
+// post_edit.rb reads it at danbooru/danbooru 8980b0a, the code
+// danbooru.donmai.us ran on 2026-12-03 (tag_category.rb too); routes.rb
+// as of bbd9f40.
 import {TAG_CATEGORY as CATEGORY} from '../../config';
+
+/**
+ * Category prefixes (TagCategory.mapping). Each adds the tag after it
+ * (`art:bkub` adds bkub; `ch:` and `co:` too since c48ecc8), and after a
+ * `-` it is dropped (`-char:chen` removes chen, since 6b167f9).
+ */
+const CATEGORY_PREFIXES = new Set([
+  'ch',
+  'co',
+  'gen',
+  'char',
+  'copy',
+  'art',
+  'meta',
+  'general',
+  'character',
+  'copyright',
+  'artist',
+]);
 
 /**
  * The metatags the tag box understands (PostEdit::METATAGS). A word
@@ -15,17 +36,7 @@ const EDIT_METATAGS = new Set([
   'rating',
   'source',
   'status',
-  'ch',
-  'co',
-  'gen',
-  'char',
-  'copy',
-  'art',
-  'meta',
-  'general',
-  'character',
-  'copyright',
-  'artist',
+  ...CATEGORY_PREFIXES,
   'newpool',
   'newfavgroup',
   'pool',
@@ -45,21 +56,10 @@ const EDIT_METATAGS = new Set([
 ]);
 
 /**
- * Category prefixes that add the tag after them (`art:bkub` adds bkub).
- * `ch:` and `co:` only set the category: Danbooru does not add their tag
- * (TagCategory.short_name_mapping has no entry for them).
+ * A metatag's name and colon, ASCII only, so `ſource:` is a tag
+ * (METATAG_NAME_REGEX, since 033dba8).
  */
-const ADDING_PREFIXES = new Set([
-  'gen',
-  'char',
-  'copy',
-  'art',
-  'meta',
-  'general',
-  'character',
-  'copyright',
-  'artist',
-]);
+const METATAG_NAME = /-?[a-zA-Z0-9_]+:/y;
 
 /** Flag order: artist, copyright, character, general, unknown, meta. */
 const CATEGORY_RANK = new Map<number | null, number>([
@@ -139,42 +139,99 @@ function splitWords(text: string): string[] {
 }
 
 /**
- * Whether a metatag's value goes on into the next word: an open quote,
- * or a backslash before the space (post_edit.rb's quoted values).
- * @param value What follows the colon so far.
+ * Reads a metatag at `start` as post_edit.rb's `metatag` and
+ * `quoted_string` do. A quoted value runs to its closing quote (a
+ * backslash escapes the next character, since ba568c0) and the next
+ * term starts right after it; an unquoted one runs to a space that no
+ * backslash escapes.
+ * @param input The tag box, its words joined by single spaces.
+ * @param start
+ * @return Where the metatag ends, and the tag it adds (a category
+ *     prefix's value, else ''); null when Danbooru reads the word as a
+ *     tag instead: an unknown name, or a quote never closed (6b167f9).
  */
-function valueContinues(value: string): boolean {
-  const quote = value[0];
+function readMetatag(
+  input: string,
+  start: number,
+): {end: number; tag: string} | null {
+  METATAG_NAME.lastIndex = start;
+  const name = METATAG_NAME.exec(input)?.[0];
+  if (!name) return null;
+  const metatag = name.slice(0, -1).toLowerCase();
+  if (!EDIT_METATAGS.has(metatag)) return null;
+  const from = start + name.length;
+  const quote = input[from];
+  let value: string;
+  let end: number;
   if (quote === '"' || quote === "'") {
-    return value.length < 2 || !value.endsWith(quote);
+    let i = from + 1;
+    while (i < input.length && input[i] !== quote) {
+      i += input[i] === '\\' ? 2 : 1;
+    }
+    if (i >= input.length) return null;
+    value = input
+      .slice(from + 1, i)
+      .replace(quote === '"' ? /\\(["\\])/g : /\\(['\\])/g, '$1');
+    end = i + 1;
+  } else {
+    let i = from;
+    while (i < input.length && input[i] !== ' ') {
+      i += input[i] === '\\' && input[i + 1] === ' ' ? 2 : 1;
+    }
+    value = input.slice(from, i).replace(/\\ /g, ' ');
+    end = i;
   }
-  return /(^|[^\\])(\\\\)*\\$/.test(value);
+  const tag = CATEGORY_PREFIXES.has(metatag)
+    ? value.toLowerCase().replace(/\s/g, '_')
+    : '';
+  return {end, tag};
 }
 
 /**
  * The tags in a tag box, as Danbooru reads them: lower case, each once,
- * in the order written. Metatags are left out, except a category prefix
- * that adds its tag (`art:bkub`). A leading `-` (removing the tag) is
- * dropped, so the tag still shows its memo.
+ * in the order written. Metatags are left out, except a category prefix,
+ * which adds its tag (`art:bkub`). A leading `-` (removing the tag) is
+ * dropped, with a category prefix after it, so the tag still shows its
+ * memo. A word Danbooru cannot read as a metatag is a tag, as there.
+ * Runs of whitespace count as one space, so where a value ends in an
+ * escaped space before more whitespace or the end (`art:foo\ `), this
+ * reads `foo\` and Danbooru `foo_`, a name no tag can have.
  * @param text The tag box's text.
  */
 export function splitTagInput(text: string): string[] {
-  const words = groupedWords(text);
+  const input = groupedWords(text).join(' ');
   const tags = new Set<string>();
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i];
-    const colon = word.indexOf(':');
-    const prefix = colon > 0 ? word.slice(0, colon).toLowerCase() : '';
-    if (EDIT_METATAGS.has(prefix)) {
-      let value = word.slice(colon + 1);
-      while (valueContinues(value) && i + 1 < words.length) {
-        value += ` ${words[++i]}`;
-      }
-      if (ADDING_PREFIXES.has(prefix) && value) tags.add(value.toLowerCase());
+  let i = 0;
+  while (i < input.length) {
+    if (input[i] === ' ') {
+      i++;
       continue;
     }
-    const tag = (word.startsWith('-') ? word.slice(1) : word).toLowerCase();
-    if (tag) tags.add(tag);
+    const metatag = readMetatag(input, i);
+    if (metatag) {
+      if (metatag.tag) tags.add(metatag.tag);
+      i = metatag.end;
+      continue;
+    }
+    const space = input.indexOf(' ', i);
+    const end = space === -1 ? input.length : space;
+    let word = input.slice(i, end);
+    i = end;
+    // A lone `-` is no tag Danbooru can add.
+    if (word === '-') continue;
+    if (word.startsWith('-')) {
+      word = word.slice(1);
+      const colon = word.indexOf(':');
+      const rest = word.slice(colon + 1);
+      if (
+        colon !== -1 &&
+        rest &&
+        CATEGORY_PREFIXES.has(word.slice(0, colon).toLowerCase())
+      ) {
+        word = rest;
+      }
+    }
+    tags.add(word.toLowerCase());
   }
   return [...tags];
 }

@@ -1,7 +1,8 @@
 // Tag memo flags (A2.6, A2.7): on Danbooru's upload page and post edit
 // form, every tag in the tag box that has a memo (a saved wiki or artist
 // page) gets an index flag in a row just before the related tags. Danbooru
-// markup from danbooru/danbooru bbd9f40: the tag box `#post_tag_string`,
+// markup from danbooru/danbooru bbd9f40, unchanged at 8980b0a (the
+// site's code on 2026-12-03): the tag box `#post_tag_string`,
 // `#related-tags-container` (_container.html.erb, upload_post_component),
 // the tag counter `[data-tag-counter]` (tag_counter.js), and the edit
 // dialog `#edit-dialog`, which takes the same `form#form` node and gives

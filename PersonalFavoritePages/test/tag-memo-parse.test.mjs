@@ -1,9 +1,10 @@
 /**
  * Tag memo flags (A2.1): the pure rules — splitting the tag box, the tag
  * a saved page is about, labels, order and matching. Danbooru's rules
- * follow danbooru/danbooru bbd9f40 (post_edit.rb PostEdit::METATAGS,
- * tag_category.rb, routes.rb); the grouping cases are GroupingTags'
- * own parser tests (GroupingTags/test/parser.test.ts).
+ * follow danbooru/danbooru 8980b0a, the code danbooru.donmai.us ran on
+ * 2026-12-03 (post_edit.rb PostEdit, tag_category.rb; routes.rb as of
+ * bbd9f40); the grouping cases are GroupingTags' own parser tests
+ * (GroupingTags/test/parser.test.ts).
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,6 +26,17 @@ test('a leading - is dropped, so a tag being removed keeps its memo', () => {
   assert.deepEqual(split('-solo smile -'), ['solo', 'smile']);
 });
 
+test('-char:tag removes tag, so it keeps its memo too (6b167f9)', () => {
+  assert.deepEqual(
+      split('-char:Chen -ch:reimu -co:touhou -Artist:bkub -gen:smile'),
+      ['chen', 'reimu', 'touhou', 'bkub', 'smile']);
+  assert.deepEqual(split('-rating:s -source:x -re:zero'),
+      ['rating:s', 'source:x', 're:zero'],
+      'any other prefix stays part of the tag');
+  assert.deepEqual(split('-art: solo'), ['art:', 'solo'],
+      'nothing after the colon: the word is the tag');
+});
+
 test('metatags are not tags; any other colon is part of the tag', () => {
   assert.deepEqual(
       split('rating:g parent:123 -parent:5 source:https://x.test/a ' +
@@ -36,25 +48,42 @@ test('metatags are not tags; any other colon is part of the tag', () => {
   assert.deepEqual(split('Rating:S RE:Zero'), ['re:zero'],
       'metatag names in any case');
   assert.deepEqual(split(':) :d'), [':)', ':d'], 'emoticon tags stay');
+  assert.deepEqual(split('\u017Fource:x \uFF52ating:g'),
+      ['\u017Fource:x', '\uFF52ating:g'],
+      'metatag names are ASCII only (033dba8)');
 });
 
-test('a category prefix adds its tag, except ch: and co:', () => {
-  assert.deepEqual(
-      split('art:bkub artist:Kantoku copy:touhou copyright:x char:reimu ' +
-            'character:y gen:smile general:z meta:highres'),
-      ['bkub', 'kantoku', 'touhou', 'x', 'reimu', 'y', 'smile', 'z',
-        'highres']);
-  assert.deepEqual(split('ch:reimu co:touhou solo'), ['solo']);
-  assert.deepEqual(split('art: solo'), ['solo'], 'nothing after the colon');
-});
+test('every category prefix adds its tag, ch: and co: too (c48ecc8)',
+    () => {
+      assert.deepEqual(
+          split('art:bkub artist:Kantoku copy:touhou copyright:x ' +
+                'char:reimu character:y gen:smile general:z meta:highres'),
+          ['bkub', 'kantoku', 'touhou', 'x', 'reimu', 'y', 'smile', 'z',
+            'highres']);
+      assert.deepEqual(split('ch:Chen co:touhou_project solo'),
+          ['chen', 'touhou_project', 'solo']);
+      assert.deepEqual(split('art: solo'), ['solo'],
+          'nothing after the colon');
+      assert.deepEqual(split('char:"Hatsune Miku" art:a\\ b'),
+          ['hatsune_miku', 'a_b'], 'spaces in the value become _');
+    });
 
 test('a quoted or escaped metatag value spans words', () => {
   assert.deepEqual(split('newpool:"my long pool" solo'), ['solo']);
   assert.deepEqual(split("source:'a b c' smile"), ['smile']);
   assert.deepEqual(split('source:a\\ b smile'), ['smile']);
   assert.deepEqual(split('source:"a" smile'), ['smile'], 'closed at once');
-  assert.deepEqual(split('newpool:"never closed smile'), [],
-      'an unclosed quote takes the rest');
+  assert.deepEqual(split('source:"a\\\\" smile'), ['smile'],
+      'a value can end in a backslash (ba568c0)');
+  assert.deepEqual(split('source:"a\\" b" smile'), ['smile'],
+      'an escaped quote does not close it');
+  assert.deepEqual(split('source:a\\\\ b smile'), ['smile'],
+      'unquoted, a backslash before a space always escapes it');
+  assert.deepEqual(split('source:"a"Solo'), ['solo'],
+      'the next term starts right after the closing quote');
+  assert.deepEqual(split('newpool:"never closed smile'),
+      ['newpool:"never', 'closed', 'smile'],
+      'an unclosed quote is no metatag: each word is a tag (6b167f9)');
 });
 
 test('GroupingTags syntax, read as GroupingTags reads it', () => {
