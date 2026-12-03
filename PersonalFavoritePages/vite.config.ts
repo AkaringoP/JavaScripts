@@ -34,8 +34,9 @@ function devVersion(): string {
 //               would draw their UI; they share the saved pages)
 //   test        (vite build --mode test)        → test/.out/, the bundle the
 //               tests run, with the hook from src/debug.ts
-// @name, @namespace, @match, @run-at and @grant match the v1.x header to the
-// letter: Tampermonkey tells scripts apart by name and namespace.
+// @name, @namespace, @match and @run-at match the v1.x header to the letter:
+// Tampermonkey tells scripts apart by name and namespace. @grant and
+// @connect changed in v2.4 (feature E).
 export default defineConfig(({mode}) => {
   const isDev = mode === 'development';
   return {
@@ -67,26 +68,24 @@ export default defineConfig(({mode}) => {
           updateURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
           downloadURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
           'run-at': 'document-start',
-          // E.0 spike: only the development variant asks for these until
-          // E.1 decides the release's header.
-          grant: isDev
-            ? [
-                'GM_xmlhttpRequest',
-                'GM_getValue',
-                'GM_setValue',
-                'GM_deleteValue',
-                'GM_info',
-              ]
-            : 'none',
-          ...(isDev
-            ? {
-                connect: [
-                  'github.com',
-                  'api.github.com',
-                  'gist.githubusercontent.com',
-                ],
-              }
-            : {}),
+          // Feature E (E.1, user decision 2026-12-03): sync through the
+          // user's own Gists. Danbooru's CSP allows only same-origin
+          // requests, so GitHub is reached through the manager. Sign-in is
+          // GitHub's device flow (github.com), the Gists are on
+          // api.github.com, and a file above 900 KiB is read from its
+          // raw_url (gist.githubusercontent.com). The token lives in the
+          // manager's storage.
+          grant: [
+            'GM_xmlhttpRequest',
+            'GM_getValue',
+            'GM_setValue',
+            'GM_deleteValue',
+          ],
+          connect: [
+            'github.com',
+            'api.github.com',
+            'gist.githubusercontent.com',
+          ],
         },
       }),
     ],

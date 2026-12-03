@@ -131,6 +131,11 @@ export function jsonResponse(data, status = 200) {
  * `dialogs`), the clipboard (`clipboard.text`; `clipboardFails` rejects
  * writes), `navigator.storage` (only when `storage` is given), blob URLs
  * (`blobs`), `window.open` (`opened`) and navigation (`navigations`).
+ * The userscript manager's APIs the header grants (feature E):
+ * `GM_getValue` / `GM_setValue` / `GM_deleteValue` over `gmValues` (a
+ * Map; pass the same one to two loads for two tabs of one browser), and
+ * `GM_xmlhttpRequest`, recorded in `gmRequests` and answered by `github`
+ * (none by default: every request fails with `onerror`).
  *
  * @param {{url?: string, userId?: ?number, userName?: string,
  *     title?: string, body?: string, indexedDB?: !IDBFactory,
@@ -140,6 +145,8 @@ export function jsonResponse(data, status = 200) {
  *     prompt?: (?string|function(string): ?string),
  *     clipboardFails?: boolean,
  *     storage?: {persisted: boolean, grant?: (boolean|string)},
+ *     gmValues?: !Map<string, *>,
+ *     github?: function(!GmRequest): (!GmAnswer|!Promise<!GmAnswer>),
  *     before?: function(!Window): void, source?: string}=} options
  *     `body` is the markup inside <body> (see danbooruBody). Pass the same
  *     `indexedDB` to two loads for another tab or a reload of the same
@@ -148,6 +155,7 @@ export function jsonResponse(data, status = 200) {
  *     `storage.grant` of 'throw' makes persist() fail. `before` runs on
  *     the window before the script, for extra stubs. `source` runs another
  *     script in place of the test bundle (an older release; no `probe`).
+ *     `github` answers a GM request; a throw is a network error.
  * @return {!Loaded}
  */
 export function loadScript(options = {}) {
@@ -166,6 +174,8 @@ export function loadScript(options = {}) {
     prompt = null,
     clipboardFails = false,
     storage,
+    gmValues = new Map(),
+    github,
     before,
     source = bundleSource(),
   } = options;
@@ -195,6 +205,8 @@ export function loadScript(options = {}) {
     probe: null,
     warnings,
     requests: [],
+    gmRequests: [],
+    gmValues,
     dialogs: [],
     navigations: [],
     opened: [],
@@ -224,6 +236,47 @@ export function loadScript(options = {}) {
     loaded.requests.push(href);
     if (!fetch) throw new Error('network is disabled in tests');
     return fetch(href, init);
+  };
+  // The manager's storage: values copied in and out, as a manager keeps
+  // them (JSON), and shared by the loads given the same Map.
+  window.GM_getValue = (key, fallback) => gmValues.has(key) ?
+    JSON.parse(gmValues.get(key)) : fallback;
+  window.GM_setValue = (key, value) => {
+    gmValues.set(key, JSON.stringify(value));
+  };
+  window.GM_deleteValue = (key) => {
+    gmValues.delete(key);
+  };
+  window.GM_xmlhttpRequest = (details) => {
+    const request = {
+      method: details.method ?? 'GET',
+      url: String(details.url),
+      headers: {...details.headers},
+      data: details.data,
+      nocache: Boolean(details.nocache),
+      anonymous: Boolean(details.anonymous),
+    };
+    loaded.gmRequests.push(request);
+    let aborted = false;
+    (async () => {
+      if (!github) throw new Error('network is disabled in tests');
+      return github(request);
+    })().then((answer) => {
+      if (aborted) return;
+      const body = answer.body ?? '';
+      details.onload?.({
+        status: answer.status ?? 200,
+        responseText: typeof body === 'string' ? body : JSON.stringify(body),
+        responseHeaders: Object.entries(answer.headers ?? {})
+            .map(([name, value]) => `${name}: ${value}\r\n`).join(''),
+        finalUrl: request.url,
+      });
+    }, () => {
+      if (!aborted) details.onerror?.({error: 'network'});
+    });
+    return {abort: () => {
+      aborted = true;
+    }};
   };
   window.confirm = (message) => {
     loaded.dialogs.push({type: 'confirm', message: String(message)});
@@ -302,6 +355,7 @@ export function loadScript(options = {}) {
  *   window: !Window, document: !Document,
  *   probe: function(string): *,
  *   warnings: !Array<string>, requests: !Array<string>,
+ *   gmRequests: !Array<!GmRequest>, gmValues: !Map<string, string>,
  *   dialogs: !Array<{type: string, message: string}>,
  *   navigations: !Array<{method: string, url: string}>,
  *   opened: !Array<{url: string, target: string, features: string}>,
@@ -310,6 +364,19 @@ export function loadScript(options = {}) {
  *   $$: function(string): !Array<!Element>,
  *   close: function(): void,
  * }} Loaded
+ */
+
+/**
+ * A GM_xmlhttpRequest as the harness records it.
+ * @typedef {{method: string, url: string, headers: !Object<string, string>,
+ *     data: (string|undefined), nocache: boolean, anonymous: boolean}}
+ *     GmRequest
+ */
+
+/**
+ * The answer a `github` function gives: `body` is text or JSON.
+ * @typedef {{status?: number, body?: *, headers?: !Object<string, string>}}
+ *     GmAnswer
  */
 
 /**
