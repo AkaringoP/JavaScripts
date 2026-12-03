@@ -14,6 +14,7 @@ Danbooru's favorites hold posts, and saved searches hold tag searches. This hold
 - **See why you saved it**: a saved page shows its memo at the top when you open it.
 - **Memos while tagging**: tags with a memo get a flag above the related tags when you upload or edit a post.
 - **See what changed**: deleted posts, locked topics, BURs decided, tags deprecated or aliased — the list marks them once a day.
+- **See what is new**: watch a search, a list or a tag's posts, and **NEW** shows when items came in since you last looked; saved forum topics show **NEW** while you have not read them.
 - **Take it with you**: export to a file or the clipboard, import on another device or from another user.
 - **Per account**: each Danbooru account you log in with has a list of its own.
 
@@ -72,13 +73,13 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 
 ## The quick panel
 
-`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below).
+`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New**.
 
 ## On a phone
 
 - The bookmark, the list button and the **Favorite Pages** link sit together in Danbooru's menu.
 - The list button slides the panel in from the right. Swipe it back to the right, or press **Back**, to close it.
-- The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo.
+- The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo. The watch bell sits just before `⋯`.
 
 ## Other devices and backups
 
@@ -94,7 +95,8 @@ Your list is stored in the browser, so another browser or device starts empty. *
 
 - **Your own Sync / Backup export merges**: for each page the newer change wins — titles, memos, order, pins and removals alike. A page you removed stays removed; re-importing the same file changes nothing.
   "Newer" goes by each device's clock when the change was made, so keep your devices' clocks right. A time later than now in a file is read as now, so a device with a clock running fast cannot win every merge from then on.
-- **Any other file only adds pages** (another account's export, or a Share export). Pages you already have are skipped, nothing you saved changes, and pins in the file are ignored. You can untick pages in the preview.
+- **Any other file only adds pages** (another account's export, or a Share export). Pages you already have are skipped, nothing you saved changes, and pins and watches in the file are ignored. You can untick pages in the preview.
+- **Watches** go with your own Sync / Backup like pins. What you have seen stays on each device: a watch that comes from another device starts from what is there when it is first checked.
 
 Imported files are treated as untrusted: they are checked for size before being read, every address goes through the same checks as a page you save yourself (Danbooru only, no `javascript:` links, keys removed), text is stripped of hidden and direction-changing characters, and everything is shown as plain text. If a file claims to be yours but names another account, the preview warns you, and lists every page it would remove.
 
@@ -125,7 +127,38 @@ What changed shows as a label next to the title, in the style of Danbooru's foru
 - **An artist follows on its own.** When an artist's tag is aliased, its saved wiki page moves to the new tag's wiki, and an artist entry merged into another moves to that artist. A title you wrote yourself stays as it is.
 - **Any other aliased wiki page asks first**, since an alias can change what a tag means. Click **ALIASED → tag** (or `⋯` on a phone) for **Replace with** the new tag's wiki, **Keep as it is** (asked again only if the tag is later aliased elsewhere) or **Remove**. Opening the old wiki page shows the same choice in a band at the top. Replace is not offered when the new tag's wiki is saved already.
 
-The only requests the script makes are to Danbooru itself: these daily checks (a few small requests per kind of page, batched, never more than once a day for pages already checked), the post count of a forum topic you open at its latest page, and, for the memos while tagging, the names of saved artists and the categories of tags with memos (each remembered for a week). The labels are kept on this device only; exports leave them out.
+The labels are kept on this device only; exports leave them out.
+
+## New items and unread forum topics
+
+The **bell** on a row of the list page watches the page for new items:
+
+- **Post searches** in Danbooru's usual newest-first order (`order:id_desc` too, but no other `order:`, and not `random:`).
+- **Lists** that Danbooru shows newest first: post, note, wiki, artist and commentary versions, notes, comments (searched, or listed by comment), forum posts, dmails, tag aliases and implications, BURs, flags, appeals, approvals and disapprovals, replacements, favorites, votes, mod actions, artists, users and bans. Sorted any other way, a list cannot be watched.
+- **A tag's wiki page, or an artist page**: the bell watches the posts with that tag.
+
+Other pages of those kinds show a faint bell; click it for the reason. Up to **30** pages can be watched.
+
+- **NEW** marks a watched page that has items made after the newest one you saw on this device. **Click NEW to open only those** (`id:>N` added to a search, `search[id_gt]=N` to a list); that counts as seeing them. So does opening the page as you saved it (for a wiki or artist page: the posts with its tag, first page).
+- **When it is checked**: when you open the list page or the quick panel, each watched page at most once every 10 minutes, one request a second. Turning a watch on starts from what is there now, so nothing is new at first.
+- **New only** (beside Stale only) lists the pages marked NEW; the quick panel shows them first, under **New**; and a dot on the panel button in the navbar says some page shows NEW.
+- **New means made after**: an old post that gains the tag, or a list item that changes, is not new. To catch tags added to old posts, save and watch `/post_versions?search[added_tags_include_any]=tag`.
+- If a Sync import brings more than 30 watches, those past the first 30 in your custom order say **Not checked**. Editing a watched page into an address that cannot be watched stops the watch; the dialog says so first.
+
+**Saved forum topics need no bell.** They show **NEW** while Danbooru has them as unread for your account, just like the **New** label on the forum: checked with the watches, all topics in one request. Opening any page of the topic clears it; a topic read on another device clears at the next check.
+
+Favorite Pages only asks when you open the list or the panel, and only whether something is new. For each new comment, wiki edit or pool change on the things you follow, as it happens, use [EventListener](https://github.com/BrokenEagle/JavaScripts) instead.
+
+## Requests to Danbooru
+
+The script asks nothing of any other site, and asks Danbooru only for small JSON answers:
+
+- **Daily checks** (above): a few requests per kind of page, batched, once a day; a page saved, edited or moved since is asked about the next time the list page opens.
+- **Watches and forum topics**: when the list page or the quick panel opens, at most once every 10 minutes for each watched page and once for all saved topics, one request a second across your tabs. One more when you turn a watch on, and one when you open a watched page, to note the newest item you saw.
+- **Memos while tagging and watched artists**: the names of saved artists and the categories of tags with memos, each remembered for a week.
+- **A forum topic you open at its latest page**: its post count, to find that page.
+
+What the checks find, and what you have seen, stay on this device; exports leave them out.
 
 ## Keyboard shortcuts
 
@@ -149,6 +182,7 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 Major and minor versions; every release, fixes included, is in [CHANGELOG.md](CHANGELOG.md).
 
+- **v2.3.0** (2026-12-03) — New items: the bell watches a post search, a list or a tag's posts, and **NEW** marks the pages with items made since you last looked on this device (click it for only those). Saved forum topics show **NEW** while you have not read them. **New only** on the list page, a **New** group at the top of the quick panel, and a dot on the panel button.
 - **v2.2.0** (2026-12-03) — Pages that changed on Danbooru: once a day the list page marks deleted, banned, locked and unavailable pages, BUR statuses, a topic's pending BURs, and deprecated, empty and aliased tags, in the list and the quick panel; **Stale only** lists them. Aliased wiki pages that are not an artist's now ask before moving (Replace, Keep or Remove); an artist's pages still follow on their own, merged artists included. The quick panel starts at the page you are on. Once v2.2.0 has run, a browser cannot go back to an older version.
 - **v2.1.0** (2026-12-03) — Memos while tagging: tags with a memo get a flag above the related tags on the upload page and the post edit form; open it to read, copy or edit the memo. A per-page switch in the save dialog. The list page's Help becomes **Help & Settings**: a folding guide, and settings for the memo band, the memo flags, quick save, the latest page and date, and 20, 50 or 100 rows to a list page.
 - **v2.0.0** (2026-12-02) — Rebuilt in TypeScript; everything works as before. The install address moved to the `build` branch (the link above); a 1.x install moves over by itself on an update. On phones: only the round box ticks every row, a row's `≡` handle drags after a short hold so a quick swipe scrolls the page, and the panel keeps the page you tapped highlighted while it opens.

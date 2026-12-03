@@ -4,6 +4,19 @@ All notable changes to **Danbooru Personal Favorite Pages** are documented in th
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Dates are UTC, the day the release reached `main`.
 
+## [2.3.0] - 2026-12-03
+
+Written against Danbooru's code at danbooru/danbooru `03c4210` (2026-12-02; the forum's read state at `bbd9f40`) and tested against the answers danbooru.donmai.us gave on 2026-12-03 without an account. The forum's read state was checked there logged in.
+
+### Added
+- **Watch for new items.** The bell on a list row watches a post search, a list Danbooru shows newest first (versions, notes, comments, forum posts, tag aliases and implications, BURs, mod actions, users and more), or a tag's wiki or artist page, which watches the posts with its tag. Up to 30 pages can be watched.
+- When the list page or the quick panel opens, each watched page is asked about at most once every 10 minutes, and **NEW** marks one with items made after the newest you saw on this device. **Click NEW to open only those.** Opening the page itself also counts as seeing them.
+- **NEW on saved forum topics** while Danbooru has them as unread for your account, like the forum's own New label. Opening the topic clears it.
+- **New only** on the list page. The quick panel lists the pages marked NEW first, under **New**, and a dot on the panel button in the navbar says some page shows NEW.
+- A faint bell says why a page cannot be watched. Editing a watched page into an address that cannot be watched says, before you save, that it stops the watch.
+- Watches go with your own Sync / Backup exports; what you have seen stays on each device. Export files keep their format: v2.2 and v1.x import them and leave the watches out.
+- Help has a topic on NEW, and the README lists every request the script makes to Danbooru.
+
 ## [2.2.0] - 2026-12-03
 
 Written against Danbooru's code at danbooru/danbooru `317f586` (danbooru.donmai.us ran `8980b0a`, an ancestor, on 2026-12-03) and tested against the answers danbooru.donmai.us gave that day without an account.
@@ -102,6 +115,7 @@ Follows Danbooru as danbooru.donmai.us ran it on 2026-12-03 (danbooru/danbooru `
 - Forum topics saved at their latest page and reports at their latest date; aliased wiki pages followed.
 - Help, and the keyboard shortcuts listed on Danbooru's shortcuts page.
 
+[2.3.0]: https://github.com/AkaringoP/JavaScripts/commits/main/PersonalFavoritePages
 [2.2.0]: https://github.com/AkaringoP/JavaScripts/pull/14
 [2.1.1]: https://github.com/AkaringoP/JavaScripts/pull/13
 [2.1.0]: https://github.com/AkaringoP/JavaScripts/pull/12
