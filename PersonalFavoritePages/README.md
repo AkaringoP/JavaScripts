@@ -13,6 +13,7 @@ Danbooru's favorites hold posts, and saved searches hold tag searches. This hold
 - **Arrange it your way**: pin pages to the top, drag them into order, add memos.
 - **See why you saved it**: a saved page shows its memo at the top when you open it.
 - **Memos while tagging**: tags with a memo get a flag above the related tags when you upload or edit a post.
+- **See what changed**: deleted posts, locked topics, BURs decided, tags deprecated or aliased — the list marks them once a day.
 - **Take it with you**: export to a file or the clipboard, import on another device or from another user.
 - **Per account**: each Danbooru account you log in with has a list of its own.
 
@@ -63,15 +64,15 @@ Pages that make no sense to keep are refused with a short reason: login and acco
 
 Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the count on your profile page. It lives at `/favorite_pages`.
 
-- **Filter** by title, memo or address (`q` jumps to the filter), and **sort** by custom order, date added, title or type. The order you pick is remembered, here and in the quick panel.
+- **Filter** by title, memo or address (`q` jumps to the filter), and **sort** by custom order, date added, title or type. The order you pick is remembered, here and in the quick panel. **Stale only** shows just the pages that changed on Danbooru (below).
 - **Pin** (the pin icon next to a title) keeps a page at the top in every order. New pages go right under the pinned ones.
 - **Custom order**: drag the `≡` handle with the mouse (or a finger on a phone). The `⋯` menu moves a page to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
 - **Remove several at once**: tick them and press **Remove selected**. After ticking a whole list page, **Select all N** takes every match on every page; the confirmation says how many are out of sight.
-- 20 pages per list page; the `…` in the page numbers asks for a page to jump to.
+- 20 pages per list page (50 or 100 in Settings); the `…` in the page numbers asks for a page to jump to.
 
 ## The quick panel
 
-`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin.
+`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below).
 
 ## On a phone
 
@@ -104,11 +105,27 @@ Imported files are treated as untrusted: they are checked for size before being 
 - When disk space runs low, browsers may clear a site's data. **Export → Protect** asks the browser to keep this list (Firefox asks you to allow it; Chrome decides by itself). Exporting now and then keeps a copy either way.
 - Removed pages are kept as removal records for 30 days so that Sync exports can carry the removal to your other devices.
 
-## Keeping itself tidy
+## Pages that changed on Danbooru
 
-- When a tag is **aliased**, Danbooru moves its wiki page to the new tag. A saved wiki page for the old tag moves along with it: when you open it, and in a check the list page runs at most once a day (one small request for all your saved wiki pages). A title you wrote yourself stays as it is.
+Once a day, when you open the list page, it asks Danbooru about what your saved pages point at: posts, pools, forum topics and forum posts, comments, artists, BURs, and the tags of wiki pages. A page you save, edit or that moves is asked about the next time you open the list, whatever the day. Searches and other lists are not checked.
 
-The only requests the script makes are to Danbooru itself: that daily alias check, the post count of a forum topic you open at its latest page, and, for the memos while tagging, the names of saved artists and the categories of tags with memos (each remembered for a week).
+What changed shows as a label next to the title, in the style of Danbooru's forum labels, on the list page and in the quick panel:
+
+| Label | Means | The page is |
+| :--- | :--- | :--- |
+| **Deleted**, **Banned** | Deleted or banned on Danbooru | Faded |
+| **Locked** | A forum topic that takes no new posts | Faded |
+| **Unavailable** | Danbooru no longer lists it: gone for good, or hidden from your account (a deleted forum post, a topic above your level) | Faded |
+| **PENDING**, **APPROVED**, **REJECTED**, **FAILED** | A BUR's status, or that of the BUR a forum post made | Faded once approved or rejected |
+| **2 PENDING** | A forum topic's pending BURs | — |
+| **DEPRECATED**, **EMPTY** | A wiki page's tag can no longer be added, or is on no posts | Struck through (still worth reading) |
+| **ALIASED → tag** | A wiki page's tag was aliased (below) | — |
+
+- **Stale only** (beside **Status**, under the filter and the order) shows just the pages that need a look: faded, struck through or aliased. After a check, a message names the pages that newly need one.
+- **An artist follows on its own.** When an artist's tag is aliased, its saved wiki page moves to the new tag's wiki, and an artist entry merged into another moves to that artist. A title you wrote yourself stays as it is.
+- **Any other aliased wiki page asks first**, since an alias can change what a tag means. Click **ALIASED → tag** (or `⋯` on a phone) for **Replace with** the new tag's wiki, **Keep as it is** (asked again only if the tag is later aliased elsewhere) or **Remove**. Opening the old wiki page shows the same choice in a band at the top. Replace is not offered when the new tag's wiki is saved already.
+
+The only requests the script makes are to Danbooru itself: these daily checks (a few small requests per kind of page, batched, never more than once a day for pages already checked), the post count of a forum topic you open at its latest page, and, for the memos while tagging, the names of saved artists and the categories of tags with memos (each remembered for a week). The labels are kept on this device only; exports leave them out.
 
 ## Keyboard shortcuts
 
@@ -132,6 +149,7 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 Major and minor versions; every release, fixes included, is in [CHANGELOG.md](CHANGELOG.md).
 
+- **v2.2.0** (2026-12-03) — Pages that changed on Danbooru: once a day the list page marks deleted, banned, locked and unavailable pages, BUR statuses, a topic's pending BURs, and deprecated, empty and aliased tags, in the list and the quick panel; **Stale only** lists them. Aliased wiki pages that are not an artist's now ask before moving (Replace, Keep or Remove); an artist's pages still follow on their own, merged artists included. The quick panel starts at the page you are on. Once v2.2.0 has run, a browser cannot go back to an older version.
 - **v2.1.0** (2026-12-03) — Memos while tagging: tags with a memo get a flag above the related tags on the upload page and the post edit form; open it to read, copy or edit the memo. A per-page switch in the save dialog. The list page's Help becomes **Help & Settings**: a folding guide, and settings for the memo band, the memo flags, quick save, the latest page and date, and 20, 50 or 100 rows to a list page.
 - **v2.0.0** (2026-12-02) — Rebuilt in TypeScript; everything works as before. The install address moved to the `build` branch (the link above); a 1.x install moves over by itself on an update. On phones: only the round box ticks every row, a row's `≡` handle drags after a short hold so a quick swipe scrolls the page, and the panel keeps the page you tapped highlighted while it opens.
 - **v1.1.0** (2026-12-02) — A saved page shows its memo in a band at the top (click for the whole memo, Edit, Hide; off in Help).

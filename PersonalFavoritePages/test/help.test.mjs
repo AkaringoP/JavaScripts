@@ -40,8 +40,23 @@ test('Help opens a dialog with its sections', async () => {
       [...dialog.querySelectorAll('.pfp-help-section > summary')]
           .map((h) => h.textContent),
       ['Saving a page', 'Finding a page', 'Arranging the list', 'Memos',
-        'Other devices and backups', 'Where your list is kept']);
+        'Pages that changed on Danbooru', 'Other devices and backups',
+        'Where your list is kept']);
 });
+
+test('Help tells what the status labels mean and how to answer an alias',
+    async () => {
+      const loaded = await listPage();
+      const dialog = await openHelp(loaded);
+      const topic = [...dialog.querySelectorAll('details.pfp-help-section')]
+          .find((details) => details.querySelector('summary').textContent ===
+            'Pages that changed on Danbooru');
+      for (const words of ['Once a day', 'next time you open this list',
+        'Unavailable', '2 PENDING', 'DEPRECATED', 'ALIASED',
+        'Replace', 'Keep', 'Remove', 'Stale only']) {
+        assert.ok(topic.textContent.includes(words), words);
+      }
+    });
 
 test('Help is a mini wiki: every topic folded, one click to open',
     async () => {

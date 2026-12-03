@@ -75,6 +75,7 @@ export async function openHelpDialog({
           ...hotkeyKeys(FILTER_HOTKEY),
           '), sort it, and turn its pages.',
         ),
+        item('On a saved page, the panel starts at that page.'),
       ]),
       section('Arranging the list', [
         item(
@@ -112,6 +113,35 @@ export async function openHelpDialog({
         item(
           'End a memo of tags with a space: pasted into the tag box, ' +
             'it will not open the autocomplete.',
+        ),
+      ]),
+      section('Pages that changed on Danbooru', [
+        item(
+          'Once a day, this page asks Danbooru about the posts, pools, ' +
+            'forum topics and posts, comments, artists, BURs and wiki ' +
+            'tags you saved. A page you have just saved is asked about ' +
+            'the next time you open this list.',
+        ),
+        item(
+          'A label says what changed. Deleted, Banned, Locked and ' +
+            'Unavailable (gone, or hidden from your account) fade the ' +
+            'page, as do an APPROVED or REJECTED BUR; PENDING and FAILED ' +
+            'do not. "2 PENDING" on a topic counts its pending BURs.',
+        ),
+        item(
+          'DEPRECATED and EMPTY (on no posts) strike a wiki page ' +
+            'through: it is still worth reading.',
+        ),
+        item(
+          "An artist's pages follow an alias or a merge on their own. " +
+            'Any other aliased wiki page shows ALIASED → the new tag: ' +
+            "click it (⋯ on a phone) to Replace it with the new tag's " +
+            'wiki, Keep it as it is, or Remove it. The old wiki page ' +
+            'asks the same.',
+        ),
+        item(
+          '"Stale only" lists just the pages that need a look. After a ' +
+            'check, a message names those that newly do.',
         ),
       ]),
       section('Other devices and backups', [

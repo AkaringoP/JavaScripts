@@ -4,6 +4,23 @@ All notable changes to **Danbooru Personal Favorite Pages** are documented in th
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Dates are UTC, the day the release reached `main`.
 
+## [2.2.0] - 2026-12-03
+
+Written against Danbooru's code at danbooru/danbooru `317f586` (danbooru.donmai.us ran `8980b0a`, an ancestor, on 2026-12-03) and tested against the answers danbooru.donmai.us gave that day without an account.
+
+### Added
+- **Pages that changed on Danbooru.** Once a day the list page asks Danbooru about the posts, pools, forum topics, forum posts, comments, artists, BURs and wiki pages' tags you saved, and labels what changed, on the list page and in the quick panel: **Deleted**, **Banned**, **Locked**, **Unavailable** (gone, or hidden from your account), a BUR's **PENDING** / **APPROVED** / **REJECTED** / **FAILED**, a topic's **N PENDING**, **DEPRECATED**, **EMPTY** and **ALIASED → tag**. Gone pages and approved or rejected BURs fade; deprecated and empty tags are struck through.
+- A page saved, edited or moved since its last check is checked the next time the list page opens, whatever the day.
+- **Stale only** on the list page lists just the pages that need a look. After a check, one message names the pages that newly do, and what moved.
+- **ALIASED → tag** on a saved wiki page whose tag was aliased to a tag that is not an artist's: **Replace with** the new tag's wiki, **Keep as it is**, or **Remove** (click the label, or `⋯` on a phone). Opening the old wiki page shows the same choice in a band at the top. Keep holds until the tag is aliased somewhere else.
+- An artist entry merged into another when its tag was aliased moves to that artist.
+- Help has a topic on the labels, Stale only and aliases.
+
+### Changed
+- **A saved wiki page whose tag was aliased no longer moves to the new tag on its own unless the tag is an artist's**, neither in the daily check nor when the old page is opened. It asks instead (above). An artist's wiki page still moves.
+- The quick panel's pick starts at the page you are on when it is saved and listed, not at the first page.
+- The database is now version 2, with a store for what the checks found; your saved pages are unchanged. **Once v2.2.0 has opened it, v2.1.x and older cannot**: going back to an older version leaves the list unreadable until v2.2.0 or later is installed again. A tab still running an older version stops reading the list until it is reloaded.
+
 ## [2.1.1] - 2026-12-03
 
 Follows Danbooru as danbooru.donmai.us ran it on 2026-12-03 (danbooru/danbooru `8980b0a`). Version 2.1.0 was written against an older copy of its code (`bbd9f40`, 2026-11-11).
@@ -85,7 +102,8 @@ Follows Danbooru as danbooru.donmai.us ran it on 2026-12-03 (danbooru/danbooru `
 - Forum topics saved at their latest page and reports at their latest date; aliased wiki pages followed.
 - Help, and the keyboard shortcuts listed on Danbooru's shortcuts page.
 
-[2.1.1]: https://github.com/AkaringoP/JavaScripts/commits/main/PersonalFavoritePages
+[2.2.0]: https://github.com/AkaringoP/JavaScripts/pull/14
+[2.1.1]: https://github.com/AkaringoP/JavaScripts/pull/13
 [2.1.0]: https://github.com/AkaringoP/JavaScripts/pull/12
 [2.0.1]: https://github.com/AkaringoP/JavaScripts/pull/11
 [2.0.0]: https://github.com/AkaringoP/JavaScripts/pull/9
