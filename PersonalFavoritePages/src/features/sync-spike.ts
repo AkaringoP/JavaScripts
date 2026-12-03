@@ -129,6 +129,8 @@ export function openSyncSpike(user: User): void {
     }
   };
   let closed = false;
+  // A pasted token stops a device flow that is still waiting.
+  let stopConnect = false;
   const codeBox = makeElement('div', {hidden: true});
   const tokenInput = makeElement('input', {
     type: 'password',
@@ -239,6 +241,7 @@ export function openSyncSpike(user: User): void {
 
   const connect = async () => {
     log('== device flow');
+    stopConnect = false;
     let code: Answer;
     try {
       code = await gm(
@@ -289,9 +292,9 @@ export function openSyncSpike(user: User): void {
     let interval = Number(grant.interval) || 5;
     const deadline = Date.now() + (Number(grant.expires_in) || 900) * 1000;
     const pending = new Map<string, number>();
-    while (!closed && Date.now() < deadline) {
+    while (!closed && !stopConnect && Date.now() < deadline) {
       await sleep(interval * 1000);
-      if (closed) break;
+      if (closed || stopConnect) break;
       let poll: Answer;
       try {
         poll = await gm(
@@ -334,13 +337,18 @@ export function openSyncSpike(user: User): void {
         return;
       }
     }
-    log(`poll ended: ${closed ? 'window closed' : 'code expired'}`);
+    log(
+      `poll ended: ${
+        closed ? 'window closed' : stopConnect ? 'token pasted' : 'code expired'
+      }`,
+    );
   };
 
   const saveToken = async () => {
     const token = tokenInput.value.trim();
     tokenInput.value = '';
     if (!token) return;
+    stopConnect = true;
     await GM_setValue(TOKEN_KEY, token);
     log(`pasted token saved, prefix ${token.slice(0, 4)}`);
   };
@@ -477,19 +485,25 @@ export function openSyncSpike(user: User): void {
     log('token and test gist id forgotten on this device');
   };
 
-  // One action at a time.
-  let busy = false;
+  // One action at a time; a click meanwhile says what it waits for.
+  let busy = '';
   const action = (text: string, work: () => Promise<void>) =>
     makeElement('button', {
       type: 'button',
       text,
       onclick: async () => {
-        if (busy) return;
-        busy = true;
+        if (busy) {
+          log(
+            `(${text}: not run, "${busy}" is still running. ` +
+              'Save token stops the wait for GitHub.)',
+          );
+          return;
+        }
+        busy = text;
         try {
           await work();
         } finally {
-          busy = false;
+          busy = '';
         }
       },
     });
@@ -532,7 +546,11 @@ export function openSyncSpike(user: User): void {
       ]),
       makeElement('div', {style: 'display: flex; gap: 6px;'}, [
         tokenInput,
-        action('Save token', saveToken),
+        makeElement('button', {
+          type: 'button',
+          text: 'Save token',
+          onclick: () => void saveToken(),
+        }),
       ]),
       output,
     ],
