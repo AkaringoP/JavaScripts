@@ -464,6 +464,10 @@ test('the v1.x release and this one read each other\'s files', async () => {
   ]);
   const pfp = await listPage(here);
   const [, watched] = await storedRecords(pfp);
+  // The list page's own round checks the watch as it opens: let it
+  // record first, or its answer lands on the state set below.
+  await waitFor(async () =>
+    (await stateOf(pfp, watched.id))?.watch?.topId !== undefined);
   const now = Date.now();
   await putPageState(pfp, [watched.id],
       {watch: {seenId: 7, topId: 9, checkedAt: now}});
