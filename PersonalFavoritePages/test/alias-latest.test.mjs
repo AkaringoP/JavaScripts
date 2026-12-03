@@ -281,7 +281,7 @@ test('the list page checks saved wiki pages for aliases once a day',
           'antecedent_name,consequent_name,consequent_tag[category]');
       assert.equal(toast(pfp), 'Moved 2 artist wiki pages to the tags they ' +
           'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky. ' +
-          '1 saved page changed on Danbooru: Page 4. "Stale only" lists them.');
+          '1 saved page needs a look: Page 4. "Stale only" lists them.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
       assert.deepEqual(urls, [
         [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki'],

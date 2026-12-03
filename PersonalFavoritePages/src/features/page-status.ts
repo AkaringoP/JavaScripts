@@ -1,10 +1,12 @@
 // Feature B: the list page's daily checks of what saved pages point at.
 // Each kind at most once a day per browser and account (claimDailyCheck),
 // in batches (danbooru-api.ts), the answers kept in page_state
-// (recordChecks). Danbooru's behaviour is from danbooru/danbooru 317f586
-// (TASK B.1): posts, pools, comments, forum topics and artists come back
-// deleted with is_deleted; a deleted forum post, a topic above the
-// account's level and a BUR whose post was deleted are left out for
+// (recordChecks). A page never checked at its address (saved, edited or
+// moved since its kind's check) is asked about the next time the list
+// opens, whatever the day. Danbooru's behaviour is from danbooru/danbooru
+// 317f586 (TASK B.1): posts, pools, comments, forum topics and artists
+// come back deleted with is_deleted; a deleted forum post, a topic above
+// the account's level and a BUR whose post was deleted are left out for
 // accounts below Moderator. So what an answer leaves out is `missing`,
 // hidden or gone, never "deleted" — except for tags, where it means the
 // wiki page is not about a tag, and nothing is shown. Saved pages of
@@ -26,6 +28,7 @@ import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
 import type {PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
+import {sortPages} from '../model/order';
 import {describeStatus} from '../model/status';
 import {notifyPagesChanged} from '../registry';
 import {listPageStates, recordChecks} from '../storage/page-state';
@@ -364,6 +367,8 @@ const CHECKS: Record<TargetKind, (keys: readonly Key[]) => Promise<Answer>> = {
 /** A saved page and what it points at. */
 interface Checked extends Pick<PageRecord, 'id' | 'url' | 'title'> {
   target: Target;
+  /** Never checked at this address: saved, edited or moved since. */
+  unchecked: boolean;
 }
 
 /**
@@ -418,7 +423,8 @@ async function refreshTagCache(
 }
 
 /**
- * Checks one kind, when its day has come.
+ * Checks one kind: all its pages when its day has come, else only the
+ * pages never checked.
  * @param userId
  * @param kind
  * @param pages The account's saved pages of that kind.
@@ -438,21 +444,24 @@ async function checkKind(
     console.warn(LOG_PREFIX, `${kind} check unavailable`, err);
     return none;
   }
-  if (last === null) return none;
+  // Not its day: only the pages never checked. Two tabs opening the list
+  // together may both ask about those; the day's check stays one tab's.
+  const asked = last === null ? pages.filter(page => page.unchecked) : pages;
+  if (!asked.length) return none;
   let answer: Answer;
   let notes: string[] = [];
   let changed: string[];
   const now = Date.now();
   try {
-    answer = await CHECKS[kind]([...new Set(pages.map(p => p.target.key))]);
+    answer = await CHECKS[kind]([...new Set(asked.map(p => p.target.key))]);
     // Before the findings are stored: a page that moved keeps none of its
     // old target's (recordChecks skips a changed address).
     if (kind === 'artist') {
-      notes = await followMergedArtists(userId, pages, answer);
+      notes = await followMergedArtists(userId, asked, answer);
     }
     changed = await recordChecks(
       userId,
-      pages.map(({id, url, target}) => ({
+      asked.map(({id, url, target}) => ({
         id,
         url,
         check: {
@@ -465,7 +474,9 @@ async function checkKind(
   } catch (err) {
     console.warn(LOG_PREFIX, `${kind} check failed`, err);
     // Nothing was stored: try again the next time the list opens.
-    restoreDailyCheckTime(userId, kind, last).catch(() => {});
+    if (last !== null) {
+      restoreDailyCheckTime(userId, kind, last).catch(() => {});
+    }
     return none;
   }
   await refreshTagCache(userId, answer, now).catch(err =>
@@ -478,8 +489,9 @@ async function checkKind(
 const TITLE_IN_TOAST = 40;
 
 /**
- * The toast's word on pages that went stale in this run (B.6): once, as
- * the next run finds them stale already.
+ * The toast's word on pages that went stale in this run (B.6), changed on
+ * Danbooru or checked for the first time: once, as the next run finds
+ * them stale already.
  * @param userId
  * @param before The states before the run.
  */
@@ -491,7 +503,8 @@ async function newlyStale(
     listPages(userId),
     listPageStates(userId),
   ]);
-  const stale = saved.filter(
+  // As the list shows them: pinned first, then the custom order.
+  const stale = sortPages(saved, 'custom', 'asc').filter(
     ({id}) =>
       describeStatus(after.get(id)).stale &&
       !describeStatus(before.get(id)).stale,
@@ -506,7 +519,8 @@ async function newlyStale(
   return {
     changed: false,
     notes: [
-      `${countOf(stale.length, 'saved page')} changed on Danbooru: ` +
+      `${countOf(stale.length, 'saved page')} ` +
+        `${stale.length === 1 ? 'needs' : 'need'} a look: ` +
         `${listSome(titles)}. "Stale only" lists them.`,
     ],
   };
@@ -515,10 +529,11 @@ async function newlyStale(
 /**
  * The daily checks of the account's saved pages, in the background: the
  * aliases of saved wiki pages, then one kind after another. Kinds with
- * nothing saved are not asked about (nor claimed, so a page saved later
- * is checked the next time the list opens). A failed kind is tried again
- * the next time the list opens; the others keep their answers. Pages
- * that went stale are named in the toast.
+ * nothing saved are not asked about (nor claimed). Pages never checked
+ * are asked about whatever the day, so a page saved, edited or moved
+ * since its kind's check shows its state the next time the list opens.
+ * A failed kind is tried again the next time the list opens; the others
+ * keep their answers. Pages that went stale are named in the toast.
  * @param user
  */
 export async function checkPageStates(user: User): Promise<void> {
@@ -526,15 +541,20 @@ export async function checkPageStates(user: User): Promise<void> {
   try {
     const before = await listPageStates(user.id);
     let saved = await listPages(user.id);
-    const aliases = await checkWikiAliases(user.id, saved);
+    const aliases = await checkWikiAliases(user.id, saved, before);
     outcomes.push(aliases);
-    if (aliases.changed) saved = await listPages(user.id);
+    // A wiki page moved on has lost its state: it is checked as new.
+    let states = before;
+    if (aliases.changed) {
+      saved = await listPages(user.id);
+      states = await listPageStates(user.id);
+    }
     const byKind = new Map<TargetKind, Checked[]>();
     for (const {id, url, title} of saved) {
       const target = targetOf(url);
       if (!target) continue;
       const pages = byKind.get(target.kind) || [];
-      pages.push({id, url, title, target});
+      pages.push({id, url, title, target, unchecked: !states.get(id)?.check});
       byKind.set(target.kind, pages);
     }
     for (const kind of ORDER) {

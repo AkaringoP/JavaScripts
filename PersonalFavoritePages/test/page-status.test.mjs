@@ -235,7 +235,10 @@ test('a kind is asked about once a day, by one of two tabs', async () => {
   const indexedDB = new IDBFactory();
   const respond = danbooru(WORLD);
   const first = script(respond, indexedDB);
-  await seed(first, [{url: '/posts/1'}, {url: '/pools/5'}]);
+  const records = await seed(first, [{url: '/posts/1'}, {url: '/pools/5'}]);
+  // Checked on an earlier day: only the day's check asks about them.
+  await putPageState(first, records.map((r) => r.id),
+      {check: {checkedAt: 1}});
   const tabs = [script(respond, indexedDB), script(respond, indexedDB)];
   await Promise.all(tabs.map((tab) => tab.probe('checkPageStates')(ME)));
   assert.deepEqual(tabs.flatMap(paths).sort(),
@@ -243,6 +246,113 @@ test('a kind is asked about once a day, by one of two tabs', async () => {
   await first.probe('checkPageStates')(ME);
   assert.deepEqual(first.requests, [], 'not again the same day');
 });
+
+test('pages saved or moved after the day\'s check are asked about at once',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const respond = danbooru({...WORLD,
+        aliases: {eye_contact: {to: 'looking_at_viewer', category: 0}},
+        tags: {...WORLD.tags, eye_contact: {post_count: 0, category: 0}}});
+      const first = script(respond, indexedDB);
+      await seed(first, [{url: '/forum_topics/8', title: 'Quiet topic'},
+        {url: '/wiki_pages/touhou'}, {url: '/posts/4'}]);
+      await first.probe('checkPageStates')(ME);
+      assert.deepEqual(paths(first), ['/tag_aliases.json', '/posts.json',
+        '/forum_topics.json', '/bulk_update_requests.json', '/tags.json'],
+      'the day\'s checks');
+
+      // Later the same day: one page moved by Edit, two saved.
+      await first.probe('updatePage')(1, 'seed-0000',
+          {url: at('/forum_topics/7?page=last'), title: 'Busy topic'});
+      const save = first.probe('savePage');
+      await save(1, {url: at('/wiki_pages/blue_sky'), title: 'Blue sky'});
+      await save(1, {url: at('/wiki_pages/eye_contact'), title: 'Eye'});
+      const later = script(respond, indexedDB);
+      await later.probe('checkPageStates')(ME);
+      // Each request's list, in no particular order.
+      const asked = (path, param, by = ',') => later.requests
+          .filter((r) => new URL(r, SITE).pathname === path)
+          .map((r) => new URL(r, SITE).searchParams.get(param)
+              .split(by).sort());
+      assert.deepEqual(paths(later), ['/tag_aliases.json',
+        '/forum_topics.json', '/bulk_update_requests.json', '/tags.json'],
+      'only kinds with pages never checked');
+      assert.deepEqual(asked('/tag_aliases.json',
+          'search[antecedent_name_space]', ' '), [['blue_sky', 'eye_contact']]);
+      assert.deepEqual(asked('/forum_topics.json', 'search[id]'), [['7']]);
+      assert.deepEqual(asked('/tags.json', 'search[name_space]', ' '),
+          [['blue_sky', 'eye_contact']]);
+      const found = await findingsByPath(later);
+      assert.deepEqual([found['/forum_topics/7?page=last'],
+        found['/wiki_pages/blue_sky'], found['/wiki_pages/eye_contact']],
+      [{deleted: true, locked: true, pendingBurs: 2}, {deprecated: true},
+        {empty: true}]);
+      const states = await later.probe('listPageStates')(1);
+      const eye = (await storedRecords(later))
+          .find((r) => r.url.endsWith('/eye_contact'));
+      assert.deepEqual(plain(states.get(eye.id).alias),
+          {to: 'looking_at_viewer'});
+      assert.equal(later.$('#pfp-toast').textContent, '3 saved pages need ' +
+          'a look: Eye, Blue sky, Busy topic. "Stale only" lists them.');
+
+      const again = script(respond, indexedDB);
+      await again.probe('checkPageStates')(ME);
+      assert.deepEqual(again.requests, [], 'once checked, daily again');
+    });
+
+test('a failed check of new pages is tried again, the day kept',
+    async () => {
+      const indexedDB = new IDBFactory();
+      let fail = false;
+      const respond = danbooru(WORLD, (url) => fail);
+      const first = script(respond, indexedDB);
+      await seed(first, [{url: '/pools/5'}, {url: '/wiki_pages/touhou'}]);
+      await first.probe('checkPageStates')(ME);
+      const save = first.probe('savePage');
+      await save(1, {url: at('/pools/6'), title: 'New'});
+      await save(1, {url: at('/wiki_pages/blue_sky'), title: 'New wiki'});
+
+      fail = true;
+      const failed = script(respond, indexedDB);
+      await failed.probe('checkPageStates')(ME);
+      for (const step of ['wiki alias', 'pool', 'tag']) {
+        assert.ok(failed.warnings.some((text) =>
+          text.includes(`${step} check failed`)), step);
+      }
+      const found = await findingsByPath(failed);
+      assert.deepEqual([found['/pools/6'], found['/wiki_pages/blue_sky']],
+          [null, null]);
+
+      fail = false;
+      const again = script(respond, indexedDB);
+      await again.probe('checkPageStates')(ME);
+      assert.deepEqual(again.requests.map((r) => {
+        const params = new URL(r, SITE).searchParams;
+        return params.get('search[id]') ||
+          params.get('search[name_space]') ||
+          params.get('search[antecedent_name_space]');
+      }), ['blue_sky', '6', 'blue_sky'],
+      'the day\'s checks stay done: only the new pages');
+      const later = await findingsByPath(again);
+      assert.deepEqual([later['/pools/6'], later['/wiki_pages/blue_sky']],
+          [{missing: true}, {deprecated: true}]);
+    });
+
+test('a wiki page moved on is checked at its new address at once',
+    async () => {
+      const pfp = script(danbooru({
+        aliases: {old_artist: {to: 'new_artist', category: 1}},
+        tags: {new_artist: {post_count: 0}},
+      }));
+      const [wiki] = await seed(pfp, [{url: '/wiki_pages/old_artist'}]);
+      await putPageState(pfp, [wiki.id], {check: {checkedAt: 1}});
+      // The tags' day is done; the aliases' has come.
+      await pfp.probe('claimDailyCheck')(1, 'tag', Date.now());
+      await pfp.probe('checkPageStates')(ME);
+      assert.deepEqual(paths(pfp), ['/tag_aliases.json', '/tags.json']);
+      assert.deepEqual(await findingsByPath(pfp),
+          {'/wiki_pages/new_artist': {empty: true}});
+    });
 
 test('a failed kind keeps what it had and is tried again', async () => {
   const indexedDB = new IDBFactory();
@@ -298,14 +408,16 @@ test('an artist merged into another moves on to that one', async () => {
   // aliased; one renamed instead (#move_artist!) keeps its id.
   const merged = (name, to) =>
     ({name, is_deleted: true, tag_alias: {consequent_name: to}});
-  const pfp = script(danbooru({artists: {
+  const indexedDB = new IDBFactory();
+  const respond = danbooru({artists: {
     13: merged('user_old', 'new_name'), 30: {name: 'new_name'},
     40: merged('second', 'other'), 41: {name: 'other'},
     43: merged('third', 'taken'), 44: {name: 'taken'},
     45: merged('gone', 'nobody'),
     46: merged('again', 'twice'), 47: merged('twice', 'x'),
     50: {name: 'renamed_now'},
-  }}));
+  }});
+  const pfp = script(respond, indexedDB);
   await seed(pfp, [
     {url: '/artists/13', title: 'User Old | Artist Profile', memo: 'kept'},
     {url: '/artists/40', title: 'Mine', pinned: true},
@@ -333,7 +445,7 @@ test('an artist merged into another moves on to that one', async () => {
     '/artists/45': {deleted: true, aliasedTo: 'nobody'},
     '/artists/46': {deleted: true, aliasedTo: 'twice'},
     '/artists/50': {},
-  }, 'a moved page is checked at its new address the next day');
+  }, 'a moved page is checked at its new address the next time');
   const lookup = new URL(pfp.requests.filter((r) =>
     r.includes('/artists.json'))[1], SITE).searchParams;
   assert.deepEqual(lookup.get('search[name_space]').split(' ').sort(),
@@ -342,8 +454,15 @@ test('an artist merged into another moves on to that one', async () => {
   assert.equal(lookup.get('only'), 'id,name');
   assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 2 artist pages to ' +
       'the artists they were merged into: user_old → new_name, ' +
-      'second → other. 3 saved pages changed on Danbooru: Page 2, Page 4, ' +
+      'second → other. 3 saved pages need a look: Page 2, Page 4, ' +
       'Page 5. "Stale only" lists them.');
+
+  const next = script(respond, indexedDB);
+  await next.probe('checkPageStates')(ME);
+  assert.deepEqual(next.requests.map((r) =>
+    new URL(r, SITE).searchParams.get('search[id]')), ['30,41']);
+  const found = await findingsByPath(next);
+  assert.deepEqual([found['/artists/30'], found['/artists/41']], [{}, {}]);
 });
 
 test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
@@ -377,7 +496,7 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
       assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 1 artist wiki ' +
           'page to the tag it was aliased to: old_artist → new_artist. ' +
           'Moved 1 artist page to the artist it was merged into: ' +
-          'user_old → new_name. 1 saved page changed on Danbooru: Page 1. ' +
+          'user_old → new_name. 1 saved page needs a look: Page 1. ' +
           '"Stale only" lists them.', 'one toast');
     });
 
@@ -385,10 +504,11 @@ test('pages that went stale are named once', async () => {
   const indexedDB = new IDBFactory();
   const first = script(danbooru(WORLD), indexedDB);
   await seed(first, [{url: '/posts/1', title: 'Gone post'},
-    {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool'}]);
+    {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool', pinned: true}]);
   await first.probe('checkPageStates')(ME);
-  assert.equal(first.$('#pfp-toast').textContent, '2 saved pages changed ' +
-      'on Danbooru: Gone post, Gone pool. "Stale only" lists them.');
+  assert.equal(first.$('#pfp-toast').textContent, '2 saved pages need a ' +
+      'look: Gone pool, Gone post. "Stale only" lists them.',
+  'as the list shows them, pinned first');
 
   // The next day: asked again, the same answers, nothing to say.
   const restore = first.probe('restoreDailyCheckTime');
@@ -404,8 +524,8 @@ test('pages that went stale are named once', async () => {
   const later = script(danbooru({...WORLD,
     posts: {...WORLD.posts, 4: {is_deleted: true}}}), indexedDB);
   await later.probe('checkPageStates')(ME);
-  assert.equal(later.$('#pfp-toast').textContent, '1 saved page changed ' +
-      'on Danbooru: Page 1. "Stale only" lists them.');
+  assert.equal(later.$('#pfp-toast').textContent, '1 saved page needs a ' +
+      'look: Page 1. "Stale only" lists them.');
 });
 
 test('the list page runs the checks in the background', async () => {

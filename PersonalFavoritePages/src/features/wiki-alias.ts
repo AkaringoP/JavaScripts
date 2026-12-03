@@ -9,7 +9,8 @@
 // in page_state until the user answers it (Replace, Keep, Remove): a
 // general, copyright or character tag aliased away is a decision about
 // what the tag means, and the user may want the old page (B.5a). This
-// happens in the list page's daily check and when the old wiki is opened.
+// happens in the list page's daily check (for a wiki page never checked,
+// the next time the list opens) and when the old wiki is opened.
 import {
   ARTIST_PATH,
   LOG_PREFIX,
@@ -21,6 +22,7 @@ import {
 } from '../config';
 import {clampText} from '../model/title';
 import {wikiTagOf} from '../model/target';
+import type {PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
 import {queryLength, sanitizeUrl, type SanitizedUrl} from '../model/url';
 import type {UserId} from '../model/user';
@@ -144,13 +146,17 @@ export function moveAliasedWiki(
  * whose new wiki is saved already. A wiki page no longer aliased loses
  * its note. A few hundred tags go in one request, and none at all when
  * nothing saved is a wiki page; a failed check is tried again the next
- * time the list opens.
+ * time the list opens. On other days only the wiki pages never checked
+ * are asked about, so a new one does not show EMPTY for a day instead of
+ * its alias.
  * @param userId
  * @param saved The account's saved pages.
+ * @param states Their states: which were never checked.
  */
 export async function checkWikiAliases(
   userId: UserId,
   saved: readonly PageRecord[],
+  states: ReadonlyMap<string, PageState>,
 ): Promise<StepOutcome> {
   const done: StepOutcome = {changed: false, notes: []};
   /** Saved wiki pages and their tags. */
@@ -167,12 +173,16 @@ export async function checkWikiAliases(
     console.warn(LOG_PREFIX, 'wiki alias check unavailable', err);
     return done;
   }
-  if (last === null) return done;
+  const asked =
+    last === null
+      ? wikis.filter(({page}) => !states.get(page.id)?.check)
+      : wikis;
+  if (!asked.length) return done;
   try {
-    const aliases = await fetchAliases([...new Set(wikis.map(w => w.tag))]);
+    const aliases = await fetchAliases([...new Set(asked.map(w => w.tag))]);
     const moved: string[] = [];
     const noted: AliasResult[] = [];
-    for (const {page, tag} of wikis) {
+    for (const {page, tag} of asked) {
       const alias = aliases.get(tag);
       if (
         alias?.category === TAG_CATEGORY.artist &&
@@ -195,7 +205,9 @@ export async function checkWikiAliases(
   } catch (err) {
     console.warn(LOG_PREFIX, 'wiki alias check failed', err);
     // Try again the next time the list opens.
-    restoreDailyCheckTime(userId, 'alias', last).catch(() => {});
+    if (last !== null) {
+      restoreDailyCheckTime(userId, 'alias', last).catch(() => {});
+    }
   }
   return done;
 }

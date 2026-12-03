@@ -239,10 +239,11 @@ export const ARTIST_PATH = '/artists/';
 export const WIKI_PAGE_PATTERN = /^\/wiki_pages\/([^/]+)$/;
 export const ALIAS_NOTICE = 'This tag has been aliased to';
 // The list page's daily checks of the saved pages (Resolved 51, feature
-// B): each kind at most once a day per browser and account. A kind's last
-// time is a settings row of its own, `<kind>CheckedAt:<userId>`, so it
-// never mixes with the settings or travels in an export ('alias' keeps
-// the row v2.1 and older wrote).
+// B): each kind at most once a day per browser and account; a page never
+// checked (saved, edited or moved since) the next time the list opens. A
+// kind's last time is a settings row of its own, `<kind>CheckedAt:<userId>`,
+// so it never mixes with the settings or travels in an export ('alias'
+// keeps the row v2.1 and older wrote).
 export type DailyCheckKind = 'alias' | TargetKind;
 
 // Feature B: what a saved single-record page points at (model/target.ts),
