@@ -206,9 +206,8 @@ test('Connect with GitHub: the code, then the first sync and what it did',
       await shows(pfp, /Two secret Gists are made in your GitHub account/);
       assert.equal(pfp.$('.pfp-dialog-heading').textContent,
           'Sync through GitHub');
-      // The button to press next glows (user request, 2026-12-04).
-      assert.deepEqual(pfp.$$('#pfp-dialog .pfp-sync-next')
-          .map((b) => b.textContent), ['Connect with GitHub']);
+      // Only the code step's Open GitHub glows (user request, 2026-12-04).
+      assert.equal(pfp.$$('#pfp-dialog .pfp-sync-next').length, 0);
       await click(pfp, 'Connect with GitHub');
       await waitFor(() => pfp.$('.pfp-sync-code'));
       assert.equal(pfp.$('.pfp-sync-code').textContent, USER_CODE);

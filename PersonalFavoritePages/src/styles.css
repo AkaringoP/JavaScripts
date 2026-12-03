@@ -449,7 +449,7 @@
   text-decoration: none;
 }
 
-/* The button to press next in the sync window glows until it is pressed
+/* Open GitHub on the sync window's code step glows until it is pressed
    (user request, 2026-12-04): a ring of its own colour that spreads and
    fades. None for those who ask for less motion. */
 @media (prefers-reduced-motion: no-preference) {

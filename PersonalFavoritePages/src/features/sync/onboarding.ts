@@ -21,7 +21,11 @@ import {syncErrorText} from './messages';
 import {startSync} from './run';
 
 const HEADING = 'Sync through GitHub';
-/** Marks the button to press next: it glows until pressed (styles.css). */
+/**
+ * Marks Open GitHub, the step first-timers stall on: it glows until
+ * pressed (styles.css). The first screen's button does not (user,
+ * 2026-12-04).
+ */
 const NEXT = 'pfp-sync-next';
 
 /** A link that opens on GitHub in a new tab. */
@@ -142,7 +146,7 @@ export function openSyncDialog(
       [
         makeElement('button', {
           type: 'button',
-          className: `button-primary ${NEXT}`,
+          className: 'button-primary',
           text: 'Connect with GitHub',
           onclick: () => void deviceCode(),
         }),
