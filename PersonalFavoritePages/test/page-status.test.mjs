@@ -231,6 +231,21 @@ test('ids go in batches Danbooru answers whole', async () => {
   assert.ok(found.every((f) => f.missing === true));
 });
 
+test('tag names go 500 a request, a list search\'s most', async () => {
+  // Short names: 501 fit in the characters a request takes, but Danbooru
+  // answers a list of more than 500 with 422 (Searchable, 8f97937).
+  const pfp = script(danbooru({}));
+  await seed(pfp, Array.from({length: 501},
+      (_, i) => ({url: `/wiki_pages/t${i}`})));
+  await pfp.probe('checkPageStates')(ME);
+  const lists = pfp.requests
+      .filter((r) => new URL(r, SITE).pathname === '/tags.json')
+      .map((r) => new URL(r, SITE).searchParams.get('search[name_space]')
+          .split(' '));
+  assert.deepEqual(lists.map((names) => names.length), [500, 1]);
+  assert.equal(new Set(lists.flat()).size, 501);
+});
+
 test('a kind is asked about once a day, by one of two tabs', async () => {
   const indexedDB = new IDBFactory();
   const respond = danbooru(WORLD);

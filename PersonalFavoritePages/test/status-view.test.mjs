@@ -163,6 +163,27 @@ test('Replace is not offered when the new tag\'s wiki is saved', async () => {
   assert.ok(replace.disabled);
 });
 
+test('Remove in the ALIASED chip\'s menu asks first', async () => {
+  const indexedDB = await database();
+  const removed = async (pfp) => (await storedRecords(pfp))
+      .find((r) => r.id === 'seed-0005').deletedAt !== null;
+  const no = await openList(indexedDB, {confirm: false});
+  rowFor(no, 'Aliased wiki').querySelector('button.pfp-status').click();
+  menuItem(no, 'Remove').click();
+  await waitFor(() => no.dialogs.length === 1);
+  assert.equal(no.dialogs[0].type, 'confirm');
+  assert.ok(rowFor(no, 'Aliased wiki'));
+  assert.equal(await removed(no), false);
+  no.close();
+
+  const yes = await openList(indexedDB, {confirm: true});
+  rowFor(yes, 'Aliased wiki').querySelector('button.pfp-status').click();
+  menuItem(yes, 'Remove').click();
+  await waitFor(() => !rowFor(yes, 'Aliased wiki'));
+  assert.equal(await removed(yes), true);
+  assert.equal(titles(yes).length, PAGES.length - 1);
+});
+
 test('on a phone, ⋯ asks about the alias first', async () => {
   const pfp = await openList(await database(), {phone: true});
   rowFor(pfp, 'Aliased wiki').querySelector('.pfp-row-menu-button').click();
