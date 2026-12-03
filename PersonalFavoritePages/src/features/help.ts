@@ -144,6 +144,32 @@ export async function openHelpDialog({
             'check, a message names those that newly do.',
         ),
       ]),
+      section('New items and unread topics', [
+        item(
+          'The bell watches a post search, a list Danbooru shows newest ' +
+            "first (notes, comments, forum posts, aliases…), or a tag's " +
+            'wiki or artist page, which watches the posts with its tag. ' +
+            'A faint bell says why a page cannot be watched.',
+        ),
+        item(
+          'When this list or the panel opens, Danbooru is asked about ' +
+            'each watched page at most every 10 minutes. NEW marks items ' +
+            'made after the newest you saw on this device: click it to ' +
+            'open only those. Opening the page itself reads it too.',
+        ),
+        item(
+          'An old post that gains the tag is not new. To see those, ' +
+            'watch /post_versions?search[added_tags_include_any]=tag.',
+        ),
+        item(
+          'Saved forum topics need no bell: NEW shows while Danbooru has ' +
+            'them as unread for you, and goes when you open the topic.',
+        ),
+        item(
+          '"New only" lists the pages marked NEW; the panel shows them ' +
+            'first, and a dot on its button says there are some.',
+        ),
+      ]),
       section('Other devices and backups', [
         item(
           'Export (',
@@ -164,8 +190,8 @@ export async function openHelpDialog({
             'shows what would change before you Apply.',
         ),
         item(
-          'Your own Sync export merges (the newer change wins); any ' +
-            'other file only adds pages.',
+          'Your own Sync export merges (the newer change wins), watches ' +
+            'included; any other file only adds pages.',
         ),
       ]),
       section('Where your list is kept', [

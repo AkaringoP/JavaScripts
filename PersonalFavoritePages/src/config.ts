@@ -34,6 +34,21 @@ export const MEMO_MAX = 1000;
 export const ENTRY_LIMIT = 10000;
 /** The error savePage and applyImport throw at ENTRY_LIMIT. */
 export const FULL_ERROR = 'list full';
+/**
+ * Pages one account can watch for new items (feature C): each costs a
+ * request at most every ten minutes, when the list or the panel opens.
+ * Forum topics are not counted.
+ */
+export const WATCH_LIMIT = 30;
+/** How often each watched page is asked about, per browser. */
+export const WATCH_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+/** The least time between two watch checks, across a browser's tabs. */
+export const WATCH_REQUEST_GAP_MS = 1000;
+/**
+ * Items asked for when a watch is turned on, to see they come newest
+ * first (decision 2's second safeguard).
+ */
+export const WATCH_START_SAMPLE = 20;
 /** Gap between neighbouring sortOrder values (PLAN D8). */
 export const SORT_STEP = 1000;
 /** Tombstones older than this are purged (PLAN D1-6). */
@@ -209,6 +224,66 @@ export const PLURAL_PATH_PATTERN = /\/[a-z_]+s$/;
 export const SINGULAR_LIST_PATHS = new Set(['/pools/gallery', '/modqueue']);
 /** Plural-looking paths that are not lists. */
 export const NOT_LIST_PATTERN = /^\/(?:static\/|statistics$)/;
+
+/**
+ * Lists that can be watched for new items (feature C, C.0): Danbooru
+ * lists them newest first by id, in HTML as in JSON, so "new" means an id
+ * above the last one seen. Each holds the `search[order]` values that keep
+ * that order, as Danbooru's own search forms send them; any other value
+ * is refused (danbooru/danbooru `03c4210`). Left out: lists ordered by
+ * update or event time (forum topics, pools, wiki pages, user feedback,
+ * post events, AI tags), lists whose HTML adds its own conditions
+ * (`/tags`, `/uploads`, `/tag_versions`), and lists not asked for yet
+ * (`/artist_commentaries`, `/media_assets`, votes; user decision
+ * 2026-12-03).
+ */
+export const WATCHABLE_LISTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['/post_versions', []],
+  ['/bulk_update_requests', ['id_desc', 'status_desc']],
+  ['/tag_aliases', []],
+  ['/tag_implications', []],
+  ['/wiki_page_versions', []],
+  ['/artist_versions', ['id', 'id_desc']],
+  ['/artist_commentary_versions', []],
+  ['/notes', []],
+  ['/note_versions', []],
+  ['/forum_posts', []],
+  ['/comments', ['id_desc']],
+  ['/dmails', []],
+  ['/post_flags', []],
+  ['/post_appeals', []],
+  ['/post_approvals', []],
+  ['/post_disapprovals', ['id_desc']],
+  ['/post_replacements', []],
+  ['/favorites', []],
+  ['/post_votes', []],
+  ['/mod_actions', ['created_at']],
+  ['/artists', ['created_at']],
+  ['/users', ['date']],
+  ['/bans', ['id_desc']],
+]);
+/**
+ * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`
+ * and `random:`); only `order:id_desc` keeps it.
+ */
+export const POST_ORDER_METATAG_PATTERN =
+  /^[-~(]*(order|ordfav|ordvote|ordfavgroup|ordpool|random):(.*)$/i;
+/** What Danbooru reads as true in a parameter (`String#truthy?`). */
+export const TRUTHY_PATTERN = /^(?:true|t|yes|y|on|1)$/i;
+/**
+ * Wiki pages that are not about a tag (`WikiPage::META_WIKIS`,
+ * danbooru/danbooru `03c4210`): they cannot be watched for new posts.
+ */
+export const META_WIKI_PREFIXES: readonly string[] = [
+  'list_of_',
+  'tag_group:',
+  'pool_group:',
+  'howto:',
+  'about:',
+  'help:',
+  'template:',
+  'api:',
+];
 
 export const TITLE_SUFFIX_PATTERN = /\s*\|\s*Danbooru\s*$/;
 

@@ -574,6 +574,22 @@
   background: var(--table-row-hover-background);
 }
 
+/* Feature C: the watched pages with new items, first, under a small
+   heading; a line parts them from the rest. */
+.pfp-option-group {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--default-border-color);
+}
+
+.pfp-option-group-label {
+  padding: 2px var(--pfp-gap);
+  color: var(--forum-topic-status-new-color);
+  font-size: var(--text-xxs);
+  font-weight: bold;
+  text-transform: uppercase;
+}
+
 /* Title and chip share a row: the title ellipsizes, the chip never
    shrinks or wraps. */
 .pfp-option-head {
@@ -776,6 +792,26 @@
   to {
     opacity: 0;
   }
+}
+
+/* Feature C: a watched page has new items. A dot in the corner, in the
+   colour of the forum's "New" label; the button keeps its size. */
+.pfp-nav-item .pfp-nav-panel {
+  position: relative;
+}
+
+.pfp-nav-item .pfp-nav-panel.pfp-has-new::after {
+  content: '';
+  position: absolute;
+  /* On the icon's top right corner (the icon is 1.15em and centred), in
+     the desktop menu and the phone menu's bigger button alike. */
+  top: 50%;
+  left: 50%;
+  margin: calc(-0.575em - 2px) 0 0 calc(0.575em - 4px);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--forum-topic-status-new-color);
 }
 
 .pfp-nav-item .pfp-nav-save.pfp-blocked {
@@ -1168,7 +1204,8 @@
   white-space: nowrap;
 }
 
-.pfp-table .pfp-col-pin {
+.pfp-table .pfp-col-pin,
+.pfp-table .pfp-col-watch {
   width: 1%;
   padding-left: 0;
   padding-right: 0;
@@ -1271,6 +1308,29 @@
   color: var(--inverse-text-color);
 }
 
+/* Feature C: NEW, in the forum's "New" label colours; on the list page a
+   link to only the new items, filled while pointed at, as the forum's
+   label is. "Not checked" keeps the muted look. */
+.pfp-status-new,
+.pfp-page a.pfp-status-new,
+.pfp-page a.pfp-status-new:visited {
+  border-color: var(--forum-topic-status-new-color);
+  color: var(--forum-topic-status-new-color);
+  text-decoration: none;
+}
+
+.pfp-page a.pfp-status-new:hover,
+.pfp-page a.pfp-status-new:focus-visible {
+  background-color: var(--forum-topic-status-new-color);
+  color: var(--inverse-text-color);
+  text-decoration: none;
+}
+
+.pfp-page a.pfp-status-new:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
 /* ALIASED waits for an answer: a button on the list page. */
 .pfp-status-alias,
 .pfp-page button.pfp-status-alias {
@@ -1321,19 +1381,28 @@
   vertical-align: text-bottom;
 }
 
-.pfp-stale-only {
+.pfp-status-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  justify-self: start;
+}
+
+.pfp-stale-only,
+.pfp-new-only {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  justify-self: start;
   cursor: pointer;
 }
 
-.pfp-stale-only input {
+.pfp-stale-only input,
+.pfp-new-only input {
   margin: 0;
 }
 
-.pfp-stale-count {
+.pfp-stale-count,
+.pfp-new-count {
   color: var(--muted-text-color);
 }
 
@@ -1433,6 +1502,36 @@
 
 .pfp-page .pfp-pin[aria-pressed="true"] .pfp-icon {
   fill: currentColor;
+}
+
+/* The bell (feature C): like the pin, a faint outline offering a watch,
+   filled in the link colour while watched. One that only says why the
+   page cannot be watched stays fainter; one waiting for Danbooru, too. */
+.pfp-page .pfp-icon-button.pfp-watch {
+  color: var(--muted-text-color);
+  opacity: 0.5;
+}
+
+.pfp-page .pfp-icon-button.pfp-watch:hover,
+.pfp-page .pfp-icon-button.pfp-watch:focus-visible,
+.pfp-page .pfp-icon-button.pfp-watch[aria-pressed="true"] {
+  color: var(--link-color);
+  opacity: 1;
+}
+
+.pfp-page .pfp-watch[aria-pressed="true"] .pfp-bell-body {
+  fill: currentColor;
+}
+
+.pfp-page .pfp-icon-button.pfp-watch[aria-disabled="true"] {
+  color: var(--muted-text-color);
+  opacity: 0.25;
+  cursor: help;
+}
+
+.pfp-page .pfp-icon-button.pfp-watch[aria-busy="true"] {
+  opacity: 0.5;
+  cursor: progress;
 }
 
 /* Muted like Danbooru's own popup menu buttons; link coloured while
@@ -1652,20 +1751,21 @@
      mark on the left, ⋯ and then the drag bars on the right. */
   .pfp-table .pfp-row {
     display: grid;
-    grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
     grid-template-areas:
-      "select title title actions handle"
-      "select pin type actions handle"
-      "select memo memo actions handle";
+      "select title title title actions handle"
+      "select pin type watch actions handle"
+      "select memo memo memo actions handle";
     align-items: start;
   }
 
   /* The pin opens the line under the title, ahead of the type chip, so
      the pins of the pinned rows stand in a column (Resolved 52). The
-     44px tap box overhangs the line rather than making it taller. */
+     44px tap box overhangs the line rather than making it taller, and
+     stays beside the chip when Memo goes under it. */
   .pfp-table .pfp-col-pin {
     grid-area: pin;
-    align-self: center;
+    align-self: start;
     justify-self: start;
     padding-top: 0;
     padding-bottom: 0;
@@ -1674,6 +1774,20 @@
   /* Pulled left so the pin sits under the title's first letter. */
   .pfp-table .pfp-col-pin .pfp-pin {
     margin: -10px 0 -10px -7px;
+  }
+
+  /* The bell ends that line, just before ⋯, so the bells stand in a
+     column too; its tap box overhangs the line as the pin's does. */
+  .pfp-table .pfp-col-watch {
+    grid-area: watch;
+    align-self: start;
+    justify-self: start;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .pfp-table .pfp-col-watch .pfp-watch {
+    margin: -10px 0;
   }
 
   /* The box stays the tap target, invisible over the mark. */
@@ -1783,6 +1897,7 @@
 
   .pfp-page .pfp-memo-toggle {
     display: inline-flex;
+    margin: 0;
   }
 
   .pfp-table .pfp-row:not(.pfp-memo-open) .pfp-col-memo {
@@ -1818,9 +1933,17 @@
     grid-area: title;
   }
 
+  /* The type chip takes what the pin and the bell leave; Memo goes under
+     it, not indented, when the line is too short (a narrow phone, a long
+     type), and the pin and the bell stay beside the chip. */
   .pfp-table .pfp-col-type {
     grid-area: type;
     padding-top: 0;
+    white-space: normal;
+  }
+
+  .pfp-table .pfp-col-type .pfp-chip {
+    margin-right: 6px;
   }
 
   .pfp-table .pfp-col-memo {

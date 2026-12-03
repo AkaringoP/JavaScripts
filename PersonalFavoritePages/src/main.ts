@@ -17,6 +17,17 @@ import {
   stateRefreshers,
 } from './registry';
 import {exposeForTests} from './debug';
+import {
+  artistIdOf,
+  canHoldWatch,
+  newItemsUrl,
+  searchedTag,
+  unreadTopicsPath,
+  WATCH_PROBLEMS,
+  watchCheckUrl,
+  watchedSearchUrl,
+  watchProblem,
+} from './model/watch';
 import {runDocumentStart} from './boot/document-start';
 import {exportData, exportFileName} from './features/export';
 import {applyImport} from './features/import/apply';
@@ -61,16 +72,30 @@ import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
-import {readTargetState} from './model/page-state';
+import {
+  hasNewItems,
+  isWatchDue,
+  readTargetState,
+  showsNew,
+} from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
+import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
+  claimTopicCheck,
+  claimWatchCheck,
   keepAlias,
+  listNewItemPages,
   listPageStates,
+  markTopicRead,
+  markWatchSeen,
   recordAliases,
   recordChecks,
+  recordUnreadTopics,
+  recordWatchCheck,
+  recordWatchVisit,
 } from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
@@ -80,13 +105,16 @@ import {
   findSavedPage,
   getPageByUrl,
   listAllRecords,
+  listPagesAt,
   listPages,
   purgeTombstones,
   renumberAll,
   reorderPage,
   savePage,
   setPagePinned,
+  unwatchPage,
   updatePage,
+  watchPage,
 } from './storage/pages';
 import {
   claimDailyCheck,
@@ -127,6 +155,8 @@ function init(): void {
   initSiteMapLink();
   initShortcutsHelp();
   void updateAliasedWiki(user);
+  const here = checkCurrentPage();
+  if (here.ok) void readOnVisit(user, here.url);
 }
 
 // Close overlays before the page goes into the bfcache, and re-read saved
@@ -147,11 +177,17 @@ if (import.meta.env.MODE === 'test') {
     REJECT_MESSAGES,
     SORT_STEP,
     TAG_CATEGORY,
+    WATCH_PROBLEMS,
     applyImport,
+    artistIdOf,
     buildMemoIndex,
+    canHoldWatch,
     checkCurrentPage,
     checkPageStates,
+    checkWatches,
     claimDailyCheck,
+    claimTopicCheck,
+    claimWatchCheck,
     clampMemo,
     classify,
     countJsonValues,
@@ -170,20 +206,27 @@ if (import.meta.env.MODE === 'test') {
     getCurrentUser,
     getPageByUrl,
     getSettings,
+    hasNewItems,
+    isWatchDue,
     knownCategories,
     initNavItem,
     keepAlias,
     latestByDefault,
     listAllRecords,
+    listNewItemPages,
     listPageHref,
     listPageStates,
     listPages,
+    listPagesAt,
     localDate,
     lookUpCategories,
     makeElement,
     makeField,
+    markTopicRead,
+    markWatchSeen,
     matchMemos,
     movePage,
+    newItemsUrl,
     notifyPagesChanged,
     openableUrl,
     pageNumberFromUrl,
@@ -193,26 +236,39 @@ if (import.meta.env.MODE === 'test') {
     purgeTombstones,
     readSettings,
     readTagCache,
+    readOnVisit,
     readTargetState,
     recordAliases,
     recordChecks,
+    recordUnreadTopics,
+    recordWatchCheck,
+    recordWatchVisit,
     renumberAll,
     reorderPage,
     requestToPromise,
     restoreDailyCheckTime,
     sanitizeUrl,
     savePage,
+    searchedTag,
     saveSettings,
     setPagePinned,
+    showsNew,
     sortFlags,
     sortOrderBetween,
     sortPages,
     splitTagInput,
+    startWatching,
     suggestTitle,
     tagFromSavedUrl,
     targetOf,
     typeOfUrl,
+    unreadTopicsPath,
+    unwatchPage,
     updatePage,
+    watchCheckUrl,
+    watchPage,
+    watchProblem,
+    watchedSearchUrl,
     withLatest,
     wikiTagOf,
     withStore,

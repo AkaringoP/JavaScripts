@@ -2,7 +2,7 @@
 import {EXPORT_FILE_PREFIX, EXPORT_SCHEMA_VERSION, LOG_PREFIX} from '../config';
 import {localDate} from '../model/latest';
 import {sortPages} from '../model/order';
-import {isActive, isPinned, isTagMemoOn} from '../model/record';
+import {isActive, isPinned, isTagMemoOn, isWatched} from '../model/record';
 import type {PageRecord} from '../model/record';
 import {classify} from '../model/url';
 import type {User} from '../model/user';
@@ -50,6 +50,8 @@ export function exportData(
       pinned: isPinned(record),
       // Always written, so a file from after A2 says on as well as off.
       tagMemo: isTagMemoOn(record),
+      // Always written too; Add ignores it, Sync takes the newer side.
+      watch: isWatched(record),
       createdAt: record.createdAt,
       updatedAt: record.updatedAt,
       deletedAt: record.deletedAt,

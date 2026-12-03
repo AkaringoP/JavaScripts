@@ -1,0 +1,671 @@
+{
+ "recorded": "2026-12-03T12:34:22.118Z",
+ "site": "https://danbooru.donmai.us",
+ "account": "anonymous",
+ "pages": [
+  [
+   "/posts?tags=touhou",
+   "post search"
+  ],
+  [
+   "/posts?tags=touhou+order:score",
+   "post search by score"
+  ],
+  [
+   "/wiki_pages/hatsune_miku",
+   "tag wiki"
+  ],
+  [
+   "/artists/242747",
+   "artist (gumugusi)"
+  ],
+  [
+   "/notes",
+   "notes"
+  ],
+  [
+   "/comments?group_by=comment",
+   "comments"
+  ],
+  [
+   "/forum_posts",
+   "forum posts"
+  ],
+  [
+   "/tag_aliases",
+   "tag aliases"
+  ],
+  [
+   "/pools/5",
+   "pool"
+  ]
+ ],
+ "outcomes": {
+  "post search": "watching",
+  "post search by score": "unwatchable",
+  "tag wiki": "watching",
+  "artist (gumugusi)": "watching",
+  "notes": "watching",
+  "comments": "watching",
+  "forum posts": "watching",
+  "tag aliases": "watching",
+  "pool": "unwatchable"
+ },
+ "seen": {
+  "post search": 12683227,
+  "tag wiki": 12682150,
+  "artist (gumugusi)": 4793165,
+  "notes": 4557124,
+  "comments": 2650442,
+  "forum posts": 487723,
+  "tag aliases": 248676
+ },
+ "newOnly": {
+  "post search": "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12683227&limit=20&only=id",
+  "tag wiki": "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12682150&limit=20&only=id",
+  "artist (gumugusi)": "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id",
+  "notes": "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557124&limit=20&only=id",
+  "comments": "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650442&limit=20&only=id",
+  "forum posts": "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487723&limit=20&only=id",
+  "tag aliases": "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248676&limit=20&only=id"
+ },
+ "responses": {
+  "https://danbooru.donmai.us/posts.json?tags=touhou&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683344
+    },
+    {
+     "id": 12683327
+    },
+    {
+     "id": 12683318
+    },
+    {
+     "id": 12683278
+    },
+    {
+     "id": 12683227
+    },
+    {
+     "id": 12683186
+    },
+    {
+     "id": 12683084
+    },
+    {
+     "id": 12683059
+    },
+    {
+     "id": 12683046
+    },
+    {
+     "id": 12682877
+    },
+    {
+     "id": 12682871
+    },
+    {
+     "id": 12682859
+    },
+    {
+     "id": 12682843
+    },
+    {
+     "id": 12682799
+    },
+    {
+     "id": 12682798
+    },
+    {
+     "id": 12682791
+    },
+    {
+     "id": 12682786
+    },
+    {
+     "id": 12682778
+    },
+    {
+     "id": 12682772
+    },
+    {
+     "id": 12682764
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683272
+    },
+    {
+     "id": 12682952
+    },
+    {
+     "id": 12682888
+    },
+    {
+     "id": 12682473
+    },
+    {
+     "id": 12682150
+    },
+    {
+     "id": 12682142
+    },
+    {
+     "id": 12682084
+    },
+    {
+     "id": 12682047
+    },
+    {
+     "id": 12682046
+    },
+    {
+     "id": 12682045
+    },
+    {
+     "id": 12681947
+    },
+    {
+     "id": 12681918
+    },
+    {
+     "id": 12681818
+    },
+    {
+     "id": 12681656
+    },
+    {
+     "id": 12681613
+    },
+    {
+     "id": 12681541
+    },
+    {
+     "id": 12681421
+    },
+    {
+     "id": 12681155
+    },
+    {
+     "id": 12681038
+    },
+    {
+     "id": 12680884
+    }
+   ]
+  },
+  "/artists.json?search%5Bid%5D=242747&only=id%2Cname&limit=1000": {
+   "status": 200,
+   "body": [
+    {
+     "id": 242747,
+     "name": "gumugusi"
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=gumugusi&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12296495
+    },
+    {
+     "id": 12296494
+    },
+    {
+     "id": 9856574
+    },
+    {
+     "id": 5154053
+    },
+    {
+     "id": 4793165
+    },
+    {
+     "id": 4668889
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/notes.json?limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 4557128
+    },
+    {
+     "id": 4557127
+    },
+    {
+     "id": 4557126
+    },
+    {
+     "id": 4557125
+    },
+    {
+     "id": 4557124
+    },
+    {
+     "id": 4557123
+    },
+    {
+     "id": 4557122
+    },
+    {
+     "id": 4557121
+    },
+    {
+     "id": 4557120
+    },
+    {
+     "id": 4557119
+    },
+    {
+     "id": 4557118
+    },
+    {
+     "id": 4557117
+    },
+    {
+     "id": 4557116
+    },
+    {
+     "id": 4557115
+    },
+    {
+     "id": 4557114
+    },
+    {
+     "id": 4557113
+    },
+    {
+     "id": 4557112
+    },
+    {
+     "id": 4557111
+    },
+    {
+     "id": 4557110
+    },
+    {
+     "id": 4557109
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/comments.json?group_by=comment&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 2650446
+    },
+    {
+     "id": 2650445
+    },
+    {
+     "id": 2650444
+    },
+    {
+     "id": 2650443
+    },
+    {
+     "id": 2650442
+    },
+    {
+     "id": 2650441
+    },
+    {
+     "id": 2650440
+    },
+    {
+     "id": 2650439
+    },
+    {
+     "id": 2650438
+    },
+    {
+     "id": 2650437
+    },
+    {
+     "id": 2650436
+    },
+    {
+     "id": 2650435
+    },
+    {
+     "id": 2650434
+    },
+    {
+     "id": 2650433
+    },
+    {
+     "id": 2650432
+    },
+    {
+     "id": 2650431
+    },
+    {
+     "id": 2650430
+    },
+    {
+     "id": 2650429
+    },
+    {
+     "id": 2650428
+    },
+    {
+     "id": 2650427
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/forum_posts.json?limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 487727
+    },
+    {
+     "id": 487726
+    },
+    {
+     "id": 487725
+    },
+    {
+     "id": 487724
+    },
+    {
+     "id": 487723
+    },
+    {
+     "id": 487722
+    },
+    {
+     "id": 487721
+    },
+    {
+     "id": 487720
+    },
+    {
+     "id": 487719
+    },
+    {
+     "id": 487718
+    },
+    {
+     "id": 487717
+    },
+    {
+     "id": 487716
+    },
+    {
+     "id": 487715
+    },
+    {
+     "id": 487714
+    },
+    {
+     "id": 487713
+    },
+    {
+     "id": 487712
+    },
+    {
+     "id": 487711
+    },
+    {
+     "id": 487710
+    },
+    {
+     "id": 487709
+    },
+    {
+     "id": 487708
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/tag_aliases.json?limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 248680
+    },
+    {
+     "id": 248679
+    },
+    {
+     "id": 248678
+    },
+    {
+     "id": 248677
+    },
+    {
+     "id": 248676
+    },
+    {
+     "id": 248675
+    },
+    {
+     "id": 248674
+    },
+    {
+     "id": 248673
+    },
+    {
+     "id": 248672
+    },
+    {
+     "id": 248671
+    },
+    {
+     "id": 248670
+    },
+    {
+     "id": 248669
+    },
+    {
+     "id": 248668
+    },
+    {
+     "id": 248667
+    },
+    {
+     "id": 248666
+    },
+    {
+     "id": 248665
+    },
+    {
+     "id": 248664
+    },
+    {
+     "id": 248663
+    },
+    {
+     "id": 248662
+    },
+    {
+     "id": 248661
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=touhou&limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683344
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku&limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683272
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=gumugusi&limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12296495
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/notes.json?limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 4557128
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/comments.json?group_by=comment&limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 2650446
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/forum_posts.json?limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 487727
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/tag_aliases.json?limit=1&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 248680
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12683227&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683344
+    },
+    {
+     "id": 12683327
+    },
+    {
+     "id": 12683318
+    },
+    {
+     "id": 12683278
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12682150&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12683272
+    },
+    {
+     "id": 12682952
+    },
+    {
+     "id": 12682888
+    },
+    {
+     "id": 12682473
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12296495
+    },
+    {
+     "id": 12296494
+    },
+    {
+     "id": 9856574
+    },
+    {
+     "id": 5154053
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557124&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 4557128
+    },
+    {
+     "id": 4557127
+    },
+    {
+     "id": 4557126
+    },
+    {
+     "id": 4557125
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650442&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 2650446
+    },
+    {
+     "id": 2650445
+    },
+    {
+     "id": 2650444
+    },
+    {
+     "id": 2650443
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487723&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 487727
+    },
+    {
+     "id": 487726
+    },
+    {
+     "id": 487725
+    },
+    {
+     "id": 487724
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248676&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 248680
+    },
+    {
+     "id": 248679
+    },
+    {
+     "id": 248678
+    },
+    {
+     "id": 248677
+    }
+   ]
+  }
+ }
+}

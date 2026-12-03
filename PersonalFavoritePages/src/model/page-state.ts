@@ -2,8 +2,9 @@
 // page_state store keeps it under the page's id (storage/page-state.ts).
 // Also the user's answer to an alias: what this device remembers about a
 // page that no other device needs.
-import {BUR_STATUSES, type BurStatus} from '../config';
+import {BUR_STATUSES, WATCH_CHECK_INTERVAL_MS, type BurStatus} from '../config';
 import {isPlainObject} from './json';
+import {isWatched} from './record';
 import type {UserId} from './user';
 
 /** What the last daily check said about a page's target. */
@@ -42,6 +43,24 @@ export interface WikiAlias {
   kept?: true;
 }
 
+/**
+ * Where watching a post search or list stands on this device (feature
+ * C). Never exported: each device has its own.
+ */
+export interface WatchState {
+  /**
+   * The id of the newest item seen here, 0 when there was none; only
+   * ever grows. Absent until the first check or visit sets it: a watch
+   * that came from another device, or a page whose address changed,
+   * starts quietly (decision 4).
+   */
+  seenId?: number;
+  /** The id of the newest item the last check found, 0 for none. */
+  topId?: number;
+  /** When this device last asked Danbooru, or claimed the asking. */
+  checkedAt?: number;
+}
+
 /** One page_state row. */
 export interface PageState {
   /** The saved page's id. */
@@ -49,6 +68,13 @@ export interface PageState {
   userId: UserId;
   check?: TargetState;
   alias?: WikiAlias;
+  watch?: WatchState;
+  /**
+   * A saved forum topic Danbooru had as unread for the account at the
+   * last check (feature C, decision 3): updated after the account last
+   * read it. Opening the topic clears it.
+   */
+  unread?: true;
 }
 
 const FLAGS = [
@@ -96,6 +122,80 @@ export function readWikiAlias(raw: unknown): WikiAlias | undefined {
     return undefined;
   }
   return raw.kept === true ? {to: raw.to, kept: true} : {to: raw.to};
+}
+
+/**
+ * A stored watch state, when it is well-formed.
+ * @param raw
+ */
+export function readWatchState(raw: unknown): WatchState | undefined {
+  if (!isPlainObject(raw)) return undefined;
+  const watch: WatchState = {};
+  if (isSeenId(raw.seenId)) watch.seenId = raw.seenId;
+  if (isSeenId(raw.topId)) watch.topId = raw.topId;
+  if (Number.isFinite(raw.checkedAt)) watch.checkedAt = raw.checkedAt as number;
+  return Object.keys(watch).length ? watch : undefined;
+}
+
+/**
+ * @param watch
+ * @return Whether the last check found an item newer than the newest
+ *     seen here.
+ */
+export function hasNewItems(watch: WatchState | undefined): boolean {
+  return (
+    watch?.seenId !== undefined &&
+    watch.topId !== undefined &&
+    watch.topId > watch.seenId
+  );
+}
+
+/**
+ * @param page A saved page.
+ * @param state Its stored state.
+ * @return Whether it shows NEW: watched with new items since the last
+ *     seen, or a forum topic Danbooru has as unread.
+ */
+export function showsNew(
+  page: {watch?: unknown},
+  state: PageState | undefined,
+): boolean {
+  return (
+    (isWatched(page) && hasNewItems(state?.watch)) || state?.unread === true
+  );
+}
+
+/**
+ * @param last When this device last asked, or claimed the asking.
+ * @param now
+ * @return Whether it is time to ask again: never asked here, asked
+ *     WATCH_CHECK_INTERVAL_MS ago or more, or at a time ahead of now (a
+ *     clock set back since).
+ */
+export function isCheckDue(last: number | undefined, now: number): boolean {
+  return (
+    last === undefined || last > now || now - last >= WATCH_CHECK_INTERVAL_MS
+  );
+}
+
+/**
+ * @param watch
+ * @param now
+ * @return Whether a watched page is due for a check (isCheckDue).
+ */
+export function isWatchDue(
+  watch: WatchState | undefined,
+  now: number,
+): boolean {
+  return isCheckDue(watch?.checkedAt, now);
+}
+
+/**
+ * @param value
+ * @return Whether it can be a WatchState's `seenId`.
+ */
+export function isSeenId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 /** @return Whether two checks found the same, whenever they were made. */

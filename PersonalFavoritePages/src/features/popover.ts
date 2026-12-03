@@ -14,13 +14,15 @@ import {
 import type {SortMode} from '../config';
 import {openableUrl} from '../model/latest';
 import {filterPages, sortPages} from '../model/order';
+import {showsNew, type PageState} from '../model/page-state';
 import {isPinned} from '../model/record';
 import type {ActiveRecord} from '../model/record';
-import {describeStatus, type PageStatus} from '../model/status';
+import {describeStatus} from '../model/status';
 import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
-import {app, overlays} from '../registry';
+import {watchedNoun} from '../model/watch';
+import {app, overlays, stateRefreshers} from '../registry';
 import {listPageStates} from '../storage/page-state';
 import {findSavedPage, listPages} from '../storage/pages';
 import {
@@ -33,8 +35,26 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
-import {makeStatusChips} from '../ui/status';
+import {makeNewChip, makeStatusChips} from '../ui/status';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
+import {checkWatches} from './watch-check';
+import {
+  cachedArtistNames,
+  isPlainClick,
+  markNewItemsSeen,
+  newItemsHref,
+} from './watch-view';
+
+/** One option of the panel. */
+interface Entry {
+  page: ActiveRecord;
+  /** Where it goes. */
+  href: string;
+  /** In the "New" group at the top (feature C). */
+  fresh: boolean;
+  /** Opens only the page's new items, which reads them. */
+  marks: boolean;
+}
 
 /** For pagehide and bfcache restores: never touches the history. */
 export function closePopover(): void {
@@ -59,6 +79,7 @@ export function openPopover({
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   renderPopover(user, {drawer, focusFilter});
+  void checkWatches(user);
   return true;
 }
 
@@ -70,10 +91,13 @@ function renderPopover(
   const returnFocus = document.activeElement;
   /** In the default order; null until loaded. */
   let pages: ActiveRecord[] | null = null;
-  /** How the pages with a stored state show, by id (feature B). */
-  let statuses = new Map<string, PageStatus>();
-  /** The pages listed, in option order. */
-  let shown: ActiveRecord[] = [];
+  /** The pages' stored states, by id (features B and C). */
+  let states = new Map<string, PageState>();
+  /** Cached artist names, for the new posts of watched artist pages. */
+  let artistNames = new Map<number, string>();
+  /** What is listed, in option order, and the options. */
+  let shown: Entry[] = [];
+  let options: HTMLElement[] = [];
   let selected = -1;
   /** The saved page being viewed, as the save button finds it. */
   let currentId: string | null = null;
@@ -128,6 +152,7 @@ function renderPopover(
     'aria-label': 'Favorite pages',
     onpointermove: onPointerMove,
     onclick: onOptionClick,
+    onauxclick: onOptionAuxClick,
     // Options never hold the focus (the keys work from the filter); a
     // browser that focuses one anyway, e.g. for a context menu, gives it
     // straight back.
@@ -206,19 +231,27 @@ function renderPopover(
     message.hidden = !text;
   }
 
-  async function load() {
+  /**
+   * Reads the pages; again, keeping the pick, when the list changed while
+   * the panel is open (a check found new items, say).
+   * @param again
+   */
+  async function load(again = false) {
     try {
-      await app.settingsReady;
-      ({mode, dir} = defaultOrder());
-      showOrder();
+      if (!again) {
+        await app.settingsReady;
+        ({mode, dir} = defaultOrder());
+        showOrder();
+      }
       const here = sanitizeUrl(location.href);
-      const [saved, states, current] = await Promise.all([
+      const [saved, stored, names, current] = await Promise.all([
         listPages(user.id),
         // The panel is still worth showing without them.
         listPageStates(user.id).catch(err => {
           console.warn(LOG_PREFIX, 'page states unavailable', err);
-          return new Map();
+          return new Map<string, PageState>();
         }),
+        cachedArtistNames(user.id),
         here.ok
           ? findSavedPage(user.id, here.url).catch(err => {
               console.warn(LOG_PREFIX, 'current page lookup failed', err);
@@ -228,15 +261,19 @@ function renderPopover(
       ]);
       pages = sortPages(saved, mode, dir);
       currentId = current ? current.id : null;
-      statuses = new Map(
-        [...states].map(([id, state]) => [id, describeStatus(state)]),
-      );
+      states = stored;
+      artistNames = names;
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));
       return;
     }
-    render();
+    render(again);
+  }
+
+  /** Whether a page shows NEW (showsNew). */
+  function hasNews(page: ActiveRecord): boolean {
+    return showsNew(page, states.get(page.id));
   }
 
   function showOrder() {
@@ -259,15 +296,73 @@ function renderPopover(
     render();
   }
 
-  function render() {
+  /**
+   * @param keep Whether the pick stays where it is, when it is still
+   *     listed.
+   */
+  function render(keep = false) {
     if (pages === null) return;
+    const kept = keep ? shown[selected] : undefined;
+    const typed = filterInput.value.trim() !== '';
     const matches = filterPages(pages, filterInput.value);
-    shown = matches.slice(0, POPOVER_LIMIT);
-    list.replaceChildren(...shown.map(makeOption));
+    // Feature C: while nothing is typed, the pages that show NEW come
+    // first again: watched pages open only their new items, unread forum
+    // topics open as saved (opening them reads them).
+    const fresh: Entry[] = typed
+      ? []
+      : pages.filter(hasNews).map(page => {
+          const href = newItemsHref(
+            page.url,
+            states.get(page.id)?.watch,
+            artistNames,
+          );
+          return {
+            page,
+            href: href ?? openableUrl(page.url),
+            fresh: true,
+            marks: href !== null,
+          };
+        });
+    shown = [
+      ...fresh,
+      ...matches.slice(0, POPOVER_LIMIT).map(page => ({
+        page,
+        href: openableUrl(page.url),
+        fresh: false,
+        marks: false,
+      })),
+    ];
+    options = shown.map(makeOption);
+    list.replaceChildren(
+      ...(fresh.length
+        ? [
+            makeElement(
+              'div',
+              {
+                className: 'pfp-option-group',
+                role: 'group',
+                'aria-label': 'New',
+              },
+              [
+                makeElement('div', {
+                  className: 'pfp-option-group-label',
+                  'aria-hidden': 'true',
+                  text: 'New',
+                }),
+                ...options.slice(0, fresh.length),
+              ],
+            ),
+          ]
+        : []),
+      ...options.slice(fresh.length),
+    );
     // The pin column takes room only while something is pinned.
-    list.classList.toggle('pfp-has-pinned', shown.some(isPinned));
+    list.classList.toggle(
+      'pfp-has-pinned',
+      shown.some(entry => isPinned(entry.page)),
+    );
     manage.textContent = `Manage (${pages.length}) →`;
-    const hidden = matches.length - shown.length;
+    const hidden = matches.length - (shown.length - fresh.length);
     if (!pages.length) {
       setMessage(emptyListMessage());
     } else if (!matches.length) {
@@ -275,22 +370,32 @@ function renderPopover(
     } else {
       setMessage(hidden ? `…and ${hidden} more (refine the filter)` : '');
     }
+    const still = kept
+      ? shown.findIndex(
+          entry => entry.page.id === kept.page.id && entry.fresh === kept.fresh,
+        )
+      : -1;
+    if (still >= 0) {
+      select(still, false);
+      return;
+    }
     // The page being viewed while nothing is typed (user request,
-    // 2026-12-03), else the first match.
-    const here = filterInput.value.trim()
+    // 2026-12-03), else the first option.
+    const here = typed
       ? -1
-      : shown.findIndex(page => page.id === currentId);
+      : shown.findIndex(entry => !entry.fresh && entry.page.id === currentId);
     select(here >= 0 ? here : shown.length ? 0 : -1);
   }
 
   /**
    * Options are links, so the browser's own middle-click, Ctrl+click and
    * link preview work on them; the focus stays in the filter.
-   * @param page
+   * @param entry
    * @param index
    */
-  function makeOption(page: ActiveRecord, index: number): HTMLElement {
-    const status = statuses.get(page.id) || describeStatus(undefined);
+  function makeOption(entry: Entry, index: number): HTMLElement {
+    const {page} = entry;
+    const status = describeStatus(states.get(page.id));
     return makeElement(
       'a',
       {
@@ -303,10 +408,10 @@ function renderPopover(
           .filter(Boolean)
           .join(' '),
         role: 'option',
-        href: openableUrl(page.url),
+        href: entry.href,
         tabindex: -1,
         'aria-selected': 'false',
-        'aria-current': page.id === currentId ? 'page' : null,
+        'aria-current': !entry.fresh && page.id === currentId ? 'page' : null,
       },
       [
         makeElement('span', {className: 'pfp-option-head'}, [
@@ -338,9 +443,14 @@ function renderPopover(
               }),
         ]),
         // The chips lead the address line, so the title keeps its room.
+        // A "New" option shows the address of its new items.
         makeElement('span', {className: 'pfp-option-url'}, [
-          makeStatusChips(status),
-          toSitePath(page.url),
+          makeStatusChips(
+            status,
+            undefined,
+            hasNews(page) ? [makeNewChip(watchedNoun(page.url))] : [],
+          ),
+          toSitePath(entry.marks ? entry.href : page.url),
         ]),
         page.memo
           ? makeElement('span', {
@@ -357,8 +467,6 @@ function renderPopover(
    * @param scroll Whether to bring the option into view.
    */
   function select(index: number, scroll = true) {
-    // Every child is an option, which is an anchor.
-    const options = list.children as HTMLCollectionOf<HTMLElement>;
     if (options[selected]) {
       options[selected].setAttribute('aria-selected', 'false');
     }
@@ -401,16 +509,22 @@ function renderPopover(
    * @param newTab
    */
   function go(index: number, newTab: boolean) {
-    const page = shown[index];
-    if (!page) return;
-    const url = openableUrl(page.url);
+    const entry = shown[index];
+    if (!entry) return;
+    const url = entry.href;
     if (newTab) {
       close();
+      if (entry.marks) void markNewItemsSeen(user, entry.page);
       // Opened from a later task: Chromium reads the modifier keys of the
       // event being handled, and a held Shift would turn the tab into a
       // new window, as Shift+click does. The key press still counts as
       // user activation then, so the popup blocker lets it through.
       setTimeout(() => window.open(url, '_blank', 'noopener'));
+    } else if (entry.marks) {
+      // Read before leaving, so the leaving cannot cut the write short.
+      void markNewItemsSeen(user, entry.page, {leaving: true}).then(() =>
+        navigate(url),
+      );
     } else {
       // Stays open until the page unloads; pagehide closes it before the
       // page can enter the bfcache.
@@ -477,9 +591,31 @@ function renderPopover(
   function onOptionClick(event: MouseEvent) {
     const option =
       event.target instanceof Element
-        ? event.target.closest('.pfp-option')
+        ? event.target.closest<HTMLElement>('.pfp-option')
         : null;
-    if (option) select([...list.children].indexOf(option), false);
+    if (!option) return;
+    const index = options.indexOf(option);
+    select(index, false);
+    // A "New" option reads the page's new items as it opens them.
+    if (!shown[index]?.marks || event.defaultPrevented) return;
+    if (isPlainClick(event)) {
+      event.preventDefault();
+      go(index, false);
+    } else if (event.button === 0) {
+      void markNewItemsSeen(user, shown[index].page);
+    }
+  }
+
+  /** A middle click opens a "New" option in a new tab: that reads it. */
+  function onOptionAuxClick(event: MouseEvent) {
+    const option =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>('.pfp-option')
+        : null;
+    const entry = option ? shown[options.indexOf(option)] : undefined;
+    if (entry?.marks && event.button === 1) {
+      void markNewItemsSeen(user, entry.page);
+    }
   }
 
   function onPointerMove(event: PointerEvent) {
@@ -490,7 +626,7 @@ function renderPopover(
       event.target instanceof Element
         ? event.target.closest('.pfp-option')
         : null;
-    if (option) select([...list.children].indexOf(option), false);
+    if (option) select(options.indexOf(option as HTMLElement), false);
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -524,6 +660,7 @@ function renderPopover(
     // A swipe closes once its slide ends; Back may have closed it first.
     if (!overlay.isConnected) return;
     stopFitting();
+    stateRefreshers.delete(refresh);
     window.removeEventListener('popstate', onPopState);
     overlay.remove();
     overlays.popoverClose = null;
@@ -536,9 +673,15 @@ function renderPopover(
     }
   }
 
+  /** The list changed while the panel is open. */
+  function refresh() {
+    void load(true);
+  }
+
   setMessage('');
   showOrder();
   overlays.popoverClose = close;
+  stateRefreshers.add(refresh);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   if (drawer) {

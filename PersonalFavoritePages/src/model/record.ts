@@ -1,6 +1,7 @@
 // A saved page as IndexedDB stores it (phase 2, T2.4 #4).
 import type {UserId} from './user';
 import type {SanitizedUrl} from './url';
+import {canHoldWatch} from './watch';
 
 /** A record of the `pages` store (CLAUDE.md, Data Model). */
 export interface PageRecord {
@@ -21,6 +22,12 @@ export interface PageRecord {
    * also what records saved before A2 say.
    */
   tagMemo?: false;
+  /**
+   * Whether a post search or list is watched for new items (feature C).
+   * Stored only when on, as `true`, and only on a page that is not
+   * removed and whose address can be watched (`canHoldWatch`).
+   */
+  watch?: true;
 }
 
 /** A record that is not a tombstone. */
@@ -56,6 +63,30 @@ export function withTagMemo<T extends PageRecord>(
   if (on === undefined) return record;
   const {tagMemo: _old, ...rest} = record;
   return (on ? rest : {...rest, tagMemo: false}) as T;
+}
+
+/**
+ * @param page A record, or an object with its `watch` field.
+ * @return Whether it is watched for new items (absent means off).
+ */
+export function isWatched(page: {watch?: unknown}): boolean {
+  return page.watch === true;
+}
+
+/**
+ * @param record
+ * @param on Whether it is to be watched; left out, it stays as it is,
+ *     though a removed page or an address that cannot be watched always
+ *     drops it.
+ * @return A copy with `watch` stored as the record keeps it.
+ */
+export function withWatch<T extends PageRecord>(
+  record: T,
+  on = isWatched(record),
+): T {
+  const {watch: _old, ...rest} = record;
+  const kept = on && isActive(record) && canHoldWatch(record.url);
+  return (kept ? {...rest, watch: true} : rest) as T;
 }
 
 /**

@@ -140,13 +140,14 @@ export function jsonResponse(data, status = 200) {
  *     prompt?: (?string|function(string): ?string),
  *     clipboardFails?: boolean,
  *     storage?: {persisted: boolean, grant?: (boolean|string)},
- *     before?: function(!Window): void}=} options
+ *     before?: function(!Window): void, source?: string}=} options
  *     `body` is the markup inside <body> (see danbooruBody). Pass the same
  *     `indexedDB` to two loads for another tab or a reload of the same
  *     browser. `phone` makes Danbooru's phone layout query match.
  *     `contentType` other than HTML stands for a JSON document. A
  *     `storage.grant` of 'throw' makes persist() fail. `before` runs on
- *     the window before the script, for extra stubs.
+ *     the window before the script, for extra stubs. `source` runs another
+ *     script in place of the test bundle (an older release; no `probe`).
  * @return {!Loaded}
  */
 export function loadScript(options = {}) {
@@ -166,6 +167,7 @@ export function loadScript(options = {}) {
     clipboardFails = false,
     storage,
     before,
+    source = bundleSource(),
   } = options;
   const userAttrs = userId === null ? 'data-current-user-id="null"' :
       `data-current-user-id="${userId}" ` +
@@ -288,7 +290,7 @@ export function loadScript(options = {}) {
     },
   });
   if (before) before(window);
-  window.eval('(function(location) {\n' + bundleSource() +
+  window.eval('(function(location) {\n' + source +
       '\n}).call(window, window.pfpLocation);');
   loaded.probe = window.pfpProbe;
   return loaded;

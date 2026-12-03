@@ -40,6 +40,12 @@ const ICON_SHAPES = Object.freeze({
     ['circle', {cx: 12, cy: 12, r: 1.8}],
     ['circle', {cx: 19, cy: 12, r: 1.8}],
   ],
+  // A bell: watching a page for new items (feature C). CSS fills its
+  // body while the page is watched.
+  bell: [
+    ['path', {d: 'M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z', class: 'pfp-bell-body'}],
+    ['path', {d: 'M10 21a2 2 0 0 0 4 0'}],
+  ],
   // A bookmark with a plus; once saved, CSS fills it and hides the plus.
   bookmark: [
     ['path', {d: 'M6 3.5h12V21l-6-4-6 4z', class: 'pfp-bookmark-body'}],

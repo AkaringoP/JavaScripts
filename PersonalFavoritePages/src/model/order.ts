@@ -1,6 +1,7 @@
 // List ordering (phase 2, T2.4 #8).
+import {WATCH_LIMIT} from '../config';
 import {classify, toSitePath} from './url';
-import {isPinned} from './record';
+import {isPinned, isWatched} from './record';
 import type {PageRecord} from './record';
 
 /**
@@ -89,4 +90,21 @@ export function filterPages<
       text.toLowerCase().includes(needle),
     ),
   );
+}
+
+/**
+ * The watched pages, as their checks take them (feature C): the first
+ * WATCH_LIMIT in the custom order are asked about; the rest, which only
+ * a Sync can bring, are not.
+ * @param pages
+ * @return Both parts, in the custom order.
+ */
+export function splitWatched<
+  T extends SortableRecord & Pick<PageRecord, 'watch'>,
+>(pages: T[]): {checked: T[]; over: T[]} {
+  const watched = sortPages(pages, 'custom', 'asc').filter(isWatched);
+  return {
+    checked: watched.slice(0, WATCH_LIMIT),
+    over: watched.slice(WATCH_LIMIT),
+  };
 }

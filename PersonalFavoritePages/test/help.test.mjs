@@ -40,9 +40,24 @@ test('Help opens a dialog with its sections', async () => {
       [...dialog.querySelectorAll('.pfp-help-section > summary')]
           .map((h) => h.textContent),
       ['Saving a page', 'Finding a page', 'Arranging the list', 'Memos',
-        'Pages that changed on Danbooru', 'Other devices and backups',
-        'Where your list is kept']);
+        'Pages that changed on Danbooru', 'New items and unread topics',
+        'Other devices and backups', 'Where your list is kept']);
 });
+
+test('Help tells what NEW means, for watched pages and forum topics',
+    async () => {
+      const loaded = await listPage();
+      const dialog = await openHelp(loaded);
+      const topic = [...dialog.querySelectorAll('details.pfp-help-section')]
+          .find((details) => details.querySelector('summary').textContent ===
+            'New items and unread topics');
+      for (const words of ['bell', 'post search', 'wiki or artist page',
+        'every 10 minutes', 'made after the newest you saw',
+        'open only those', 'added_tags_include_any', 'forum topics',
+        'unread', 'New only', 'dot']) {
+        assert.ok(topic.textContent.includes(words), words);
+      }
+    });
 
 test('Help tells what the status labels mean and how to answer an alias',
     async () => {
