@@ -44,14 +44,32 @@ const EVENT_COLUMNS =
   'mark_created_at, created_at';
 
 /** How many recent events the history is merged from. */
-const HISTORY_SCAN = 500;
+const HISTORY_SCAN = 200;
 
-function stateOf(postId: number, rows: Mark[]): PostState {
+export function stateOf(postId: number, rows: Mark[]): PostState {
   return {post_id: postId, tags: rows, limits: LIMITS};
 }
 
-function stateStatement(db: D1Database, postId: number): D1PreparedStatement {
+export function stateStatement(
+  db: D1Database,
+  postId: number,
+): D1PreparedStatement {
   return db.prepare(STATE_SQL).bind(postId);
+}
+
+/**
+ * Runs a write's statements after the limit gate, if there is one, and
+ * returns their results without the gate's.
+ */
+async function runWrite<T>(
+  db: D1Database,
+  gate: D1PreparedStatement | undefined,
+  statements: D1PreparedStatement[],
+): Promise<Array<D1Result<T>>> {
+  const results = await db.batch<T>(
+    gate === undefined ? statements : [gate, ...statements],
+  );
+  return gate === undefined ? results : results.slice(1);
 }
 
 export async function readState(
@@ -90,11 +108,15 @@ function isUniqueViolation(error: unknown): boolean {
   );
 }
 
-/** Removes stale community marks, logging each as a `prune`. */
+/**
+ * Removes stale community marks, logging each as a `prune` by the user whose
+ * add caused it, so a revert of that user puts them back.
+ */
 function pruneStatements(
   db: D1Database,
   postId: number,
   tags: readonly string[],
+  actorId: number,
   now: number,
 ): D1PreparedStatement[] {
   if (tags.length === 0) return [];
@@ -102,9 +124,9 @@ function pruneStatements(
   return [
     db
       .prepare(
-        `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', 'prune', 0, user_id, created_at, ? FROM important_tags WHERE ${where}`,
+        `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', 'prune', ?, user_id, created_at, ? FROM important_tags WHERE ${where}`,
       )
-      .bind(now, postId, ...tags),
+      .bind(actorId, now, postId, ...tags),
     db
       .prepare(`DELETE FROM important_tags WHERE ${where}`)
       .bind(postId, ...tags),
@@ -147,11 +169,36 @@ export interface AddRequest {
   now: number;
   /** An asleep uploader mark of the user's own to drop in the same step. */
   replace?: string;
+  /** The post's marks and the tag's last event, if already read. */
+  known?: {marks: Mark[]; last: MarkEvent | null};
+  /** The limit gate, first in the batch; none for admins. */
+  gate?: D1PreparedStatement;
+}
+
+/** The post's marks and the last event on one of its tags. */
+async function readKnown(
+  db: D1Database,
+  postId: number,
+  tag: string,
+): Promise<{marks: Mark[]; last: MarkEvent | null}> {
+  const [marks, last] = await db.batch<Mark | MarkEvent>([
+    stateStatement(db, postId),
+    db
+      .prepare(
+        'SELECT * FROM events WHERE post_id = ? AND tag = ? ORDER BY id DESC LIMIT 1',
+      )
+      .bind(postId, tag),
+  ]);
+  return {
+    marks: marks.results as Mark[],
+    last: (last.results[0] as MarkEvent | undefined) ?? null,
+  };
 }
 
 /**
  * Adds a mark. Prunes stale community marks first. If the user removed this
- * tag within the hour, the mark comes back as it was instead.
+ * tag within the hour, the mark comes back as it was instead, unless it
+ * replaces an asleep uploader mark: then it is always a new uploader mark.
  */
 export async function addMark(
   db: D1Database,
@@ -161,16 +208,7 @@ export async function addMark(
   const checked = checkAdd(post, tag, slot, userId);
   if (checked) return failure(db, post.id, checked);
 
-  const [marksResult, lastResult] = await db.batch<Mark | MarkEvent>([
-    stateStatement(db, post.id),
-    db
-      .prepare(
-        'SELECT * FROM events WHERE post_id = ? AND tag = ? ORDER BY id DESC LIMIT 1',
-      )
-      .bind(post.id, tag),
-  ]);
-  const marks = marksResult.results as Mark[];
-  const last = (lastResult.results[0] as MarkEvent | undefined) ?? null;
+  const {marks, last} = req.known ?? (await readKnown(db, post.id, tag));
 
   if (marks.some(m => m.tag === tag)) {
     return {ok: false, error: 'already_marked', state: stateOf(post.id, marks)};
@@ -182,10 +220,17 @@ export async function addMark(
     }
   }
 
-  const restored = undoMark(last, userId, post.uploaderId, now);
+  const restored =
+    replace === undefined ? undoMark(last, userId, post.uploaderId, now) : null;
   const mark: Mark = restored ?? {tag, slot, user_id: userId, created_at: now};
   const statements = [
-    ...pruneStatements(db, post.id, staleCommunityTags(marks, post), now),
+    ...pruneStatements(
+      db,
+      post.id,
+      staleCommunityTags(marks, post),
+      userId,
+      now,
+    ),
     ...(replace === undefined
       ? []
       : removeStatements(
@@ -219,7 +264,7 @@ export async function addMark(
       .prepare(
         `INSERT INTO events (${EVENT_COLUMNS}) ` +
           "SELECT post_id, tag, slot, 'add', ?, ?, user_id, created_at, ? FROM important_tags " +
-          'WHERE post_id = ? AND tag = ? AND user_id = ? AND created_at = ?',
+          'WHERE post_id = ? AND tag = ? AND user_id = ? AND created_at = ? AND changes() = 1',
       )
       .bind(
         restored ? 'undo' : 'user',
@@ -234,7 +279,7 @@ export async function addMark(
   );
 
   try {
-    const results = await db.batch<Mark>(statements);
+    const results = await runWrite<Mark>(db, req.gate, statements);
     const state = stateOf(post.id, results[results.length - 1].results);
     return results[insertIndex].meta.changes === 1
       ? {ok: true, state}
@@ -253,6 +298,7 @@ export interface RemoveRequest {
   userId: number;
   isAdmin: boolean;
   now: number;
+  gate?: D1PreparedStatement;
 }
 
 /**
@@ -267,7 +313,7 @@ export async function removeMark(
   const {postId, tag, userId, isAdmin, now} = req;
   if (!isValidTag(tag)) return failure(db, postId, 'invalid_tag');
 
-  const results = await db.batch<Mark>([
+  const results = await runWrite<Mark>(db, req.gate, [
     ...removeStatements(
       db,
       postId,
@@ -296,6 +342,7 @@ export interface MoveRequest {
   target: Slot;
   userId: number;
   now: number;
+  gate?: D1PreparedStatement;
 }
 
 /**
@@ -323,7 +370,7 @@ export async function moveMark(
     userId,
     LIMITS[target],
   ];
-  const results = await db.batch<Mark>([
+  const results = await runWrite<Mark>(db, req.gate, [
     db
       .prepare(
         `INSERT INTO events (${EVENT_COLUMNS}) ` +

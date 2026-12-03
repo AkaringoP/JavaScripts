@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.0
+// @version      0.3.1
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
-// @match        *://danbooru.donmai.us/posts/*
-// @match        *://safebooru.donmai.us/posts/*
-// @match        *://danbooru.donmai.us/important_tags
-// @match        *://safebooru.donmai.us/important_tags
+// @match        https://danbooru.donmai.us/posts/*
+// @match        https://safebooru.donmai.us/posts/*
+// @match        https://danbooru.donmai.us/important_tags
+// @match        https://safebooru.donmai.us/important_tags
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js
@@ -36,7 +36,11 @@
   'use strict';
 
   const API_ORIGIN = 'https://hit-api.akaringop.workers.dev';
-  const TIMEOUT_MS = 8000;
+  const READ_TIMEOUT_MS = 8000;
+  /** A write may wait 8 s for Danbooru on the server, a verification twice. */
+  const WRITE_TIMEOUT_MS = 20000;
+  /** What a one-time code from the server looks like. */
+  const CODE_PATTERN = /^[\w.-]{1,200}$/;
   /** After a failed read, wait this long before asking again. */
   const BACKOFF_MS = 10 * 60 * 1000;
   const KEY_BACKOFF = 'hit.backoffUntil';
@@ -406,7 +410,9 @@
         url: `${API_ORIGIN}${path}`,
         headers,
         data: body === null ? undefined : JSON.stringify(body),
-        timeout: TIMEOUT_MS,
+        timeout: method === 'GET' ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+        // The backend uses no cookies; never send any.
+        anonymous: true,
         onload: res => {
           let parsed = null;
           try {
@@ -467,6 +473,102 @@
     );
   }
 
+  /**
+   * @param {*} value
+   * @return {boolean}
+   */
+  function isId(value) {
+    return Number.isInteger(value) && value > 0;
+  }
+
+  /**
+   * @param {*} value
+   * @return {boolean}
+   */
+  function isSlot(value) {
+    return value === 'uploader' || value === 'community';
+  }
+
+  /**
+   * @param {*} value
+   * @param {function(*): boolean} check
+   * @return {boolean}
+   */
+  function isListOf(value, check) {
+    return Array.isArray(value) && value.every(v => v !== null && typeof v === 'object' && check(v));
+  }
+
+  /**
+   * @param {*} value
+   * @return {boolean}
+   */
+  function isHistory(value) {
+    const change = c => typeof c.tag === 'string' && isSlot(c.slot);
+    return isListOf(
+      value,
+      e =>
+        Number.isInteger(e.user_id) &&
+        e.user_id >= 0 &&
+        Number.isInteger(e.from) &&
+        Number.isInteger(e.to) &&
+        isListOf(e.added, change) &&
+        isListOf(e.removed, change) &&
+        isListOf(e.converted, c => typeof c.tag === 'string' && isSlot(c.from) && isSlot(c.to)),
+    );
+  }
+
+  /**
+   * @param {*} value
+   * @return {boolean}
+   */
+  function isBlock(value) {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      typeof value.reason === 'string' &&
+      (value.expires_at === null || Number.isInteger(value.expires_at))
+    );
+  }
+
+  /**
+   * @param {*} o
+   * @return {boolean}
+   */
+  function isOverview(o) {
+    const byUser = r => isId(r.user_id);
+    return (
+      o !== null &&
+      typeof o === 'object' &&
+      typeof o.frozen === 'boolean' &&
+      isListOf(o.daily, () => true) &&
+      isListOf(o.auth, () => true) &&
+      isListOf(o.top_writers, byUser) &&
+      isListOf(o.top_removers, byUser) &&
+      isListOf(o.busiest_posts, r => isId(r.post_id)) &&
+      isListOf(o.blocks, b => isId(b.user_id) && isId(b.created_by) && isBlock(b))
+    );
+  }
+
+  /**
+   * @param {*} u
+   * @return {boolean}
+   */
+  function isUserDetail(u) {
+    return (
+      u !== null &&
+      typeof u === 'object' &&
+      u.counts !== null &&
+      typeof u.counts === 'object' &&
+      (u.block === null || isBlock(u.block)) &&
+      isListOf(
+        u.recent,
+        e => isId(e.post_id) && Number.isInteger(e.created_at) && typeof e.tag === 'string' && isSlot(e.slot),
+      )
+    );
+  }
+
+  const UNREADABLE = 'The answer could not be read.';
+
   // ---------------------------------------------------------------------
   // Small pieces of UI
 
@@ -475,7 +577,8 @@
    * @return {string} YYYY-MM-DD in UTC.
    */
   function formatDate(seconds) {
-    return new Date(seconds * 1000).toISOString().slice(0, 10);
+    const date = new Date(seconds * 1000);
+    return Number.isInteger(seconds) && !isNaN(date) ? date.toISOString().slice(0, 10) : 'an unknown date';
   }
 
   /**
@@ -506,6 +609,8 @@
   }
 
   /**
+   * A button that answers the user's clicks only, not clicks made by
+   * another script in the page.
    * @param {string} label
    * @param {function()} onClick
    * @param {{disabled: (boolean|undefined), danger: (boolean|undefined)}=} opts
@@ -519,7 +624,9 @@
       : 'button-outline-primary button-xs';
     button.textContent = label;
     button.disabled = Boolean(opts.disabled);
-    button.addEventListener('click', onClick);
+    button.addEventListener('click', event => {
+      if (event.isTrusted) onClick();
+    });
     return button;
   }
 
@@ -558,11 +665,12 @@
    * @return {string}
    */
   function verifyMessage(body) {
-    if (body.error === 'account_too_new' && body.eligible_at) {
-      return `Accounts can mark tags seven days after sign-up. Yours can from ${formatDate(body.eligible_at)}.`;
+    if (body.error === 'account_too_new') {
+      const rule = 'Accounts can mark tags seven days after sign-up.';
+      return Number.isInteger(body.eligible_at) ? `${rule} Yours can from ${formatDate(body.eligible_at)}.` : rule;
     }
     if (body.error === 'blocked') {
-      const until = body.expires_at ? `until ${formatDate(body.expires_at)}` : 'until lifted';
+      const until = Number.isInteger(body.expires_at) ? `until ${formatDate(body.expires_at)}` : 'until lifted';
       return `Your account is blocked from marking tags (${body.reason}), ${until}.`;
     }
     return VERIFY_MESSAGES[body.error] ?? `Verification failed (${body.error}).`;
@@ -577,10 +685,13 @@
   async function runVerification(userId, progress) {
     progress('Getting a one-time code…');
     const challenge = await api('POST', '/v1/auth/challenge', {user_id: userId});
-    if (challenge.status !== 200 || typeof challenge.body?.challenge !== 'string') {
+    if (challenge.status !== 200) {
       return {token: null, error: verifyMessage(challenge.body ?? {error: 'no_answer'})};
     }
-    const code = challenge.body.challenge;
+    const code = challenge.body?.challenge;
+    if (typeof code !== 'string' || !CODE_PATTERN.test(code)) {
+      return {token: null, error: VERIFY_MESSAGES.invalid_challenge};
+    }
 
     progress('Sending the DMail to yourself…');
     recordAttempt();
@@ -594,7 +705,7 @@
             title: 'Highlight Important Tags verification',
             body:
               'This DMail verifies your account for the Highlight Important Tags ' +
-              'userscript. It is deleted right after the check.\n\n' +
+              'userscript. It is moved to your deleted DMails right after the check.\n\n' +
               `hit-verify:${code}`,
           },
         }),
@@ -632,10 +743,12 @@
       }
       return {token: null, error: verifyMessage(answer.body ?? {error: 'no_answer'})};
     } finally {
-      // The DMail goes whether or not the check passed.
+      // The DMail goes whether or not the check passed, even if the tab
+      // closes now.
       danbooruFetch(`/dmails/${dmail.id}.json`, {
         method: 'PUT',
         body: JSON.stringify({dmail: {is_deleted: true}}),
+        keepalive: true,
       }).catch(() => {});
     }
   }
@@ -658,8 +771,10 @@
       const what = document.createElement('p');
       what.textContent =
         'To mark tags, Highlight Important Tags needs to know which account ' +
-        'you are. It will send a DMail from your account to yourself with a ' +
-        'one-time code, have its server check it, and delete it right away.';
+        'you are. It sends a DMail from your account to yourself with a ' +
+        'one-time code, has its server check it, and right away moves it to ' +
+        'your deleted DMails. If you get emails for new DMails, Danbooru also ' +
+        'emails you a copy.';
       const not = document.createElement('p');
       not.textContent =
         'The server gets the code and nothing else: no password, no API key, ' +
@@ -686,7 +801,9 @@
         start.remove();
       }
 
-      start.addEventListener('click', async () => {
+      start.addEventListener('click', async event => {
+        // Only the user's own click, not one made by another script.
+        if (!event.isTrusted) return;
         start.disabled = true;
         close.disabled = true;
         status.classList.remove('hit-error');
@@ -788,6 +905,15 @@
       if (res === null) return;
       if (res.status === 200 && isPostState(res.body)) {
         page.state = res.body;
+      } else if (res.status === 0) {
+        // The change may have happened all the same; show what the server has.
+        const fresh = await api('GET', `/v1/posts/${page.postId}`);
+        if (fresh.status === 200 && isPostState(fresh.body)) {
+          page.state = fresh.body;
+          toast('The server did not answer in time. The marks shown are as it has them now.');
+        } else {
+          explain(res);
+        }
       } else {
         if (isPostState(res.body?.state)) page.state = res.body.state;
         explain(res);
@@ -1096,10 +1222,10 @@
    * @return {string} Local date and time.
    */
   function formatTime(seconds) {
-    return new Date(seconds * 1000).toLocaleString(undefined, {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
+    const date = new Date(seconds * 1000);
+    return Number.isInteger(seconds) && !isNaN(date)
+      ? date.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
+      : 'an unknown time';
   }
 
   /**
@@ -1157,6 +1283,7 @@
     if (res.status === 0) return 'The server did not answer. Try again.';
     if (res.status === 404) return 'The server does not have this yet. Deploy the latest backend.';
     if (res.body?.error === 'not_admin') return 'Your account is not an admin.';
+    if (res.body?.error === 'cannot_block_admin') return 'Admins cannot be blocked.';
     return res.body?.message ?? `The request failed (${res.body?.error ?? res.status}).`;
   }
 
@@ -1196,6 +1323,7 @@
     form.append(reason, days, submit, status);
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      if (!event.isTrusted) return;
       submit.disabled = true;
       const body = {user_id: userId, reason: reason.value.trim()};
       if (days.value) body.days = Number(days.value);
@@ -1204,7 +1332,7 @@
       if (res === null) return;
       status.textContent =
         res.status === 200
-          ? `Blocked ${res.body.expires_at ? `until ${formatDate(res.body.expires_at)}` : 'until lifted'}.`
+          ? `Blocked ${Number.isInteger(res.body?.expires_at) ? `until ${formatDate(res.body.expires_at)}` : 'until lifted'}.`
           : adminError(res);
       if (res.status === 200) submit.disabled = true;
     });
@@ -1237,8 +1365,12 @@
       status.textContent = adminError(preview);
       return undefined;
     }
-    const items = preview.body.items;
-    const skipped = preview.body.skipped;
+    const items = preview.body?.items;
+    const skipped = preview.body?.skipped;
+    if (!isListOf(items, i => isId(i.post_id)) || !Number.isInteger(skipped)) {
+      status.textContent = UNREADABLE;
+      return undefined;
+    }
     if (items.length === 0) {
       status.textContent = `Nothing to revert since ${formatTime(since)}${skipped ? ` (${skipped} changed by others since)` : ''}.`;
       return undefined;
@@ -1259,8 +1391,15 @@
           status.textContent = res === null ? 'Stopped.' : adminError(res);
           return;
         }
-        res.body.items.forEach(i => counts[i.outcome]++);
-        cursor = res.body.cursor;
+        if (isListOf(res.body?.items, i => i.outcome in counts)) {
+          res.body.items.forEach(i => counts[i.outcome]++);
+        }
+        cursor = res.body?.cursor;
+        // Anything but a number or null would never end the loop.
+        if (cursor !== null && !Number.isInteger(cursor)) {
+          status.textContent = `${UNREADABLE} Stopped after ${counts.reverted}.`;
+          return;
+        }
         status.textContent = `Reverted ${counts.reverted} so far…`;
       } while (cursor !== null);
       status.textContent =
@@ -1298,7 +1437,7 @@
     body.append(status);
 
     const res = await api('GET', `/v1/posts/${page.postId}/history`);
-    if (res.status !== 200 || !Array.isArray(res.body)) {
+    if (res.status !== 200 || !isHistory(res.body)) {
       status.textContent = 'The history could not be loaded. Try again later.';
       return;
     }
@@ -1401,6 +1540,10 @@
       target.textContent = adminError(res);
       return;
     }
+    if (!isUserDetail(res.body)) {
+      target.textContent = UNREADABLE;
+      return;
+    }
     const u = res.body;
     const title = document.createElement('h2');
     title.append('User ', userLink(userId));
@@ -1413,7 +1556,7 @@
     if (u.block) {
       const blocked = document.createElement('p');
       blocked.className = 'hit-frozen';
-      blocked.textContent = `Blocked: ${u.block.reason}, ${u.block.expires_at ? `until ${formatDate(u.block.expires_at)}` : 'until lifted'}.`;
+      blocked.textContent = `Blocked: ${u.block.reason}, ${u.block.expires_at !== null ? `until ${formatDate(u.block.expires_at)}` : 'until lifted'}.`;
       target.append(blocked);
     }
     const day = Math.floor(Date.now() / 1000) - 86400;
@@ -1448,6 +1591,10 @@
     }
     if (res.status !== 200) {
       root.append(adminError(res));
+      return;
+    }
+    if (!isOverview(res.body)) {
+      root.append(UNREADABLE);
       return;
     }
     const o = res.body;
@@ -1511,7 +1658,7 @@
           o.blocks.map(b => [
             userLink(b.user_id),
             b.reason,
-            b.expires_at ? formatDate(b.expires_at) : 'lifted by hand',
+            b.expires_at !== null ? formatDate(b.expires_at) : 'lifted by hand',
             `#${b.created_by}`,
             textButton('Unblock', async () => {
               const r = await authed(adminId, 'DELETE', `/v1/admin/blocks/${b.user_id}`, null, true);

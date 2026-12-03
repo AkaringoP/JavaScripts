@@ -355,3 +355,97 @@ test('on a desktop, the Mark tags switch is not shown', async () => {
   assert.equal(await page.$eval('#tag-list .hit-mode', e => getComputedStyle(e).display), 'none');
   await context.close();
 });
+
+test('writes wait longer than reads, and no request carries cookies', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  await clickTag(page, 'smile');
+  const calls = await page.evaluate(() => window.__backend.calls.map(c => [c.method, c.timeout, c.anonymous]));
+  assert.deepEqual(calls, [
+    ['GET', 8000, true],
+    ['POST', 20000, true],
+  ]);
+  await context.close();
+});
+
+test('after a write with no answer, the marks are read again', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  await page.evaluate(s => {
+    // The change went through; only its answer was lost.
+    window.__backend.state = s;
+    window.__backend.forced.push({route: 'POST /v1/posts/1/tags', timeout: true});
+  }, state([['smile', 'community', 20]]));
+  await clickTag(page, 'smile');
+  await page.waitForTimeout(100);
+  assert.deepEqual((await marked(page)).map(m => m[0]), ['smile']);
+  assert.equal(
+    await page.textContent('.hit-toast'),
+    'The server did not answer in time. The marks shown are as it has them now.',
+  );
+  const reads = await page.evaluate(() => window.__backend.calls.filter(c => c.method === 'GET').length);
+  assert.equal(reads, 2);
+  await context.close();
+});
+
+test('the dialog says where the DMail goes, and its deletion outlives the page', async () => {
+  const {page, context, dmails} = await openPost(browser, {viewer: ALICE});
+  await page.evaluate(() => {
+    const original = window.fetch;
+    window.__fetches = [];
+    window.fetch = (url, init) => {
+      window.__fetches.push([String(url).split('/').pop(), init?.method, init?.keepalive === true]);
+      return original(url, init);
+    };
+  });
+  await clickTag(page, 'smile');
+  const text = await page.textContent('dialog.hit-dialog');
+  assert.match(text, /moves it to your deleted DMails/);
+  assert.match(text, /Danbooru also emails you a copy/);
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.match(dmails.created[0].dmail.body, /moved to your deleted DMails right after the check/);
+  assert.deepEqual(await page.evaluate(() => window.__fetches), [
+    ['dmails.json', 'POST', false],
+    ['900.json', 'PUT', true],
+  ]);
+  await context.close();
+});
+
+test('a code of the wrong form is never put into a DMail', async () => {
+  const {page, context, dmails} = await openPost(browser, {viewer: ALICE});
+  await page.evaluate(() => {
+    window.__backend.forced.push({route: 'POST /v1/auth/challenge', status: 200, body: {challenge: 'c-1\n<b>x</b>'}});
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.equal(dmails.created.length, 0);
+  assert.equal(await page.textContent('.hit-dialog .hit-status'), 'The code was not valid. Start again.');
+  await context.close();
+});
+
+test('a date of the wrong form in an answer still leaves the dialog usable', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE});
+  await page.evaluate(() => {
+    window.__backend.verifyAnswers.push({status: 403, body: {error: 'account_too_new', eligible_at: 'soon'}});
+  });
+  await clickTag(page, 'smile');
+  await page.click('text=Send the DMail and verify');
+  await page.waitForTimeout(300);
+  assert.equal(
+    await page.textContent('.hit-dialog .hit-status'),
+    'Accounts can mark tags seven days after sign-up.',
+  );
+  assert.equal(await page.locator('.hit-dialog >> text=Cancel').isDisabled(), false);
+  await context.close();
+});
+
+test('a click made by another script does not start a verification', async () => {
+  const {page, context, dmails} = await openPost(browser, {viewer: ALICE});
+  await clickTag(page, 'smile');
+  await page.evaluate(() => {
+    [...document.querySelectorAll('.hit-dialog button')].find(b => b.textContent === 'Send the DMail and verify').click();
+  });
+  await page.waitForTimeout(300);
+  assert.equal(dmails.created.length, 0);
+  await context.close();
+});

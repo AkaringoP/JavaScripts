@@ -24,20 +24,30 @@ User-facing documentation: [README.md](README.md). The full design log is `TASK.
 - **Phones (`hover: none`) hide empty outlines** until **Mark tags** (in the first `h3` of `#tag-list`) is tapped; outlines on every row read as "all marked".
 - **Colours**: community = highlighter yellow, uploader = purple, per theme (`body[data-current-user-theme="dark"|"halloween_night"]`). **No green or red**: the "highlight recently added tags" script and Danbooru's diffs use them for added and removed tags. Danbooru's palette variables do not change with the theme.
 - **Danbooru styles every `<button>`**; icon buttons reset it under `#tag-list`.
-- **Verification DMail goes out as the page**: in Firefox a content script's `fetch()` is sent as the extension and fails Danbooru's CSRF origin check, so `danbooruFetch` uses `content.fetch` when present. Absolute URLs only. The DMail is deleted in every outcome.
+- **Verification DMail goes out as the page**: in Firefox a content script's `fetch()` is sent as the extension and fails Danbooru's CSRF origin check, so `danbooruFetch` uses `content.fetch` when present. Absolute URLs only. The DMail is deleted (`is_deleted`, which Danbooru keeps as a soft delete) in every outcome, with `keepalive` so a closing tab does not cut it off. Danbooru emails a copy to users with DMail emails on; the dialog says so.
 - **Tokens** are stored per Danbooru user id (`hit.token.<id>`: token, role, expires_at, verified_at). `role` only shows or hides controls. Admin actions need a token from the last day: `authed(..., admin = true)` verifies first when `verified_at` is older than 23.5 h. Every token request goes through `authed`, which verifies again once on 401.
 - **A failed read backs off 10 minutes** (`hit.backoffUntil`) and draws nothing.
+- **Time-outs**: 8 s for reads, 20 s for writes (the Worker may wait 8 s for Danbooru, twice for a verification). A write with no answer reads the post's marks once and redraws. `anonymous: true` on every request: the backend takes no cookies.
+- **Every answer is shape-checked before use** (`isPostState`, `isHistory`, `isOverview`, `isUserDetail`, ids and dates `Number.isInteger`); a malformed one shows "could not be read". The verification code must match `CODE_PATTERN` before it goes into a DMail.
+- **The verify button and admin actions answer only `event.isTrusted` clicks** (`textButton` does this for every button it makes).
 - **Text into the DOM** only through `textContent` / `append(string)`. Tag names come from other users.
 - **Danbooru markup relied on**: `body` data attributes (`postId`, `postUploaderId`, `currentUserId`, `currentUserTheme`), `#tag-list li[data-tag-name]` with `a.search-tag` + `.post-count`, `#tag-list h3`, `#post-history ul`, `#a-not-found`, `meta[name="csrf-token"]`.
 
 ### Server
 
-- **One `db.batch()` per write**, a D1 transaction. Conditions live in the SQL (slot count in the `INSERT`/`UPDATE`, owner in the `DELETE`), never in an earlier read. The history event is written under the same condition as the change, so a mark never exists without its event.
-- **Uploader marks are never pruned**; an asleep one keeps its slot. Community marks whose tag left the post are pruned on the next add.
-- **Undo**: an add whose last event on that tag is the same user's removal within an hour restores the old mark (owner, date, kind), cause `undo`.
+- **One `db.batch()` per write**, a D1 transaction. Conditions live in the SQL (slot count in the `INSERT`/`UPDATE`, owner in the `DELETE`), never in an earlier read. The history event is written under the same condition as the change, so a mark never exists without its event; an event that follows an `INSERT` also needs `changes() = 1`.
+- **Limits are exact**: `limitGate` is the first statement of every non-admin write batch and fails it (an integer overflow) when a cap is reached; `writes.ts` then names the limit with `limitReached` and answers `429`. `preflight` gives the early answer, counts the request (`request_counts`, 30 a minute, refused ones included) and reads what an add needs, in one batch. Prunes count toward no limit.
+- **Request order in `writes.ts`**: form and tag names, then `preflight` (and `already_marked`), then Danbooru, then the store. Nothing reaches Danbooru before the request is counted.
+- **Verification**: an invalid or expired challenge is answered without a query. Otherwise one statement reserves one of the address's 20 attempts an hour (`ipKey`: IPv4, or the IPv6 /64), as a `pending` row that gets the outcome at the end; an attempt over the limit writes nothing. No per-user count: anyone could use it to lock a user out. The block is checked after the DMail, so only the user learns of it.
+- **Entry point**: POST needs `Content-Type: application/json` (`415`) and at most 4 KB (`413`). Everything is caught (`500 internal_error`, logged); every answer has `Cache-Control: no-store` and `nosniff`. Danbooru's answers are shape-checked in `danbooru.ts`; a wrong shape or a `429` is `unavailable`.
+- **A daily Cron Trigger** (`scheduled()` in `index.ts`) deletes `auth_events` older than 30 days and old `request_counts`.
+- **Migrations go before the deploy** (`0002` adds `request_counts`; the code needs it).
+- **Uploader marks are never pruned**; an asleep one keeps its slot. Community marks whose tag left the post are pruned on the next add, logged with the adding user as actor (cause `prune`); the history shows them as user 0, "cleanup".
+- **Undo**: an add whose last event on that tag is the same user's removal within an hour restores the old mark (owner, date, kind), cause `undo`; never for an add with `replace`. An undo cancels a removal in the removal limits only when that removal is inside the same window.
 - **Events are never merged**; the history is merged only for display (`mergeHistory`).
-- **Revert** plans from `events`, applies 12 tags per request under "row still as the user left it", skips tags someone else changed later, reports marks that no longer fit, logs cause `revert`, and continues by `cursor`.
-- **User agent** to Danbooru must be `HighlightImportantTags/<version>; user #<OPERATOR_USER_ID>` (Danbooru's rule for hosting providers; without it Workers get a Cloudflare challenge).
+- **Revert** plans in one query from the user's first and last event per tag (causes `user`, `undo`, `admin`, `prune`) and the mark as it is now: a tag is put back only while its mark is still as the user left it, whoever changed it in between. It applies 8 tags per request (under the 50 queries a Worker may make), reports marks that no longer fit, logs cause `revert`, and continues by `cursor`. Admins cannot be blocked.
+- **The admin overview** finds the period's first id once and reads by id range (`NOT INDEXED`, or SQLite scans an index for the `GROUP BY`).
+- **User agent** to Danbooru must be `HighlightImportantTags/<VERSION>; user #<OPERATOR_USER_ID>` (Danbooru's rule for hosting providers; without it Workers get a Cloudflare challenge). `VERSION` in `danbooru.ts` is the script version the server was last changed with.
 - **Without `TOKEN_SECRET`** (≥ 32 chars) every non-GET request and every admin route is refused.
 
 ## Files
@@ -49,7 +59,7 @@ User-facing documentation: [README.md](README.md). The full design log is `TASK.
 | `test/{read,write,admin}-side.test.cjs` | Playwright checks per phase |
 | `server/src/rules.ts` | Pure rules: tag checks, undo, history merge |
 | `server/src/store.ts` | Reads and writes in D1 |
-| `server/src/limits.ts` | Freeze, blocks, per-user limits |
+| `server/src/limits.ts` | Freeze, blocks, requests per minute, per-user limits and the gate |
 | `server/src/auth.ts` | Challenges, tokens, the DMail check |
 | `server/src/writes.ts`, `admin.ts`, `index.ts` | Routes |
 | `server/src/danbooru.ts` | The Danbooru requests |

@@ -225,3 +225,113 @@ test('the admin page says when the server has not been updated yet', async () =>
   assert.match(await page.textContent('#hit-admin'), /The server does not have this yet\. Deploy the latest backend\./);
   await context.close();
 });
+
+test('a history of the wrong shape is not drawn', async () => {
+  const bad = [{user_id: '../admin', from: T, to: T, added: [], removed: [], converted: []}];
+  const {page, context, errors} = await openPost(browser, {history: bad});
+  await page.click('#post-history-important-tags a');
+  await page.waitForTimeout(150);
+  assert.equal(await page.textContent('.hit-history .hit-status'), 'The history could not be loaded. Try again later.');
+  assert.equal(await page.locator('.hit-history a').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('a revert stops when an answer has no cursor', async () => {
+  const {page, context} = await withHistory({viewer: ADMIN, store: fresh()});
+  const item = {post_id: 1, tag: 'a', from: null, to: null, first_id: 1, last_id: 1, outcome: 'reverted'};
+  await page.evaluate(i => {
+    window.__backend.admin['POST /v1/admin/reverts'] = [
+      {status: 200, body: {dry_run: true, items: [i], skipped: 0, more: 0}},
+      {status: 200, body: {items: [i], skipped: 0, remaining: 1}},
+      {status: 200, body: {items: [i], skipped: 0, remaining: 0, cursor: null}},
+    ];
+  }, item);
+  await page.click('#post-history-important-tags a');
+  await page.waitForTimeout(150);
+  await page.click('.hit-history-list > li:first-child >> text=/^Revert since/');
+  await page.waitForTimeout(150);
+  await page.click('text=Revert user #20');
+  await page.waitForTimeout(200);
+  assert.equal((await adminCalls(page)).length, 2);
+  assert.equal(
+    await page.textContent('.hit-history-list .hit-form .hit-note'),
+    'The answer could not be read. Stopped after 1.',
+  );
+  await context.close();
+});
+
+test('admin answers of the wrong shape are not drawn', async () => {
+  const broken = OVERVIEW(false);
+  broken.body.blocks = 'none';
+  const {page, context, errors} = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {
+      'GET /v1/admin/overview?days=7': broken,
+    },
+  });
+  assert.match(await page.textContent('#hit-admin'), /The answer could not be read\./);
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const second = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {
+      'GET /v1/admin/overview?days=7': OVERVIEW(false),
+      'GET /v1/admin/users/20': {status: 200, body: {user_id: 20, counts: null, recent: [], block: null}},
+    },
+  });
+  await second.page.fill('#hit-admin-user', '20');
+  await second.page.click('text=Show user');
+  await second.page.waitForTimeout(150);
+  assert.match(await second.page.textContent('#hit-admin'), /The answer could not be read\./);
+  assert.deepEqual(second.errors, []);
+  await second.context.close();
+});
+
+test('admin buttons ignore clicks made by another script', async () => {
+  const {page, context} = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {
+      'GET /v1/admin/overview?days=7': OVERVIEW(false),
+      'DELETE /v1/admin/blocks/22': {status: 200, body: {user_id: 22, removed: true}},
+    },
+  });
+  await page.evaluate(() => {
+    [...document.querySelectorAll('#hit-admin button')].find(b => b.textContent === 'Unblock').click();
+  });
+  await page.waitForTimeout(150);
+  assert.deepEqual((await adminCalls(page)).map(c => c[0]), ['GET']);
+  await context.close();
+});
+
+test('blocking an admin is refused with a plain message', async () => {
+  const {page, context} = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {
+      'GET /v1/admin/overview?days=7': OVERVIEW(false),
+      'GET /v1/admin/users/11': {
+        status: 200,
+        body: {user_id: 11, counts: {events: 0}, recent: [], block: null},
+      },
+      'POST /v1/admin/blocks': {status: 400, body: {error: 'cannot_block_admin'}},
+    },
+  });
+  await page.fill('#hit-admin-user', '11');
+  await page.click('text=Show user');
+  await page.waitForTimeout(150);
+  await page.click('#hit-admin >> text=Block…');
+  await page.fill('#hit-block-reason-11', 'Test');
+  await page.click('text=Block user #11');
+  await page.waitForTimeout(150);
+  assert.equal(await page.textContent('#hit-admin .hit-form .hit-note'), 'Admins cannot be blocked.');
+  await context.close();
+});

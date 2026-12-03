@@ -3,11 +3,14 @@ import {describe, expect, it} from 'vitest';
 import {
   AuthEnv,
   CHALLENGE_TTL_S,
+  IP_ATTEMPTS_PER_HOUR,
   TOKEN_TTL_S,
   adminIds,
   caller,
   checkSelfDmail,
+  deleteOldAttempts,
   hashIp,
+  ipKey,
   issueChallenge,
   issueToken,
   readChallenge,
@@ -230,6 +233,21 @@ describe('verify', () => {
     });
   });
 
+  it('tells a block and its reason only to the blocked user', async () => {
+    await env.DB.prepare("INSERT INTO blocks VALUES (?, 'Spam', 10, ?, NULL)")
+      .bind(ME, NOW)
+      .run();
+    const stranger = await attempt(
+      fakeDanbooru({ok: false, reason: 'forbidden'}),
+    );
+    expect(stranger).toEqual({ok: false, error: 'dmail_rejected'});
+  });
+
+  it('gives no token when Danbooru answers without a usable sign-up date', async () => {
+    const result = await attempt(goodDanbooru('not a date'));
+    expect(result.ok).toBe(false);
+  });
+
   it('reports Danbooru being unreachable separately from a bad DMail', async () => {
     expect(
       await attempt(fakeDanbooru({ok: false, reason: 'unavailable'})),
@@ -243,8 +261,9 @@ describe('verify', () => {
     });
   });
 
-  it('stops after ten attempts an hour from one IP, before asking Danbooru', async () => {
-    for (let i = 0; i < 10; i++) {
+  it('stops after twenty attempts an hour from one IP, before asking Danbooru', async () => {
+    expect(IP_ATTEMPTS_PER_HOUR).toBe(20);
+    for (let i = 0; i < IP_ATTEMPTS_PER_HOUR; i++) {
       await attempt(
         fakeDanbooru({ok: false, reason: 'forbidden'}),
         '192.0.2.1',
@@ -254,24 +273,46 @@ describe('verify', () => {
     const danbooru = goodDanbooru();
     expect(await attempt(danbooru)).toMatchObject({error: 'too_many_attempts'});
     expect(danbooru.calls).toBe(0);
-  });
-
-  it('stops after five failures a day for one user, from any IP', async () => {
-    for (let i = 0; i < 5; i++) {
-      await attempt(
-        fakeDanbooru({ok: false, reason: 'forbidden'}),
-        `198.51.100.${i}`,
-      );
-    }
-    expect(await attempt(goodDanbooru(), '203.0.113.1')).toMatchObject({
-      error: 'too_many_attempts',
-    });
-    expect(await attempt(goodDanbooru(), '203.0.113.2', ME + 1)).toMatchObject({
+    expect(await attempt(goodDanbooru(), '192.0.2.2')).toMatchObject({
       ok: true,
     });
   });
 
-  it('turns away a bad challenge without asking Danbooru', async () => {
+  it('writes nothing for an attempt over the limit', async () => {
+    for (let i = 0; i < 40; i++) {
+      await attempt(fakeDanbooru({ok: false, reason: 'forbidden'}));
+    }
+    expect(await outcomes()).toHaveLength(IP_ATTEMPTS_PER_HOUR);
+  });
+
+  it('holds the limit for attempts sent at the same moment', async () => {
+    const danbooru = fakeDanbooru({ok: false, reason: 'forbidden'});
+    const results = await Promise.all(
+      Array.from({length: 40}, () => attempt(danbooru)),
+    );
+    expect(danbooru.calls).toBe(IP_ATTEMPTS_PER_HOUR);
+    expect(
+      results.filter(r => !r.ok && r.error === 'too_many_attempts'),
+    ).toHaveLength(40 - IP_ATTEMPTS_PER_HOUR);
+  });
+
+  it("does not let a stranger's failures stop a user", async () => {
+    for (let i = 0; i < 5; i++) {
+      await attempt(fakeDanbooru({ok: false, reason: 'forbidden'}), '6.6.6.6');
+    }
+    expect(await attempt(goodDanbooru(), '203.0.113.1')).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it('lets a user through after Danbooru was slow several times', async () => {
+    for (let i = 0; i < 5; i++) {
+      await attempt(fakeDanbooru({ok: false, reason: 'unavailable'}));
+    }
+    expect(await attempt(goodDanbooru())).toMatchObject({ok: true});
+  });
+
+  it('turns away a bad or expired challenge without a query or Danbooru', async () => {
     const danbooru = goodDanbooru();
     const result = await verify(
       authEnv(danbooru),
@@ -279,7 +320,47 @@ describe('verify', () => {
       NOW,
     );
     expect(result).toMatchObject({error: 'invalid_challenge'});
+    const old = await issueChallenge(SECRET, ME, NOW - CHALLENGE_TTL_S - 10);
+    expect(
+      await verify(
+        authEnv(danbooru),
+        {challenge: old, dmailId: 1, dmailKey: 'k', ip: '192.0.2.1'},
+        NOW,
+      ),
+    ).toMatchObject({error: 'challenge_expired'});
     expect(danbooru.calls).toBe(0);
+    expect(await outcomes()).toEqual([]);
+  });
+});
+
+describe('deleteOldAttempts', () => {
+  it('deletes attempts older than 30 days and keeps the rest', async () => {
+    const insert = (at: number) =>
+      env.DB.prepare(
+        "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (1, 'ok', 'h', ?)",
+      ).bind(at);
+    await env.DB.batch([
+      insert(NOW - 31 * 86400),
+      insert(NOW - 29 * 86400),
+      insert(NOW),
+    ]);
+    await deleteOldAttempts(env.DB, NOW);
+    const {results} = await env.DB.prepare(
+      'SELECT created_at FROM auth_events ORDER BY created_at',
+    ).all<{created_at: number}>();
+    expect(results.map(r => r.created_at)).toEqual([NOW - 29 * 86400, NOW]);
+  });
+});
+
+describe('ipKey', () => {
+  it('keeps an IPv4 address and cuts an IPv6 address to its /64', () => {
+    expect(ipKey('192.0.2.1')).toBe('192.0.2.1');
+    expect(ipKey('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2');
+    expect(ipKey('2001:db8:1:2::9')).toBe('2001:db8:1:2');
+    expect(ipKey('2001:DB8:0001:0002:ffff::')).toBe('2001:db8:1:2');
+    expect(ipKey('2001:db8::1')).toBe('2001:db8:0:0');
+    expect(ipKey('::ffff:192.0.2.1')).toBe('192.0.2.1');
+    expect(ipKey('2001:db8:1:3::1')).not.toBe(ipKey('2001:db8:1:2::1'));
   });
 });
 

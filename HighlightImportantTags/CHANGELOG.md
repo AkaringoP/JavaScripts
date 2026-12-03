@@ -5,6 +5,24 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-03
+
+Fixes from the security and performance review. Needs the server's migration `0002` and a deploy.
+
+### Changed
+- Writes wait up to 20 seconds for the server (reads still 8); after a write with no answer the script reads the post's marks again and redraws.
+- The verification dialog and DMail say the DMail is moved to your deleted DMails, and that Danbooru emails a copy to users with DMail emails on. The deletion is sent so that it finishes even if the tab closes.
+- Runs on `https://` pages only, and never sends cookies to the server.
+- Answers other than the post's marks (history, admin pages, reverts) are checked before they are drawn; a malformed one shows "could not be read". A revert stops on an answer without a valid cursor.
+- The verify button and the admin buttons ignore clicks made by other scripts in the page.
+
+### Server
+- Limits hold for requests sent at the same moment; write requests are limited to 30 a minute per user, refused ones included; a tag name is checked, and an already marked tag refused, before Danbooru is asked.
+- Verification: at most 20 attempts an hour per connection (per IPv6 /64), counted exactly and without logging the refused ones; no per-user lock any more, so nobody can lock someone else out; a block is told only to the blocked user; Danbooru's answers are checked for their shape.
+- A revert puts back what the user's adds pruned, works on reverts of any size, and is planned from the marks as they are now, so a second account cannot shield changes from it. Admins cannot be blocked.
+- Verification attempts are deleted after 30 days by a daily job; every answer is JSON, never cached; POST bodies must be JSON of at most 4 KB.
+- Lighter queries for the admin overview, the user page and the history.
+
 ## [0.3.0] - 2026-12-02
 
 First version for testing on the live site, with its server deployed.

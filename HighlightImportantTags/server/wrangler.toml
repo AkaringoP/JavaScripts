@@ -3,6 +3,10 @@ main = "src/index.ts"
 compatibility_date = "2026-11-01"
 workers_dev = true
 
+# Daily clean-up: verification attempts older than 30 days, request counts.
+[triggers]
+crons = ["23 4 * * *"]
+
 # Created with `wrangler d1 create hit` on 2026-12-02.
 [[d1_databases]]
 binding = "DB"

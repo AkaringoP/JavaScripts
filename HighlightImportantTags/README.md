@@ -23,7 +23,7 @@ Every post has **10 marks**: **3 for its uploader** and **7 for everyone else**.
 
 ### Seeing marks
 
-Open any post. Marked tags are highlighted in the sidebar tag list. Hover an icon for who marked it and when.
+Open any post. Marked tags are highlighted in the sidebar tag list. Hover an icon for who marked it and when. To draw them, the script asks the server for that post's marks each time you open a post.
 
 ### Marking (logged-in users)
 
@@ -50,9 +50,9 @@ The first time you mark a tag in a browser, the script asks you to verify your a
 1. gets a one-time code from the server,
 2. sends a **DMail from your account to yourself** with that code,
 3. lets the server read that one DMail by its share link to confirm it was you,
-4. deletes the DMail, whether or not the check passed.
+4. moves the DMail to your deleted DMails, whether or not the check passed.
 
-The server sees the code and nothing else: no password, no API key, no cookie. You stay verified in that browser for 90 days. Danbooru accounts need to be at least 7 days old.
+If you get emails for new DMails, Danbooru also emails you a copy of it. The code in it expires after 10 minutes. The server sees the code and nothing else: no password, no API key, no cookie, and it does not keep the DMail's link. You stay verified in that browser for 90 days. Danbooru accounts need to be at least 7 days old.
 
 ## Limits
 
@@ -61,11 +61,13 @@ The server sees the code and nothing else: no password, no API key, no cookie. Y
 | Changes by one user | 30 per 10 minutes, 300 per day |
 | Removing other users' marks | 20 per hour, 60 per day (undone ones don't count) |
 | Changes to the same tag on the same post | 4 per day |
+| Requests to change marks by one user | 30 per minute, refused ones included |
 | Verifications started in one browser | 3 per hour, 6 per day |
+| Verification attempts from one connection | 20 per hour |
 
 ## Privacy
 
-The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and a hash of the IP address made with a key that changes every day, for 30 days, only to limit repeated attempts. It does not store names, DMail contents, tokens or which posts anyone viewed.
+The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and a hash of the IP address (of its first half, for IPv6) made with a key that changes every day, for 30 days, only to limit repeated attempts; a daily job deletes older ones. To count requests per minute it keeps a counter per user id and minute, deleted the next day. It does not store names, DMail contents, tokens or which posts anyone viewed.
 
 ## For the operator
 
@@ -77,9 +79,11 @@ From `server/`, on a machine logged in with `npx wrangler login`:
 
 ```
 npm ci
-npx wrangler d1 migrations apply hit --remote   # only when a migration was added
+npx wrangler d1 migrations apply hit --remote   # only when a migration was added; always before the deploy
 npx wrangler deploy
 ```
+
+A daily Cron Trigger (in `wrangler.toml`) deletes verification attempts older than 30 days; it shows under the Worker's *Settings → Triggers*.
 
 Setting up from nothing: `npx wrangler d1 create hit` and put its id in `wrangler.toml`; apply the migrations; set the signing key with
 
@@ -93,7 +97,8 @@ and deploy. Until the key is set the server refuses every write. Set `OPERATOR_U
 
 Admins verify like everyone else; admin actions need a verification from the last 24 hours and the script asks again when needed.
 
-- **History → Important tags** on a post: **Block…** a user (with a reason shown to them, for 1, 7 or 30 days or until lifted) or **Revert since…** their changes from that point on (a preview first; tags someone else changed afterwards are left alone).
+- **History → Important tags** on a post: **Block…** a user (with a reason shown to them, for 1, 7 or 30 days or until lifted) or **Revert since…** their changes from that point on, marks their adds pruned included (a preview first; a tag is put back only while it is still as they left it, so tags in another state now are left alone).
+- Admins cannot be blocked.
 - **`/important_tags`** on Danbooru: the admin page. Freeze all changes, see and lift blocks, look a user up, and see changes by day, the most active users and posts, and verification results.
 - **Rotating `TOKEN_SECRET`** (`wrangler secret put TOKEN_SECRET` with a new value) logs everyone out. Last resort.
 

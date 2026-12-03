@@ -128,6 +128,14 @@ describe('addMark', () => {
     await expectMarksMatchEvents();
   });
 
+  it('logs one event when the same add arrives twice for the last slot', async () => {
+    for (const tag of TAGS.slice(0, 6)) await add(tag, ALICE);
+    const results = await Promise.all([add('g', BOB), add('g', BOB)]);
+    expect(results.filter(r => r.ok)).toHaveLength(1);
+    expect((await events()).filter(e => e.tag === 'g')).toHaveLength(1);
+    await expectMarksMatchEvents();
+  });
+
   it('leaves no trace of an add that lost a race for the same tag', async () => {
     // Bob's copy of the post no longer has q, so his add would also prune it.
     const alicesPost = postWith([...TAGS, 'q', 't']);
@@ -158,10 +166,16 @@ describe('a tag leaving the post', () => {
         tag: 'a',
         action: 'remove',
         cause: 'prune',
-        user_id: 0,
+        user_id: BOB,
+        mark_user_id: ALICE,
       }),
     );
     await expectMarksMatchEvents();
+    const history = await readHistory(db, post.id);
+    expect(history.slice(0, 2)).toMatchObject([
+      {user_id: BOB, added: [{tag: 'c'}], removed: []},
+      {user_id: 0, removed: [{tag: 'a', slot: 'community'}]},
+    ]);
   });
 
   it('counts an asleep uploader mark until the uploader replaces or releases it', async () => {
@@ -177,6 +191,24 @@ describe('a tag leaving the post', () => {
 
     expect((await remove('d', UPLOADER)).ok).toBe(true);
     expect((await add('e', UPLOADER, 'uploader', T0, later)).ok).toBe(true);
+    await expectMarksMatchEvents();
+  });
+
+  it('replaces with a new uploader mark, never with an undone community mark', async () => {
+    for (const tag of ['a', 'b', 'c']) await add(tag, UPLOADER, 'uploader');
+    await add('d', ALICE, 'community', T0);
+    await remove('d', UPLOADER, T0 + 1);
+    for (const tag of 'e f g h i j k'.split(' ')) await add(tag, BOB);
+    const later = postWith(TAGS.filter(t => t !== 'c'));
+    const replaced = await add('d', UPLOADER, 'uploader', T0 + 10, later, 'c');
+    expect(replaced.ok).toBe(true);
+    expect(replaced.state.tags.find(m => m.tag === 'd')).toEqual({
+      tag: 'd',
+      slot: 'uploader',
+      user_id: UPLOADER,
+      created_at: T0 + 10,
+    });
+    expect(replaced.state.tags.some(m => m.tag === 'c')).toBe(false);
     await expectMarksMatchEvents();
   });
 

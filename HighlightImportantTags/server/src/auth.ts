@@ -16,8 +16,9 @@ export const MIN_ACCOUNT_AGE_S = 7 * 86400;
 /** Allowed difference between Danbooru's clock and the Worker's. */
 const CLOCK_SKEW_S = 60;
 
-export const IP_ATTEMPTS_PER_HOUR = 10;
-export const USER_FAILURES_PER_DAY = 5;
+/** Three runs of the script with their retries (four attempts each) fit. */
+export const IP_ATTEMPTS_PER_HOUR = 20;
+export const ATTEMPTS_KEPT_S = 30 * 86400;
 
 export type AuthError =
   | 'invalid_challenge'
@@ -169,6 +170,32 @@ export function adminIds(list: string | undefined): Set<number> {
   );
 }
 
+/**
+ * What the per-address limit counts: an IPv4 address, or the /64 of an IPv6
+ * address, which is what one connection usually gets.
+ */
+export function ipKey(ip: string): string {
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+  if (mapped) return mapped[1];
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.toLowerCase().split('::');
+  const part = (text: string | undefined) => (text ? text.split(':') : []);
+  const groups =
+    tail === undefined
+      ? part(head)
+      : [
+          ...part(head),
+          ...Array(Math.max(0, 8 - part(head).length - part(tail).length)).fill(
+            '0',
+          ),
+          ...part(tail),
+        ];
+  const prefix = groups.slice(0, 4).map(g => parseInt(g, 16));
+  return prefix.length === 4 && prefix.every(Number.isInteger)
+    ? prefix.map(n => n.toString(16)).join(':')
+    : ip;
+}
+
 /** Keyed by the day, so hashes from different days cannot be linked. */
 export async function hashIp(
   secret: string,
@@ -176,7 +203,18 @@ export async function hashIp(
   now: number,
 ): Promise<string> {
   const day = new Date(now * 1000).toISOString().slice(0, 10);
-  return sign(secret, `ip.${day}`, ip);
+  return sign(secret, `ip.${day}`, ipKey(ip));
+}
+
+/** Run daily: verification attempts are kept for 30 days. */
+export async function deleteOldAttempts(
+  db: D1Database,
+  now: number,
+): Promise<void> {
+  await db
+    .prepare('DELETE FROM auth_events WHERE created_at < ?')
+    .bind(now - ATTEMPTS_KEPT_S)
+    .run();
 }
 
 export interface VerifyRequest {
@@ -198,8 +236,11 @@ export interface AuthEnv {
 }
 
 /**
- * Checks a verification attempt. Limits and the challenge are checked before
- * any request to Danbooru; every attempt is logged with its outcome.
+ * Checks a verification attempt. A challenge that is not ours or has expired
+ * is turned away without a query. Otherwise the attempt takes one of the
+ * address's 20 an hour, in one statement so that attempts sent together
+ * cannot pass the limit, and its row gets the outcome at the end. An attempt
+ * over the limit writes nothing.
  */
 export async function verify(
   env: AuthEnv,
@@ -207,41 +248,48 @@ export async function verify(
   now: number,
 ): Promise<VerifyResult> {
   const {db, danbooru, secret} = env;
-  const ipHash = await hashIp(secret, req.ip, now);
   const challenge = await readChallenge(secret, req.challenge, now);
-  const userId = typeof challenge === 'string' ? 0 : challenge.userId;
+  if (typeof challenge === 'string') return {ok: false, error: challenge};
+  const {userId} = challenge;
+
+  const reserved = await db
+    .prepare(
+      `INSERT INTO auth_events (user_id, outcome, ip_hash, created_at)
+       SELECT ?1, 'pending', ?2, ?3
+       WHERE (SELECT COUNT(*) FROM (SELECT 1 FROM auth_events WHERE ip_hash = ?2 AND created_at > ?4 LIMIT ?5)) < ?5
+       RETURNING id`,
+    )
+    .bind(
+      userId,
+      await hashIp(secret, req.ip, now),
+      now,
+      now - 3600,
+      IP_ATTEMPTS_PER_HOUR,
+    )
+    .first<{id: number}>();
+  if (reserved === null) return {ok: false, error: 'too_many_attempts'};
 
   async function done(result: VerifyResult): Promise<VerifyResult> {
-    const outcome = result.ok ? 'ok' : result.error;
     await db
-      .prepare(
-        'INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (?, ?, ?, ?)',
-      )
-      .bind(userId, outcome, ipHash, now)
+      .prepare('UPDATE auth_events SET outcome = ? WHERE id = ?')
+      .bind(result.ok ? 'ok' : result.error, reserved!.id)
       .run();
     return result;
   }
+  const failed = (reason: 'not_found' | 'forbidden' | 'unavailable') =>
+    done({
+      ok: false,
+      error:
+        reason === 'unavailable' ? 'danbooru_unavailable' : 'dmail_rejected',
+    });
 
-  const [byIp, byUser] = await db.batch<{n: number}>([
-    db
-      .prepare(
-        'SELECT COUNT(*) AS n FROM auth_events WHERE ip_hash = ? AND created_at > ?',
-      )
-      .bind(ipHash, now - 3600),
-    db
-      .prepare(
-        "SELECT COUNT(*) AS n FROM auth_events WHERE user_id = ? AND user_id != 0 AND outcome != 'ok' AND created_at > ?",
-      )
-      .bind(userId, now - 86400),
-  ]);
-  if (
-    byIp.results[0].n >= IP_ATTEMPTS_PER_HOUR ||
-    byUser.results[0].n >= USER_FAILURES_PER_DAY
-  ) {
-    return done({ok: false, error: 'too_many_attempts'});
+  const dmail = await danbooru.getDmail(req.dmailId, req.dmailKey);
+  if (!dmail.ok) return failed(dmail.reason);
+  if (!checkSelfDmail(dmail.value, req.challenge, userId, challenge.issuedAt)) {
+    return done({ok: false, error: 'dmail_rejected'});
   }
-  if (typeof challenge === 'string') return done({ok: false, error: challenge});
 
+  // Only the user gets here, so only they learn about their block.
   const block = await db
     .prepare(
       'SELECT reason, expires_at FROM blocks WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)',
@@ -250,33 +298,14 @@ export async function verify(
     .first<{reason: string; expires_at: number | null}>();
   if (block) return done({ok: false, error: 'blocked', detail: block});
 
-  const dmail = await danbooru.getDmail(req.dmailId, req.dmailKey);
-  if (!dmail.ok) {
-    return done({
-      ok: false,
-      error:
-        dmail.reason === 'unavailable'
-          ? 'danbooru_unavailable'
-          : 'dmail_rejected',
-    });
-  }
-  if (!checkSelfDmail(dmail.value, req.challenge, userId, challenge.issuedAt)) {
+  const user = await danbooru.getUser(userId);
+  if (!user.ok) return failed(user.reason);
+  if (user.value.is_banned !== false) {
     return done({ok: false, error: 'dmail_rejected'});
   }
-
-  const user = await danbooru.getUser(userId);
-  if (!user.ok) {
-    return done({
-      ok: false,
-      error:
-        user.reason === 'unavailable'
-          ? 'danbooru_unavailable'
-          : 'dmail_rejected',
-    });
-  }
-  if (user.value.is_banned) return done({ok: false, error: 'dmail_rejected'});
-  const eligibleAt =
-    Math.floor(Date.parse(user.value.created_at) / 1000) + MIN_ACCOUNT_AGE_S;
+  const signedUpAt = Date.parse(user.value.created_at) / 1000;
+  if (!Number.isFinite(signedUpAt)) return failed('unavailable');
+  const eligibleAt = Math.floor(signedUpAt) + MIN_ACCOUNT_AGE_S;
   if (eligibleAt > now) {
     return done({
       ok: false,

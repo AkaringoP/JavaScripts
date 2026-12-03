@@ -215,10 +215,12 @@ function summarize(group: readonly MarkEvent[]): HistoryEntry {
  * Merges events the way Danbooru merges post versions: a run of events by one
  * user within an hour of the run's first event becomes one entry with the net
  * result. An event by someone else ends the run. Entries with no net change
- * are left out. `events` must be in id order; the result is newest first.
+ * are left out. A prune shows as user 0 (a clean-up), apart from the add
+ * that caused it. `events` must be in id order; the result is newest first.
  */
 export function mergeHistory(events: readonly MarkEvent[]): HistoryEntry[] {
-  const groups = events.reduce<MarkEvent[][]>((acc, e) => {
+  const shown = events.map(e => (e.cause === 'prune' ? {...e, user_id: 0} : e));
+  const groups = shown.reduce<MarkEvent[][]>((acc, e) => {
     const last = acc[acc.length - 1];
     const joins =
       last !== undefined &&

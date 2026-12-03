@@ -2,18 +2,22 @@
  * @fileoverview The Worker's read-only requests to Danbooru.
  *
  * Every request goes through `fetch` passed in, so tests can answer for
- * Danbooru. A Cloudflare challenge, a 5xx or a timeout all count as
- * "unavailable"; callers answer `502 danbooru_unavailable` for it.
+ * Danbooru. A Cloudflare challenge, a 429, a 5xx, a timeout and an answer of
+ * the wrong shape all count as "unavailable"; callers answer
+ * `502 danbooru_unavailable` for it.
  */
 
 export const DANBOORU_ORIGIN = 'https://danbooru.donmai.us';
+
+/** The script's version this Worker was last changed with. */
+export const VERSION = '0.3.1';
 
 /**
  * Danbooru asks programs on hosting providers to name their operator's
  * account as `user #<id>` in the user agent (nonamethanks, forum, 2026).
  */
 export function userAgent(operatorId: number): string {
-  return `HighlightImportantTags/0.1.0; user #${operatorId}`;
+  return `HighlightImportantTags/${VERSION}; user #${operatorId}`;
 }
 const TIMEOUT_MS = 8000;
 
@@ -48,11 +52,49 @@ export interface Danbooru {
   getUser(id: number): Promise<Fetched<DanbooruUser>>;
 }
 
+type Fields = Record<string, unknown>;
+
+const isObject = (v: unknown): v is Fields =>
+  typeof v === 'object' && v !== null;
+const isId = (v: unknown) => Number.isSafeInteger(v) && (v as number) > 0;
+const isDate = (v: unknown) =>
+  typeof v === 'string' && Number.isFinite(Date.parse(v));
+
+function isPost(v: unknown): v is DanbooruPost {
+  return (
+    isObject(v) &&
+    isId(v.id) &&
+    isId(v.uploader_id) &&
+    typeof v.tag_string === 'string'
+  );
+}
+
+function isDmail(v: unknown): v is DanbooruDmail {
+  return (
+    isObject(v) &&
+    [v.id, v.owner_id, v.from_id, v.to_id].every(isId) &&
+    typeof v.body === 'string' &&
+    isDate(v.created_at)
+  );
+}
+
+function isUser(v: unknown): v is DanbooruUser {
+  return (
+    isObject(v) &&
+    isId(v.id) &&
+    isDate(v.created_at) &&
+    typeof v.is_banned === 'boolean'
+  );
+}
+
 export function danbooruClient(
   fetchFn: typeof fetch,
   operatorId: number,
 ): Danbooru {
-  async function get<T>(path: string): Promise<Fetched<T>> {
+  async function get<T>(
+    path: string,
+    isShape: (v: unknown) => v is T,
+  ): Promise<Fetched<T>> {
     try {
       const res = await fetchFn(`${DANBOORU_ORIGIN}${path}`, {
         headers: {
@@ -61,8 +103,17 @@ export function danbooruClient(
         },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (res.ok) return {ok: true, value: (await res.json()) as T};
-      if (res.headers.has('cf-mitigated') || res.status >= 500) {
+      if (res.ok) {
+        const value: unknown = await res.json();
+        return isShape(value)
+          ? {ok: true, value}
+          : {ok: false, reason: 'unavailable'};
+      }
+      if (
+        res.headers.has('cf-mitigated') ||
+        res.status === 429 ||
+        res.status >= 500
+      ) {
         return {ok: false, reason: 'unavailable'};
       }
       if (res.status === 404) return {ok: false, reason: 'not_found'};
@@ -73,11 +124,14 @@ export function danbooruClient(
   }
 
   return {
-    getPost: id => get(`/posts/${id}.json?only=id,uploader_id,tag_string`),
+    getPost: id =>
+      get(`/posts/${id}.json?only=id,uploader_id,tag_string`, isPost),
     getDmail: (id, key) =>
       get(
         `/dmails/${id}.json?key=${encodeURIComponent(key)}&only=id,owner_id,from_id,to_id,body,created_at`,
+        isDmail,
       ),
-    getUser: id => get(`/users/${id}.json?only=id,created_at,is_banned`),
+    getUser: id =>
+      get(`/users/${id}.json?only=id,created_at,is_banned`, isUser),
   };
 }

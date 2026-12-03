@@ -1,3 +1,4 @@
+import {createScheduledController} from 'cloudflare:test';
 import {env} from 'cloudflare:workers';
 import {describe, expect, it} from 'vitest';
 import worker from '../src/index';
@@ -34,5 +35,26 @@ describe('read routes', () => {
   it('answers 404 for anything else', async () => {
     expect((await get('/v1/posts/abc')).status).toBe(404);
     expect((await get('/')).status).toBe(404);
+  });
+});
+
+describe('the daily clean-up', () => {
+  it('deletes verification attempts older than 30 days', async () => {
+    const now = 1_800_000_000;
+    await env.DB.batch(
+      [now - 40 * 86400, now - 86400].map(at =>
+        env.DB.prepare(
+          "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (1, 'ok', 'h', ?)",
+        ).bind(at),
+      ),
+    );
+    await worker.scheduled(
+      createScheduledController({scheduledTime: now * 1000}),
+      env,
+    );
+    const {results} = await env.DB.prepare(
+      'SELECT created_at FROM auth_events',
+    ).all<{created_at: number}>();
+    expect(results).toEqual([{created_at: now - 86400}]);
   });
 });

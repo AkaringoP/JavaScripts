@@ -23,7 +23,7 @@ async function call(
   body?: unknown,
   opts: {userId?: number; issuedAt?: number; now?: number} = {},
 ) {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {'Content-Type': 'application/json'};
   if (opts.userId !== 0) {
     const {token} = await issueToken(
       SECRET,
@@ -111,6 +111,23 @@ describe('blocks and freeze', () => {
     ).toBe(400);
   });
 
+  it('does not block an admin', async () => {
+    expect(
+      await call('POST', '/blocks', {user_id: ADMIN, reason: 'Oops'}),
+    ).toEqual({status: 400, body: {error: 'cannot_block_admin'}});
+    const {results} = await db.prepare('SELECT * FROM blocks').all();
+    expect(results).toEqual([]);
+  });
+
+  it('answers 400 for an id that is not a user', async () => {
+    expect(await call('GET', '/users/0')).toEqual({
+      status: 400,
+      body: {error: 'invalid_request'},
+    });
+    expect((await call('DELETE', '/blocks/0')).status).toBe(400);
+    expect((await call('GET', '/posts/0/events')).status).toBe(400);
+  });
+
   it('turns the freeze on and off', async () => {
     expect((await call('POST', '/freeze', {on: true})).body).toEqual({
       frozen: true,
@@ -147,6 +164,39 @@ describe('overview and user detail', () => {
     expect(u.counts).toMatchObject({events: 1, removes: 1, others_removed: 1});
     expect((u.recent as unknown[]).length).toBe(1);
     expect((await call('GET', '/posts/1/events')).body).toHaveLength(3);
+  });
+
+  it('leaves out what happened before the period', async () => {
+    await add('a', 20, 'community', NOW - 8 * 86400);
+    await db
+      .prepare(
+        "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (20, 'ok', 'h', ?), (21, 'ok', 'h', ?)",
+      )
+      .bind(NOW - 8 * 86400, NOW)
+      .run();
+    await add('b', 21);
+    const o = (await call('GET', '/overview?days=7')).body;
+    expect(o.daily).toEqual([
+      {day: '2027-01-15', adds: 1, removes: 0, moves: 0, others_removed: 0},
+    ]);
+    expect(o.top_writers).toEqual([{user_id: 21, n: 1}]);
+    expect(o.auth).toEqual([{day: '2027-01-15', outcome: 'ok', n: 1}]);
+    const empty = (
+      await call('GET', '/overview?days=1', undefined, {
+        now: NOW + 3 * 86400,
+        issuedAt: NOW + 3 * 86400,
+      })
+    ).body;
+    expect(empty.daily).toEqual([]);
+  });
+
+  it("lists a user's latest changes first", async () => {
+    await add('a', 20, 'community', NOW - 10);
+    await add('b', 20, 'community', NOW - 100);
+    const recent = (await call('GET', '/users/20')).body.recent as Array<{
+      tag: string;
+    }>;
+    expect(recent.map(e => e.tag)).toEqual(['a', 'b']);
   });
 });
 
@@ -252,6 +302,67 @@ describe('revert', () => {
     expect(await tags()).toEqual([['a', 'community', 31]]);
   });
 
+  it('cannot be shielded by a second account', async () => {
+    await add('a', 30, 'community', NOW - 1000);
+    await removeMark(db, {
+      postId: 1,
+      tag: 'a',
+      userId: 20,
+      isAdmin: false,
+      now: NOW - 100,
+    });
+    await add('a', 21, 'community', NOW - 90);
+    await removeMark(db, {
+      postId: 1,
+      tag: 'a',
+      userId: 21,
+      isAdmin: false,
+      now: NOW - 80,
+    });
+    const res = (
+      await call('POST', '/reverts', {user_id: 20, since: NOW - 500})
+    ).body;
+    expect(res).toMatchObject({skipped: 0});
+    expect((res.items as Array<{outcome: string}>).map(i => i.outcome)).toEqual(
+      ['reverted'],
+    );
+    expect(await tags()).toEqual([['a', 'community', 30]]);
+  });
+
+  it('undoes the marks pruned by the reverted user', async () => {
+    await add('a', 30, 'community', NOW - 1000);
+    const without: Post = {...post, tags: new Set('b c'.split(' '))};
+    await addMark(db, {
+      post: without,
+      tag: 'b',
+      slot: 'community',
+      userId: 20,
+      now: NOW - 100,
+    });
+    expect(await tags()).toEqual([['b', 'community', 20]]);
+    await call('POST', '/reverts', {user_id: 20, since: NOW - 500});
+    expect(await tags()).toEqual([['a', 'community', 30]]);
+  });
+
+  it('previews a revert of many tags', async () => {
+    for (let i = 0; i < 60; i++) {
+      await addMark(db, {
+        post: {...post, id: 100 + i, tags: new Set(['a'])},
+        tag: 'a',
+        slot: 'community',
+        userId: 20,
+        now: NOW - 100,
+      });
+    }
+    const preview = await call('POST', '/reverts', {
+      user_id: 20,
+      since: NOW - 500,
+      dry_run: true,
+    });
+    expect(preview.status).toBe(200);
+    expect((preview.body.items as unknown[]).length).toBe(60);
+  });
+
   it('reports a mark that no longer fits, and leaves it as it is', async () => {
     await add('a', 30, 'community', NOW - 1000);
     await removeMark(db, {
@@ -290,8 +401,8 @@ describe('revert', () => {
     const first = (
       await call('POST', '/reverts', {user_id: 20, since: NOW - 500})
     ).body;
-    expect((first.items as unknown[]).length).toBe(12);
-    expect(first.remaining).toBe(8);
+    expect((first.items as unknown[]).length).toBe(8);
+    expect(first.remaining).toBe(12);
     const second = (
       await call('POST', '/reverts', {
         user_id: 20,
@@ -300,7 +411,15 @@ describe('revert', () => {
       })
     ).body;
     expect((second.items as unknown[]).length).toBe(8);
-    expect(second.cursor).toBeNull();
+    const third = (
+      await call('POST', '/reverts', {
+        user_id: 20,
+        since: NOW - 500,
+        cursor: second.cursor,
+      })
+    ).body;
+    expect((third.items as unknown[]).length).toBe(4);
+    expect(third.cursor).toBeNull();
     const {results} = await db
       .prepare('SELECT COUNT(*) AS n FROM important_tags')
       .all<{n: number}>();

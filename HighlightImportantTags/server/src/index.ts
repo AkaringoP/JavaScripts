@@ -1,13 +1,23 @@
 /**
  * @fileoverview Entry point of the hit-api Worker. Routes are listed in
- * TASK.md, section 5, "Endpoints".
+ * TASK.md, section 5, "Endpoints". A daily Cron Trigger deletes what is kept
+ * only for a while.
  */
 
 import {handleAdmin} from './admin';
-import {adminIds, caller, issueChallenge, verify} from './auth';
+import {
+  adminIds,
+  caller,
+  deleteOldAttempts,
+  issueChallenge,
+  verify,
+} from './auth';
 import {Danbooru, danbooruClient} from './danbooru';
+import {deleteOldRequestCounts} from './limits';
 import {readHistory, readState} from './store';
 import {handleWrite} from './writes';
+
+const MAX_BODY_BYTES = 4096;
 
 const POST_ROUTE = /^\/v1\/posts\/(\d{1,10})(\/history|\/tags)?$/;
 
@@ -28,12 +38,27 @@ const AUTH_STATUS: Record<string, number> = {
   danbooru_unavailable: 502,
 };
 
-async function body(request: Request): Promise<Record<string, unknown>> {
+type Json = Record<string, unknown>;
+
+/**
+ * A POST's body as an object ({} when it is not one), or the refusal. JSON
+ * only: a web page cannot send that to another site without a preflight,
+ * which fails, since the API sends no CORS headers.
+ */
+async function body(request: Request): Promise<Json | Response> {
+  const type = request.headers.get('Content-Type') ?? '';
+  if (type.split(';')[0].trim().toLowerCase() !== 'application/json') {
+    return fail(415, 'unsupported_media_type');
+  }
+  const tooLarge = () => fail(413, 'too_large');
+  if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) {
+    return tooLarge();
+  }
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) return tooLarge();
   try {
-    const value = await request.json();
-    return typeof value === 'object' && value !== null
-      ? (value as Record<string, unknown>)
-      : {};
+    const value: unknown = JSON.parse(text);
+    return typeof value === 'object' && value !== null ? (value as Json) : {};
   } catch {
     return {};
   }
@@ -50,7 +75,26 @@ export interface Deps {
   now: () => number;
 }
 
+/** Every answer: JSON that is never cached and never sniffed. */
 export async function handle(
+  request: Request,
+  env: Cloudflare.Env,
+  deps: Deps,
+): Promise<Response> {
+  let res: Response;
+  try {
+    res = await route(request, env, deps);
+  } catch (error) {
+    console.error(error);
+    res = fail(500, 'internal_error');
+  }
+  const headers = new Headers(res.headers);
+  headers.set('Cache-Control', 'no-store');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(res.body, {status: res.status, headers});
+}
+
+async function route(
   request: Request,
   env: Cloudflare.Env,
   deps: Deps,
@@ -66,8 +110,11 @@ export async function handle(
     return fail(503, 'not_configured');
   }
 
+  const b = request.method === 'POST' ? await body(request) : {};
+  if (b instanceof Response) return b;
+
   if (request.method === 'POST' && url.pathname === '/v1/auth/challenge') {
-    const userId = positiveInt((await body(request)).user_id);
+    const userId = positiveInt(b.user_id);
     if (userId === null) return fail(400, 'invalid_request');
     return json({
       challenge: await issueChallenge(env.TOKEN_SECRET, userId, now),
@@ -75,7 +122,6 @@ export async function handle(
   }
 
   if (request.method === 'POST' && url.pathname === '/v1/auth/verify') {
-    const b = await body(request);
     const dmailId = positiveInt(b.dmail_id);
     if (
       typeof b.challenge !== 'string' ||
@@ -106,8 +152,7 @@ export async function handle(
   if (url.pathname.startsWith('/v1/admin/')) {
     const admins = adminIds(env.ADMIN_USER_IDS);
     const who = await caller(request, env.TOKEN_SECRET, admins, now);
-    const b = request.method === 'GET' ? {} : await body(request);
-    return (await handleAdmin(request, env.DB, who, url, b, now))!;
+    return (await handleAdmin(request, env.DB, who, url, b, now, admins))!;
   }
 
   const match = POST_ROUTE.exec(url.pathname);
@@ -122,14 +167,7 @@ export async function handle(
     case 'POST /tags': {
       const admins = adminIds(env.ADMIN_USER_IDS);
       const who = await caller(request, env.TOKEN_SECRET, admins, now);
-      return handleWrite(
-        env.DB,
-        deps.danbooru,
-        who,
-        postId,
-        await body(request),
-        now,
-      );
+      return handleWrite(env.DB, deps.danbooru, who, postId, b, now);
     }
     default:
       return fail(404, 'not_found');
@@ -142,5 +180,13 @@ export default {
       danbooru: danbooruClient(fetch, Number(env.OPERATOR_USER_ID)),
       now: () => Math.floor(Date.now() / 1000),
     });
+  },
+
+  async scheduled(controller: ScheduledController, env: Cloudflare.Env) {
+    const now = Math.floor(controller.scheduledTime / 1000);
+    await Promise.all([
+      deleteOldAttempts(env.DB, now),
+      deleteOldRequestCounts(env.DB, now),
+    ]);
   },
 } satisfies ExportedHandler<Cloudflare.Env>;

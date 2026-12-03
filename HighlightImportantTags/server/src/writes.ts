@@ -1,16 +1,32 @@
 /**
  * @fileoverview `POST /v1/posts/{id}/tags`: add, remove or move a mark.
  *
- * Order: token, then the freeze, block and rate checks, then Danbooru when
- * the operation needs the post, then the store. Every answer, a refusal
- * included, carries the post's current state so the script can redraw.
+ * Order: token, the request's form and tag names, then the freeze, block,
+ * requests per minute and limits (`preflight`), then Danbooru when the
+ * operation needs the post, then the store, whose batch checks the limits
+ * again. Every answer, a refusal included, carries the post's current state
+ * so the script can redraw.
  */
 
 import {Caller} from './auth';
 import {Danbooru} from './danbooru';
-import {Refusal, checkWrite} from './limits';
-import {ErrorCode, Post, Slot} from './rules';
-import {PostState, addMark, moveMark, readState, removeMark} from './store';
+import {
+  Refusal,
+  WriteCheck,
+  isGateError,
+  limitGate,
+  limitReached,
+  preflight,
+} from './limits';
+import {ErrorCode, Post, Slot, isValidTag} from './rules';
+import {
+  PostState,
+  WriteResult,
+  addMark,
+  moveMark,
+  readState,
+  removeMark,
+} from './store';
 
 const STATUS: Record<ErrorCode, number> = {
   invalid_tag: 422,
@@ -81,6 +97,11 @@ async function fetchPost(
   };
 }
 
+function refused(refusal: Refusal, state: PostState): Response {
+  const {error, ...extra} = refusal;
+  return answer(REFUSAL_STATUS[error], error, state, extra);
+}
+
 export async function handleWrite(
   db: D1Database,
   danbooru: Danbooru,
@@ -100,47 +121,69 @@ export async function handleWrite(
       (op === 'move' && isSlot(slot))) &&
     (replace === undefined || (op === 'add' && typeof replace === 'string'));
   if (!valid) return answer(400, 'invalid_request', await state());
+  if (!isValidTag(tag)) return answer(422, 'invalid_tag', await state());
+  if (typeof replace === 'string' && !isValidTag(replace)) {
+    return answer(422, 'invalid_replace', await state());
+  }
 
   // Admin powers need a token from the last day; an older one acts as a user.
   const isAdmin = who.freshAdmin;
-  const refusal = await checkWrite(db, {
+  const check: WriteCheck = {
     userId: who.userId,
     isAdmin,
     postId,
     tag,
     kind: op,
     now,
-  });
-  if (refusal) {
-    const {error, ...extra} = refusal;
-    return answer(REFUSAL_STATUS[error], error, await state(), extra);
+  };
+  const pre = await preflight(db, check);
+  if (pre.refusal) return refused(pre.refusal, pre.state);
+  if (op === 'add' && pre.state.tags.some(m => m.tag === tag)) {
+    return answer(409, 'already_marked', pre.state);
   }
 
   const needsPost = op === 'add' || (op === 'move' && slot === 'uploader');
   const post = needsPost ? await fetchPost(danbooru, postId) : null;
-  if (post === 'post_not_found') return answer(404, post, await state());
-  if (post === 'danbooru_unavailable') return answer(502, post, await state());
+  if (post === 'post_not_found') return answer(404, post, pre.state);
+  if (post === 'danbooru_unavailable') return answer(502, post, pre.state);
 
-  const result =
-    op === 'add'
-      ? await addMark(db, {
-          post: post as Post,
-          tag,
-          slot: slot as Slot,
-          userId: who.userId,
-          now,
-          replace: replace as string | undefined,
-        })
-      : op === 'remove'
-        ? await removeMark(db, {postId, tag, userId: who.userId, isAdmin, now})
-        : await moveMark(db, {
-            postId,
-            post,
+  const gate = isAdmin ? undefined : limitGate(db, check);
+  let result: WriteResult;
+  try {
+    result =
+      op === 'add'
+        ? await addMark(db, {
+            post: post as Post,
             tag,
-            target: slot as Slot,
+            slot: slot as Slot,
             userId: who.userId,
             now,
-          });
+            replace: replace as string | undefined,
+            known: {marks: pre.state.tags, last: pre.last},
+            gate,
+          })
+        : op === 'remove'
+          ? await removeMark(db, {
+              postId,
+              tag,
+              userId: who.userId,
+              isAdmin,
+              now,
+              gate,
+            })
+          : await moveMark(db, {
+              postId,
+              post,
+              tag,
+              target: slot as Slot,
+              userId: who.userId,
+              now,
+              gate,
+            });
+  } catch (error) {
+    if (!isGateError(error)) throw error;
+    return refused(await limitReached(db, check), await state());
+  }
 
   return result.ok
     ? Response.json(result.state)

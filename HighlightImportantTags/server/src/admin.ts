@@ -9,8 +9,14 @@
 import {Caller} from './auth';
 import {LIMITS, MarkEvent, Slot, otherSlot} from './rules';
 
-/** Plan items one revert request applies; four statements each at most. */
-export const REVERT_PIECE = 12;
+/**
+ * Plan items one revert request applies: four statements each at most, and
+ * a re-read for each that did not apply, so a request stays under the 50
+ * queries a Worker may make.
+ */
+export const REVERT_PIECE = 8;
+/** The events a revert of a user's changes puts back. */
+const REVERTED_CAUSES = "('user', 'undo', 'admin', 'prune')";
 const MAX_BLOCK_DAYS = 3650;
 const REASON_MAX = 200;
 
@@ -96,10 +102,39 @@ function sameRow(a: Row | null, b: Row | null): boolean {
   );
 }
 
+/** Columns of an event the plan needs, under a prefix. */
+const eventColumns = (alias: string) =>
+  ['action', 'slot', 'user_id', 'mark_user_id', 'mark_created_at']
+    .map(c => `${alias}.${c} AS ${alias}_${c}`)
+    .join(', ');
+
+type PlanRow = {
+  post_id: number;
+  tag: string;
+  first_id: number;
+  last_id: number;
+  t_slot: Slot | null;
+  t_user_id: number | null;
+  t_created_at: number | null;
+} & Record<string, unknown>;
+
+/** The event under a prefix of a plan row, as much of it as the plan needs. */
+function eventOf(row: PlanRow, alias: string): MarkEvent {
+  const value = (c: string) => row[`${alias}_${c}`];
+  return {
+    action: value('action'),
+    slot: value('slot'),
+    user_id: value('user_id'),
+    mark_user_id: value('mark_user_id'),
+    mark_created_at: value('mark_created_at'),
+  } as MarkEvent;
+}
+
 /**
  * The tags a revert of `userId`'s changes since `since` would touch, in the
- * order of the user's first change to each, after `cursor`. A tag that
- * someone else changed afterwards is left out and counted as skipped.
+ * order of the user's first change to each, after `cursor`. A tag is put
+ * back only while its mark is still as the user left it; one that is in
+ * another state now is left out and counted as skipped.
  */
 export async function planRevert(
   db: D1Database,
@@ -114,53 +149,52 @@ export async function planRevert(
   /** The first_id of the last tag looked at, to continue after. */
   cursor: number;
 }> {
-  const {results: keys} = await db
+  const {results} = await db
     .prepare(
       `WITH mine AS (
          SELECT post_id, tag, MIN(id) AS first_id, MAX(id) AS last_id
          FROM events
-         WHERE user_id = ?1 AND cause IN ('user', 'undo', 'admin') AND created_at >= ?2
+         WHERE user_id = ?1 AND cause IN ${REVERTED_CAUSES} AND created_at >= ?2
          GROUP BY post_id, tag
        )
-       SELECT m.post_id, m.tag, m.first_id, m.last_id,
-         (SELECT MAX(x.id) FROM events x WHERE x.post_id = m.post_id AND x.tag = m.tag) AS latest_id
-       FROM mine m WHERE m.first_id > ?3 ORDER BY m.first_id`,
+       SELECT m.post_id, m.tag, m.first_id, m.last_id, ${eventColumns('f')}, ${eventColumns('l')},
+         t.slot AS t_slot, t.user_id AS t_user_id, t.created_at AS t_created_at
+       FROM mine m
+       JOIN events f ON f.id = m.first_id
+       JOIN events l ON l.id = m.last_id
+       LEFT JOIN important_tags t ON t.post_id = m.post_id AND t.tag = m.tag
+       WHERE m.first_id > ?3 ORDER BY m.first_id`,
     )
     .bind(userId, since, cursor)
-    .all<{
-      post_id: number;
-      tag: string;
-      first_id: number;
-      last_id: number;
-      latest_id: number;
-    }>();
+    .all<PlanRow>();
 
-  const open = keys.filter(k => k.latest_id === k.last_id);
-  const page = open.slice(0, limit);
-  const ids = page.flatMap(k => [k.first_id, k.last_id]);
-  const events = new Map<number, MarkEvent>();
-  if (ids.length > 0) {
-    const {results} = await db
-      .prepare(
-        `SELECT * FROM events WHERE id IN (${ids.map(() => '?').join(',')})`,
-      )
-      .bind(...ids)
-      .all<MarkEvent>();
-    results.forEach(e => events.set(e.id, e));
-  }
-  const items = page
-    .map(k => ({
-      post_id: k.post_id,
-      tag: k.tag,
-      from: after(events.get(k.last_id)!),
-      to: before(events.get(k.first_id)!),
-      first_id: k.first_id,
-      last_id: k.last_id,
+  const changed = results
+    .map(row => ({
+      item: {
+        post_id: row.post_id,
+        tag: row.tag,
+        from: after(eventOf(row, 'l')),
+        to: before(eventOf(row, 'f')),
+        first_id: row.first_id,
+        last_id: row.last_id,
+      },
+      current:
+        row.t_slot === null
+          ? null
+          : {
+              slot: row.t_slot,
+              user_id: row.t_user_id!,
+              created_at: row.t_created_at!,
+            },
     }))
-    .filter(item => !sameRow(item.from, item.to));
+    .filter(({item}) => !sameRow(item.from, item.to));
+  const open = changed
+    .filter(({item, current}) => sameRow(current, item.from))
+    .map(({item}) => item);
+  const page = open.slice(0, limit);
   return {
-    items,
-    skipped: keys.length - open.length,
+    items: page,
+    skipped: changed.length - open.length,
     remaining: open.length - page.length,
     cursor: page.length > 0 ? page[page.length - 1].first_id : cursor,
   };
@@ -187,16 +221,23 @@ function revertStatements(
 
   if (from !== null) {
     // Removing `from` may free the slot `to` needs; otherwise `to` must fit.
-    const fits =
-      to === null || to.slot === from.slot
-        ? '1'
-        : `(SELECT COUNT(*) FROM important_tags WHERE post_id = ?1 AND slot = '${to.slot}') < ${LIMITS[to.slot]}`;
-    const where = `post_id = ?1 AND tag = ?2 AND slot = ?3 AND user_id = ?4 AND created_at = ?5 AND ${fits}`;
-    const params = [postId, tag, from.slot, from.user_id, from.created_at];
+    const newSlot = to !== null && to.slot !== from.slot ? to.slot : null;
+    const where =
+      'post_id = ?1 AND tag = ?2 AND slot = ?3 AND user_id = ?4 AND created_at = ?5 ' +
+      'AND (?6 IS NULL OR (SELECT COUNT(*) FROM important_tags WHERE post_id = ?1 AND slot = ?6) < ?7)';
+    const params = [
+      postId,
+      tag,
+      from.slot,
+      from.user_id,
+      from.created_at,
+      newSlot,
+      newSlot === null ? null : LIMITS[newSlot],
+    ];
     statements.push(
       db
         .prepare(
-          `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', 'revert', ?6, user_id, created_at, ?7 FROM important_tags WHERE ${where}`,
+          `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'remove', 'revert', ?8, user_id, created_at, ?9 FROM important_tags WHERE ${where}`,
         )
         .bind(...params, adminId, now),
     );
@@ -219,7 +260,7 @@ function revertStatements(
       db
         .prepare(
           `INSERT INTO events (${EVENT_COLUMNS}) SELECT post_id, tag, slot, 'add', 'revert', ?6, user_id, created_at, ?7 FROM important_tags ` +
-            'WHERE post_id = ?1 AND tag = ?2 AND slot = ?3 AND user_id = ?4 AND created_at = ?5',
+            'WHERE post_id = ?1 AND tag = ?2 AND slot = ?3 AND user_id = ?4 AND created_at = ?5 AND changes() = 1',
         )
         .bind(postId, tag, to.slot, to.user_id, to.created_at, adminId, now),
     );
@@ -264,8 +305,30 @@ export async function applyRevert(
   return outcomes;
 }
 
+/**
+ * The last id before `since`, or 0. Ids rise with time, so this walks back
+ * from the newest row and stops at the first older one; queries for the
+ * period then read only its rows, by id.
+ */
+async function idsBefore(db: D1Database, since: number) {
+  const [events, auth] = await db.batch<{id: number}>(
+    ['events', 'auth_events'].map(table =>
+      db
+        .prepare(
+          `SELECT id FROM ${table} WHERE created_at < ? ORDER BY id DESC LIMIT 1`,
+        )
+        .bind(since),
+    ),
+  );
+  return {
+    events: events.results[0]?.id ?? 0,
+    auth: auth.results[0]?.id ?? 0,
+  };
+}
+
 async function overview(db: D1Database, days: number, now: number) {
   const since = now - days * 86400;
+  const after = await idsBefore(db, since);
   const [daily, auth, writers, removers, posts, blocks, frozen] =
     await db.batch([
       db
@@ -275,34 +338,34 @@ async function overview(db: D1Database, days: number, now: number) {
            SUM(action = 'remove') AS removes,
            SUM(action = 'move') AS moves,
            SUM(action = 'remove' AND cause IN ('user', 'admin') AND mark_user_id != user_id) AS others_removed
-         FROM events WHERE created_at >= ? GROUP BY day ORDER BY day DESC`,
+         FROM events NOT INDEXED WHERE id > ? AND created_at >= ? GROUP BY day ORDER BY day DESC`,
         )
-        .bind(since),
+        .bind(after.events, since),
       db
         .prepare(
           `SELECT date(created_at, 'unixepoch') AS day, outcome, COUNT(*) AS n
-         FROM auth_events WHERE created_at >= ? GROUP BY day, outcome ORDER BY day DESC, n DESC`,
+         FROM auth_events NOT INDEXED WHERE id > ? AND created_at >= ? GROUP BY day, outcome ORDER BY day DESC, n DESC`,
         )
-        .bind(since),
+        .bind(after.auth, since),
       db
         .prepare(
-          `SELECT user_id, COUNT(*) AS n FROM events
-         WHERE created_at >= ? AND cause IN ('user', 'undo') GROUP BY user_id ORDER BY n DESC LIMIT 10`,
+          `SELECT user_id, COUNT(*) AS n FROM events NOT INDEXED
+         WHERE id > ? AND created_at >= ? AND cause IN ('user', 'undo') GROUP BY user_id ORDER BY n DESC LIMIT 10`,
         )
-        .bind(since),
+        .bind(after.events, since),
       db
         .prepare(
-          `SELECT user_id, COUNT(*) AS n FROM events
-         WHERE created_at >= ? AND action = 'remove' AND cause IN ('user', 'admin') AND mark_user_id != user_id
+          `SELECT user_id, COUNT(*) AS n FROM events NOT INDEXED
+         WHERE id > ? AND created_at >= ? AND action = 'remove' AND cause IN ('user', 'admin') AND mark_user_id != user_id
          GROUP BY user_id ORDER BY n DESC LIMIT 10`,
         )
-        .bind(since),
+        .bind(after.events, since),
       db
         .prepare(
-          `SELECT post_id, COUNT(*) AS n FROM events WHERE created_at >= ?
+          `SELECT post_id, COUNT(*) AS n FROM events NOT INDEXED WHERE id > ? AND created_at >= ?
          GROUP BY post_id ORDER BY n DESC LIMIT 10`,
         )
-        .bind(since),
+        .bind(after.events, since),
       db
         .prepare(
           'SELECT * FROM blocks WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at DESC',
@@ -337,7 +400,7 @@ async function userDetail(db: D1Database, userId: number, now: number) {
       .bind(userId, week),
     db
       .prepare(
-        'SELECT * FROM events WHERE user_id = ? ORDER BY id DESC LIMIT 50',
+        'SELECT * FROM events WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50',
       )
       .bind(userId),
     db
@@ -364,6 +427,7 @@ export async function handleAdmin(
   url: URL,
   body: Json,
   now: number,
+  admins: ReadonlySet<number>,
 ): Promise<Response | null> {
   if (!url.pathname.startsWith('/v1/admin/')) return null;
   if (who === null) return fail(401, 'unauthorized');
@@ -373,6 +437,7 @@ export async function handleAdmin(
   const path = url.pathname.slice('/v1/admin'.length);
   const route = `${request.method} ${path.replace(/\/\d{1,10}(?=\/|$)/g, '/:id')}`;
   const id = positiveInt(/\/(\d{1,10})(?=\/|$)/.exec(path)?.[1]);
+  if (route.includes(':id') && id === null) return fail(400, 'invalid_request');
 
   switch (route) {
     case 'GET /overview': {
@@ -406,6 +471,8 @@ export async function handleAdmin(
       ) {
         return fail(400, 'invalid_request');
       }
+      // A blocked admin could not verify again and would be locked out.
+      if (admins.has(userId)) return fail(400, 'cannot_block_admin');
       const block = {
         user_id: userId,
         reason,

@@ -23,7 +23,8 @@ const NOW_S = Math.floor(Date.now() / 1000);
 
 /**
  * A backend that keeps the post's marks in the page and applies writes
- * without checking rules; tests queue `forced` answers for refusals.
+ * without checking rules; tests queue `forced` answers for refusals
+ * ({route, status, body}, or {route, timeout: true} for no answer).
  * Runs in the page.
  */
 function fakeBackend({state, store, answer, admin, history}) {
@@ -90,10 +91,10 @@ function fakeBackend({state, store, answer, admin, history}) {
     const p = req.url.replace(api, '');
     const body = req.data ? JSON.parse(req.data) : null;
     const auth = req.headers?.Authorization;
-    backend.calls.push({method: req.method, path: p, body, auth, timeout: req.timeout});
+    backend.calls.push({method: req.method, path: p, body, auth, timeout: req.timeout, anonymous: req.anonymous});
     setTimeout(() => {
       const res = route(req.method, p, body, auth);
-      if (res === 'timeout') return req.ontimeout?.();
+      if (res === 'timeout' || res.timeout) return req.ontimeout?.();
       if (res === 'error') return req.onerror?.();
       req.onload({status: res.status, responseText: JSON.stringify(res.body)});
     }, 5);

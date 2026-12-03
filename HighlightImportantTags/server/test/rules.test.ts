@@ -205,4 +205,17 @@ describe('mergeHistory', () => {
       {tag: 'a', from: 'community', to: 'uploader'},
     ]);
   });
+
+  it('shows prunes as a clean-up, apart from the add that caused them', () => {
+    const entries = mergeHistory([
+      event({id: 1, tag: 'a', action: 'remove', cause: 'prune', created_at: 0}),
+      event({id: 2, tag: 'b', action: 'add', created_at: 0}),
+    ]);
+    expect(
+      entries.map(e => [e.user_id, e.removed.length, e.added.length]),
+    ).toEqual([
+      [20, 0, 1],
+      [0, 1, 0],
+    ]);
+  });
 });

@@ -18,6 +18,9 @@ const UPLOADER = 30;
 const ALICE = 20;
 const ADMIN = 10;
 
+/** How many times the fake Danbooru was asked for a post. */
+let postRequests = 0;
+
 function danbooru(
   post: Fetched<DanbooruPost> = {
     ok: true,
@@ -25,7 +28,10 @@ function danbooru(
   },
 ): Danbooru {
   return {
-    getPost: async () => post,
+    getPost: async id => {
+      postRequests++;
+      return post.ok ? {ok: true, value: {...post.value, id}} : post;
+    },
     getDmail: async () => ({ok: false, reason: 'unavailable'}),
     getUser: async () => ({ok: false, reason: 'unavailable'}),
   };
@@ -36,7 +42,7 @@ async function write(
   body: unknown,
   opts: {post?: Fetched<DanbooruPost>; issuedAt?: number; postId?: number} = {},
 ) {
-  const headers: Record<string, string> = {};
+  const headers: Record<string, string> = {'Content-Type': 'application/json'};
   if (userId !== null) {
     const {token} = await issueToken(
       'test-secret-of-at-least-32-characters',
@@ -198,5 +204,107 @@ describe('POST /v1/posts/{id}/tags', () => {
     expect(stale.status).toBe(403);
     const fresh = await write(ADMIN, {op: 'remove', tag: 'a'});
     expect(fresh.status).toBe(200);
+  });
+
+  it('checks the tag before anything else', async () => {
+    postRequests = 0;
+    const long = await write(ALICE, {
+      op: 'add',
+      tag: 'x'.repeat(300),
+      slot: 'community',
+    });
+    expect(long.status).toBe(422);
+    expect(long.body.error).toBe('invalid_tag');
+    const spaced = await write(ALICE, {op: 'remove', tag: 'a b'});
+    expect(spaced.body.error).toBe('invalid_tag');
+    const replace = await write(UPLOADER, {
+      op: 'add',
+      tag: 'a',
+      slot: 'uploader',
+      replace: 'Not A Tag',
+    });
+    expect(replace.status).toBe(422);
+    expect(replace.body.error).toBe('invalid_replace');
+    expect(postRequests).toBe(0);
+  });
+
+  it('answers already_marked without asking Danbooru', async () => {
+    await write(ALICE, {op: 'add', tag: 'a', slot: 'community'});
+    postRequests = 0;
+    const again = await write(
+      21,
+      {op: 'add', tag: 'a', slot: 'community'},
+      {post: {ok: false, reason: 'unavailable'}},
+    );
+    expect(again.status).toBe(409);
+    expect(again.body.error).toBe('already_marked');
+    expect(postRequests).toBe(0);
+  });
+
+  it('limits requests, refused ones included, before asking Danbooru', async () => {
+    postRequests = 0;
+    const statuses: number[] = [];
+    for (let i = 0; i < 40; i++) {
+      statuses.push(
+        (await write(ALICE, {op: 'add', tag: 'zz', slot: 'community'})).status,
+      );
+    }
+    expect(statuses.filter(s => s === 422)).toHaveLength(30);
+    expect(statuses.slice(30)).toEqual(Array(10).fill(429));
+    expect(postRequests).toBe(30);
+    const last = await write(ALICE, {op: 'add', tag: 'zz', slot: 'community'});
+    expect(last.body).toMatchObject({
+      error: 'rate_limited',
+      limit: 'requests_per_minute',
+    });
+  });
+
+  it('holds the removal limit for requests sent at the same moment', async () => {
+    await env.DB.batch(
+      Array.from({length: 100}, (_, i) =>
+        env.DB.prepare(
+          "INSERT INTO important_tags VALUES (?, 'a', 'community', 99, 1)",
+        ).bind(1000 + i),
+      ),
+    );
+    const results = await Promise.all(
+      Array.from({length: 100}, (_, i) =>
+        write(ALICE, {op: 'remove', tag: 'a'}, {postId: 1000 + i}),
+      ),
+    );
+    expect(results.filter(r => r.status === 200)).toHaveLength(20);
+    expect(
+      results.filter(r => r.body.limit === 'removals_per_hour').length,
+    ).toBeGreaterThan(0);
+    const {results: left} = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM important_tags',
+    ).all<{n: number}>();
+    expect(left[0].n).toBe(80);
+  });
+
+  it('holds the write limit for adds sent at the same moment', async () => {
+    await env.DB.batch(
+      Array.from({length: 25}, (_, i) =>
+        env.DB.prepare(
+          `INSERT INTO events (post_id, tag, slot, action, cause, user_id, mark_user_id, mark_created_at, created_at)
+           VALUES (?, 'a', 'community', 'add', 'user', ?, ?, 0, ?)`,
+        ).bind(2000 + i, ALICE, ALICE, NOW - 60),
+      ),
+    );
+    const results = await Promise.all(
+      Array.from({length: 10}, (_, i) =>
+        write(
+          ALICE,
+          {op: 'add', tag: 'a', slot: 'community'},
+          {postId: 3000 + i},
+        ),
+      ),
+    );
+    expect(results.filter(r => r.status === 200)).toHaveLength(5);
+    expect(results.filter(r => r.status === 429)).toHaveLength(5);
+    expect(results.find(r => r.status === 429)?.body).toMatchObject({
+      error: 'rate_limited',
+      limit: 'writes_per_10_minutes',
+    });
   });
 });

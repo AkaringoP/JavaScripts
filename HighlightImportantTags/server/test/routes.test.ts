@@ -33,7 +33,10 @@ function post(path: string, body: unknown, danbooru: Danbooru) {
     new Request(`https://hit.test${path}`, {
       method: 'POST',
       body: JSON.stringify(body),
-      headers: {'CF-Connecting-IP': '192.0.2.1'},
+      headers: {
+        'CF-Connecting-IP': '192.0.2.1',
+        'Content-Type': 'application/json',
+      },
     }),
     env,
     {danbooru, now: () => NOW},
@@ -94,5 +97,69 @@ describe('without TOKEN_SECRET', () => {
     );
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual({error: 'not_configured'});
+  });
+});
+
+describe('request bodies', () => {
+  const send = (init: RequestInit) =>
+    handle(
+      new Request('https://hit.test/v1/auth/challenge', {
+        method: 'POST',
+        ...init,
+      }),
+      env,
+      {danbooru: danbooruFor(() => ''), now: () => NOW},
+    );
+
+  it('needs JSON, so a web page cannot post without a preflight', async () => {
+    const res = await send({
+      body: JSON.stringify({user_id: ME}),
+      headers: {'Content-Type': 'text/plain'},
+    });
+    expect(res.status).toBe(415);
+    expect(await res.json()).toEqual({error: 'unsupported_media_type'});
+    expect(
+      (
+        await send({
+          body: JSON.stringify({user_id: ME}),
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+        })
+      ).status,
+    ).toBe(200);
+  });
+
+  it('refuses a body over 4 KB', async () => {
+    const res = await send({
+      body: JSON.stringify({user_id: ME, pad: 'x'.repeat(5000)}),
+      headers: {'Content-Type': 'application/json'},
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({error: 'too_large'});
+  });
+});
+
+describe('every answer', () => {
+  it('is not cached and not sniffed', async () => {
+    const res = await handle(new Request('https://hit.test/v1/posts/1'), env, {
+      danbooru: danbooruFor(() => ''),
+      now: () => NOW,
+    });
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+    expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+  });
+
+  it('is JSON even when something breaks', async () => {
+    const broken = {
+      prepare() {
+        throw new Error('D1 is down');
+      },
+    } as unknown as D1Database;
+    const res = await handle(
+      new Request('https://hit.test/v1/posts/1'),
+      {...env, DB: broken},
+      {danbooru: danbooruFor(() => ''), now: () => NOW},
+    );
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({error: 'internal_error'});
   });
 });
