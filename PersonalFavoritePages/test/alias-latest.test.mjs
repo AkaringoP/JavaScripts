@@ -205,6 +205,15 @@ test('alias requests go in batches that fit an address', async () => {
   await fetchAliases(long);
   assert.equal(pfp.requests.length, 2, 'about 4,000 characters a request');
   assert.deepEqual(pfp.requests.flatMap(tags), long);
+
+  // Counted as sent: each parenthesis takes three characters (%28).
+  pfp.requests.length = 0;
+  const parens = Array.from({length: 400}, (_, i) =>
+    `character_${i}_(some_long_series_name)`);
+  await fetchAliases(parens);
+  assert.ok(pfp.requests.every((r) => r.length < 4200),
+      pfp.requests.map((r) => r.length).join(' '));
+  assert.deepEqual(pfp.requests.flatMap(tags), parens);
 });
 
 test('a topic opened as ?page=last moves to its newest page', async () => {

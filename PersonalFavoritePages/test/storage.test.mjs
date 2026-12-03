@@ -40,7 +40,7 @@ test('saving stores a sanitized record at the top of the list', async () => {
   assert.equal(first.deletedAt, null);
   assert.equal(first.createdAt, first.updatedAt);
   assert.deepEqual([second.title, second.memo, second.type],
-      ['B', 'note\nline', 'wiki']);
+      ['B', 'note\nline ', 'wiki']);
   assert.equal(second.sortOrder, first.sortOrder - 1000, 'new goes on top');
   assert.deepEqual(urls(await records()), ['/wiki_pages/b', '/posts?tags=a']);
 });
@@ -137,7 +137,7 @@ test('editing changes the title, memo and address through the gate',
       assert.equal(next.url, at('/wiki_pages/a'));
       assert.equal(next.type, 'wiki');
       assert.equal(next.title, '/wiki_pages/a');
-      assert.equal(next.memo, 'm');
+      assert.equal(next.memo, 'm ');
       await assert.rejects(update(page.id, {url: at('/session/new')}),
           /url rejected/);
       assert.equal((await records())[0].url, at('/wiki_pages/a'));
@@ -290,32 +290,38 @@ test('a topic or report counts as saved whatever page or date it shows',
           'an exact match comes first');
     });
 
-test('settings: only the order and the memo band switch are kept, damage ' +
-    'falls back', async () => {
+test('settings: only known fields are kept, damage falls back',
+    async () => {
   const indexedDB = new IDBFactory();
   const {pfp} = storage({indexedDB});
   const read = (row) => plain(pfp.probe('readSettings')(row));
   const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
-  assert.equal(defaults.showMemoBand, true, 'the band is on by default');
+  assert.deepEqual(defaults, {defaultSort: 'custom',
+    defaultSortDir: 'desc', showMemoBand: true, showTagFlags: true,
+    quickSave: true, openLatest: true, pageSize: 20},
+  'every switch on, 20 rows');
   for (const damaged of [null, [], 'x', {defaultSort: 'nope',
-    defaultSortDir: 'up', showMemoBand: 'no',
+    defaultSortDir: 'up', showMemoBand: 'no', showTagFlags: 1,
+    quickSave: null, openLatest: 'yes', pageSize: 30,
     hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
     assert.deepEqual(read(damaged), defaults);
   }
   assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
-    showMemoBand: false}), {...defaults, defaultSort: 'title',
-    defaultSortDir: 'desc', showMemoBand: false});
+    showMemoBand: false, showTagFlags: false, quickSave: false,
+    openLatest: false, pageSize: 100}), {defaultSort: 'title',
+    defaultSortDir: 'desc', showMemoBand: false, showTagFlags: false,
+    quickSave: false, openLatest: false, pageSize: 100});
   await pfp.probe('saveSettings')({defaultSort: 'type'});
   await pfp.probe('saveSettings')({showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
+  await pfp.probe('saveSettings')({pageSize: 50, quickSave: false});
   const other = storage({indexedDB}).pfp;
-  assert.deepEqual(plain(await other.probe('getSettings')()), {...defaults,
-    defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false});
+  const expected = {...defaults, defaultSort: 'type', defaultSortDir: 'desc',
+    showMemoBand: false, pageSize: 50, quickSave: false};
+  assert.deepEqual(plain(await other.probe('getSettings')()), expected);
   const row = await pfp.probe('withStore')('settings', 'readonly',
       (store) => pfp.probe('requestToPromise')(store.get('global')));
-  assert.deepEqual(plain(row.value),
-      {defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false},
-      'nothing else stored');
+  assert.deepEqual(plain(row.value), expected, 'nothing else stored');
 });
 
 test('the daily alias check is claimed once a day per account', async () => {
@@ -355,4 +361,34 @@ test('a newer version in another tab is not blocked by this one',
       assert.equal(db.version, 2);
       db.close();
       assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+    });
+
+test('a memo loses its leading whitespace and keeps one space at its end',
+    async () => {
+      // So tags copied from it into Danbooru's tag box end on a space and
+      // its autocomplete stays shut (user request, 2026-12-02).
+      const {pfp} = storage();
+      const memo = pfp.probe('clampMemo');
+      const cases = [
+        ['brown_hair blunt_bangs ', 'brown_hair blunt_bangs '],
+        ['brown_hair blunt_bangs      ', 'brown_hair blunt_bangs '],
+        ['     brown_hair blunt_bangs ', 'brown_hair blunt_bangs '],
+        ['  \t brown_hair blunt_bangs', 'brown_hair blunt_bangs'],
+        ['tags\n\n', 'tags '],
+        ['a  b\n\nc', 'a  b\n\nc'],
+        ['   ', ''],
+        ['', ''],
+      ];
+      for (const [input, kept] of cases) {
+        assert.equal(memo(input, 1000), kept, JSON.stringify(input));
+      }
+      assert.equal(memo('abc   ', 4), 'abc ', 'cut first, then tidied');
+
+      const save = pfp.probe('savePage');
+      const record = await save(1, {url: at('/wiki_pages/kamiya_nao'),
+        title: 'Nao', memo: '   brown_hair blunt_bangs      '});
+      assert.equal(record.memo, 'brown_hair blunt_bangs ');
+      const edited = await pfp.probe('updatePage')(1, record.id,
+          {memo: 'brown_hair \n'});
+      assert.equal(edited.memo, 'brown_hair ');
     });

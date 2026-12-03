@@ -4,9 +4,11 @@ import {
   ALIAS_CHECK_INTERVAL_MS,
   ALIAS_CHECK_KEY,
   DEFAULT_SETTINGS,
+  PAGE_SIZES,
   SETTINGS_KEY,
   SORT_MODES,
   STORE_SETTINGS,
+  type PageSize,
   type Settings,
   type SortDir,
   type SortMode,
@@ -28,7 +30,7 @@ export async function getSettings(): Promise<Settings> {
 
 /**
  * The settings a stored row gives: the order last picked (Resolved 37)
- * and the memo band's switch (A1). Anything unknown or damaged in the row
+ * and what Settings changed. Anything unknown or damaged in the row
  * falls back to its default, so it cannot break the list (Resolved 60).
  * @param stored
  */
@@ -43,24 +45,31 @@ export function readSettings(stored: unknown): Settings {
     defaultSortDir: knownDir
       ? (row.defaultSortDir as SortDir)
       : DEFAULT_SETTINGS.defaultSortDir,
-    showMemoBand:
-      typeof row.showMemoBand === 'boolean'
-        ? row.showMemoBand
-        : DEFAULT_SETTINGS.showMemoBand,
+    showMemoBand: flag(row.showMemoBand, DEFAULT_SETTINGS.showMemoBand),
+    showTagFlags: flag(row.showTagFlags, DEFAULT_SETTINGS.showTagFlags),
+    quickSave: flag(row.quickSave, DEFAULT_SETTINGS.quickSave),
+    openLatest: flag(row.openLatest, DEFAULT_SETTINGS.openLatest),
+    pageSize: PAGE_SIZES.includes(row.pageSize as PageSize)
+      ? (row.pageSize as PageSize)
+      : DEFAULT_SETTINGS.pageSize,
   };
 }
 
 /**
- * Stores the order last picked or the memo band's switch, the only
- * settings kept (Resolved 37, A1).
+ * @param value A stored switch.
+ * @param fallback Its default, for anything but true or false.
+ */
+function flag(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+/**
+ * Stores the order last picked (Resolved 37) or a change made in
+ * Settings; only known fields are kept.
  * @param partial
  * @return The full settings now in effect.
  */
-export function saveSettings(
-  partial: Partial<
-    Pick<Settings, 'defaultSort' | 'defaultSortDir' | 'showMemoBand'>
-  >,
-): Promise<Settings> {
+export function saveSettings(partial: Partial<Settings>): Promise<Settings> {
   return withStore(STORE_SETTINGS, 'readwrite', async store => {
     const row = await requestToPromise(store.get(SETTINGS_KEY));
     const stored = row && isPlainObject(row.value) ? row.value : {};
@@ -72,6 +81,10 @@ export function saveSettings(
           defaultSort: next.defaultSort,
           defaultSortDir: next.defaultSortDir,
           showMemoBand: next.showMemoBand,
+          showTagFlags: next.showTagFlags,
+          quickSave: next.quickSave,
+          openLatest: next.openLatest,
+          pageSize: next.pageSize,
         },
       }),
     );

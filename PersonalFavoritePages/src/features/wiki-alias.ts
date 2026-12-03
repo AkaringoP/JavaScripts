@@ -14,7 +14,7 @@ import {
 } from '../config';
 import {clampText} from '../model/title';
 import type {PageRecord} from '../model/record';
-import {sanitizeUrl} from '../model/url';
+import {queryLength, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
 import type {User} from '../model/user';
 import {notifyPagesChanged} from '../registry';
@@ -153,7 +153,8 @@ export async function fetchAliases(
   const batches: string[][] = [];
   let size = 0;
   for (const tag of tags) {
-    const cost = encodeURIComponent(tag).length + 1;
+    // Counted as sent: a parenthesis takes three characters (%28).
+    const cost = queryLength(tag) + queryLength(' ');
     const batch = batches[batches.length - 1];
     if (
       batch &&

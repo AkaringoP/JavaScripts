@@ -8,12 +8,13 @@ import {
   URL_CHECK_DELAY_MS,
 } from '../config';
 import {isLatest, LATEST_LABELS, latestKind, withLatest} from '../model/latest';
+import {isTagMemoOn} from '../model/record';
 import type {PageRecord} from '../model/record';
 import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import type {SanitizedUrl} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
-import {notifyPagesChanged, overlays} from '../registry';
+import {app, notifyPagesChanged, overlays} from '../registry';
 import {
   defaultSaveUrl,
   deletePage,
@@ -31,6 +32,9 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {findArtistTwin, twinMessage} from './tag-memo/artist-twin';
+import type {ArtistTwin} from './tag-memo/artist-twin';
+import {tagFromSavedUrl} from './tag-memo/parse';
 
 /** Set while a dialog is being prepared, so a double press opens one. */
 let saveDialogPending = false;
@@ -168,7 +172,7 @@ function renderSaveDialog(
   let fixedUrl = isEdit
     ? existing.url
     : url && !editable
-      ? defaultSaveUrl(url)
+      ? defaultSaveUrl(url, app.settings.openLatest)
       : url;
   const shownPath = fixedUrl ? toSitePath(fixedUrl) : '';
   // A fixed URL is plain wrapped text rather than a disabled input, so a
@@ -190,6 +194,14 @@ function renderSaveDialog(
     makeElement('span', {className: 'pfp-url-text', text: shownPath});
   const typeChip = makeElement('span', {className: 'pfp-chip'});
   const urlError = makeElement('p', {className: 'pfp-field-error'});
+  // An artist's other page saved already (A2): saving moves it here, or
+  // nothing is saved, so no artist is saved twice (user request,
+  // 2026-12-02).
+  const twinNote = makeElement('p', {
+    className: 'pfp-field-note',
+    'aria-live': 'polite',
+    hidden: true,
+  });
   // Shown for forum topics and reports only (latestKind); ticked when the
   // URL asks for the newest page or the latest end date.
   const latestBox = makeElement('input', {
@@ -202,6 +214,32 @@ function renderSaveDialog(
     latestBox,
     latestText,
   ]);
+  // Shown for wiki and artist pages only (tagFromSavedUrl): their memo
+  // shows as a flag while tagging the tag it is about (A2). On unless
+  // this page was saved with it off. With no memo there is nothing to
+  // show: the box is off and cannot be ticked until a memo is written,
+  // then it comes back as it was (user request, 2026-12-02).
+  const tagMemoBox = makeElement('input', {
+    type: 'checkbox',
+    name: 'tagMemo',
+    checked: isEdit ? isTagMemoOn(existing) : true,
+    onchange: () => {
+      tagMemoChoice = tagMemoBox.checked;
+    },
+  });
+  let tagMemoChoice = tagMemoBox.checked;
+  const tagMemoField = makeElement('label', {className: 'pfp-check'}, [
+    tagMemoBox,
+    makeElement('span', {text: 'Show this memo while tagging'}),
+  ]);
+  const syncTagMemoBox = () => {
+    const empty = memoInput.value.trim() === '';
+    tagMemoBox.disabled = empty;
+    tagMemoBox.checked = !empty && tagMemoChoice;
+    tagMemoField.classList.toggle('pfp-disabled', empty);
+  };
+  memoInput.addEventListener('input', syncTagMemoBox);
+  syncTagMemoBox();
   const formError = makeElement('p', {
     className: 'pfp-form-error',
     role: 'alert',
@@ -250,8 +288,10 @@ function renderSaveDialog(
         makeElement('span', {className: 'pfp-url-row'}, [urlView, typeChip]),
         urlError,
       ),
+      twinNote,
       // Outside the URL field: an editable one is itself a <label>.
       latestField,
+      tagMemoField,
       formError,
       makeElement('div', {className: 'pfp-dialog-buttons'}, [
         primary,
@@ -283,6 +323,10 @@ function renderSaveDialog(
   // page's own URL, or openSaveDialog found nothing saved under it).
   let checkedUrl: SanitizedUrl | null = null;
   let checkSeq = 0;
+  /** The artist's other page, saved already (A2). */
+  let twin: ArtistTwin | null = null;
+  /** The twin's memo put in an empty memo field, until cleared again. */
+  let prefilledMemo: string | null = null;
   let checkTimer: ReturnType<typeof setTimeout> | number = 0;
   let busy = false;
 
@@ -304,6 +348,7 @@ function renderSaveDialog(
     latestField.hidden = !kind;
     latestText.textContent = kind ? LATEST_LABELS[kind] : '';
     latestBox.checked = checked.ok && Boolean(kind) && isLatest(checked.url);
+    tagMemoField.hidden = !checked.ok || tagFromSavedUrl(checked.url) === null;
     if (!checked.ok) {
       typeChip.textContent = '?';
       // An empty Add URL form waits for input before complaining.
@@ -333,10 +378,57 @@ function renderSaveDialog(
     scheduleUrlCheck();
   }
 
+  /**
+   * The artist's other page, for a new wiki or artist page; any other
+   * save has none. A failed check lets the save go on.
+   * @param url
+   */
+  async function lookUpTwin(url: SanitizedUrl): Promise<ArtistTwin | null> {
+    if (isEdit || !tagFromSavedUrl(url)) return null;
+    try {
+      return await findArtistTwin(user.id, url, Date.now());
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'artist twin check failed', err);
+      return null;
+    }
+  }
+
+  /** Sets the memo field as typing would, so its counter and box follow. */
+  function setMemo(text: string) {
+    memoInput.value = text;
+    memoInput.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+
+  /**
+   * With a twin, the dialog moves it here (Move it here) or saves nothing
+   * (Cancel): its memo fills an empty memo field and its switch the box.
+   * @param next
+   */
+  function setTwin(next: ArtistTwin | null) {
+    twin = next;
+    primary.textContent = twin ? 'Move it here' : isEdit ? 'Update' : 'Save';
+    twinNote.hidden = !twin;
+    if (twin) {
+      twinNote.textContent =
+        `${twinMessage(twin)} Moving it here keeps its memo, place and ` +
+        'pin.';
+      if (memoInput.value.trim() === '' && twin.page.memo) {
+        setMemo(twin.page.memo);
+        prefilledMemo = twin.page.memo;
+      }
+      tagMemoChoice = isTagMemoOn(twin.page);
+      syncTagMemoBox();
+    } else if (prefilledMemo !== null) {
+      if (memoInput.value === prefilledMemo) setMemo('');
+      prefilledMemo = null;
+    }
+  }
+
   function scheduleUrlCheck() {
     clearTimeout(checkTimer);
     const seq = ++checkSeq;
     checkedUrl = null;
+    setTwin(null);
     const candidate = applyGate();
     updateButtons();
     if (candidate === null) return;
@@ -350,8 +442,10 @@ function renderSaveDialog(
       } catch (err) {
         message = describeError(err);
       }
+      const found = message ? null : await lookUpTwin(candidate);
       if (seq !== checkSeq) return;
       setMessage(urlError, message);
+      setTwin(found);
       if (!message) checkedUrl = candidate;
       updateButtons();
     }, URL_CHECK_DELAY_MS);
@@ -370,15 +464,30 @@ function renderSaveDialog(
       url: checkedUrl,
       title: titleInput.value,
       memo: memoInput.value,
+      // Only for the pages the box is shown on, and with a memo; others
+      // keep what they have.
+      ...(tagMemoField.hidden || tagMemoBox.disabled
+        ? {}
+        : {tagMemo: tagMemoBox.checked}),
     };
     try {
+      const moved = twin;
       if (isEdit) {
         await updatePage(user.id, existing.id, fields);
+      } else if (moved) {
+        // The twin's record takes this URL: its place, pin and dates stay.
+        await updatePage(user.id, moved.page.id, fields);
       } else {
         await savePage(user.id, fields);
       }
       close();
-      showToast(isEdit ? 'Updated.' : 'Saved to Favorite Pages.');
+      showToast(
+        isEdit
+          ? 'Updated.'
+          : moved
+            ? `Moved here from its ${moved.kind} page.`
+            : 'Saved to Favorite Pages.',
+      );
       notifyPagesChanged();
     } catch (err) {
       console.error(LOG_PREFIX, err);
@@ -434,6 +543,19 @@ function renderSaveDialog(
   }
 
   checkedUrl = applyGate();
+  // A new wiki or artist page waits for its twin check before it can be
+  // saved, so it is never saved beside its twin by a quick Save.
+  if (checkedUrl !== null && !isEdit && tagFromSavedUrl(checkedUrl)) {
+    const initialUrl: SanitizedUrl = checkedUrl;
+    const seq = ++checkSeq;
+    checkedUrl = null;
+    void lookUpTwin(initialUrl).then(found => {
+      if (seq !== checkSeq) return;
+      setTwin(found);
+      checkedUrl = initialUrl;
+      updateButtons();
+    });
+  }
   setMessage(urlError, urlError.textContent);
   setMessage(formError, '');
   updateButtons();

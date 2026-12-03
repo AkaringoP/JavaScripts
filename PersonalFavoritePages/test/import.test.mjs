@@ -415,3 +415,25 @@ test('a Sync export carried to another browser arrives whole, once',
           {added: 0, updated: 0, removed: 0, unchanged: 3, conflicts: 0},
           'a second import changes nothing');
     });
+
+test('a memo ending on a space comes back from a Sync file unchanged',
+    async () => {
+      const from = script();
+      await from.fn('savePage')(1, {url: at('/wiki_pages/kamiya_nao'),
+        title: 'Nao', memo: 'brown_hair blunt_bangs '});
+      const text = JSON.stringify(from.fn('exportData')(ME,
+          await from.fn('listAllRecords')(1),
+          {kind: 'sync', includeMemos: true}));
+      const parsed = from.fn('parseImport')(text, ME);
+      assert.equal(parsed.pages[0].memo, 'brown_hair blunt_bangs ');
+      assert.deepEqual(plain(await from.fn('applyImport')(ME, parsed, {})),
+          {added: 0, updated: 0, removed: 0, unchanged: 1, conflicts: 0},
+          'the same memo, so nothing to update');
+      const imported = from.fn('parseImport')(JSON.stringify({
+        schema_version: 1, exported_at: '2026-11-01T00:00:00.000Z',
+        user_id: 2, user_name: 'other', kind: 'share', pages: [
+          {url: at('/wiki_pages/x'), title: 'X', memo: '  tags   '}],
+      }), ME);
+      assert.equal(imported.pages[0].memo, 'tags ',
+          'another file is tidied the same way');
+    });

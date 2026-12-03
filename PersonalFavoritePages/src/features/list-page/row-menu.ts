@@ -4,7 +4,7 @@ import {sortPages} from '../../model/order';
 import {isPinned} from '../../model/record';
 import {makeElement} from '../../ui/dom';
 import {partBounds} from './move';
-import {PAGE_SIZE, pageOffset} from './state';
+import {pageOffset, pageSize} from './state';
 import type {ListState} from './state';
 
 /** Space between a row's ⋯ button and its menu. */
@@ -221,8 +221,8 @@ export function moveActions(
     ),
     action(
       'Move to next page',
-      offset + PAGE_SIZE <= end,
-      offset + PAGE_SIZE,
+      offset + pageSize() <= end,
+      offset + pageSize(),
       `Moved to page ${state.pageNumber + 1}.`,
     ),
     null,

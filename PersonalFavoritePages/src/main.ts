@@ -7,6 +7,7 @@ import {
   LIST_PATH,
   REJECT_MESSAGES,
   SORT_STEP,
+  TAG_CATEGORY,
 } from './config';
 import {
   app,
@@ -27,6 +28,19 @@ import {movePage, sortOrderBetween} from './features/list-page/move';
 import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
+import {
+  flagLabel,
+  matchMemos,
+  sortFlags,
+  splitTagInput,
+  tagFromSavedUrl,
+} from './features/tag-memo/parse';
+import {fetchArtistNames, fetchTagCategories} from './features/tag-memo/lookup';
+import {
+  buildMemoIndex,
+  knownCategories,
+  lookUpCategories,
+} from './features/tag-memo/memo-index';
 import {fetchAliases} from './features/wiki-alias';
 import {updateAliasedWiki} from './integrations/alias';
 import {checkCurrentPage} from './integrations/current-page';
@@ -36,6 +50,7 @@ import {initNavItem} from './integrations/navbar';
 import {initProfileRow} from './integrations/profile';
 import {initShortcutsHelp} from './integrations/shortcuts';
 import {initSiteMapLink} from './integrations/sitemap';
+import {initTagFlags} from './integrations/tag-flags';
 import {
   latestByDefault,
   localDate,
@@ -43,10 +58,11 @@ import {
   withLatest,
 } from './model/latest';
 import {filterPages, sortPages, typeOfUrl} from './model/order';
-import {suggestTitle} from './model/title';
+import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {requestToPromise, withStore} from './storage/db';
+import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
   countPages,
   deletePage,
@@ -96,6 +112,7 @@ function init(): void {
   if (!user) return;
   initNavItem(user);
   initMessageMenus(user);
+  void initTagFlags(user);
   void initProfileRow(user);
   initSiteMapLink();
   initShortcutsHelp();
@@ -119,9 +136,12 @@ if (import.meta.env.MODE === 'test') {
     LIST_PATH,
     REJECT_MESSAGES,
     SORT_STEP,
+    TAG_CATEGORY,
     applyImport,
+    buildMemoIndex,
     checkCurrentPage,
     claimAliasCheck,
+    clampMemo,
     classify,
     countJsonValues,
     countPages,
@@ -130,19 +150,25 @@ if (import.meta.env.MODE === 'test') {
     exportData,
     exportFileName,
     fetchAliases,
+    fetchArtistNames,
+    fetchTagCategories,
     filterPages,
+    flagLabel,
     findSavedPage,
     getCurrentUser,
     getPageByUrl,
     getSettings,
+    knownCategories,
     initNavItem,
     latestByDefault,
     listAllRecords,
     listPageHref,
     listPages,
     localDate,
+    lookUpCategories,
     makeElement,
     makeField,
+    matchMemos,
     movePage,
     notifyPagesChanged,
     openableUrl,
@@ -152,6 +178,7 @@ if (import.meta.env.MODE === 'test') {
     planSync,
     purgeTombstones,
     readSettings,
+    readTagCache,
     renumberAll,
     reorderPage,
     requestToPromise,
@@ -160,13 +187,17 @@ if (import.meta.env.MODE === 'test') {
     savePage,
     saveSettings,
     setPagePinned,
+    sortFlags,
     sortOrderBetween,
     sortPages,
+    splitTagInput,
     suggestTitle,
+    tagFromSavedUrl,
     typeOfUrl,
     updatePage,
     withLatest,
     withStore,
+    writeTagCache,
     get titleBeforeList() {
       return titleBeforeList;
     },

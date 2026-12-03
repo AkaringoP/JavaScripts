@@ -9,12 +9,12 @@ import {isPinned} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
 import type {User} from '../../model/user';
-import {notifyPagesChanged} from '../../registry';
-import {deletePage, listPages, setPagePinned} from '../../storage/pages';
+import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
 import {showToast} from '../../ui/toast';
 import {emptyListMessage, rememberOrder} from '../order';
+import {removeSavedPage} from '../remove-page';
 import {openSaveDialog} from '../save-dialog';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
@@ -24,7 +24,7 @@ import {createRowMenu, moveActions} from './row-menu';
 import type {RowAction} from './row-menu';
 import {createSelection} from './selection';
 import {
-  PAGE_SIZE,
+  pageSize,
   canMoveRows,
   createListState,
   pageOffset,
@@ -190,7 +190,8 @@ export function createListView(user: User): ListView {
       sortPages(state.pages, state.mode, state.dir),
       state.query,
     );
-    const lastPage = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+    const size = pageSize();
+    const lastPage = Math.max(1, Math.ceil(matches.length / size));
     // Past the end (an old address, or rows removed meanwhile): show the
     // last page. Only once loaded, or the empty first render would lose
     // the page asked for.
@@ -198,8 +199,8 @@ export function createListView(user: User): ListView {
       state.pageNumber = lastPage;
       history.replaceState(history.state, '', listPageHref(state.pageNumber));
     }
-    const offset = (state.pageNumber - 1) * PAGE_SIZE;
-    const shown = matches.slice(offset, offset + PAGE_SIZE);
+    const offset = (state.pageNumber - 1) * size;
+    const shown = matches.slice(offset, offset + size);
     dirButton.disabled = state.mode === 'custom';
     dirButton.textContent = state.dir === 'asc' ? '↑' : '↓';
     dirButton.setAttribute(
@@ -456,17 +457,7 @@ export function createListView(user: User): ListView {
   }
 
   async function removePage(page: ActiveRecord): Promise<void> {
-    if (!window.confirm(`Remove "${page.title}" from Favorite Pages?`)) {
-      return;
-    }
-    try {
-      await deletePage(user.id, page.id);
-      showToast('Removed from Favorite Pages.');
-    } catch (err) {
-      console.error(LOG_PREFIX, err);
-      showToast(describeError(err), {error: true});
-    }
-    notifyPagesChanged();
+    await removeSavedPage(user.id, page);
   }
 
   /**

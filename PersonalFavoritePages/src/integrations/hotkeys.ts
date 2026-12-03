@@ -3,6 +3,7 @@ import {LIST_HOTKEY, LOG_PREFIX, REJECT_MESSAGES, SAVE_HOTKEY} from '../config';
 import type {Hotkey} from '../config';
 import {openPopover} from '../features/popover';
 import {openSaveDialog} from '../features/save-dialog';
+import {findArtistTwin} from '../features/tag-memo/artist-twin';
 import {getCurrentUser} from '../model/user';
 import {suggestTitle} from '../model/title';
 import {app, notifyPagesChanged} from '../registry';
@@ -66,14 +67,17 @@ export async function quickSaveCurrentPage(): Promise<boolean> {
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   try {
-    if (await findSavedPage(user.id, checked.url)) {
+    const url = defaultSaveUrl(checked.url, app.settings.openLatest);
+    // Saved already, or its artist saved as the other page (A2): the
+    // dialog asks instead, so a slip never saves twice or overwrites.
+    if (
+      (await findSavedPage(user.id, checked.url)) ||
+      (await findArtistTwin(user.id, url, Date.now()))
+    ) {
       saveCurrentPage();
       return false;
     }
-    await savePage(user.id, {
-      url: defaultSaveUrl(checked.url),
-      title: suggestTitle(checked.url),
-    });
+    await savePage(user.id, {url, title: suggestTitle(checked.url)});
     showToast('Saved to Favorite Pages.');
     notifyPagesChanged();
     return true;

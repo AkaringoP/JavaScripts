@@ -130,7 +130,7 @@ test('Hide puts the band away until the next page load', async () => {
   await waitFor(() => band(again));
 });
 
-test('the box in Help turns the band off and on', async () => {
+test('Settings turns the band off and on', async () => {
   const indexedDB = await seededDatabase(
       [{url: '/posts?tags=touhou', memo: MEMO}]);
   const list = loadScript({
@@ -140,12 +140,13 @@ test('the box in Help turns the band off and on', async () => {
   });
   await pageReady(list);
   await waitFor(() => list.$('.pfp-list'));
-  list.$$('.pfp-subnav-action').find((b) => b.textContent === 'Help')
-      .click();
+  list.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === 'Help & Settings').click();
   await waitFor(() => list.$('.pfp-help'));
-  const box = list.$('.pfp-help-setting input');
-  assert.equal(list.$('.pfp-help-setting').textContent,
-      'Show memos on saved pages');
+  list.$('#pfp-tab-settings').click();
+  const box = list.$('.pfp-settings input[name=showMemoBand]');
+  assert.equal(box.closest('label').querySelector('.pfp-setting-name')
+      .textContent, 'Memo at the top of saved pages');
   assert.equal(box.checked, true);
   box.click();
   const stored = async () =>

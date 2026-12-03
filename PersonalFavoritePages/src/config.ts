@@ -44,15 +44,28 @@ export type SortMode = 'custom' | 'created' | 'title' | 'type';
 /** A sort direction. */
 export type SortDir = 'asc' | 'desc';
 
-/** The settings in effect. */
+/** Rows on a list page, as Settings offers them. */
+export const PAGE_SIZES = Object.freeze([20, 50, 100] as const);
+export type PageSize = (typeof PAGE_SIZES)[number];
+
+/** The settings in effect (the order last picked, and Settings' tab). */
 export interface Settings {
   defaultSort: SortMode;
   defaultSortDir: SortDir;
+  /** The memo band over a saved page (A1). */
   showMemoBand: boolean;
+  /** The tag memo flags on the upload page and tag edit (A2). */
+  showTagFlags: boolean;
+  /** Double-click (or hold) the navbar save button to save at once. */
+  quickSave: boolean;
+  /** Forum topics and reports save at their latest page and date. */
+  openLatest: boolean;
+  /** Rows on a list page. */
+  pageSize: PageSize;
 }
 
-// The hotkeys are fixed (Resolved 57): there is no Settings window to
-// change them.
+// The hotkeys are fixed (Resolved 57): Settings has no key to change
+// them.
 /** Saves the page being viewed, or edits it if it is saved (PLAN D7). */
 export const SAVE_HOTKEY: Readonly<Hotkey> = Object.freeze({
   code: 'KeyB',
@@ -84,9 +97,12 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   defaultSort: 'custom',
   // Ignored by the custom order, which has a single direction (PLAN D8).
   defaultSortDir: 'desc',
-  // The memo band over a saved page (A1); Help has the box that turns it
-  // off.
+  // Help & Settings' Settings tab turns these off (or the rows up).
   showMemoBand: true,
+  showTagFlags: true,
+  quickSave: true,
+  openLatest: true,
+  pageSize: 20,
 });
 
 /** Sort modes; `dir` is the natural direction a mode starts in. */
@@ -221,6 +237,22 @@ export const ALIAS_CHECK_KEY = 'aliasCheckedAt';
 export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ALIAS_QUERY_MAX_CHARS = 4000;
 export const ALIAS_QUERY_LIMIT = 1000;
+
+/** Danbooru's tag categories (TagCategory.mapping; tag-type-N classes). */
+export const TAG_CATEGORY = Object.freeze({
+  general: 0,
+  artist: 1,
+  copyright: 3,
+  character: 4,
+  meta: 5,
+});
+// Tag memo flags (A2.3): artist names and tag categories Danbooru gave,
+// kept per account in a row of the settings store. An entry older than a
+// week is asked for again (an artist renamed, a tag recategorised); each
+// list keeps its most recent entries only.
+export const TAG_CACHE_KEY = 'tagCache';
+export const TAG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const TAG_CACHE_MAX = 2000;
 
 /** The README, the Help window's "More" (Resolved 58). */
 export const README_URL =
