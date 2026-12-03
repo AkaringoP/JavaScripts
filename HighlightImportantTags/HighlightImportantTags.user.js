@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.1
+// @version      0.3.2
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -85,9 +85,12 @@
     #tag-list li.hit-uploader { background: var(--hit-lock-bg); }
     #tag-list li.hit-open { flex-wrap: wrap; }
     /*
-     * The icon sits over the right end of the row's first line and takes no
-     * room, so no tag wraps and no row grows. Where a tag's first line
-     * reaches that far (.hit-tight), the icon shows only on hover.
+     * The icon sits over the right end of the row's first line, as tall as
+     * that line, and takes no room, so no tag wraps and no row grows. Where
+     * a tag's first line reaches that far (.hit-tight), the icon shows only
+     * on hover. Rows touch and the next row's icon is drawn over this one,
+     * so the touch area grows only sideways: grown up or down, it would
+     * take taps meant for the row above or below.
      */
     #tag-list li[data-tag-name] { position: relative; }
     #tag-list .hit-icon {
@@ -107,7 +110,8 @@
       background: var(--body-background-color, #fff);
       box-shadow: none;
       color: var(--muted-text-color, #777892);
-      line-height: 1;
+      font: inherit;
+      line-height: inherit;
     }
     #tag-list li.hit-community .hit-icon { background: var(--hit-star-bg); }
     #tag-list li.hit-uploader .hit-icon { background: var(--hit-lock-bg); }
@@ -115,7 +119,7 @@
     #tag-list button.hit-icon::before {
       content: "";
       position: absolute;
-      inset: -3px -2px;
+      inset: 0 -2px;
     }
     #tag-list button.hit-icon:hover svg { transform: scale(1.2); }
     #tag-list button.hit-icon:focus-visible {
@@ -127,21 +131,24 @@
     #tag-list li.hit-uploader .hit-icon { color: var(--hit-lock-ink); }
     #tag-list .hit-add,
     #tag-list li.hit-tight .hit-icon { opacity: 0; }
-    #tag-list li:hover .hit-add,
-    #tag-list li.hit-tight:hover .hit-icon,
+    @media (hover: hover) {
+      #tag-list li:hover .hit-add,
+      #tag-list li.hit-tight:hover .hit-icon { opacity: 1; }
+    }
     #tag-list .hit-icon:focus-visible,
     #tag-list li.hit-open .hit-icon { opacity: 1; }
     /*
      * Without hover (phones), empty outlines on every row would read as
      * "all marked", so they show only after "Mark tags" in the first
-     * heading is tapped.
+     * heading is tapped. A tapped row stays :hover on a phone, so nothing
+     * here depends on hover.
      */
     #tag-list .hit-mode { display: none; }
     @media (hover: none) {
       #tag-list .hit-add { opacity: 0; pointer-events: none; }
-      #tag-list.hit-editing .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
-      #tag-list button.hit-icon::before { inset: -8px -6px; }
+      #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
+      #tag-list button.hit-icon::before { inset: 0 -6px; }
       #tag-list h3.hit-mode-host { position: relative; }
       #tag-list .hit-mode {
         position: absolute;

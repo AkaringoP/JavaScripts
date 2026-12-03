@@ -5,6 +5,14 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.2] - 2026-12-03
+
+Script only; the server is unchanged.
+
+### Fixed
+- On phones, tapping the lower part of a mark's icon marked or opened the tag below it: the touch area reached into the next row, which is drawn on top. Each icon is now as tall as its row, and its touch area grows only sideways.
+- On phones, a tapped row kept showing an empty outline outside **Mark tags** that could not be tapped.
+
 ## [0.3.1] - 2026-12-03
 
 Fixes from the security and performance review. Needs the server's migration `0002` and a deploy.

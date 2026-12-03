@@ -350,6 +350,71 @@ test('on a phone, empty outlines appear only after Mark tags is tapped', async (
   await context.close();
 });
 
+/**
+ * Rows whose icon a point at its top, middle or bottom edge does not reach:
+ * [tag, the rows reached instead].
+ */
+function strayIconHits(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll('#tag-list li[data-tag-name]')]
+      .filter(li => li.querySelector(':scope > button.hit-icon'))
+      .map(li => {
+        li.scrollIntoView({block: 'center'});
+        const r = li.querySelector(':scope > button.hit-icon').getBoundingClientRect();
+        const x = r.left + r.width / 2;
+        const reached = [r.top + 1, r.top + r.height / 2, r.bottom - 1].map(
+          y => document.elementFromPoint(x, y)?.closest('li')?.dataset.tagName ?? null,
+        );
+        return [li.dataset.tagName, reached.filter(tag => tag !== li.dataset.tagName)];
+      })
+      .filter(([, stray]) => stray.length > 0),
+  );
+}
+
+test('on a phone, every part of an icon reaches its own row, not the next one', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    mobile: true,
+    viewport: {width: 390, height: 844},
+    state: state([['bow', 'community', 30], ['smile', 'community', 30]]),
+  });
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await strayIconHits(page), []);
+  await context.close();
+});
+
+test('on a desktop, every part of an icon reaches its own row, not the next one', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    state: state([['bow', 'community', 30], ['smile', 'community', 30]]),
+  });
+  assert.deepEqual(await strayIconHits(page), []);
+  await context.close();
+});
+
+test('on a phone, a row left hovered by a tap shows no outline outside Mark tags', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: UPLOADER,
+    store: UPLOADER_TOKEN,
+    mobile: true,
+    viewport: {width: 390, height: 844},
+    state: state([]),
+  });
+  await page.hover('li[data-tag-name="smile"]');
+  await page.waitForTimeout(250);
+  assert.equal(await page.$eval('li[data-tag-name="smile"]', li => li.matches(':hover')), true);
+  const style = () =>
+    page.$eval('li[data-tag-name="smile"] button.hit-icon', e => [getComputedStyle(e).opacity, getComputedStyle(e).pointerEvents]);
+  assert.deepEqual(await style(), ['0', 'none']);
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await style(), ['0.6', 'auto']);
+  await context.close();
+});
+
 test('on a desktop, the Mark tags switch is not shown', async () => {
   const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
   assert.equal(await page.$eval('#tag-list .hit-mode', e => getComputedStyle(e).display), 'none');
