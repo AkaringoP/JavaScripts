@@ -69,16 +69,19 @@ import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
-import {readTargetState} from './model/page-state';
+import {hasNewItems, isWatchDue, readTargetState} from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
+import {checkWatches, startWatching} from './features/watch-check';
 import {
+  claimWatchCheck,
   keepAlias,
   listPageStates,
   recordAliases,
   recordChecks,
+  recordWatchCheck,
 } from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
@@ -163,7 +166,9 @@ if (import.meta.env.MODE === 'test') {
     canHoldWatch,
     checkCurrentPage,
     checkPageStates,
+    checkWatches,
     claimDailyCheck,
+    claimWatchCheck,
     clampMemo,
     classify,
     countJsonValues,
@@ -182,6 +187,8 @@ if (import.meta.env.MODE === 'test') {
     getCurrentUser,
     getPageByUrl,
     getSettings,
+    hasNewItems,
+    isWatchDue,
     knownCategories,
     initNavItem,
     keepAlias,
@@ -209,6 +216,7 @@ if (import.meta.env.MODE === 'test') {
     readTargetState,
     recordAliases,
     recordChecks,
+    recordWatchCheck,
     renumberAll,
     reorderPage,
     requestToPromise,
@@ -221,6 +229,7 @@ if (import.meta.env.MODE === 'test') {
     sortOrderBetween,
     sortPages,
     splitTagInput,
+    startWatching,
     suggestTitle,
     tagFromSavedUrl,
     targetOf,

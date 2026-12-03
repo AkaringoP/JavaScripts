@@ -27,6 +27,16 @@ async function stateOf(pfp, id) {
   return plain((await pfp.probe('listPageStates')(1)).get(id) || null);
 }
 
+/**
+ * A page's watch state without the time of its latest check, which
+ * watching sets to the moment it started (C.3).
+ */
+async function watchOf(pfp, id) {
+  const {checkedAt, ...rest} = (await stateOf(pfp, id)).watch;
+  assert.ok(Number.isFinite(checkedAt), 'watching counts as a check');
+  return rest;
+}
+
 /** One stored record, in the test's realm. */
 async function recordOf(pfp, id) {
   return (await storedRecords(pfp)).find((record) => record.id === id);
@@ -42,14 +52,17 @@ test('watching starts with this device\'s starting point', async () => {
   const record = await recordOf(pfp, search.id);
   assert.equal(record.watch, true);
   assert.ok(record.updatedAt > search.updatedAt, 'syncs like an edit');
-  assert.deepEqual(await stateOf(pfp, search.id),
-      {id: search.id, userId: 1, watch: {seenId: 12682413}});
+  const started = await stateOf(pfp, search.id);
+  assert.ok(started.watch.checkedAt >= record.updatedAt - 1000);
+  assert.deepEqual(started,
+      {id: search.id, userId: 1,
+        watch: {seenId: 12682413, checkedAt: started.watch.checkedAt}});
 
   assert.equal(await watch(1, list, 0), 'watching', 'an empty list: 0');
-  assert.deepEqual((await stateOf(pfp, list.id)).watch, {seenId: 0});
+  assert.deepEqual(await watchOf(pfp, list.id), {seenId: 0});
 
   assert.equal(await watch(1, search, 99999999), 'watching');
-  assert.deepEqual((await stateOf(pfp, search.id)).watch,
+  assert.deepEqual(await watchOf(pfp, search.id),
       {seenId: 12682413}, 'watched already: the starting point stays');
   for (const bad of [-1, 1.5, NaN, '5']) {
     await assert.rejects(watch(1, list, bad), /not an item id/);
@@ -112,7 +125,7 @@ test('stopping forgets the starting point and keeps what the checks ' +
   await watch(2, theirs, 9);
   await pfp.probe('recordChecks')(1,
       [{id: checked.id, url: checked.url, check: {checkedAt: 1}}]);
-  assert.deepEqual((await stateOf(pfp, checked.id)).watch, {seenId: 7},
+  assert.deepEqual(await watchOf(pfp, checked.id), {seenId: 7},
       'a daily check keeps the starting point');
 
   const before = await recordOf(pfp, checked.id);
@@ -142,7 +155,7 @@ test('an edit keeps the watch at an address that can be watched, from a ' +
   await pfp.probe('watchPage')(1, other, 8);
   const update = pfp.probe('updatePage');
   assert.equal((await update(1, search.id, {title: 'A'})).watch, true);
-  assert.deepEqual((await stateOf(pfp, search.id)).watch, {seenId: 7},
+  assert.deepEqual(await watchOf(pfp, search.id), {seenId: 7},
       'the same address: the starting point stays');
 
   const moved = plain(await update(1, search.id,

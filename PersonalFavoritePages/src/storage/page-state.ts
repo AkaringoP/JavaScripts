@@ -1,11 +1,15 @@
 // The page_state store (feature B): what the daily checks learned about
-// each saved page, keyed by the page's id, and the user's answer to an
-// alias (B.5a). A state follows its page: it goes when the record is
+// each saved page, keyed by the page's id, the user's answer to an alias
+// (B.5a), and where watching it stands (feature C). A state follows its
+// page: it goes when the record is
 // deleted for good and when the page's address changes, since it
 // described the old address. This device's own: never exported.
 import {STORE_PAGE_STATE, STORE_PAGES} from '../config';
 import {isPlainObject} from '../model/json';
 import {
+  hasNewItems,
+  isSeenId,
+  isWatchDue,
   readTargetState,
   readWatchState,
   readWikiAlias,
@@ -14,12 +18,12 @@ import {
   type TargetState,
   type WatchState,
 } from '../model/page-state';
-import {isActive, type PageRecord} from '../model/record';
+import {isActive, isWatched, type PageRecord} from '../model/record';
 import type {UserId} from '../model/user';
 import {requestToPromise, withStore, withStores} from './db';
 
 /** A saved page, at the address something was learned about. */
-interface Located {
+export interface Located {
   id: string;
   /** The address that was checked. */
   url: string;
@@ -91,8 +95,9 @@ export async function getPageState(
  * or a removal made while Danbooru was being asked wins.
  * @param userId
  * @param items
- * @param change The new state, from the stored one (or an empty one),
- *     and whether what it says changed; null leaves it as it is.
+ * @param change The new state, from the stored one (or an empty one)
+ *     and the page, and whether what it says changed; null leaves it as
+ *     it is.
  * @return The ids of pages whose state says something new.
  */
 function changeStates<T extends Located>(
@@ -101,6 +106,7 @@ function changeStates<T extends Located>(
   change: (
     before: PageState,
     item: T,
+    record: PageRecord,
   ) => {after: PageState; changed: boolean} | null,
 ): Promise<string[]> {
   return withStores(
@@ -124,7 +130,7 @@ function changeStates<T extends Located>(
             await requestToPromise(states.get(item.id)),
             userId,
           ) || {id: item.id, userId};
-          const next = change(before, item);
+          const next = change(before, item, record);
           if (!next) return false;
           await requestToPromise(states.put(next.after));
           return next.changed;
@@ -234,4 +240,109 @@ export async function putWatchState(
   } else {
     await requestToPromise(store.delete(id));
   }
+}
+
+/** What claimWatchCheck answers. */
+export type WatchClaim<T extends Located> =
+  /** This tab asks about the page now. */
+  | {page: T}
+  /** A page is due, but another check was claimed too recently. */
+  | {waitMs: number}
+  /** No page is due. */
+  | null;
+
+/**
+ * Claims the next watched page to ask Danbooru about (feature C), in one
+ * transaction, so of two tabs only one asks: the due page checked least
+ * recently (never checked first, then in the order given), its
+ * `checkedAt` set to now. A failed check leaves the claim, so the page
+ * is asked about again a check interval later.
+ * @param userId
+ * @param pages The pages this tab would ask about, at their addresses;
+ *     one that is no longer watched there is passed over.
+ * @param now
+ * @param gapMs The least time since the last claim among `pages`, which
+ *     keeps a browser's tabs together at one request per gap.
+ * @param claimed Ids of pages this round claimed already: they count for
+ *     the gap but are not claimed again, even when a clock set back
+ *     during the round makes them due.
+ */
+export function claimWatchCheck<T extends Located>(
+  userId: UserId,
+  pages: readonly T[],
+  now: number,
+  gapMs: number,
+  claimed: ReadonlySet<string> = new Set(),
+): Promise<WatchClaim<T>> {
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (records, states): Promise<WatchClaim<T>> => {
+      const found = await Promise.all(
+        pages.map(async page => {
+          const record: PageRecord | undefined = await requestToPromise(
+            records.get(page.id),
+          );
+          if (
+            !record ||
+            record.userId !== userId ||
+            !isActive(record) ||
+            !isWatched(record) ||
+            record.url !== page.url
+          ) {
+            return [];
+          }
+          const state = readPageState(
+            await requestToPromise(states.get(page.id)),
+            userId,
+          );
+          return [{page, watch: state?.watch}];
+        }),
+      );
+      const live = found.flat();
+      const due = live
+        .filter(
+          ({page, watch}) => !claimed.has(page.id) && isWatchDue(watch, now),
+        )
+        .sort((a, b) => (a.watch?.checkedAt ?? 0) - (b.watch?.checkedAt ?? 0));
+      if (!due.length) return null;
+      const last = Math.max(
+        0,
+        ...live
+          .map(({watch}) => watch?.checkedAt ?? 0)
+          .filter(time => time <= now),
+      );
+      if (now - last < gapMs) return {waitMs: gapMs - (now - last)};
+      const {page, watch} = due[0];
+      await putWatchState(states, userId, page.id, {...watch, checkedAt: now});
+      return {page};
+    },
+  );
+}
+
+/**
+ * Stores the newest item a check found, while the page is still watched
+ * at the address that was asked about. A page with no starting point
+ * takes it as its starting point, so nothing shows as new (decision 4).
+ * @param userId
+ * @param page
+ * @param topId The newest item's id, 0 when the list was empty.
+ * @return Whether the page's having new items changed.
+ */
+export async function recordWatchCheck(
+  userId: UserId,
+  page: Located,
+  topId: number,
+): Promise<boolean> {
+  if (!isSeenId(topId)) throw new Error('not an item id');
+  const changed = await changeStates(userId, [page], (before, _, record) => {
+    if (!isWatched(record)) return null;
+    const watch: WatchState = before.watch ?? {};
+    const after: WatchState = {...watch, seenId: watch.seenId ?? topId, topId};
+    return {
+      after: {...before, watch: after},
+      changed: hasNewItems(watch) !== hasNewItems(after),
+    };
+  });
+  return changed.length > 0;
 }

@@ -35,11 +35,20 @@ export const ENTRY_LIMIT = 10000;
 /** The error savePage and applyImport throw at ENTRY_LIMIT. */
 export const FULL_ERROR = 'list full';
 /**
- * Post searches and lists one account can watch for new items (feature
- * C): each costs a request every ten minutes while the list or the panel
- * is open. Forum topics are not counted.
+ * Pages one account can watch for new items (feature C): each costs a
+ * request at most every ten minutes, when the list or the panel opens.
+ * Forum topics are not counted.
  */
 export const WATCH_LIMIT = 30;
+/** How often each watched page is asked about, per browser. */
+export const WATCH_CHECK_INTERVAL_MS = 10 * 60 * 1000;
+/** The least time between two watch checks, across a browser's tabs. */
+export const WATCH_REQUEST_GAP_MS = 1000;
+/**
+ * Items asked for when a watch is turned on, to see they come newest
+ * first (decision 2's second safeguard).
+ */
+export const WATCH_START_SAMPLE = 20;
 /** Gap between neighbouring sortOrder values (PLAN D8). */
 export const SORT_STEP = 1000;
 /** Tombstones older than this are purged (PLAN D1-6). */

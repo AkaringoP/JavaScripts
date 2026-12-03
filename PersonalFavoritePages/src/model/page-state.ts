@@ -2,7 +2,7 @@
 // page_state store keeps it under the page's id (storage/page-state.ts).
 // Also the user's answer to an alias: what this device remembers about a
 // page that no other device needs.
-import {BUR_STATUSES, type BurStatus} from '../config';
+import {BUR_STATUSES, WATCH_CHECK_INTERVAL_MS, type BurStatus} from '../config';
 import {isPlainObject} from './json';
 import type {UserId} from './user';
 
@@ -49,9 +49,15 @@ export interface WikiAlias {
 export interface WatchState {
   /**
    * The id of the newest item seen here, 0 when there was none; only
-   * ever grows.
+   * ever grows. Absent until the first check or visit sets it: a watch
+   * that came from another device, or a page whose address changed,
+   * starts quietly (decision 4).
    */
-  seenId: number;
+  seenId?: number;
+  /** The id of the newest item the last check found, 0 for none. */
+  topId?: number;
+  /** When this device last asked Danbooru, or claimed the asking. */
+  checkedAt?: number;
 }
 
 /** One page_state row. */
@@ -116,8 +122,42 @@ export function readWikiAlias(raw: unknown): WikiAlias | undefined {
  * @param raw
  */
 export function readWatchState(raw: unknown): WatchState | undefined {
-  if (!isPlainObject(raw) || !isSeenId(raw.seenId)) return undefined;
-  return {seenId: raw.seenId};
+  if (!isPlainObject(raw)) return undefined;
+  const watch: WatchState = {};
+  if (isSeenId(raw.seenId)) watch.seenId = raw.seenId;
+  if (isSeenId(raw.topId)) watch.topId = raw.topId;
+  if (Number.isFinite(raw.checkedAt)) watch.checkedAt = raw.checkedAt as number;
+  return Object.keys(watch).length ? watch : undefined;
+}
+
+/**
+ * @param watch
+ * @return Whether the last check found an item newer than the newest
+ *     seen here.
+ */
+export function hasNewItems(watch: WatchState | undefined): boolean {
+  return (
+    watch?.seenId !== undefined &&
+    watch.topId !== undefined &&
+    watch.topId > watch.seenId
+  );
+}
+
+/**
+ * @param watch
+ * @param now
+ * @return Whether a watched page is due for a check: never checked here,
+ *     checked WATCH_CHECK_INTERVAL_MS ago or more, or at a time ahead of
+ *     now (a clock set back since).
+ */
+export function isWatchDue(
+  watch: WatchState | undefined,
+  now: number,
+): boolean {
+  const last = watch?.checkedAt;
+  return (
+    last === undefined || last > now || now - last >= WATCH_CHECK_INTERVAL_MS
+  );
 }
 
 /**

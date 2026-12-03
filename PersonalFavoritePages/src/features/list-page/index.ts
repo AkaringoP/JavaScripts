@@ -20,6 +20,7 @@ import {openHelpDialog} from '../help';
 import {initImportDrop, openImportDialog} from '../import/dialog';
 import {openSaveDialog} from '../save-dialog';
 import {checkPageStates} from '../page-status';
+import {checkWatches} from '../watch-check';
 import {titleBeforeList} from './title';
 import {createListView} from './view';
 
@@ -78,7 +79,9 @@ export async function initListPage(user: User | null): Promise<void> {
     purgeTombstones(user.id).catch(err =>
       console.warn(LOG_PREFIX, 'tombstone purge failed', err),
     );
-    void checkPageStates(user);
+    // The day's checks first, so a wiki page moved on to a new tag is
+    // watched at its new address.
+    void checkPageStates(user).then(() => checkWatches(user));
     await view.reload();
   } catch (err) {
     // A list that could not be drawn says so, instead of a blank page

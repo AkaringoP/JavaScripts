@@ -261,7 +261,8 @@ export type WatchOutcome = 'watching' | 'gone' | 'unwatchable' | 'full';
 
 /**
  * Starts watching a saved post search or list for new items (feature C),
- * with the newest item Danbooru gave as this device's starting point.
+ * with the newest item Danbooru gave as this device's starting point;
+ * that request counts as the page's latest check here.
  * One transaction: the page must still be the account's, not removed and
  * at the address that was asked about, and the account watches at most
  * WATCH_LIMIT pages. A page watched already keeps its starting point.
@@ -299,7 +300,10 @@ export async function watchPage(
       await requestToPromise(
         store.put(withWatch({...record, updatedAt: Date.now()}, true)),
       );
-      await putWatchState(state, userId, record.id, {seenId});
+      await putWatchState(state, userId, record.id, {
+        seenId,
+        checkedAt: Date.now(),
+      });
       return 'watching';
     },
   );

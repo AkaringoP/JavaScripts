@@ -35,6 +35,7 @@ import {
 import {makeIcon} from '../ui/icons';
 import {makeStatusChips} from '../ui/status';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
+import {checkWatches} from './watch-check';
 
 /** For pagehide and bfcache restores: never touches the history. */
 export function closePopover(): void {
@@ -59,6 +60,7 @@ export function openPopover({
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   renderPopover(user, {drawer, focusFilter});
+  void checkWatches(user);
   return true;
 }
 
