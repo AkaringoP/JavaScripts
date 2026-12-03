@@ -70,6 +70,10 @@ If you get emails for new DMails, Danbooru also emails you a copy of it. The cod
 
 The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and two hashes of the IP address (for IPv6, of its first 64 and first 48 bits) made with a key that changes every day, for 30 days, only to limit repeated attempts; a daily job deletes older ones. To count requests it keeps a counter per user id and day, deleted the next day. It does not store names, DMail contents, tokens or which posts anyone viewed.
 
+## Moderation
+
+The server has admins; for now that is only its operator, the author of this script. An admin can remove any mark, undo one user's changes, block a user from marking (the user is shown the reason and how long it lasts) and pause all changes. The limits above do not apply to admins. Admins verify the same way as everyone, and what they change on a post shows in its history under their own user id. They cannot act on your Danbooru account, and the server keeps no IP addresses for them to see. If your marks were removed or you were blocked by mistake, open an issue on GitHub.
+
 ## For the operator
 
 The server is a Cloudflare Worker with a D1 database, in [`server/`](server). Admins are the Danbooru user ids in `server/wrangler.toml` (`ADMIN_USER_IDS`).
