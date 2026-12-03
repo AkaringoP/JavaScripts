@@ -79,10 +79,10 @@ import {
   updatePage,
 } from './storage/pages';
 import {
-  claimAliasCheck,
+  claimDailyCheck,
   getSettings,
   readSettings,
-  restoreAliasCheckTime,
+  restoreDailyCheckTime,
   saveSettings,
 } from './storage/settings';
 import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
@@ -140,7 +140,7 @@ if (import.meta.env.MODE === 'test') {
     applyImport,
     buildMemoIndex,
     checkCurrentPage,
-    claimAliasCheck,
+    claimDailyCheck,
     clampMemo,
     classify,
     countJsonValues,
@@ -182,7 +182,7 @@ if (import.meta.env.MODE === 'test') {
     renumberAll,
     reorderPage,
     requestToPromise,
-    restoreAliasCheckTime,
+    restoreDailyCheckTime,
     sanitizeUrl,
     savePage,
     saveSettings,

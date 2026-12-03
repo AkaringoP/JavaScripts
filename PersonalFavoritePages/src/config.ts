@@ -235,13 +235,17 @@ export const LATEST_DATE = 'latest';
 export const WIKI_PAGE_PATH = '/wiki_pages/';
 export const WIKI_PAGE_PATTERN = /^\/wiki_pages\/([^/]+)$/;
 export const ALIAS_NOTICE = 'This tag has been aliased to';
-// The list page's daily check of all saved wiki pages (Resolved 51): at
-// most once a day per browser and account, through /tag_aliases.json.
-// Tags go in batches that keep the address well under the usual 8KB
-// request-line limits, and no more than a list search takes
+// The list page's daily checks of the saved pages (Resolved 51, feature
+// B): each kind at most once a day per browser and account. A kind's last
+// time is a settings row of its own, `<kind>CheckedAt:<userId>`, so it
+// never mixes with the settings or travels in an export ('alias' keeps
+// the row v2.1 and older wrote).
+export type DailyCheckKind = 'alias';
+export const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// The alias check (Resolved 51) asks /tag_aliases.json about every saved
+// wiki page. Tags go in batches that keep the address well under the
+// usual 8KB request-line limits, and no more than a list search takes
 // (SEARCH_LIST_MAX) or one response page can hold.
-export const ALIAS_CHECK_KEY = 'aliasCheckedAt';
-export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ALIAS_QUERY_MAX_CHARS = 4000;
 export const ALIAS_QUERY_LIMIT = 1000;
 // The most items Danbooru takes in one list search, like

@@ -1,13 +1,13 @@
-// Settings and the alias-check claim, in the settings store (phase 2,
-// T2.4 #4).
+// Settings and the daily check claims, in the settings store (phase 2,
+// T2.4 #4; feature B).
 import {
-  ALIAS_CHECK_INTERVAL_MS,
-  ALIAS_CHECK_KEY,
+  DAILY_CHECK_INTERVAL_MS,
   DEFAULT_SETTINGS,
   PAGE_SIZES,
   SETTINGS_KEY,
   SORT_MODES,
   STORE_SETTINGS,
+  type DailyCheckKind,
   type PageSize,
   type Settings,
   type SortDir,
@@ -92,44 +92,51 @@ export function saveSettings(partial: Partial<Settings>): Promise<Settings> {
   });
 }
 
+/** @return The settings row key that holds a daily check's last time. */
+function dailyCheckKey(userId: UserId, kind: DailyCheckKind): string {
+  return `${kind}CheckedAt:${userId}`;
+}
+
 /**
- * Claims this browser's daily check of the account's saved wiki pages
- * for aliased tags (Resolved 51): when the last one is a day old, `now`
- * is recorded as its time, in one transaction, so of two tabs opening
- * the list together only one checks (Resolved 60). The time is a row of
- * its own in the settings store, so it never mixes with the settings or
- * travels in an export.
+ * Claims this browser's daily check of one kind for the account
+ * (Resolved 51, feature B): when the last one is a day old, `now` is
+ * recorded as its time, in one transaction, so of two tabs opening the
+ * list together only one checks (Resolved 60). Each kind has its own
+ * time, so one that fails is tried again without the others.
  * @param userId
+ * @param kind
  * @param now
  * @return The last check's time (0 if never) once claimed; null when the
  *     next check is not due yet.
  */
-export function claimAliasCheck(
+export function claimDailyCheck(
   userId: UserId,
+  kind: DailyCheckKind,
   now: number,
 ): Promise<number | null> {
-  const key = `${ALIAS_CHECK_KEY}:${userId}`;
+  const key = dailyCheckKey(userId, kind);
   return withStore(STORE_SETTINGS, 'readwrite', async store => {
     const row = await requestToPromise(store.get(key));
     const last = row && Number.isFinite(row.value) ? row.value : 0;
     // A time ahead of now (a clock set back since) holds nothing up.
-    if (last <= now && now - last < ALIAS_CHECK_INTERVAL_MS) return null;
+    if (last <= now && now - last < DAILY_CHECK_INTERVAL_MS) return null;
     await requestToPromise(store.put({key, value: now}));
     return last;
   });
 }
 
 /**
- * Puts back the time claimAliasCheck replaced, after a failed check, so
+ * Puts back the time claimDailyCheck replaced, after a failed check, so
  * the next list page tries again.
  */
-export async function restoreAliasCheckTime(
+export async function restoreDailyCheckTime(
   userId: UserId,
+  kind: DailyCheckKind,
   time: number,
 ): Promise<void> {
   await withStore(STORE_SETTINGS, 'readwrite', store =>
     requestToPromise(
-      store.put({key: `${ALIAS_CHECK_KEY}:${userId}`, value: time}),
+      store.put({key: dailyCheckKey(userId, kind), value: time}),
     ),
   );
 }

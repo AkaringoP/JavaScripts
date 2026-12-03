@@ -363,25 +363,29 @@ test('settings: only known fields are kept, damage falls back',
   assert.deepEqual(plain(row.value), expected, 'nothing else stored');
 });
 
-test('the daily alias check is claimed once a day per account', async () => {
+test('a daily check is claimed once a day per account and kind',
+    async () => {
   const indexedDB = new IDBFactory();
   const {pfp} = storage({indexedDB});
-  const claim = (now, userId = 1) =>
-    pfp.probe('claimAliasCheck')(userId, now);
+  const claim = (now, userId = 1, kind = 'alias') =>
+    pfp.probe('claimDailyCheck')(userId, kind, now);
   const t = 1_800_000_000_000;
   assert.equal(await claim(t), 0, 'never checked');
   assert.equal(await claim(t + DAY - 1), null, 'not due yet');
   assert.equal(await claim(t + 1, 2), 0, 'each account has its own');
+  assert.equal(await claim(t + 1, 1, 'pool'), 0, 'each kind has its own');
   assert.equal(await claim(t + DAY), t);
   assert.equal(await claim(t - DAY), t + DAY,
       'a clock set back holds nothing up');
-  await pfp.probe('restoreAliasCheckTime')(1, 5);
+  await pfp.probe('restoreDailyCheckTime')(1, 'alias', 5);
+  assert.equal(await claim(t + 2, 1, 'pool'), null,
+      'putting one time back leaves the other kinds');
   assert.equal(await claim(t), 5, 'a failed check puts the time back');
 
   const tabs = [storage({indexedDB}).pfp, storage({indexedDB}).pfp];
   const later = t + 10 * DAY;
   const claims = await Promise.all(tabs.map((tab) =>
-    tab.probe('claimAliasCheck')(1, later)));
+    tab.probe('claimDailyCheck')(1, 'alias', later)));
   assert.equal(claims.filter((value) => value !== null).length, 1,
       'two tabs at once: one checks');
 });
@@ -526,8 +530,9 @@ test('a version 1 database keeps every record and gains page_state',
       assert.deepEqual(await records(), [old, tombstone]);
       assert.deepEqual(await records(2), [other]);
       assert.equal((await pfp.probe('getSettings')()).pageSize, 100);
-      assert.equal(await pfp.probe('claimAliasCheck')(1, Date.now()), null,
-          'the last alias check is still there');
+      assert.equal(
+          await pfp.probe('claimDailyCheck')(1, 'alias', Date.now()), null,
+          'the last alias check is still there, under the same key');
       assert.deepEqual(await schemaOf(indexedDB), SCHEMA_2);
     });
 

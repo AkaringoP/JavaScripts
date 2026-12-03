@@ -20,7 +20,7 @@ import type {UserId} from '../model/user';
 import type {User} from '../model/user';
 import {notifyPagesChanged} from '../registry';
 import {getPageByUrl, listPages, updatePage} from '../storage/pages';
-import {claimAliasCheck, restoreAliasCheckTime} from '../storage/settings';
+import {claimDailyCheck, restoreDailyCheckTime} from '../storage/settings';
 import {countOf} from '../ui/text';
 import {showToast} from '../ui/toast';
 
@@ -98,7 +98,7 @@ export async function checkWikiAliases(user: User): Promise<void> {
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
     // does not check too (and report the moves as "saved already").
-    last = await claimAliasCheck(user.id, Date.now());
+    last = await claimDailyCheck(user.id, 'alias', Date.now());
   } catch (err) {
     console.warn(LOG_PREFIX, 'wiki alias check unavailable', err);
     return;
@@ -138,7 +138,7 @@ export async function checkWikiAliases(user: User): Promise<void> {
   } catch (err) {
     console.warn(LOG_PREFIX, 'wiki alias check failed', err);
     // Try again the next time the list opens.
-    restoreAliasCheckTime(user.id, last).catch(() => {});
+    restoreDailyCheckTime(user.id, 'alias', last).catch(() => {});
   }
 }
 
