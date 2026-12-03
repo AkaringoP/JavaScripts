@@ -123,17 +123,65 @@ test('comments only when Danbooru lists them by comment', () => {
   }
 });
 
-test('pages that are not lists cannot be watched', () => {
-  for (const path of [
-    '/posts/1', '/wiki_pages/touhou', '/forum_topics/1', '/pools/1',
-    '/artists/1', '/users/1', '/comments/1', '/posts.json?tags=touhou',
-    '/static/site_map', '/profile',
-  ]) {
-    assert.equal(problem(stored(path)), PROBLEMS.notList, path);
-  }
-  assert.equal(pfp.probe('canHoldWatch')(stored('/posts?tags=a')), true);
-  assert.equal(pfp.probe('canHoldWatch')(stored('/tags')), false);
-});
+test('a tag\'s wiki or artist page can be watched; other pages cannot',
+    () => {
+      for (const path of [
+        '/wiki_pages/touhou', '/wiki_pages/Hatsune Miku', '/wiki_pages/re:zero',
+        '/wiki_pages/list', '/artists/1',
+      ]) {
+        assert.equal(problem(stored(path)), null, path);
+      }
+      for (const path of [
+        '/wiki_pages/help:api', '/wiki_pages/Help:Home', '/wiki_pages/howto:tag',
+        '/wiki_pages/about:danbooru', '/wiki_pages/api:posts',
+        '/wiki_pages/template:x', '/wiki_pages/tag_group:hair_color',
+        '/wiki_pages/pool_group:x', '/wiki_pages/list_of_animals',
+        '/wiki_pages/123',
+      ]) {
+        assert.equal(problem(stored(path)), PROBLEMS.notTag, path);
+      }
+      for (const path of [
+        '/posts/1', '/forum_topics/1', '/forum_posts/1', '/pools/1',
+        '/users/1', '/comments/1', '/posts.json?tags=touhou',
+        '/wiki_pages/touhou.json', '/static/site_map', '/profile',
+      ]) {
+        assert.equal(problem(stored(path)), PROBLEMS.notList, path);
+      }
+      assert.equal(pfp.probe('canHoldWatch')(stored('/posts?tags=a')), true);
+      assert.equal(pfp.probe('canHoldWatch')(stored('/wiki_pages/a')), true);
+      assert.equal(pfp.probe('canHoldWatch')(stored('/tags')), false);
+    });
+
+test('a wiki or artist page is watched through the posts with its tag',
+    () => {
+      const search = pfp.probe('watchedSearchUrl');
+      const sanitize = pfp.probe('sanitizeUrl');
+      for (const [path, name, want] of [
+        ['/posts?tags=touhou&page=2', undefined, '/posts?tags=touhou&page=2'],
+        ['/comments?group_by=comment', undefined,
+          '/comments?group_by=comment'],
+        ['/wiki_pages/Hatsune Miku', undefined, '/posts?tags=hatsune_miku'],
+        ['/wiki_pages/re:zero', undefined, '/posts?tags=re:zero'],
+        ['/wiki_pages/c%2B%2B', undefined, '/posts?tags=c%2B%2B'],
+        ['/wiki_pages/a%26b', 'ignored', '/posts?tags=a%26b'],
+        ['/artists/1', 'ningen_mame', '/posts?tags=ningen_mame'],
+        ['/artists/1', undefined, null],
+        ['/artists/1', '', null],
+        ['/artists/1', 'two words', null],
+        ['/wiki_pages/help:api', undefined, null],
+        ['/pools/1', undefined, null],
+        ['/tags', undefined, null],
+      ]) {
+        const url = search(stored(path), name);
+        assert.equal(url, want === null ? null : sanitize(at(want)).url,
+            `${path} ${name}`);
+      }
+      const posts = search(stored('/wiki_pages/c%2B%2B'));
+      assert.equal(new URL(posts).searchParams.get('tags'), 'c++',
+          'a + in a tag stays a +');
+      assert.equal(pfp.probe('newItemsUrl')(posts, 9),
+          sanitize(at('/posts?tags=c%2B%2B+id:>9')).url);
+    });
 
 test('the check asks for the newest ids, from the first page', () => {
   const check = pfp.probe('watchCheckUrl');

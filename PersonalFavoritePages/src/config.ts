@@ -261,6 +261,20 @@ export const POST_ORDER_METATAG_PATTERN =
   /^[-~(]*(order|ordfav|ordvote|ordfavgroup|ordpool|random):(.*)$/i;
 /** What Danbooru reads as true in a parameter (`String#truthy?`). */
 export const TRUTHY_PATTERN = /^(?:true|t|yes|y|on|1)$/i;
+/**
+ * Wiki pages that are not about a tag (`WikiPage::META_WIKIS`,
+ * danbooru/danbooru `03c4210`): they cannot be watched for new posts.
+ */
+export const META_WIKI_PREFIXES: readonly string[] = [
+  'list_of_',
+  'tag_group:',
+  'pool_group:',
+  'howto:',
+  'about:',
+  'help:',
+  'template:',
+  'api:',
+];
 
 export const TITLE_SUFFIX_PATTERN = /\s*\|\s*Danbooru\s*$/;
 

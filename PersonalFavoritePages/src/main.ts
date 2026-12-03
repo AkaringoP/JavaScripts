@@ -22,6 +22,7 @@ import {
   newItemsUrl,
   WATCH_PROBLEMS,
   watchCheckUrl,
+  watchedSearchUrl,
   watchProblem,
 } from './model/watch';
 import {runDocumentStart} from './boot/document-start';
@@ -229,6 +230,7 @@ if (import.meta.env.MODE === 'test') {
     watchCheckUrl,
     watchPage,
     watchProblem,
+    watchedSearchUrl,
     withLatest,
     wikiTagOf,
     withStore,

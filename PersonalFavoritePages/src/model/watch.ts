@@ -1,18 +1,25 @@
 // Feature C: which saved pages can be watched for new items, and the
 // addresses that ask Danbooru about them (danbooru/danbooru `03c4210`,
-// checked on danbooru.donmai.us in C.0).
+// checked on danbooru.donmai.us in C.0). A post search or list is
+// watched itself; a tag's wiki page or an artist's page through the
+// posts with its tag (user decision 2026-12-03).
 import {
+  META_WIKI_PREFIXES,
   POST_ORDER_METATAG_PATTERN,
   POST_SEARCH_PATTERN,
   SITE_ORIGIN,
   TRUTHY_PATTERN,
   WATCHABLE_LISTS,
 } from '../config';
+import {wikiTagOf} from './target';
 import {classify, SanitizedUrl, sanitizeUrl} from './url';
 
 /** Why a page cannot be watched (shown next to the switch). */
 export const WATCH_PROBLEMS = Object.freeze({
-  notList: 'Only post searches and lists can be watched.',
+  notList:
+    'Only post searches, lists, and the wiki or artist page of a tag ' +
+    'can be watched.',
+  notTag: 'This wiki page is not about a tag.',
   notById: 'This list is not in the order its items were made.',
   order: 'Only the newest-first order can be watched.',
   random: 'A random pick cannot be watched.',
@@ -56,13 +63,28 @@ function postOrderProblem(tags: string): string | null {
 }
 
 /**
- * Why a saved page cannot be watched for new items, if it cannot: only a
- * post search or a list in WATCHABLE_LISTS, newest first.
+ * @param url A stored address.
+ * @return The tag a wiki page is about, or '' when it is no tag's page:
+ *     a page by id (`/wiki_pages/123`) or a meta wiki (`help:`…).
+ */
+function watchedTagOf(url: string): string {
+  const path = new URL(url, SITE_ORIGIN).pathname;
+  const tag = wikiTagOf(url);
+  if (!tag || /^\/wiki_pages\/\d+$/.test(path)) return '';
+  return META_WIKI_PREFIXES.some(prefix => tag.startsWith(prefix)) ? '' : tag;
+}
+
+/**
+ * Why a saved page cannot be watched for new items, if it cannot: a post
+ * search or a list in WATCHABLE_LISTS, newest first, or a tag's wiki or
+ * artist page.
  * @param url A stored address.
  * @return Null when it can be watched; otherwise one of WATCH_PROBLEMS.
  */
 export function watchProblem(url: string): string | null {
   const type = classify(url);
+  if (type === 'artist') return null;
+  if (type === 'wiki') return watchedTagOf(url) ? null : WATCH_PROBLEMS.notTag;
   if (type !== 'post-search' && type !== 'list') return WATCH_PROBLEMS.notList;
   const {path, params} = parse(url);
   if (type === 'post-search') {
@@ -105,9 +127,45 @@ export function canHoldWatch(url: string): boolean {
 }
 
 /**
+ * @param tag A tag name.
+ * @return The search for the posts with it, through the save gate.
+ */
+function postsWith(tag: string): SanitizedUrl {
+  const address = new URL('/posts', SITE_ORIGIN);
+  address.searchParams.set('tags', tag);
+  const checked = sanitizeUrl(address.href);
+  if (!checked.ok) throw new Error(`not savable: ${checked.reason}`);
+  return checked.url;
+}
+
+/**
+ * The post search or list whose new items a watched page shows: the page
+ * itself, or for a tag's wiki or artist page the posts with its tag
+ * (Danbooru reads an aliased tag in a search as the tag it is aliased to,
+ * `PostQuery#replace_aliases`).
+ * @param url A stored address that can be watched.
+ * @param artistName An artist page's name, which its address lacks.
+ * @return The address, or null for an artist page whose name is not known
+ *     and for a page that cannot be watched.
+ */
+export function watchedSearchUrl(
+  url: string,
+  artistName?: string,
+): SanitizedUrl | null {
+  if (!canHoldWatch(url)) return null;
+  const type = classify(url);
+  if (type === 'wiki') return postsWith(watchedTagOf(url));
+  if (type === 'artist') {
+    return artistName && !/\s/.test(artistName) ? postsWith(artistName) : null;
+  }
+  const checked = sanitizeUrl(url);
+  return checked.ok ? checked.url : null;
+}
+
+/**
  * The address that asks Danbooru for the ids of a watched page's newest
  * items: its JSON, from the first page, newest first.
- * @param url A stored address that can be watched.
+ * @param url A post search or list (watchedSearchUrl).
  * @param limit How many items.
  * @return An absolute address, its query percent-encoded (Danbooru's
  *     front refuses a bare `<` or `>`).
@@ -128,7 +186,7 @@ export function watchCheckUrl(url: string, limit: number): string {
  * The page with only the items after `seenId`: `id:>N` added to a post
  * search (`id:` is outside the tag limit), `search[id_gt]=N` to a list
  * (alongside any `search[id]` of the page's own). From the first page.
- * @param url A stored address that can be watched.
+ * @param url A post search or list (watchedSearchUrl).
  * @param seenId The last item seen.
  * @return The address, through the save gate.
  */

@@ -62,7 +62,7 @@ test('watching is refused for a page that changed, is not the ' +
   const pfp = blank();
   const [edited, removed, theirs, wiki, topic] = await seed(pfp, [
     {url: '/posts?tags=a'}, {url: '/posts?tags=b'},
-    {url: '/posts?tags=c', userId: 2}, {url: '/wiki_pages/touhou'},
+    {url: '/posts?tags=c', userId: 2}, {url: '/wiki_pages/help:api'},
     {url: '/forum_topics/1'},
   ]);
   await pfp.probe('updatePage')(1, edited.id, {url: at('/posts?tags=aa')});
@@ -152,7 +152,9 @@ test('an edit keeps the watch at an address that can be watched, from a ' +
       'the next check takes a new starting point');
 
   const wiki = plain(await update(1, other.id, {url: at('/wiki_pages/b')}));
-  assert.equal('watch' in wiki, false, 'a wiki page cannot be watched');
+  assert.equal(wiki.watch, true, 'a tag\'s wiki page: its posts');
+  const pool = plain(await update(1, other.id, {url: at('/pools/5')}));
+  assert.equal('watch' in pool, false, 'a pool cannot be watched');
   assert.equal(await stateOf(pfp, other.id), null);
   pfp.close();
 });
@@ -311,10 +313,10 @@ test('Sync: a removal, or an address that cannot be watched, is never ' +
   assert.equal('watch' in record, false);
   assert.equal(state.watch, undefined, 'the starting point goes with it');
 
-  const wiki = `${SITE}/wiki_pages/touhou`;
+  const pool = `${SITE}/pools/9`;
   const {records} = await syncOver({},
-      [entry({id: 'page-0009', url: wiki, type: 'wiki', watch: true})]);
-  const added = records.find((r) => r.url === wiki);
+      [entry({id: 'page-0009', url: pool, type: 'pool', watch: true})]);
+  const added = records.find((r) => r.url === pool);
   assert.equal('watch' in added, false);
 });
 
