@@ -601,14 +601,11 @@ test('on a phone, a row left hovered by a tap shows no outline outside Mark tags
   await context.close();
 });
 
-/** Taps the middle of a row's icon, whatever answers there. */
+const MARK_TAGS_HINT = 'To change marks, tap "Mark tags" at the top of the tag list.';
+
+/** Taps a row's icon on a phone. */
 async function tapIcon(page, tag) {
-  const at = await page.$eval(`li[data-tag-name="${tag}"] .hit-icon`, b => {
-    b.scrollIntoView({block: 'center'});
-    const r = b.getBoundingClientRect();
-    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
-  });
-  await page.touchscreen.tap(at.x, at.y);
+  await page.tap(`li[data-tag-name="${tag}"] button.hit-icon`);
   await page.waitForTimeout(150);
 }
 
@@ -625,12 +622,15 @@ test('on a phone, a marked icon acts only in Mark tags', async () => {
   await tapIcon(page, 'smile');
   assert.deepEqual(await writes(page), []);
   assert.deepEqual((await marked(page)).map(m => m[0]), ['smile']);
+  assert.equal(await page.textContent('.hit-toast'), MARK_TAGS_HINT);
 
+  await page.evaluate(() => document.querySelector('.hit-toast').remove());
   await page.tap('#tag-list .hit-mode');
   await page.waitForTimeout(250);
   await tapIcon(page, 'smile');
   assert.deepEqual(await writes(page), [{op: 'remove', tag: 'smile'}]);
   assert.deepEqual(await marked(page), []);
+  assert.equal(await page.locator('.hit-toast').count(), 0);
   await context.close();
 });
 
@@ -644,10 +644,16 @@ test('on a phone, the uploader opens a mark menu only in Mark tags', async () =>
   });
   await tapIcon(page, 'blush');
   assert.equal(await page.locator('.hit-menu').count(), 0);
+  assert.deepEqual(await writes(page), []);
+  assert.deepEqual((await marked(page)).map(m => m[0]), ['blush']);
+  assert.equal(await page.textContent('.hit-toast'), MARK_TAGS_HINT);
+
+  await page.evaluate(() => document.querySelector('.hit-toast').remove());
   await page.tap('#tag-list .hit-mode');
   await page.waitForTimeout(250);
   await tapIcon(page, 'blush');
   assert.equal(await page.locator('.hit-menu').count(), 1);
+  assert.equal(await page.locator('.hit-toast').count(), 0);
   await context.close();
 });
 
@@ -659,6 +665,7 @@ test('on a desktop, a marked icon acts without Mark tags', async () => {
   });
   await clickTag(page, 'smile');
   assert.deepEqual(await writes(page), [{op: 'remove', tag: 'smile'}]);
+  assert.equal(await page.locator('.hit-toast').count(), 0);
   await context.close();
 });
 

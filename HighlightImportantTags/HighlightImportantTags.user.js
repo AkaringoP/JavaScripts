@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.6
+// @version      0.3.7
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -164,13 +164,11 @@
      * Without hover (phones), empty outlines on every row would read as
      * "all marked", so they show only after "Mark tags" in the first
      * heading is tapped. A tapped row stays :hover on a phone, so nothing
-     * here depends on hover. Outside Mark tags the marked icons are display
-     * only too: a stray tap would remove someone's mark at once.
+     * here depends on hover.
      */
     #tag-list .hit-mode { display: none; }
     @media (hover: none) {
       #tag-list .hit-add { opacity: 0; pointer-events: none; }
-      #tag-list:not(.hit-editing) button.hit-icon { pointer-events: none; }
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
       #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
@@ -1061,6 +1059,11 @@
    * @param {!Object} counts From summary().
    */
   function onIconClick(tag, mark, counts) {
+    // On phones a stray tap would remove someone's mark at once.
+    if (mark && !page.editing && matchMedia('(hover: none)').matches) {
+      toast('To change marks, tap "Mark tags" at the top of the tag list.');
+      return undefined;
+    }
     if (!mark) {
       if (!viewerIsUploader()) return write(tag, {op: 'add', tag, slot: 'community'});
       if (counts.uploaderHeld < counts.limits.uploader) {

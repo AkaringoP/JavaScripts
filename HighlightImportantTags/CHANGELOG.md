@@ -5,6 +5,13 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.7] - 2026-12-03
+
+Script only; the server is unchanged.
+
+### Changed
+- On phones, tapping a marked tag's icon outside **Mark tags** no longer does nothing without a word: it still changes nothing, and a message says to tap **Mark tags** first.
+
 ## [0.3.6] - 2026-12-03
 
 Fixes from a code review. The server changed and needs a deploy (no migration).
