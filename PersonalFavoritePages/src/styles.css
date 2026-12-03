@@ -189,7 +189,8 @@
   font-size: 0.9em;
 }
 
-/* Help: short sections; the keys are Danbooru's kbd.key. */
+/* Help: a mini wiki, one fold per topic; the keys are Danbooru's
+   kbd.key. */
 .pfp-help {
   display: flex;
   flex-direction: column;
@@ -197,17 +198,27 @@
   font-size: 0.9em;
 }
 
-.pfp-help .pfp-help-section h3 {
-  margin: 0 0 4px;
+.pfp-help .pfp-help-section {
+  border-bottom: 1px solid var(--default-border-color);
+}
+
+.pfp-help .pfp-help-section > summary {
+  padding: 10px 0;
   color: var(--header-color);
-  font-size: 1em;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.pfp-help .pfp-help-section > summary:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
 }
 
 .pfp-help ul {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin: 0;
+  margin: 0 0 10px;
   padding-left: 1.2em;
   list-style: disc;
 }

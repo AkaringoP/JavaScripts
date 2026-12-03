@@ -37,11 +37,27 @@ test('Help opens a dialog with its sections', async () => {
   assert.equal(dialog.querySelector('h2').textContent,
       'Favorite Pages help');
   assert.deepEqual(
-      [...dialog.querySelectorAll('.pfp-help-section h3')]
+      [...dialog.querySelectorAll('.pfp-help-section > summary')]
           .map((h) => h.textContent),
-      ['Saving a page', 'Finding a page', 'Arranging the list',
+      ['Saving a page', 'Finding a page', 'Arranging the list', 'Memos',
         'Other devices and backups', 'Where your list is kept']);
 });
+
+test('Help is a mini wiki: every topic folded, one click to open',
+    async () => {
+      const loaded = await listPage();
+      const dialog = await openHelp(loaded);
+      const topics = [...dialog.querySelectorAll('details.pfp-help-section')];
+      assert.ok(topics.every((topic) => !topic.open), 'all folded at first');
+      const memos = topics.find((topic) =>
+        topic.querySelector('summary').textContent === 'Memos');
+      memos.querySelector('summary').click();
+      assert.equal(memos.open, true);
+      assert.match(memos.textContent, /flag above the related tags/);
+      assert.match(memos.textContent, /Move it here/);
+      assert.ok(dialog.querySelector('input[name=memo-band]')
+          .closest('details') === null, 'the memo band switch stays in view');
+    });
 
 test('the hotkeys are drawn as keys and the entry limit is stated',
     async () => {
