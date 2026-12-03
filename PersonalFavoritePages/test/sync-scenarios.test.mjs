@@ -1,0 +1,277 @@
+/**
+ * Feature E's scenarios across devices and accounts (E.8), the ones the
+ * other sync tests leave out: two devices writing at the same moment, a
+ * removal kept through the retention time, the key Gist found on a later
+ * page of the Gist list, two accounts in one data Gist, no request at all
+ * while sync is off, and Backups read both ways with v2.3.0
+ * (test/fixtures/backup-v2.3.0.json, exported by the published v2.3.0 on
+ * 2026-12-03; it read this build's export of the same pages back, E.8).
+ */
+import {test, after} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {IDBFactory} from 'fake-indexeddb';
+import {
+  LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
+  pageReady, plain, press, seed, settle, storedRecords, waitFor,
+} from './harness.mjs';
+import {FakeGitHub, TOKEN} from './fake-github.mjs';
+
+const opened = [];
+after(async () => {
+  await settle(20);
+  for (const pfp of opened) pfp.close();
+});
+
+const USER = {id: 1, name: 'tester'};
+const DAY = 24 * 60 * 60 * 1000;
+
+function browser() {
+  return {indexedDB: new IDBFactory(), gmValues: new Map()};
+}
+
+/** A page of the browser; `github` answers it (a FakeGitHub or a function). */
+function open(github, device, options = {}) {
+  const pfp = loadScript({
+    github: typeof github === 'function' ? github :
+      (request) => github.handle(request),
+    fetch: async () => jsonResponse([]),
+    ...device,
+    ...options,
+  });
+  opened.push(pfp);
+  return pfp;
+}
+
+/** Turns sync on for `user` as the window does. */
+async function connect(pfp, user = USER) {
+  const result = plain(await pfp.probe('connectAccount')(user, TOKEN,
+      () => false));
+  assert.equal(result.ok, true, JSON.stringify(result));
+  return result;
+}
+
+const sync = (pfp, reason = 'now', user = USER, options = {}) =>
+  pfp.probe('syncAccount')(user, reason, options).then(plain);
+
+const active = async (pfp, userId = 1) =>
+  (await storedRecords(pfp, userId)).filter((r) => !r.deletedAt)
+      .map((r) => r.url.replace(`${SITE}/posts?tags=`, '')).sort();
+
+/** The account's file in the data Gist, as stored (sealed). */
+async function sealedFile(github, device, probe, userId) {
+  const key = JSON.parse(device.gmValues.get('syncKey'));
+  const name = await probe('dataFileName')(key, userId);
+  return github.gists.get(key.dataGistId)?.files.get(name);
+}
+
+// --------------------------------------------------------------------------
+
+test('two devices writing at the same moment: the next syncs keep both ' +
+    'changes', async () => {
+  const github = new FakeGitHub();
+  const a = browser();
+  const b = browser();
+  const one = open(github, a);
+  await seed(one, [{url: '/posts?tags=base'}]);
+  await connect(one);
+  // B answers through a gate: its write waits until A's sync is done.
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  let held = false;
+  const two = open(async (request) => {
+    if (request.method === 'PATCH' && !held) {
+      held = true;
+      await gate;
+    }
+    return github.handle(request);
+  }, b);
+  await connect(two);
+  // Both change their list, then sync at once: B reads, A reads and
+  // writes, B writes over it.
+  await one.probe('savePage')(1, {url: `${SITE}/posts?tags=from_a`,
+    title: 'A'});
+  await two.probe('savePage')(1, {url: `${SITE}/posts?tags=from_b`,
+    title: 'B'});
+  const late = sync(two);
+  await waitFor(() => held);
+  assert.equal((await sync(one)).wrote, true);
+  release();
+  assert.equal((await late).wrote, true);
+  // The file lost A's change; A's next sync writes it again, B's takes it.
+  assert.equal((await sync(one)).wrote, true);
+  await sync(two);
+  await sync(one);
+  assert.deepEqual(await active(one), ['base', 'from_a', 'from_b']);
+  assert.deepEqual(await active(two), ['base', 'from_a', 'from_b']);
+});
+
+test('a page removed on one device stays removed through the retention ' +
+    'time, whatever the other device held', async () => {
+  const github = new FakeGitHub();
+  const a = browser();
+  const b = browser();
+  const old = Date.now() - 400 * DAY;
+  const removed = Date.now() - 300 * DAY;
+  // The same page: removed on A 300 days ago, still saved on B, which
+  // last changed it before that.
+  const one = open(github, a);
+  await seed(one, [{url: '/posts?tags=keep', id: 'keep-0001'},
+    {url: '/posts?tags=gone', id: 'gone-0001', createdAt: old,
+      updatedAt: removed, deletedAt: removed}]);
+  const two = open(github, b);
+  await seed(two, [{url: '/posts?tags=gone', id: 'gone-0001',
+    createdAt: old, updatedAt: old}]);
+  await connect(one);
+  await connect(two);
+  assert.deepEqual(await active(two), ['keep']);
+  // The list page's purge and every later sync keep it removed.
+  const list = open(github, b, {url: LIST_URL,
+    title: 'Page not found | Danbooru', body: danbooruBody(NOT_FOUND)});
+  await pageReady(list);
+  await waitFor(() => list.$('.pfp-list'));
+  await sync(two);
+  await sync(one);
+  assert.deepEqual(await active(one), ['keep']);
+  assert.deepEqual(await active(two), ['keep']);
+  const tombstone = (await storedRecords(two))
+      .find((r) => r.id === 'gone-0001');
+  assert.equal(tombstone.deletedAt, removed, 'the removal travelled');
+});
+
+test('the key Gist is found on a later page of a long Gist list', async () => {
+  const github = new FakeGitHub();
+  const first = open(github, browser());
+  await seed(first, [{url: '/posts?tags=a'}]);
+  await connect(first);
+  // 150 newer Gists: GitHub lists newest first, so the key is on page 2.
+  for (let i = 0; i < 150; i++) {
+    github.seed({files: {[`note-${i}.txt`]: 'x'}});
+  }
+  const before = github.gists.size;
+  const second = open(github, browser());
+  const result = await connect(second);
+  assert.equal(result.made, false);
+  assert.equal(github.gists.size, before, 'no second pair');
+  assert.deepEqual(await active(second), ['a']);
+  assert.ok(github.seen.some((r) => /[?&]page=2\b/.test(r.url)));
+});
+
+test('two accounts in one data Gist: each sync touches its own file and ' +
+    'records only', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  const OTHER = {id: 2, name: 'alt'};
+  const one = open(github, device);
+  await seed(one, [{url: '/posts?tags=mine'}]);
+  await connect(one);
+  const two = open(github, device, {userId: 2, userName: 'alt'});
+  await seed(two, [{url: '/posts?tags=theirs', userId: 2,
+    id: 'theirs-0001'}]);
+  await connect(two, OTHER);
+  const theirFile = await sealedFile(github, device, two.probe, 2);
+  const theirRecords = await storedRecords(two, 2);
+  // Account 1 changes and syncs, twice.
+  await one.probe('savePage')(1, {url: `${SITE}/posts?tags=more`,
+    title: 'M'});
+  assert.equal((await sync(one)).wrote, true);
+  await one.probe('deletePage')(1, (await storedRecords(one, 1))
+      .find((r) => r.url.endsWith('=mine')).id);
+  assert.equal((await sync(one)).wrote, true);
+  assert.equal(await sealedFile(github, device, two.probe, 2), theirFile);
+  assert.deepEqual(await storedRecords(two, 2), theirRecords);
+  // And the other way round.
+  const mine = await sealedFile(github, device, one.probe, 1);
+  await two.probe('savePage')(2, {url: `${SITE}/posts?tags=alt_more`,
+    title: 'AM'});
+  assert.equal((await sync(two, 'now', OTHER)).wrote, true);
+  assert.equal(await sealedFile(github, device, one.probe, 1), mine);
+  assert.deepEqual(await active(one, 1), ['more']);
+  assert.deepEqual(await active(two, 2), ['alt_more', 'theirs']);
+});
+
+/** Walks the script's windows: list page, panel, Export, Import, Settings. */
+async function walk(github, device) {
+  const pfp = open(github, device, {url: LIST_URL,
+    title: 'Page not found | Danbooru', body: danbooruBody(NOT_FOUND)});
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('.pfp-list'));
+  const action = (name) => pfp.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === name).click();
+  const close = async () => {
+    pfp.$$('#pfp-dialog button')
+        .find((b) => ['Cancel', 'Close'].includes(b.textContent)).click();
+    await waitFor(() => pfp.$('#pfp-dialog') === null);
+  };
+  press(pfp, 'KeyL', {shiftKey: true});
+  await waitFor(() => pfp.$('.pfp-popover'));
+  press(pfp, 'Escape');
+  await waitFor(() => pfp.$('.pfp-popover') === null);
+  action('Export');
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  await close();
+  action('Import');
+  await waitFor(() => pfp.$('textarea[name=paste]'));
+  const box = pfp.$('textarea[name=paste]');
+  box.value = JSON.stringify({schema_version: 1,
+    exported_at: new Date().toISOString(), user_id: 1, user_name: 'tester',
+    kind: 'sync', pages: []});
+  box.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
+  await waitFor(() => pfp.$('.pfp-import-counts'));
+  await close();
+  action('Help & Settings');
+  await waitFor(() => pfp.$('#pfp-tab-settings'));
+  pfp.$('#pfp-tab-settings').click();
+  await waitFor(() => pfp.$('.pfp-sync-setting button'));
+  await close();
+  await pfp.probe('savePage')(1, {url: `${SITE}/posts?tags=walk`,
+    title: 'W'});
+  await settle(30);
+  return pfp;
+}
+
+test('sync off sends nothing to GitHub, never turned on or turned off',
+    async () => {
+      const github = new FakeGitHub();
+      const never = browser();
+      const page = await walk(github, never);
+      assert.equal(page.gmRequests.length, 0);
+      assert.equal(github.seen.length, 0);
+      // Turned on, then off.
+      const device = browser();
+      const setup = open(github, device);
+      await seed(setup, [{url: '/posts?tags=a'}]);
+      await connect(setup);
+      await setup.probe('turnOffSync')(USER);
+      const after = await walk(github, device);
+      assert.equal(after.gmRequests.length, 0);
+    });
+
+// --------------------------------------------------------------------------
+// Backups and v2.3.0
+
+const V23 = JSON.parse(readFileSync(
+    new URL('./fixtures/backup-v2.3.0.json', import.meta.url), 'utf8'));
+
+test('a v2.3.0 Backup is read as this account\'s, and this build writes ' +
+    'the same file for the same pages', async () => {
+  const pfp = open(new FakeGitHub(), browser(), {url: `${SITE}/static/blank`});
+  await pageReady(pfp);
+  const parsed = plain(pfp.probe('parseImport')(JSON.stringify(V23), USER));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.mode, 'sync');
+  assert.equal(parsed.pages.length, V23.pages.length);
+  assert.deepEqual(parsed.invalid ?? {}, {});
+  // The same records here export as v2.3.0 exported them.
+  await seed(pfp, V23.pages.map(({type, ...page}) => ({
+    ...page, url: page.url.slice(SITE.length),
+    tagMemo: page.tagMemo ? undefined : false,
+    watch: page.watch || undefined,
+  })));
+  const records = await pfp.probe('listAllRecords')(1);
+  const mine = plain(pfp.probe('exportData')(USER, records,
+      {kind: 'sync', includeMemos: true}));
+  assert.deepEqual(Object.keys(mine).sort(), Object.keys(V23).sort());
+  assert.deepEqual(mine.pages, V23.pages);
+  assert.equal(mine.schema_version, V23.schema_version);
+});

@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "exported_at": "2026-12-03T18:18:07.167Z",
+  "user_id": 1,
+  "user_name": "tester",
+  "kind": "sync",
+  "pages": [
+    {
+      "id": "seed-0000",
+      "url": "https://danbooru.donmai.us/wiki_pages/help:home",
+      "title": "Help",
+      "memo": "",
+      "type": "wiki",
+      "sortOrder": 0,
+      "pinned": true,
+      "tagMemo": true,
+      "watch": false,
+      "createdAt": 1793491200000,
+      "updatedAt": 1793491200000,
+      "deletedAt": null
+    },
+    {
+      "id": "seed-0001",
+      "url": "https://danbooru.donmai.us/posts?tags=touhou",
+      "title": "Touhou",
+      "memo": "weekly ",
+      "type": "post-search",
+      "sortOrder": 1000,
+      "pinned": false,
+      "tagMemo": true,
+      "watch": true,
+      "createdAt": 1793491201000,
+      "updatedAt": 1793491201000,
+      "deletedAt": null
+    },
+    {
+      "id": "seed-0002",
+      "url": "https://danbooru.donmai.us/wiki_pages/kantoku",
+      "title": "Kantoku",
+      "memo": "artist memo",
+      "type": "wiki",
+      "sortOrder": 2000,
+      "pinned": false,
+      "tagMemo": false,
+      "watch": false,
+      "createdAt": 1793491202000,
+      "updatedAt": 1793491202000,
+      "deletedAt": null
+    },
+    {
+      "id": "seed-0003",
+      "url": "https://danbooru.donmai.us/pools/5",
+      "title": "Pool",
+      "memo": "",
+      "type": "pool",
+      "sortOrder": 3000,
+      "pinned": false,
+      "tagMemo": true,
+      "watch": false,
+      "createdAt": 1793491203000,
+      "updatedAt": 1796235486870,
+      "deletedAt": 1796235486870
+    }
+  ]
+}
