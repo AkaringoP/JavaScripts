@@ -5,6 +5,13 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.4] - 2026-12-03
+
+Script only; the server is unchanged.
+
+### Changed
+- The line between a tag and its icon is dashed, with longer dashes and wider gaps (12px dashes with round ends, 4px apart) instead of dense dots.
+
 ## [0.3.3] - 2026-12-03
 
 Script only; the server is unchanged.

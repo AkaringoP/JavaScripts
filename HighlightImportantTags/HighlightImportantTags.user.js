@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.3
+// @version      0.3.4
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -54,10 +54,17 @@
   /** Waits before asking the backend again with the same DMail. */
   const VERIFY_RETRY_MS = [2000, 5000, 15000];
   const TOAST_MS = 5000;
-  /** Space on each side of the dotted line between a tag and its icon. */
+  /** Space on each side of the dashed line between a tag and its icon. */
   const LEAD_GAP_PX = 4;
-  /** A shorter line is not drawn. */
-  const LEAD_MIN_PX = 8;
+  /**
+   * Its dashes, as a mask over the line's colour: 12px long with round
+   * ends, 4px apart. `space` draws only whole dashes.
+   */
+  const LEAD_DASHES =
+    "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='2'%3E" +
+    "%3Crect x='2' width='12' height='2' rx='1'/%3E%3C/svg%3E\") 0 0 / 16px 2px space";
+  /** A line with no room for one dash is not drawn. */
+  const LEAD_MIN_PX = 16;
 
   /**
    * Danbooru's palette variables do not change with the theme, so each
@@ -154,7 +161,7 @@
       #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
       /*
-       * A dotted line from the tag to its icon, which can be far away on a
+       * A dashed line from the tag to its icon, which can be far away on a
        * wide phone row. Part of the icon, so it shows and fades with it;
        * fitIcons() sets its length.
        */
@@ -164,7 +171,11 @@
         top: 50%;
         right: calc(100% + ${LEAD_GAP_PX}px);
         width: var(--hit-lead, 0px);
-        border-top: 1px dotted var(--muted-text-color, #777892);
+        height: 2px;
+        transform: translateY(-50%);
+        background: var(--muted-text-color, #777892);
+        -webkit-mask: ${LEAD_DASHES};
+        mask: ${LEAD_DASHES};
         pointer-events: none;
       }
       #tag-list li.hit-tight .hit-icon::after { content: none; }
@@ -1126,7 +1137,7 @@
   /**
    * Fits each icon to its row's first line: rows whose text runs into the
    * icon get .hit-tight, so the icon there shows only on hover instead of
-   * covering the end of the tag; the others get the length of the dotted
+   * covering the end of the tag; the others get the length of the dashed
    * line between the tag and the icon (drawn on phones).
    */
   function fitIcons() {

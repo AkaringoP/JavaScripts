@@ -416,7 +416,7 @@ test('on a phone, a row left hovered by a tap shows no outline outside Mark tags
 });
 
 /**
- * The dotted line before a row's icon: where it starts and ends against the
+ * The dashed line before a row's icon: where it starts and ends against the
  * tag's first line and the icon, and what a tap on its middle reaches.
  */
 function leader(page, tag) {
@@ -424,7 +424,8 @@ function leader(page, tag) {
     const icon = li.querySelector(':scope > .hit-icon');
     const after = getComputedStyle(icon, '::after');
     const width = parseFloat(after.width);
-    if (after.content === 'none' || after.borderTopStyle !== 'dotted' || !(width > 0)) return null;
+    const drawn = after.content !== 'none' && width > 0 && parseFloat(after.height) > 0 && /svg/.test(after.maskImage);
+    if (!drawn) return null;
     const box = icon.getBoundingClientRect();
     const end = box.right - parseFloat(after.right);
     const start = end - width;
@@ -443,7 +444,7 @@ function leader(page, tag) {
   });
 }
 
-test('on a phone, a dotted line joins each shown icon to its tag', async () => {
+test('on a phone, a dashed line joins each shown icon to its tag', async () => {
   const {page, context} = await openPost(browser, {
     viewer: ALICE,
     store: TOKEN,
@@ -477,7 +478,7 @@ test('on a phone, a dotted line joins each shown icon to its tag', async () => {
   await context.close();
 });
 
-test('on a desktop, no dotted line is drawn', async () => {
+test('on a desktop, no dashed line is drawn', async () => {
   const {page, context} = await openPost(browser, {
     viewer: ALICE,
     store: TOKEN,
