@@ -36,6 +36,7 @@ const LAYERS = [
 const FETCH_ALLOWED = new Set([
   'boot/document-start.ts',  // a topic's post count, ?page=last
   'features/danbooru-api.ts',  // the daily checks, the tag memo lookups
+  'features/sync-spike.ts',  // E.0 spike, development builds only
 ]);
 
 /** Page objects no module's top level may touch. */

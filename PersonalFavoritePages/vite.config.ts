@@ -67,7 +67,26 @@ export default defineConfig(({mode}) => {
           updateURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
           downloadURL: isDev ? PUBLISH_URL.development : PUBLISH_URL.production,
           'run-at': 'document-start',
-          grant: 'none',
+          // E.0 spike: only the development variant asks for these until
+          // E.1 decides the release's header.
+          grant: isDev
+            ? [
+                'GM_xmlhttpRequest',
+                'GM_getValue',
+                'GM_setValue',
+                'GM_deleteValue',
+                'GM_info',
+              ]
+            : 'none',
+          ...(isDev
+            ? {
+                connect: [
+                  'github.com',
+                  'api.github.com',
+                  'gist.githubusercontent.com',
+                ],
+              }
+            : {}),
         },
       }),
     ],

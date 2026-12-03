@@ -17,6 +17,7 @@ import {makeElement} from '../../ui/dom';
 import {isHotkeyEvent, matchesHotkey} from '../../ui/keys';
 import {openExportDialog} from '../export';
 import {openHelpDialog} from '../help';
+import {openSyncSpike} from '../sync-spike';
 import {initImportDrop, openImportDialog} from '../import/dialog';
 import {openSaveDialog} from '../save-dialog';
 import {checkPageStates} from '../page-status';
@@ -156,5 +157,14 @@ function initListSubnav(user: User): void {
       text: 'Help & Settings',
       onclick: () => openHelpDialog(),
     }),
+    // E.0 spike, development builds only (a production build drops it).
+    import.meta.env.MODE === 'development'
+      ? makeElement('button', {
+          type: 'button',
+          className: 'pfp-subnav-action py-1.5 px-3',
+          text: 'Sync test (dev)',
+          onclick: () => openSyncSpike(user),
+        })
+      : '',
   );
 }
