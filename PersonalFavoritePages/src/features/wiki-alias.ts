@@ -5,10 +5,10 @@
 // A saved entry for the old address moves on to the new tag's wiki: when
 // the old page is opened, and in the list page's daily check.
 import {
-  ALIAS_QUERY_LIMIT,
-  ALIAS_QUERY_MAX_CHARS,
   LOG_PREFIX,
+  QUERY_LIMIT,
   SEARCH_LIST_MAX,
+  TAG_CATEGORY,
   TITLE_MAX,
   WIKI_PAGE_PATH,
   WIKI_PAGE_PATTERN,
@@ -23,6 +23,21 @@ import {getPageByUrl, listPages, updatePage} from '../storage/pages';
 import {claimDailyCheck, restoreDailyCheckTime} from '../storage/settings';
 import {countOf} from '../ui/text';
 import {showToast} from '../ui/toast';
+import {batches, getRows} from './danbooru-api';
+
+const CATEGORIES = new Set<number>(Object.values(TAG_CATEGORY));
+
+/** An active alias, as /tag_aliases.json gives it. */
+export interface Alias {
+  /** The new tag. */
+  to: string;
+  /**
+   * The new tag's category (TAG_CATEGORY), which Danbooru gives both tags
+   * when the alias is approved (TagMover#move_tag_category!); null when
+   * the answer had none.
+   */
+  category: number | null;
+}
 
 /**
  * @param url A sanitized URL.
@@ -113,10 +128,10 @@ export async function checkWikiAliases(user: User): Promise<void> {
     }
     const aliases = wikis.size
       ? await fetchAliases([...wikis.keys()])
-      : new Map<string, string>();
+      : new Map<string, Alias>();
     const moved: string[] = [];
     const kept: string[] = [];
-    for (const [oldTag, newTag] of aliases) {
+    for (const [oldTag, {to: newTag}] of aliases) {
       for (const page of wikis.get(oldTag) || []) {
         const done = await moveAliasedWiki(user.id, page, oldTag, newTag);
         (done ? moved : kept).push(`${oldTag} → ${newTag}`);
@@ -144,54 +159,50 @@ export async function checkWikiAliases(user: User): Promise<void> {
 
 /**
  * Asks /tag_aliases.json which of `tags` are aliased (active aliases
- * only). Tag names cannot hold spaces, so they go space-separated.
+ * only), with the new tag's category. Tag names cannot hold spaces, so
+ * they go space-separated.
  * @param tags
- * @return Old tag to new tag.
+ * @return The alias by old tag.
  */
 export async function fetchAliases(
   tags: string[],
-): Promise<Map<string, string>> {
-  const batches: string[][] = [];
-  let size = 0;
-  for (const tag of tags) {
+): Promise<Map<string, Alias>> {
+  const aliases = new Map<string, Alias>();
+  for (const batch of batches(
+    tags,
     // Counted as sent: a parenthesis takes three characters (%28).
-    const cost = queryLength(tag) + queryLength(' ');
-    const batch = batches[batches.length - 1];
-    if (
-      batch &&
-      size + cost <= ALIAS_QUERY_MAX_CHARS &&
-      batch.length < SEARCH_LIST_MAX
-    ) {
-      batch.push(tag);
-      size += cost;
-    } else {
-      batches.push([tag]);
-      size = cost;
-    }
-  }
-  const aliases = new Map<string, string>();
-  for (const batch of batches) {
+    tag => queryLength(tag) + queryLength(' '),
+    SEARCH_LIST_MAX,
+  )) {
     const params = new URLSearchParams({
       'search[antecedent_name_space]': batch.join(' '),
       'search[status]': 'active',
-      only: 'antecedent_name,consequent_name',
-      limit: String(ALIAS_QUERY_LIMIT),
+      only: 'antecedent_name,consequent_name,consequent_tag[category]',
+      limit: String(QUERY_LIMIT),
     });
-    const response = await fetch(`/tag_aliases.json?${params}`, {
-      credentials: 'same-origin',
-      headers: {Accept: 'application/json'},
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error('unexpected response');
-    for (const {antecedent_name: from, consequent_name: to} of rows) {
+    for (const row of await getRows(`/tag_aliases.json?${params}`)) {
+      const {
+        antecedent_name: from,
+        consequent_name: to,
+        consequent_tag: tag,
+      } = (row || {}) as {
+        antecedent_name?: unknown;
+        consequent_name?: unknown;
+        consequent_tag?: {category?: unknown} | null;
+      };
       if (
         typeof from === 'string' &&
         typeof to === 'string' &&
         to &&
         from !== to
       ) {
-        aliases.set(from, to);
+        const category = tag ? tag.category : undefined;
+        aliases.set(from, {
+          to,
+          category: CATEGORIES.has(category as number)
+            ? (category as number)
+            : null,
+        });
       }
     }
   }

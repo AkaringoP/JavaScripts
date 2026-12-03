@@ -138,7 +138,8 @@ test('the list page checks saved wiki pages for aliases once a day',
       assert.deepEqual(params.get('search[antecedent_name_space]')
           .split(' ').sort(), ['blue_sky', 'eye_contact', 'touhou']);
       assert.equal(params.get('search[status]'), 'active');
-      assert.equal(params.get('only'), 'antecedent_name,consequent_name');
+      assert.equal(params.get('only'),
+          'antecedent_name,consequent_name,consequent_tag[category]');
       assert.equal(toast(pfp), 'Moved 2 wiki pages to the tags they were ' +
           'aliased to: eye_contact → looking_at_viewer, blue_sky → sky.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
@@ -186,6 +187,10 @@ test('alias requests go in batches that fit an address', async () => {
       {antecedent_name: 'a2', consequent_name: 'a2'},
       {antecedent_name: 'a3', consequent_name: ''},
       {antecedent_name: 4, consequent_name: 'b4'},
+      {antecedent_name: 'a5', consequent_name: 'b5',
+        consequent_tag: {category: 1}},
+      {antecedent_name: 'a6', consequent_name: 'b6',
+        consequent_tag: {category: 99}},
     ]),
   });
   const fetchAliases = pfp.probe('fetchAliases');
@@ -195,8 +200,13 @@ test('alias requests go in batches that fit an address', async () => {
   const short = Array.from({length: 1500}, (_, i) => String(i));
   const aliases = await fetchAliases(short);
   assert.equal(pfp.requests.length, 3, 'at most 500 tags a request');
-  assert.deepEqual(plain([...aliases]), [['a1', 'b1']],
-      'odd rows are skipped');
+  assert.deepEqual(plain([...aliases]), [
+    ['a1', {to: 'b1', category: null}],
+    ['a5', {to: 'b5', category: 1}],
+    ['a6', {to: 'b6', category: null}],
+  ], 'odd rows are skipped; the new tag\'s category comes along');
+  assert.equal(new URL(pfp.requests[0], SITE).searchParams.get('only'),
+      'antecedent_name,consequent_name,consequent_tag[category]');
   const tags = (request) => new URL(request, SITE).searchParams
       .get('search[antecedent_name_space]').split(' ');
   assert.equal(tags(pfp.requests[0]).length, 500);

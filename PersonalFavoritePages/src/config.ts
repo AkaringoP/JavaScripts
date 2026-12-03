@@ -242,12 +242,18 @@ export const ALIAS_NOTICE = 'This tag has been aliased to';
 // the row v2.1 and older wrote).
 export type DailyCheckKind = 'alias';
 export const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-// The alias check (Resolved 51) asks /tag_aliases.json about every saved
-// wiki page. Tags go in batches that keep the address well under the
-// usual 8KB request-line limits, and no more than a list search takes
-// (SEARCH_LIST_MAX) or one response page can hold.
-export const ALIAS_QUERY_MAX_CHARS = 4000;
-export const ALIAS_QUERY_LIMIT = 1000;
+// Danbooru requests (features/danbooru-api.ts) go in batches whose list
+// stays under QUERY_MAX_CHARS of the address, well under the usual 8KB
+// request-line limits, and holds no more than a list search takes
+// (SEARCH_LIST_MAX names, QUERY_LIMIT ids) or one response page can hold.
+export const QUERY_MAX_CHARS = 4000;
+/**
+ * Danbooru's largest `limit`, and the most ids RangeParser takes in
+ * `search[id]=1,2` or `id:1,2` (more gives an empty list, not an error).
+ */
+export const QUERY_LIMIT = 1000;
+/** The most posts one /posts.json page holds (PostSets::Post). */
+export const POST_QUERY_LIMIT = 200;
 // The most items Danbooru takes in one list search, like
 // search[name_space]=a b c; more is a 422 error
 // (Searchable::MAX_SEARCH_LIST_ITEMS, danbooru/danbooru 8f97937, on the

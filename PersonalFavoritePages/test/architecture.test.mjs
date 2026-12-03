@@ -35,8 +35,7 @@ const LAYERS = [
 /** The only modules that may call fetch (CLAUDE.md: two requests). */
 const FETCH_ALLOWED = new Set([
   'boot/document-start.ts',  // a topic's post count, ?page=last
-  'features/wiki-alias.ts',  // the daily /tag_aliases.json check
-  'features/tag-memo/lookup.ts',  // artist names, tag categories (A2)
+  'features/danbooru-api.ts',  // the daily checks, the tag memo lookups
 ]);
 
 /** Page objects no module's top level may touch. */
