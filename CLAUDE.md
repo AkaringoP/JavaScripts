@@ -11,6 +11,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 | DanbooruInsights | TS | Vite + vite-plugin-monkey | Contribution graph & analytics dashboard |
 | ExternalScripts | JS | None (single files) | Third-party userscripts maintained here; originals kept unchanged in `ExternalScripts/archives/` (see `ExternalScripts/CLAUDE.md`) |
 | GroupingTags | TS | Vite + vite-plugin-monkey | Tag grouping |
+| HighlightImportantTags | JS + TS server | None (single file); server: wrangler | Marks of a post's important tags (3 uploader + 7 community), shared through a Cloudflare Worker + D1 backend in `server/`; verification by a DMail to yourself (see `HighlightImportantTags/CLAUDE.md`) |
 | LocateInGallery | JS | None (single file) | Gallery page location finder |
 | MobileNoteAssist | JS | None (single file) | Mobile note assistant *(moved to AkaringoP/Danbooru-Mobile-Note-Assist — `.user.js` retained as transition stub for legacy install URL)* |
 | NextRandomPost | JS | None (single file) | Random post navigation |

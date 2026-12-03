@@ -1,0 +1,29 @@
+{
+  "name": "hit-api",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Backend of the Highlight Important Tags userscript: a Cloudflare Worker with a D1 database",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "lint": "gts lint",
+    "fix": "gts fix",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run lint && npm run typecheck && npm run test",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.8.4",
+    "@cloudflare/workers-types": "5.20261118.1",
+    "gts": "7.0.0",
+    "typescript": "6.0.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.0",
+    "wrangler": "4.164.0"
+  }
+}
