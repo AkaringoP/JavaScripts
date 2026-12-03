@@ -130,7 +130,7 @@ test('pasted Sync text of the same account says it merges, and Apply ' +
     }),
   ]);
   await paste(pfp, text, previewed(pfp));
-  assert.match(preview(pfp), /Sync \/ Backup export of this account/);
+  assert.match(preview(pfp), /a Backup of this account/);
   assert.match(preview(pfp), /merged into this list/);
   assert.match(counts(pfp), /1 new · 1 updated/);
   assert.equal(apply(pfp).disabled, false);

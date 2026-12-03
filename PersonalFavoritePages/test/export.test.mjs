@@ -66,9 +66,11 @@ function watchDownloads(pfp) {
   return names;
 }
 
-test('Sync / Backup is the default and the summary counts pages', async () => {
+test('Backup is the default and the summary counts pages', async () => {
   const pfp = await openExport();
   assert.equal(pfp.$('input[value="sync"]').checked, true);
+  assert.equal(pfp.$('input[value="sync"]').closest('label')
+      .querySelector('strong').textContent, 'Backup');
   assert.equal(pfp.$('input[name="memos"]').closest('label').hidden, true);
   assert.equal(summary(pfp), '2 pages and 1 removal.');
   assert.equal(button(pfp, 'Download').disabled, false);

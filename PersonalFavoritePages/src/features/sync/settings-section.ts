@@ -1,14 +1,52 @@
-// Sync's part of Help & Settings → Settings (feature E, E.6): turning it
-// on, and, once on, whose GitHub it syncs through, when it last did, and
-// connecting again when the token expires or was refused. E.7 adds
-// syncing now, turning it off and the last error.
+// Sync's part of Help & Settings → Settings (feature E, E.6–E.7). Off:
+// what it does, and Turn on. On: whose GitHub it syncs through, the last
+// sync and the last error, Sync now, Turn off, and what the error asks
+// for: connecting again (a token refused or about to expire), starting
+// afresh (the key Gist deleted) or the stale device's choice.
+import {GITHUB_APPS_PAGE, LOG_PREFIX} from '../../config';
 import type {User} from '../../model/user';
 import {overlays} from '../../registry';
 import {readSyncState} from '../../storage/settings';
-import {makeElement} from '../../ui/dom';
+import {describeError, makeElement} from '../../ui/dom';
+import {openModal} from '../../ui/modal';
+import {countOf} from '../../ui/text';
+import {showToast} from '../../ui/toast';
+import {startAfreshFor, turnOffSync} from './actions';
 import {readConnection, syncTokenFor} from './connection';
-import {tokenExpiryText} from './messages';
+import {GitHubError} from './github';
+import {syncErrorText, tokenExpiryText} from './messages';
 import {openSyncDialog} from './onboarding';
+import {syncAccount, type StaleChoice, type SyncOutcome} from './run';
+
+/** Errors a new token answers. */
+const NEEDS_TOKEN = new Set(['auth', 'permission']);
+
+/**
+ * @param outcome
+ * @return What a sync the user asked for did, for a toast; null when it
+ *     failed (the row says why).
+ */
+export function outcomeText(outcome: SyncOutcome): string | null {
+  switch (outcome.state) {
+    case 'off':
+      return 'Sync is off.';
+    case 'skipped':
+      return 'Another tab is syncing this list: try again in a moment.';
+    case 'failed':
+      return null;
+    default: {
+      const {added = 0, updated = 0, removed = 0} = outcome.counts;
+      const here = [
+        added && `${added} added`,
+        updated && `${updated} updated`,
+        removed && `${removed} removed`,
+      ].filter(Boolean);
+      return here.length
+        ? `Synced: ${here.join(', ')} here.`
+        : 'Synced: nothing changed here.';
+    }
+  }
+}
 
 /**
  * @param user
@@ -16,49 +54,131 @@ import {openSyncDialog} from './onboarding';
  */
 export function makeSyncSection(user: User): HTMLElement {
   const section = makeElement('div', {
-    className: 'pfp-setting pfp-setting-choice pfp-sync-setting',
+    className: 'pfp-setting pfp-sync-setting',
   });
-  const open = (reconnect: boolean) =>
-    makeElement('button', {
-      type: 'button',
-      text: reconnect ? 'Connect again…' : 'Turn on…',
-      onclick: () => {
-        // One window at a time: Help & Settings gives way.
-        overlays.dialogClose?.();
-        openSyncDialog(user, {reconnect});
-      },
-    });
-  const draw = async () => {
+  let busy = false;
+  const button = (
+    text: string,
+    onclick: () => void,
+    className = '',
+  ): HTMLButtonElement =>
+    makeElement('button', {type: 'button', text, className, onclick});
+  /** Help & Settings gives way to another window: one at a time. */
+  const handOver = (open: () => void) => () => {
+    overlays.dialogClose?.();
+    open();
+  };
+  /** Runs a sync the user asked for, then says what it did. */
+  const run = (work: () => Promise<SyncOutcome>) => async () => {
+    if (busy) return;
+    busy = true;
+    for (const each of section.querySelectorAll('button')) {
+      each.disabled = true;
+    }
+    void draw();
+    try {
+      const outcome = await work();
+      const said = outcomeText(outcome);
+      if (said) showToast(said);
+      else showToast('Sync failed: see Settings.', {error: true});
+    } catch (err) {
+      console.warn(LOG_PREFIX, err);
+      showToast(
+        err instanceof GitHubError
+          ? syncErrorText(err.failure, err.extra)
+          : describeError(err),
+        {error: true},
+      );
+    } finally {
+      busy = false;
+      void draw();
+    }
+  };
+  const syncNow = (stale?: StaleChoice) =>
+    run(() => syncAccount(user, 'now', stale ? {stale} : {}));
+
+  async function draw(): Promise<void> {
     const on = Boolean(syncTokenFor(user.id));
     const notes: HTMLElement[] = [];
     const note = (text: string, className = 'pfp-setting-note') =>
       notes.push(makeElement('span', {className, text}));
-    let button: HTMLElement | null = open(false);
-    if (on) {
-      const login = readConnection()?.login;
-      const state = await readSyncState(user.id);
-      note(
-        `Through ${login ? `GitHub's ${login}` : 'your GitHub account'}. ` +
-          (state.syncedAt
-            ? `Last synced ${new Date(state.syncedAt).toLocaleString()}.`
-            : 'Not synced yet.'),
-      );
-      const expiry = tokenExpiryText(user.id);
-      if (expiry) note(expiry, 'pfp-setting-note pfp-sync-warning');
-      if (state.error === 'auth' && !expiry) {
-        note(
-          'GitHub refused the token: connect again.',
-          'pfp-setting-note pfp-sync-warning',
-        );
-      }
-      button = expiry || state.error === 'auth' ? open(true) : null;
-    } else {
+    const warn = (text: string) =>
+      note(text, 'pfp-setting-note pfp-sync-warning');
+    const buttons: HTMLButtonElement[] = [];
+    if (!on) {
       note(
         'Keeps this list the same on your devices, through two secret ' +
           'Gists in your own GitHub account. While it is off, nothing ' +
           'leaves this browser.',
       );
+      buttons.push(
+        button(
+          'Turn on…',
+          handOver(() => openSyncDialog(user)),
+        ),
+      );
+    } else {
+      const login = readConnection()?.login;
+      const state = await readSyncState(user.id);
+      note(
+        `Through ${login ? `GitHub's ${login}` : 'your GitHub account'}. ` +
+          (busy
+            ? 'Syncing…'
+            : state.syncedAt
+              ? `Last synced ${new Date(state.syncedAt).toLocaleString()}.`
+              : 'Not synced yet.'),
+      );
+      const expiry = tokenExpiryText(user.id);
+      if (expiry) warn(expiry);
+      if (state.error && !(expiry && NEEDS_TOKEN.has(state.error))) {
+        warn(syncErrorText(state.error, {retryAt: state.retryAt}));
+      }
+      if (expiry || NEEDS_TOKEN.has(state.error)) {
+        buttons.push(
+          button(
+            'Connect again…',
+            handOver(() => openSyncDialog(user, {reconnect: true})),
+            'button-primary',
+          ),
+        );
+      }
+      if (state.error === 'keyGone') {
+        note(
+          'Start afresh makes a new key and encrypted list from the ' +
+            "list here (or joins the ones another device made); it can't " +
+            'open the old list, which goes. Your other devices then ' +
+            'start afresh the same way.',
+        );
+        buttons.push(
+          button(
+            'Start afresh',
+            run(() => startAfreshFor(user)),
+            'button-primary',
+          ),
+        );
+      } else if (state.error === 'stale') {
+        note(
+          'Pages removed on your other devices over a year ago may be ' +
+            'missing from the synced list. Merge all: such pages come ' +
+            'back, here and on your devices. Follow the synced list: ' +
+            "pages here that it lacks, and that haven't changed here " +
+            'since this device last synced, are removed.',
+        );
+        buttons.push(
+          button('Merge all', syncNow('merge'), 'button-primary'),
+          button('Follow the synced list', syncNow('drop'), 'button-primary'),
+        );
+      } else {
+        buttons.push(button('Sync now', syncNow()));
+      }
+      buttons.push(
+        button(
+          'Turn off…',
+          handOver(() => openTurnOffDialog(user)),
+        ),
+      );
     }
+    for (const each of buttons) each.disabled = busy;
     section.replaceChildren(
       makeElement('span', {className: 'pfp-setting-text'}, [
         makeElement('span', {
@@ -67,9 +187,105 @@ export function makeSyncSection(user: User): HTMLElement {
         }),
         ...notes,
       ]),
-      ...(button ? [button] : []),
+      makeElement('span', {className: 'pfp-sync-buttons'}, buttons),
     );
-  };
+  }
   void draw();
   return section;
+}
+
+/**
+ * Asks before turning sync off for the account, and whether the Gists
+ * go too.
+ * @param user
+ */
+export function openTurnOffDialog(user: User): void {
+  const connection = readConnection();
+  if (!connection || !syncTokenFor(user.id)) return;
+  const others = connection.accounts.filter(id => id !== user.id).length;
+  const box = makeElement('input', {
+    type: 'checkbox',
+    name: 'deleteGists',
+    onchange: () => {
+      turnOff.textContent = box.checked ? 'Turn off and delete' : 'Turn off';
+      turnOff.className = box.checked ? 'button-danger' : 'button-primary';
+    },
+  });
+  const error = makeElement('p', {
+    className: 'pfp-field-error',
+    role: 'alert',
+    hidden: true,
+  });
+  const turnOff = makeElement('button', {
+    type: 'button',
+    className: 'button-primary',
+    text: 'Turn off',
+    onclick: async () => {
+      turnOff.disabled = true;
+      box.disabled = true;
+      error.hidden = true;
+      const deleteGists = box.checked;
+      try {
+        await turnOffSync(user, {deleteGists});
+      } catch (err) {
+        console.warn(LOG_PREFIX, err);
+        error.textContent = `${
+          err instanceof GitHubError
+            ? syncErrorText(err.failure, err.extra)
+            : describeError(err)
+        } Sync is still on.`;
+        error.hidden = false;
+        turnOff.disabled = false;
+        box.disabled = false;
+        return;
+      }
+      close?.();
+      showToast(
+        deleteGists
+          ? 'Sync is off, and the Gists were deleted.'
+          : 'Sync is off.',
+      );
+    },
+  });
+  const para = (text: string, className = '') =>
+    makeElement('p', {className, text});
+  const close = openModal({
+    heading: 'Turn off sync',
+    body: [
+      makeElement('div', {className: 'pfp-sync'}, [
+        para(
+          `Sync stops for ${user.name || 'this account'} on this browser. ` +
+            'The list here stays as it is.' +
+            (others
+              ? ` ${countOf(others, 'other Danbooru account')} on this ` +
+                `browser ${others === 1 ? 'keeps' : 'keep'} syncing.`
+              : ''),
+        ),
+        makeElement('label', {className: 'pfp-check pfp-sync-choice'}, [
+          box,
+          makeElement('span', {className: 'pfp-setting-text'}, [
+            makeElement('span', {text: 'Also delete the two Gists'}),
+            makeElement('span', {
+              className: 'pfp-field-note',
+              text:
+                'Every device and account stops syncing, and the synced ' +
+                'list is gone from GitHub. The lists on your devices stay.',
+            }),
+          ]),
+        ]),
+        error,
+        makeElement('p', {className: 'pfp-sync-note'}, [
+          'PFP Sync can still reach your Gists until you revoke it in ',
+          makeElement('a', {
+            href: GITHUB_APPS_PAGE,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+            text: "GitHub's Applications settings",
+          }),
+          ' (or delete the token you made).',
+        ]),
+      ]),
+    ],
+    buttons: [turnOff],
+  });
 }

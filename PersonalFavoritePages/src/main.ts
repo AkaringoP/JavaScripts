@@ -153,6 +153,8 @@ import {
 import {requestDeviceCode, waitForToken} from './features/sync/device-flow';
 import {syncErrorText, tokenExpiryText} from './features/sync/messages';
 import {openSyncDialog} from './features/sync/onboarding';
+import {startAfreshFor, turnOffSync} from './features/sync/actions';
+import {openTurnOffDialog, outcomeText} from './features/sync/settings-section';
 import {isSyncDue, startSync, syncAccount} from './features/sync/run';
 import {
   checkKey,
@@ -220,6 +222,10 @@ window.addEventListener('pageshow', event => {
 // (test/harness.mjs). A production build drops this branch and debug.ts.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
+    startAfreshFor,
+    turnOffSync,
+    openTurnOffDialog,
+    outcomeText,
     connectAccount,
     expiryOf,
     readGitHubUser,

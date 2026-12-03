@@ -172,11 +172,21 @@ export async function openHelpDialog({
       ]),
       section('Other devices and backups', [
         item(
+          'Sync through GitHub (Settings tab) keeps the list the same on ' +
+            'your devices, through two secret Gists in your own GitHub ' +
+            'account. Each device connects once; Settings shows the last ' +
+            'sync and can sync now or turn it off.',
+        ),
+        item(
+          'Even with sync on, take a Backup now and then: it is your own ' +
+            'copy, whatever happens to the Gists.',
+        ),
+        item(
           'Export (',
           ...hotkeyKeys(EXPORT_HOTKEY),
-          '): Sync / Backup ' +
-            'takes everything, for your other devices or a backup; Share ' +
-            'takes the saved pages only, for another user.',
+          '): Backup ' +
+            'takes everything, to keep a copy or carry the list by hand; ' +
+            'Share takes the saved pages only, for another user.',
         ),
         item(
           'Download the file, or Copy it and paste it into Import on ' +
@@ -190,15 +200,15 @@ export async function openHelpDialog({
             'shows what would change before you Apply.',
         ),
         item(
-          'Your own Sync export merges (the newer change wins), watches ' +
+          'Your own Backup merges (the newer change wins), watches ' +
             'included; any other file only adds pages.',
         ),
       ]),
       section('Where your list is kept', [
         item(
-          'In this browser only, for each Danbooru account. Other ' +
-            'browsers and devices have lists of their own: use Export ' +
-            'and Import to carry it over.',
+          'In this browser, for each Danbooru account. Other browsers ' +
+            'and devices have lists of their own: sync through GitHub, ' +
+            'or use Export and Import to carry it over.',
         ),
         item(`Up to ${limit} pages.`),
         item(

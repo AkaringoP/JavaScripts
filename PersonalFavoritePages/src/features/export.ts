@@ -13,7 +13,7 @@ import {countOf} from '../ui/text';
 import {showToast} from '../ui/toast';
 
 /**
- * The export file (D10). Sync / Backup takes every record, removals
+ * The export file (D10). Backup takes every record, removals
  * (tombstones) included, so another device can follow edits, moves and
  * removals; Share takes the saved pages alone, memos only on request.
  * Pins travel too (Resolved 52). `type` is informative: an import works
@@ -115,9 +115,9 @@ export async function openExportDialog(user: User): Promise<void> {
     );
   const syncOption = option(
     'sync',
-    'Sync / Backup',
-    'Everything, with memos and removals: for your other devices, ' +
-      'or to keep a copy.',
+    'Backup',
+    'Everything, with memos and removals: to keep a copy, or to carry ' +
+      'the list to another device by hand.',
   );
   const shareOption = option(
     'share',

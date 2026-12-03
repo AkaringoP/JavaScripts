@@ -323,15 +323,33 @@
   font-size: 0.85em;
 }
 
-/* Sync through GitHub (feature E, E.6): its row in Settings, and the
-   window that turns it on. A row with a button is not a label, so it
-   keeps the default cursor. */
+/* Sync through GitHub (feature E, E.6–E.7): its row in Settings, with
+   its buttons under the text, and the windows that turn it on and off.
+   A row with buttons is not a label, so it keeps the default cursor. */
 .pfp-settings .pfp-sync-setting {
+  flex-direction: column;
+  gap: 6px;
   cursor: auto;
 }
 
-.pfp-settings .pfp-sync-setting button {
+.pfp-sync-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pfp-gap);
+}
+
+.pfp-settings .pfp-sync-buttons button {
+  margin: 0;
+}
+
+/* Turn off's choice: the box at the first line, its note under it. */
+.pfp-sync .pfp-sync-choice {
+  align-items: flex-start;
+}
+
+.pfp-sync .pfp-sync-choice input {
   flex: none;
+  margin: 2px 0 0;
 }
 
 /* Notices about sync: an expiring token, the Backup import's hint. In
@@ -1783,6 +1801,12 @@
 
 /* Danbooru's mobile breakpoint. */
 @media (max-width: 660px) {
+  /* The sync row's buttons, as big as the dialog's own. */
+  .pfp-settings .pfp-sync-buttons button {
+    flex: 1 1 auto;
+    min-height: 44px;
+  }
+
   /* Dialogs use nearly the whole phone screen; the overlay follows
      what is visible (keyboard, zoom), so 100% is what is left. */
   .pfp-overlay {

@@ -212,7 +212,7 @@ export function readImportedPage(
 }
 
 /**
- * Reads an export (D10). Sync mode only for a Sync / Backup export of
+ * Reads an export (D10). Sync mode only for a Backup export of
  * this very account; any other file (another account's, or a Share
  * export) can only add pages, so it can never change or remove one.
  * @param text

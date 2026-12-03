@@ -593,7 +593,7 @@ test('Settings: a refused token offers connecting again', async () => {
   await setup.probe('finishSync')(1, {error: 'auth'});
   const pfp = await settingsOf(github, device);
   const row = pfp.$('.pfp-sync-setting');
-  assert.match(row.textContent, /GitHub refused the token/);
+  assert.match(row.textContent, /GitHub did not accept the token/);
   row.querySelector('button').click();
   await shows(pfp, /Connect GitHub again/);
 });

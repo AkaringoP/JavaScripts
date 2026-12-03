@@ -240,7 +240,7 @@ export function openImportDialog(user: User, file: File | null = null) {
       const {removed} = plan() as SyncPlan;
       nodes.push(
         line(
-          `From ${from}: a Sync / Backup export of this ` +
+          `From ${from}: a Backup of this ` +
             'account. It is merged into this list; the newer change wins.',
         ),
       );

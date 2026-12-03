@@ -565,6 +565,8 @@ export const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code';
 export const GITHUB_ACCESS_TOKEN_URL =
   'https://github.com/login/oauth/access_token';
 export const GITHUB_DEVICE_PAGE = 'https://github.com/login/device';
+/** Where an OAuth app's access is revoked (E.7). */
+export const GITHUB_APPS_PAGE = 'https://github.com/settings/applications';
 export const GITHUB_TOKEN_PAGE =
   'https://github.com/settings/personal-access-tokens/new' +
   '?name=Danbooru+Favorite+Pages+sync' +
