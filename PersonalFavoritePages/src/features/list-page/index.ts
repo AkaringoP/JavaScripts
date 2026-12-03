@@ -150,7 +150,7 @@ function initListSubnav(user: User): void {
       type: 'button',
       className: 'pfp-subnav-action py-1.5 px-3',
       title: 'How Favorite Pages works',
-      text: 'Help',
+      text: 'Help & Settings',
       onclick: () => openHelpDialog(),
     }),
   );

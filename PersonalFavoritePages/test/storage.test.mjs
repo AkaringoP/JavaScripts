@@ -290,32 +290,38 @@ test('a topic or report counts as saved whatever page or date it shows',
           'an exact match comes first');
     });
 
-test('settings: only the order and the memo band switch are kept, damage ' +
-    'falls back', async () => {
+test('settings: only known fields are kept, damage falls back',
+    async () => {
   const indexedDB = new IDBFactory();
   const {pfp} = storage({indexedDB});
   const read = (row) => plain(pfp.probe('readSettings')(row));
   const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
-  assert.equal(defaults.showMemoBand, true, 'the band is on by default');
+  assert.deepEqual(defaults, {defaultSort: 'custom',
+    defaultSortDir: 'desc', showMemoBand: true, showTagFlags: true,
+    quickSave: true, openLatest: true, pageSize: 20},
+  'every switch on, 20 rows');
   for (const damaged of [null, [], 'x', {defaultSort: 'nope',
-    defaultSortDir: 'up', showMemoBand: 'no',
+    defaultSortDir: 'up', showMemoBand: 'no', showTagFlags: 1,
+    quickSave: null, openLatest: 'yes', pageSize: 30,
     hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
     assert.deepEqual(read(damaged), defaults);
   }
   assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
-    showMemoBand: false}), {...defaults, defaultSort: 'title',
-    defaultSortDir: 'desc', showMemoBand: false});
+    showMemoBand: false, showTagFlags: false, quickSave: false,
+    openLatest: false, pageSize: 100}), {defaultSort: 'title',
+    defaultSortDir: 'desc', showMemoBand: false, showTagFlags: false,
+    quickSave: false, openLatest: false, pageSize: 100});
   await pfp.probe('saveSettings')({defaultSort: 'type'});
   await pfp.probe('saveSettings')({showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
+  await pfp.probe('saveSettings')({pageSize: 50, quickSave: false});
   const other = storage({indexedDB}).pfp;
-  assert.deepEqual(plain(await other.probe('getSettings')()), {...defaults,
-    defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false});
+  const expected = {...defaults, defaultSort: 'type', defaultSortDir: 'desc',
+    showMemoBand: false, pageSize: 50, quickSave: false};
+  assert.deepEqual(plain(await other.probe('getSettings')()), expected);
   const row = await pfp.probe('withStore')('settings', 'readonly',
       (store) => pfp.probe('requestToPromise')(store.get('global')));
-  assert.deepEqual(plain(row.value),
-      {defaultSort: 'type', defaultSortDir: 'desc', showMemoBand: false},
-      'nothing else stored');
+  assert.deepEqual(plain(row.value), expected, 'nothing else stored');
 });
 
 test('the daily alias check is claimed once a day per account', async () => {

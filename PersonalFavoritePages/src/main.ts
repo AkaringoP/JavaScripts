@@ -112,7 +112,7 @@ function init(): void {
   if (!user) return;
   initNavItem(user);
   initMessageMenus(user);
-  initTagFlags(user);
+  void initTagFlags(user);
   void initProfileRow(user);
   initSiteMapLink();
   initShortcutsHelp();

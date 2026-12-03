@@ -149,7 +149,7 @@ test('typing, related tags and silent changes all move the flags',
 
       // Neither: the once-a-second comparison catches it.
       field.value = 'touhou';
-      await waitFor(() => flags(pfp).length === 1, {timeout: 3000});
+      await waitFor(() => flags(pfp).length === 1, 3000);
       assert.deepEqual(flags(pfp), ['touhou:3']);
     });
 
@@ -279,7 +279,12 @@ test('with reduced motion nothing waits to go', async () => {
   await waitFor(() => flags(pfp).length === 2);
   const touhou = pfp.$('[data-tag="touhou"]');
   typeTags(pfp, 'smile');
-  await waitFor(() => !touhou.isConnected, {timeout: 400});
+  // Gone as soon as it is let go of, not after the 200ms sink.
+  await waitFor(() => !touhou.isConnected ||
+    touhou.classList.contains('pfp-flag-leaving'));
+  await waitFor(() => !touhou.isConnected, 50);
+  const row = pfp.$('#pfp-tag-flags');
   typeTags(pfp, '1girl');
-  await waitFor(() => pfp.$('#pfp-tag-flags').hidden, {timeout: 400});
+  await waitFor(() => row.classList.contains('pfp-empty'));
+  await waitFor(() => row.hidden, 50);
 });

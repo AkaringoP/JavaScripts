@@ -228,6 +228,101 @@
   color: var(--muted-text-color);
 }
 
+/* Help & Settings: two tabs over the dialog's body. */
+.pfp-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--default-border-color);
+}
+
+.pfp-dialog .pfp-tab {
+  min-height: 40px;
+  margin: 0 0 -1px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: var(--pfp-radius) var(--pfp-radius) 0 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--link-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pfp-dialog .pfp-tab:hover {
+  background: transparent;
+  color: var(--link-hover-color);
+}
+
+.pfp-dialog .pfp-tab[aria-selected="true"] {
+  border-color: var(--default-border-color);
+  background: var(--card-background-color);
+  color: var(--text-color);
+  font-weight: bold;
+}
+
+.pfp-dialog .pfp-tab:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+/* The panels are flex boxes: hidden has to say display: none itself. */
+.pfp-help[hidden],
+.pfp-settings[hidden] {
+  display: none;
+}
+
+/* Settings: every switch, each with a line on what it does. */
+.pfp-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 0.9em;
+}
+
+.pfp-settings .pfp-setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 1em;
+  cursor: pointer;
+}
+
+.pfp-settings .pfp-setting input {
+  flex: none;
+  margin: 2px 0 0;
+}
+
+.pfp-settings .pfp-setting-choice {
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pfp-settings .pfp-setting-choice select {
+  flex: none;
+}
+
+.pfp-setting-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pfp-setting-name {
+  font-weight: bold;
+}
+
+.pfp-setting-note {
+  color: var(--muted-text-color);
+  font-size: 0.9em;
+}
+
+.pfp-settings-footer {
+  margin: 0;
+  color: var(--muted-text-color);
+  font-size: 0.85em;
+}
+
 /* Export's storage protection line, apart from the export itself. */
 .pfp-storage-line {
   margin: 0;

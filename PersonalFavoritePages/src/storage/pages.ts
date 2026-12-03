@@ -123,8 +123,11 @@ export async function findSavedPage(
  * starts out.
  * @param url A sanitized URL.
  */
-export function defaultSaveUrl(url: SanitizedUrl): SanitizedUrl {
-  return latestByDefault(url) ? withLatest(url, true) : url;
+export function defaultSaveUrl(
+  url: SanitizedUrl,
+  openLatest = true,
+): SanitizedUrl {
+  return openLatest && latestByDefault(url) ? withLatest(url, true) : url;
 }
 
 /** @return Number of active pages. */

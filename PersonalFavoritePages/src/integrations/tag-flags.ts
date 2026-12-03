@@ -15,7 +15,7 @@ import {
 import type {TagMemo} from '../features/tag-memo/memo-index';
 import {matchMemos, sortFlags, splitTagInput} from '../features/tag-memo/parse';
 import type {User} from '../model/user';
-import {stateRefreshers} from '../registry';
+import {app, stateRefreshers} from '../registry';
 import {readTagCache} from '../storage/tag-cache';
 import {createFlagRow} from './tag-flag-row';
 
@@ -68,9 +68,12 @@ function placeRow(row: HTMLElement, field: HTMLElement): void {
  * nothing: no row, no listeners, no timer.
  * @param user
  */
-export function initTagFlags(user: User): void {
+export async function initTagFlags(user: User): Promise<void> {
   const field = document.querySelector<HTMLTextAreaElement>(TAG_FIELD);
   if (!field) return;
+  // Settings can turn every flag off (each page has its own switch too).
+  await app.settingsReady;
+  if (!app.settings.showTagFlags) return;
   if (!document.querySelector(RELATED_TAGS)) {
     console.warn(LOG_PREFIX, 'no #related-tags-container: memo flags left out');
     return;

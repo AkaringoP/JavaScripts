@@ -44,15 +44,28 @@ export type SortMode = 'custom' | 'created' | 'title' | 'type';
 /** A sort direction. */
 export type SortDir = 'asc' | 'desc';
 
-/** The settings in effect. */
+/** Rows on a list page, as Settings offers them. */
+export const PAGE_SIZES = Object.freeze([20, 50, 100] as const);
+export type PageSize = (typeof PAGE_SIZES)[number];
+
+/** The settings in effect (the order last picked, and Settings' tab). */
 export interface Settings {
   defaultSort: SortMode;
   defaultSortDir: SortDir;
+  /** The memo band over a saved page (A1). */
   showMemoBand: boolean;
+  /** The tag memo flags on the upload page and tag edit (A2). */
+  showTagFlags: boolean;
+  /** Double-click (or hold) the navbar save button to save at once. */
+  quickSave: boolean;
+  /** Forum topics and reports save at their latest page and date. */
+  openLatest: boolean;
+  /** Rows on a list page. */
+  pageSize: PageSize;
 }
 
-// The hotkeys are fixed (Resolved 57): there is no Settings window to
-// change them.
+// The hotkeys are fixed (Resolved 57): Settings has no key to change
+// them.
 /** Saves the page being viewed, or edits it if it is saved (PLAN D7). */
 export const SAVE_HOTKEY: Readonly<Hotkey> = Object.freeze({
   code: 'KeyB',
@@ -84,9 +97,12 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   defaultSort: 'custom',
   // Ignored by the custom order, which has a single direction (PLAN D8).
   defaultSortDir: 'desc',
-  // The memo band over a saved page (A1); Help has the box that turns it
-  // off.
+  // Help & Settings' Settings tab turns these off (or the rows up).
   showMemoBand: true,
+  showTagFlags: true,
+  quickSave: true,
+  openLatest: true,
+  pageSize: 20,
 });
 
 /** Sort modes; `dir` is the natural direction a mode starts in. */

@@ -37,7 +37,7 @@ When you open a page you saved with a memo, the memo shows in a one-line band at
 - **Click the band** to read the whole memo, line breaks and all; click again to fold it.
 - **Edit** opens the save dialog for the page, and the band follows what you save.
 - **Hide** puts the band away until you leave the page.
-- **Turning it off**: untick **Show memos on saved pages** at the end of the list page's **Help**.
+- **Turning it off**: untick **Memo at the top of saved pages** in **Help & Settings → Settings** on the list page.
 
 The band uses the entry the navbar button already looks up, so it adds no storage reads or requests. Memos are shown as plain text: an address in a memo is not turned into a link.
 
@@ -51,7 +51,7 @@ On the upload page and a post's edit form, every tag you type that has a memo (o
 - A memo is saved without spaces in front, and with spaces at its end cut down to one. End a memo of tags with a space, and pasting it into the tag box will not open the autocomplete.
 - **One entry per artist**: when you save an artist's wiki page while its artist page is saved (or the other way round), the save dialog offers **Move it here** (the saved entry moves to this page with its memo, place and pin) or **Cancel**. A quick save opens the dialog in that case. An artist that is still saved both ways (from before, or by an import) shows one flag with a **2** and both memos.
 - In the edit window (`Shift+E`), the row sits between "Tags" and the tag box.
-- **Turning it off for a page**: untick **Show this memo while tagging** in that page's save dialog. Memos on searches, pools and other pages never show here; they have the band above.
+- **Turning it off for a page**: untick **Show this memo while tagging** in that page's save dialog; **Memo flags while tagging** in Settings turns them all off. Memos on searches, pools and other pages never show here; they have the band above.
 
 Flags need two things from Danbooru the first time: an artist page's name, and the category of a tag the page does not show. Both are remembered for a week.
 
@@ -121,7 +121,7 @@ The only requests the script makes are to Danbooru itself: that daily alias chec
 | `↑` `↓` `Enter` `Shift+Enter` `Esc` | Quick panel | Pick, open, open in a new tab, close |
 | `Ctrl+Enter` / `Esc` | Save dialog | Save / cancel |
 
-The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Favorite Pages**. **Help** on the list page sums all of this up.
+The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Favorite Pages**. **Help & Settings** on the list page sums all of this up, and its **Settings** tab turns the memo band, the memo flags and quick save on or off, chooses whether forum topics and reports save at their latest page and date, and sets 20, 50 or 100 rows to a list page.
 
 ## Compatibility
 

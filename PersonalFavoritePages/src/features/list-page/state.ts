@@ -3,12 +3,15 @@
 import type {SortDir, SortMode} from '../../config';
 import type {ActiveRecord} from '../../model/record';
 import type {User} from '../../model/user';
+import {app} from '../../registry';
 import {makeElement} from '../../ui/dom';
 import {defaultOrder} from '../order';
 import {pageNumberFromUrl} from './address';
 
-/** Rows per list page (Resolved 30). */
-export const PAGE_SIZE = 20;
+/** @return Rows per list page (Resolved 30; Settings, 2026-12-03). */
+export function pageSize(): number {
+  return app.settings.pageSize;
+}
 
 /** What the list view's parts share; only view.ts writes to it. */
 export interface ListState {
@@ -51,7 +54,7 @@ export function createListState(user: User): ListState {
  * @return Position of the first row shown in the order.
  */
 export function pageOffset(state: ListState): number {
-  return (state.pageNumber - 1) * PAGE_SIZE;
+  return (state.pageNumber - 1) * pageSize();
 }
 
 /**

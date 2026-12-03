@@ -22,7 +22,7 @@ async function listPage() {
 }
 
 const helpButton = (loaded) => loaded.$$('.pfp-subnav-action')
-    .find((button) => button.textContent === 'Help');
+    .find((button) => button.textContent === 'Help & Settings');
 
 async function openHelp(loaded) {
   helpButton(loaded).click();
@@ -35,7 +35,7 @@ test('Help opens a dialog with its sections', async () => {
   const dialog = await openHelp(loaded);
   assert.equal(dialog.getAttribute('role'), 'dialog');
   assert.equal(dialog.querySelector('h2').textContent,
-      'Favorite Pages help');
+      'Help & Settings');
   assert.deepEqual(
       [...dialog.querySelectorAll('.pfp-help-section > summary')]
           .map((h) => h.textContent),
@@ -55,8 +55,27 @@ test('Help is a mini wiki: every topic folded, one click to open',
       assert.equal(memos.open, true);
       assert.match(memos.textContent, /flag above the related tags/);
       assert.match(memos.textContent, /Move it here/);
-      assert.ok(dialog.querySelector('input[name=memo-band]')
-          .closest('details') === null, 'the memo band switch stays in view');
+    });
+
+test('two tabs: Help first, Settings beside it, arrows between them',
+    async () => {
+      const loaded = await listPage();
+      const dialog = await openHelp(loaded);
+      const help = dialog.querySelector('#pfp-tab-help');
+      const settings = dialog.querySelector('#pfp-tab-settings');
+      assert.equal(help.getAttribute('aria-selected'), 'true');
+      assert.equal(settings.getAttribute('aria-selected'), 'false');
+      assert.equal(dialog.querySelector('.pfp-settings').hidden, true);
+      assert.equal(settings.tabIndex, -1, 'one tab in the Tab order');
+      settings.click();
+      assert.equal(dialog.querySelector('.pfp-help').hidden, true);
+      assert.equal(dialog.querySelector('.pfp-settings').hidden, false);
+      assert.equal(dialog.querySelector('.pfp-settings')
+          .getAttribute('aria-labelledby'), 'pfp-tab-settings');
+      settings.dispatchEvent(new loaded.window.KeyboardEvent('keydown',
+          {key: 'ArrowLeft', bubbles: true, cancelable: true}));
+      assert.equal(help.getAttribute('aria-selected'), 'true');
+      assert.equal(loaded.document.activeElement, help);
     });
 
 test('the hotkeys are drawn as keys and the entry limit is stated',

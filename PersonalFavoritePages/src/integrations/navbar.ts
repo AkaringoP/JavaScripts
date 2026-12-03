@@ -111,7 +111,8 @@ function addQuickSave(button: HTMLElement): void {
   button.addEventListener('pointerdown', event => {
     pointerType = event.pointerType;
     held = false;
-    if (event.pointerType !== 'touch') return;
+    // Settings can turn quick save off: a hold is then just a press.
+    if (event.pointerType !== 'touch' || !app.settings.quickSave) return;
     stopHold();
     start = {x: event.clientX, y: event.clientY};
     button.classList.add('pfp-pressing');
@@ -145,8 +146,13 @@ function addQuickSave(button: HTMLElement): void {
       held = false;
       return;
     }
-    // Keyboard clicks have detail 0 and no pointer type worth waiting on.
-    if (pointerType !== 'mouse' || event.detail === 0) {
+    // Keyboard clicks have detail 0 and no pointer type worth waiting on;
+    // without quick save there is no second click to wait for.
+    if (
+      pointerType !== 'mouse' ||
+      event.detail === 0 ||
+      !app.settings.quickSave
+    ) {
       saveCurrentPage();
       return;
     }

@@ -108,11 +108,13 @@ test('an empty list shows its message', async () => {
   assert.equal(countLine(pfp), '0 items');
 });
 
-test('the subnav gets the list actions and Help opens', async () => {
+test('the subnav gets the list actions and Help & Settings opens',
+    async () => {
   const pfp = await openList(many(1));
   const labels = pfp.$$('#subnav-menu .pfp-subnav-action')
       .map((button) => button.textContent);
-  assert.deepEqual(labels, ['New', 'Export', 'Import', 'Help']);
+  assert.deepEqual(labels,
+      ['New', 'Export', 'Import', 'Help & Settings']);
   assert.equal(pfp.$('#pfp-dialog'), null);
   pfp.$$('#subnav-menu .pfp-subnav-action')[3].click();
   await waitFor(() => pfp.$('#pfp-dialog'));

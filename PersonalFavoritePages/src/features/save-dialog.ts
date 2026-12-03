@@ -14,7 +14,7 @@ import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import type {SanitizedUrl} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
-import {notifyPagesChanged, overlays} from '../registry';
+import {app, notifyPagesChanged, overlays} from '../registry';
 import {
   defaultSaveUrl,
   deletePage,
@@ -172,7 +172,7 @@ function renderSaveDialog(
   let fixedUrl = isEdit
     ? existing.url
     : url && !editable
-      ? defaultSaveUrl(url)
+      ? defaultSaveUrl(url, app.settings.openLatest)
       : url;
   const shownPath = fixedUrl ? toSitePath(fixedUrl) : '';
   // A fixed URL is plain wrapped text rather than a disabled input, so a

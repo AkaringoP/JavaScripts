@@ -67,7 +67,7 @@ export async function quickSaveCurrentPage(): Promise<boolean> {
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   try {
-    const url = defaultSaveUrl(checked.url);
+    const url = defaultSaveUrl(checked.url, app.settings.openLatest);
     // Saved already, or its artist saved as the other page (A2): the
     // dialog asks instead, so a slip never saves twice or overwrites.
     if (
