@@ -19,7 +19,7 @@ import {openExportDialog} from '../export';
 import {openHelpDialog} from '../help';
 import {initImportDrop, openImportDialog} from '../import/dialog';
 import {openSaveDialog} from '../save-dialog';
-import {checkWikiAliases} from '../wiki-alias';
+import {checkPageStates} from '../page-status';
 import {titleBeforeList} from './title';
 import {createListView} from './view';
 
@@ -78,7 +78,7 @@ export async function initListPage(user: User | null): Promise<void> {
     purgeTombstones(user.id).catch(err =>
       console.warn(LOG_PREFIX, 'tombstone purge failed', err),
     );
-    void checkWikiAliases(user);
+    void checkPageStates(user);
     await view.reload();
   } catch (err) {
     // A list that could not be drawn says so, instead of a blank page

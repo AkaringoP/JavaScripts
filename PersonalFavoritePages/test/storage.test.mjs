@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {SITE, loadScript, plain, seed, storedRecords} from './harness.mjs';
+import {SITE, loadScript, pageStateIds, plain, putPageState, seed,
+  storedRecords} from './harness.mjs';
+
+const DB_NAME = 'PersonalFavoritePagesDB';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -193,6 +196,42 @@ test('tombstones go after 30 days, and only those', async () => {
   assert.equal((await records(2)).length, 1);
 });
 
+test('a tombstone purged for good takes its page state along', async () => {
+  const {pfp} = storage();
+  const now = Date.now();
+  const [gone, young, active, theirs] = await seed(pfp, [
+    {url: '/pools/1', deletedAt: now - 31 * DAY},
+    {url: '/pools/2', deletedAt: now - 29 * DAY},
+    {url: '/pools/3'},
+    {url: '/pools/4', deletedAt: now - 40 * DAY, userId: 2},
+  ]);
+  await putPageState(pfp, [gone.id, young.id, active.id, theirs.id]);
+  assert.equal(await pfp.probe('purgeTombstones')(1), 1);
+  assert.deepEqual(await pageStateIds(pfp),
+      [young.id, active.id, theirs.id].sort());
+});
+
+test('a new address clears the page state; other edits keep it',
+    async () => {
+      const {pfp, update} = storage();
+      const [page, holder, other] = await seed(pfp, [
+        {url: '/pools/1'},
+        {url: '/pools/2', deletedAt: Date.now()},
+        {url: '/pools/3'},
+      ]);
+      await putPageState(pfp, [page.id, holder.id, other.id]);
+      await update(page.id, {title: 'Renamed', memo: 'm'});
+      assert.equal((await pageStateIds(pfp)).length, 3,
+          'title and memo keep it');
+      await update(page.id, {url: at('/pools/2')});
+      assert.deepEqual(await pageStateIds(pfp), [other.id],
+          'the moved page and the tombstone it replaced lose theirs');
+      await assert.rejects(update(other.id, {url: at('/pools/2')}),
+          /url already saved/);
+      assert.deepEqual(await pageStateIds(pfp), [other.id],
+          'a refused edit changes nothing');
+    });
+
 test('a pin goes to the end of the pinned pages, an unpin to the top of ' +
     'the rest', async () => {
   const {pfp, pin, records} = storage();
@@ -324,25 +363,29 @@ test('settings: only known fields are kept, damage falls back',
   assert.deepEqual(plain(row.value), expected, 'nothing else stored');
 });
 
-test('the daily alias check is claimed once a day per account', async () => {
+test('a daily check is claimed once a day per account and kind',
+    async () => {
   const indexedDB = new IDBFactory();
   const {pfp} = storage({indexedDB});
-  const claim = (now, userId = 1) =>
-    pfp.probe('claimAliasCheck')(userId, now);
+  const claim = (now, userId = 1, kind = 'alias') =>
+    pfp.probe('claimDailyCheck')(userId, kind, now);
   const t = 1_800_000_000_000;
   assert.equal(await claim(t), 0, 'never checked');
   assert.equal(await claim(t + DAY - 1), null, 'not due yet');
   assert.equal(await claim(t + 1, 2), 0, 'each account has its own');
+  assert.equal(await claim(t + 1, 1, 'pool'), 0, 'each kind has its own');
   assert.equal(await claim(t + DAY), t);
   assert.equal(await claim(t - DAY), t + DAY,
       'a clock set back holds nothing up');
-  await pfp.probe('restoreAliasCheckTime')(1, 5);
+  await pfp.probe('restoreDailyCheckTime')(1, 'alias', 5);
+  assert.equal(await claim(t + 2, 1, 'pool'), null,
+      'putting one time back leaves the other kinds');
   assert.equal(await claim(t), 5, 'a failed check puts the time back');
 
   const tabs = [storage({indexedDB}).pfp, storage({indexedDB}).pfp];
   const later = t + 10 * DAY;
   const claims = await Promise.all(tabs.map((tab) =>
-    tab.probe('claimAliasCheck')(1, later)));
+    tab.probe('claimDailyCheck')(1, 'alias', later)));
   assert.equal(claims.filter((value) => value !== null).length, 1,
       'two tabs at once: one checks');
 });
@@ -353,14 +396,144 @@ test('a newer version in another tab is not blocked by this one',
       const {pfp} = storage({indexedDB});
       await pfp.probe('listPages')(1);
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('PersonalFavoritePagesDB', 2);
+        const request = indexedDB.open(DB_NAME, 3);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error('blocked'));
       });
-      assert.equal(db.version, 2);
+      assert.equal(db.version, 3);
       db.close();
       assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+    });
+
+/**
+ * Writes the database v2.1.x and older leave behind (version 1: `pages`
+ * and `settings`, with their indexes as they were).
+ * @param {!IDBFactory} indexedDB
+ * @param {!Array<!Object>} records `pages` records, stored as they are.
+ * @param {!Array<!Object>} rows `settings` rows.
+ */
+async function versionOneDatabase(indexedDB, records, rows) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const pages = request.result.createObjectStore('pages', {keyPath: 'id'});
+      pages.createIndex('by_user', 'userId');
+      pages.createIndex('by_user_url', ['userId', 'url'], {unique: true});
+      pages.createIndex('by_user_created', ['userId', 'createdAt']);
+      pages.createIndex('by_user_order', ['userId', 'sortOrder']);
+      request.result.createObjectStore('settings', {keyPath: 'key'});
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['pages', 'settings'], 'readwrite');
+    records.forEach((record) => tx.objectStore('pages').put(record));
+    rows.forEach((row) => tx.objectStore('settings').put(row));
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+/**
+ * The database's shape as stored: version, and for each store its key
+ * path and indexes (name → key path).
+ * @param {!IDBFactory} indexedDB
+ */
+async function schemaOf(indexedDB) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const tx = db.transaction([...db.objectStoreNames], 'readonly');
+  const stores = Object.fromEntries([...db.objectStoreNames].map((name) => {
+    const store = tx.objectStore(name);
+    const indexes = Object.fromEntries([...store.indexNames].map((index) =>
+      [index, store.index(index).keyPath]));
+    return [name, {keyPath: store.keyPath, indexes}];
+  }));
+  const version = db.version;
+  db.close();
+  return plain({version, stores});
+}
+
+const SCHEMA_2 = {
+  version: 2,
+  stores: {
+    page_state: {keyPath: 'id', indexes: {by_user: 'userId'}},
+    pages: {
+      keyPath: 'id',
+      indexes: {
+        by_user: 'userId',
+        by_user_created: ['userId', 'createdAt'],
+        by_user_order: ['userId', 'sortOrder'],
+        by_user_url: ['userId', 'url'],
+      },
+    },
+    settings: {keyPath: 'key', indexes: {}},
+  },
+};
+
+test('a new database starts at version 2 with page_state', async () => {
+  const indexedDB = new IDBFactory();
+  const {save} = storage({indexedDB});
+  await save({url: at('/pools/1')});
+  assert.deepEqual(await schemaOf(indexedDB), SCHEMA_2);
+});
+
+test('an older version open in another tab lets the upgrade through',
+    async () => {
+      const indexedDB = new IDBFactory();
+      await versionOneDatabase(indexedDB, [], []);
+      const older = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      // What v1.0.2 up to v2.1.x do when a newer version opens the database.
+      let released = false;
+      older.onversionchange = () => {
+        older.close();
+        released = true;
+      };
+      const {pfp, save} = storage({indexedDB});
+      await save({url: at('/pools/1')});
+      assert.ok(released, 'the older tab was asked to let go');
+      assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+      assert.equal((await schemaOf(indexedDB)).version, 2);
+    });
+
+test('a version 1 database keeps every record and gains page_state',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const old = {
+        id: 'old-1', userId: 1, url: at('/pools/1'), title: 'Old pool',
+        memo: 'kept as it was', type: 'pool', sortOrder: 1000,
+        pinned: true, createdAt: 1, updatedAt: 2, deletedAt: null,
+        tagMemo: false,
+      };
+      const tombstone = {
+        ...old, id: 'old-2', url: at('/pools/2'), pinned: false,
+        sortOrder: 2000, deletedAt: Date.now() - DAY,
+      };
+      const other = {...old, id: 'old-3', userId: 2};
+      const checkedAt = Date.now() - 60_000;
+      await versionOneDatabase(indexedDB, [old, tombstone, other], [
+        {key: 'global', value: {pageSize: 100}},
+        {key: 'aliasCheckedAt:1', value: checkedAt},
+      ]);
+
+      const {pfp, records} = storage({indexedDB});
+      assert.deepEqual(await records(), [old, tombstone]);
+      assert.deepEqual(await records(2), [other]);
+      assert.equal((await pfp.probe('getSettings')()).pageSize, 100);
+      assert.equal(
+          await pfp.probe('claimDailyCheck')(1, 'alias', Date.now()), null,
+          'the last alias check is still there, under the same key');
+      assert.deepEqual(await schemaOf(indexedDB), SCHEMA_2);
     });
 
 test('a memo loses its leading whitespace and keeps one space at its end',
@@ -392,3 +565,99 @@ test('a memo loses its leading whitespace and keeps one space at its end',
           {memo: 'brown_hair \n'});
       assert.equal(edited.memo, 'brown_hair ');
     });
+
+test('a check is stored only for the account\'s page at the address ' +
+    'that was checked', async () => {
+  const {pfp, update, remove} = storage();
+  const [kept, edited, removed, theirs, changed] = await seed(pfp, [
+    {url: '/pools/1'}, {url: '/pools/2'}, {url: '/pools/3'},
+    {url: '/pools/4', userId: 2}, {url: '/pools/5'},
+  ]);
+  await pfp.probe('recordChecks')(1, [
+    {id: changed.id, url: changed.url, check: {checkedAt: 1}},
+  ]);
+  // Edited and removed while Danbooru was being asked.
+  await update(edited.id, {url: at('/pools/22')});
+  await remove([removed.id]);
+  const changedIds = await pfp.probe('recordChecks')(1, [
+    {id: kept.id, url: kept.url, check: {checkedAt: 2, deleted: true}},
+    {id: edited.id, url: edited.url, check: {checkedAt: 2, deleted: true}},
+    {id: removed.id, url: removed.url, check: {checkedAt: 2}},
+    {id: theirs.id, url: theirs.url, check: {checkedAt: 2}},
+    {id: changed.id, url: changed.url, check: {checkedAt: 2}},
+    {id: 'no-such-id', url: at('/pools/9'), check: {checkedAt: 2}},
+  ]);
+  assert.deepEqual(plain(changedIds), [kept.id],
+      'a check finding what the last one found is no change');
+  assert.deepEqual(await pageStateIds(pfp), [kept.id, changed.id].sort());
+  const states = await pfp.probe('listPageStates')(1);
+  assert.deepEqual(plain(states.get(kept.id)),
+      {id: kept.id, userId: 1, check: {checkedAt: 2, deleted: true}});
+  assert.deepEqual(plain(states.get(changed.id).check), {checkedAt: 2});
+  assert.equal((await pfp.probe('listPageStates')(2)).size, 0);
+});
+
+test('an alias is noted beside the check, and Keep holds for its tag',
+    async () => {
+      const {pfp, update} = storage();
+      const [wiki, edited, theirs] = await seed(pfp, [
+        {url: '/wiki_pages/eye_contact'}, {url: '/wiki_pages/blue_sky'},
+        {url: '/wiki_pages/touhou', userId: 2},
+      ]);
+      const record = pfp.probe('recordAliases');
+      const keep = pfp.probe('keepAlias');
+      const alias = async () =>
+        plain((await pfp.probe('listPageStates')(1)).get(wiki.id) || null);
+      await pfp.probe('recordChecks')(1,
+          [{id: wiki.id, url: wiki.url, check: {checkedAt: 1, empty: true}}]);
+      assert.deepEqual(plain(await record(1, [
+        {id: wiki.id, url: wiki.url, to: 'gaze'},
+        {id: theirs.id, url: theirs.url, to: 'x'},
+      ])), [wiki.id], 'another account\'s page is left alone');
+      assert.deepEqual(await alias(), {id: wiki.id, userId: 1,
+        check: {checkedAt: 1, empty: true}, alias: {to: 'gaze'}});
+      await pfp.probe('recordChecks')(1,
+          [{id: wiki.id, url: wiki.url, check: {checkedAt: 2, empty: true}}]);
+      assert.deepEqual((await alias()).alias, {to: 'gaze'},
+          'a check keeps the alias');
+
+      assert.equal(await keep(1, wiki, 'other'), false, 'not the tag shown');
+      assert.equal(await keep(1, wiki, 'gaze'), true);
+      assert.equal(await keep(1, wiki, 'gaze'), false, 'kept already');
+      assert.deepEqual((await alias()).alias, {to: 'gaze', kept: true});
+      assert.deepEqual(plain(await record(1,
+          [{id: wiki.id, url: wiki.url, to: 'gaze'}])), [],
+      'the same alias again: no change, still kept');
+      assert.deepEqual((await alias()).alias, {to: 'gaze', kept: true});
+      assert.deepEqual(plain(await record(1,
+          [{id: wiki.id, url: wiki.url, to: 'eye_gaze'}])), [wiki.id]);
+      assert.deepEqual((await alias()).alias, {to: 'eye_gaze'},
+          'another new tag asks again');
+      await record(1, [{id: wiki.id, url: wiki.url, to: null}]);
+      assert.deepEqual(await alias(), {id: wiki.id, userId: 1,
+        check: {checkedAt: 2, empty: true}}, 'an alias that is gone goes');
+
+      await update(edited.id, {url: at('/wiki_pages/sky')});
+      assert.deepEqual(plain(await record(1,
+          [{id: edited.id, url: edited.url, to: 'sky'}])), [],
+      'not at the address that was looked at');
+      assert.equal(await keep(1, edited, 'sky'), false);
+      assert.deepEqual(await pageStateIds(pfp), [wiki.id]);
+      await putPageState(pfp, ['bad'], {alias: {to: '', kept: true}});
+      assert.equal(plain((await pfp.probe('listPageStates')(1)).get('bad'))
+          .alias, undefined, 'damage left out');
+    });
+
+test('page states are read per account, damage left out', async () => {
+  const {pfp} = storage();
+  await putPageState(pfp, ['a'], {check: {checkedAt: 1, banned: true}});
+  await putPageState(pfp, ['b'], {userId: 2, check: {checkedAt: 1}});
+  await putPageState(pfp, ['c'], {check: {deleted: true}});
+  await putPageState(pfp, ['d'], {check: {checkedAt: 3, bur: 'odd',
+    locked: 1}});
+  const states = new Map(plain([...await pfp.probe('listPageStates')(1)]));
+  assert.deepEqual([...states.keys()].sort(), ['a', 'c', 'd']);
+  assert.deepEqual(states.get('a').check, {checkedAt: 1, banned: true});
+  assert.equal(states.get('c').check, undefined, 'a check with no time');
+  assert.deepEqual(states.get('d').check, {checkedAt: 3});
+});

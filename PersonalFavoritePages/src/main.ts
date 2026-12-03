@@ -61,7 +61,17 @@ import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
+import {readTargetState} from './model/page-state';
+import {describeStatus} from './model/status';
+import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
+import {checkPageStates} from './features/page-status';
+import {
+  keepAlias,
+  listPageStates,
+  recordAliases,
+  recordChecks,
+} from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
   countPages,
@@ -79,10 +89,10 @@ import {
   updatePage,
 } from './storage/pages';
 import {
-  claimAliasCheck,
+  claimDailyCheck,
   getSettings,
   readSettings,
-  restoreAliasCheckTime,
+  restoreDailyCheckTime,
   saveSettings,
 } from './storage/settings';
 import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
@@ -140,13 +150,15 @@ if (import.meta.env.MODE === 'test') {
     applyImport,
     buildMemoIndex,
     checkCurrentPage,
-    claimAliasCheck,
+    checkPageStates,
+    claimDailyCheck,
     clampMemo,
     classify,
     countJsonValues,
     countPages,
     deletePage,
     deletePages,
+    describeStatus,
     exportData,
     exportFileName,
     fetchAliases,
@@ -160,9 +172,11 @@ if (import.meta.env.MODE === 'test') {
     getSettings,
     knownCategories,
     initNavItem,
+    keepAlias,
     latestByDefault,
     listAllRecords,
     listPageHref,
+    listPageStates,
     listPages,
     localDate,
     lookUpCategories,
@@ -179,10 +193,13 @@ if (import.meta.env.MODE === 'test') {
     purgeTombstones,
     readSettings,
     readTagCache,
+    readTargetState,
+    recordAliases,
+    recordChecks,
     renumberAll,
     reorderPage,
     requestToPromise,
-    restoreAliasCheckTime,
+    restoreDailyCheckTime,
     sanitizeUrl,
     savePage,
     saveSettings,
@@ -193,9 +210,11 @@ if (import.meta.env.MODE === 'test') {
     splitTagInput,
     suggestTitle,
     tagFromSavedUrl,
+    targetOf,
     typeOfUrl,
     updatePage,
     withLatest,
+    wikiTagOf,
     withStore,
     writeTagCache,
     get titleBeforeList() {

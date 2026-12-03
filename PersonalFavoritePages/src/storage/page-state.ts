@@ -1,0 +1,205 @@
+// The page_state store (feature B): what the daily checks learned about
+// each saved page, keyed by the page's id, and the user's answer to an
+// alias (B.5a). A state follows its page: it goes when the record is
+// deleted for good and when the page's address changes, since it
+// described the old address. This device's own: never exported.
+import {STORE_PAGE_STATE, STORE_PAGES} from '../config';
+import {isPlainObject} from '../model/json';
+import {
+  readTargetState,
+  readWikiAlias,
+  sameFindings,
+  type PageState,
+  type TargetState,
+} from '../model/page-state';
+import {isActive, type PageRecord} from '../model/record';
+import type {UserId} from '../model/user';
+import {requestToPromise, withStore, withStores} from './db';
+
+/** A saved page, at the address something was learned about. */
+interface Located {
+  id: string;
+  /** The address that was checked. */
+  url: string;
+}
+
+/** What a daily check found for one saved page. */
+export interface CheckResult extends Located {
+  check: TargetState;
+}
+
+/** What the alias check found for one saved wiki page. */
+export interface AliasResult extends Located {
+  /** The tag its tag was aliased to, or null for none. */
+  to: string | null;
+}
+
+/**
+ * @param raw A stored row.
+ * @param userId The account it must belong to.
+ * @return The row's usable part, or null for another account's or a
+ *     damaged one.
+ */
+function readPageState(raw: unknown, userId: UserId): PageState | null {
+  if (!isPlainObject(raw) || typeof raw.id !== 'string') return null;
+  if (raw.userId !== userId) return null;
+  const state: PageState = {id: raw.id, userId};
+  const check = readTargetState(raw.check);
+  if (check) state.check = check;
+  const alias = readWikiAlias(raw.alias);
+  if (alias) state.alias = alias;
+  return state;
+}
+
+/** @return The account's page states by page id. */
+export async function listPageStates(
+  userId: UserId,
+): Promise<Map<string, PageState>> {
+  const rows: unknown[] = await withStore(STORE_PAGE_STATE, 'readonly', store =>
+    requestToPromise(store.index('by_user').getAll(userId)),
+  );
+  const states = rows
+    .map(row => readPageState(row, userId))
+    .filter((state): state is PageState => state !== null);
+  return new Map(states.map(state => [state.id, state]));
+}
+
+/**
+ * @param userId
+ * @param id A page id.
+ * @return The page's state, or null when it has none (or it is not the
+ *     account's).
+ */
+export async function getPageState(
+  userId: UserId,
+  id: string,
+): Promise<PageState | null> {
+  const raw: unknown = await withStore(STORE_PAGE_STATE, 'readonly', store =>
+    requestToPromise(store.get(id)),
+  );
+  return readPageState(raw, userId);
+}
+
+/**
+ * Changes the states of saved pages, in one transaction with the pages
+ * store. A page's state changes only while the page is still the
+ * account's, not removed, and at the address that was looked at: an edit
+ * or a removal made while Danbooru was being asked wins.
+ * @param userId
+ * @param items
+ * @param change The new state, from the stored one (or an empty one),
+ *     and whether what it says changed; null leaves it as it is.
+ * @return The ids of pages whose state says something new.
+ */
+function changeStates<T extends Located>(
+  userId: UserId,
+  items: readonly T[],
+  change: (
+    before: PageState,
+    item: T,
+  ) => {after: PageState; changed: boolean} | null,
+): Promise<string[]> {
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (pages, states) => {
+      const changed = await Promise.all(
+        items.map(async item => {
+          const record: PageRecord | undefined = await requestToPromise(
+            pages.get(item.id),
+          );
+          if (
+            !record ||
+            record.userId !== userId ||
+            !isActive(record) ||
+            record.url !== item.url
+          ) {
+            return false;
+          }
+          const before = readPageState(
+            await requestToPromise(states.get(item.id)),
+            userId,
+          ) || {id: item.id, userId};
+          const next = change(before, item);
+          if (!next) return false;
+          await requestToPromise(states.put(next.after));
+          return next.changed;
+        }),
+      );
+      return items.filter((_, i) => changed[i]).map(item => item.id);
+    },
+  );
+}
+
+/**
+ * Stores what a daily check found.
+ * @param userId
+ * @param results
+ * @return The ids of pages whose findings changed.
+ */
+export function recordChecks(
+  userId: UserId,
+  results: readonly CheckResult[],
+): Promise<string[]> {
+  return changeStates(userId, results, (before, {check}) => ({
+    after: {...before, check},
+    changed: !sameFindings(before.check, check),
+  }));
+}
+
+/**
+ * Stores which saved wiki pages are about aliased tags. Keep holds while
+ * the new tag stays the same; an alias that is gone goes, Keep with it.
+ * @param userId
+ * @param results
+ * @return The ids of pages whose alias changed.
+ */
+export function recordAliases(
+  userId: UserId,
+  results: readonly AliasResult[],
+): Promise<string[]> {
+  return changeStates(userId, results, (before, {to}) => {
+    if (to === (before.alias?.to ?? null)) return null;
+    const {alias: _, ...after} = before;
+    return {
+      after: to === null ? after : {...after, alias: {to}},
+      changed: true,
+    };
+  });
+}
+
+/**
+ * Keep: the saved wiki page stays about its old tag, and is not asked
+ * about again while the alias goes to the same new tag.
+ * @param userId
+ * @param page The page, at the address the alias was shown for.
+ * @param to The new tag the user saw.
+ * @return False when the page or its alias has changed since.
+ */
+export async function keepAlias(
+  userId: UserId,
+  page: Located,
+  to: string,
+): Promise<boolean> {
+  const changed = await changeStates(userId, [page], before =>
+    before.alias?.to === to && !before.alias.kept
+      ? {after: {...before, alias: {to, kept: true}}, changed: true}
+      : null,
+  );
+  return changed.length > 0;
+}
+
+/**
+ * Forgets what was learned about these pages, inside the caller's
+ * transaction (the store must come from it, opened 'readwrite').
+ * @param store The page_state store.
+ * @param ids Page ids; one with no state is fine.
+ */
+export async function forgetPageState(
+  store: IDBObjectStore,
+  ids: Iterable<string>,
+): Promise<void> {
+  await Promise.all(
+    [...new Set(ids)].map(id => requestToPromise(store.delete(id))),
+  );
+}

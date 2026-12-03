@@ -7,6 +7,7 @@ import {
   DB_NAME,
   DB_VERSION,
   LOG_PREFIX,
+  STORE_PAGE_STATE,
   STORE_PAGES,
   STORE_SETTINGS,
 } from '../config';
@@ -18,6 +19,8 @@ export function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    // Each step adds only what is missing, so an older database keeps its
+    // records and a new one gets everything at once.
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_PAGES)) {
@@ -29,6 +32,11 @@ export function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
         db.createObjectStore(STORE_SETTINGS, {keyPath: 'key'});
+      }
+      // Version 2 (feature B).
+      if (!db.objectStoreNames.contains(STORE_PAGE_STATE)) {
+        const state = db.createObjectStore(STORE_PAGE_STATE, {keyPath: 'id'});
+        state.createIndex('by_user', 'userId');
       }
     };
     request.onsuccess = () => {
@@ -64,22 +72,37 @@ export function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
 }
 
 /**
- * Runs `work` in a single transaction and resolves with its return value
- * once the transaction has committed. If `work` throws, the transaction is
- * aborted so partial writes roll back. `work` may await IndexedDB requests
- * but nothing else, or the transaction auto-commits early.
+ * Runs `work` in a single transaction over one store; see withStores.
  * @param storeName
  * @param mode 'readonly' or 'readwrite'.
  * @param work
  */
-export async function withStore<T>(
+export function withStore<T>(
   storeName: string,
   mode: IDBTransactionMode,
   work: (store: IDBObjectStore) => T | Promise<T>,
 ): Promise<T> {
+  return withStores([storeName], mode, work);
+}
+
+/**
+ * Runs `work` in a single transaction over `storeNames`, handing it the
+ * stores in that order, and resolves with its return value once the
+ * transaction has committed. If `work` throws, the transaction is aborted
+ * so partial writes roll back. `work` may await IndexedDB requests but
+ * nothing else, or the transaction auto-commits early.
+ * @param storeNames
+ * @param mode 'readonly' or 'readwrite'.
+ * @param work
+ */
+export async function withStores<T>(
+  storeNames: readonly string[],
+  mode: IDBTransactionMode,
+  work: (...stores: IDBObjectStore[]) => T | Promise<T>,
+): Promise<T> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, mode);
+    const tx = db.transaction([...storeNames], mode);
     let result: T;
     let failed = false;
     tx.oncomplete = () => {
@@ -89,7 +112,7 @@ export async function withStore<T>(
       if (!failed) reject(tx.error || new Error('transaction aborted'));
     };
     Promise.resolve()
-      .then(() => work(tx.objectStore(storeName)))
+      .then(() => work(...storeNames.map(name => tx.objectStore(name))))
       .then(
         value => {
           result = value;

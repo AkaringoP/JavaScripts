@@ -16,11 +16,13 @@ import {openableUrl} from '../model/latest';
 import {filterPages, sortPages} from '../model/order';
 import {isPinned} from '../model/record';
 import type {ActiveRecord} from '../model/record';
-import {classify, toSitePath} from '../model/url';
+import {describeStatus, type PageStatus} from '../model/status';
+import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
 import {app, overlays} from '../registry';
-import {listPages} from '../storage/pages';
+import {listPageStates} from '../storage/page-state';
+import {findSavedPage, listPages} from '../storage/pages';
 import {
   describeError,
   ensureStyles,
@@ -31,6 +33,7 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
+import {makeStatusChips} from '../ui/status';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
 
 /** For pagehide and bfcache restores: never touches the history. */
@@ -41,8 +44,9 @@ export function closePopover(): void {
 /**
  * The list hotkey: a command-palette list of the account's pages. Typing
  * filters it, the arrow keys pick one, Enter goes there and Shift+Enter
- * opens it in a new tab. The popover opens before the pages are read, so
- * nothing typed in the meantime reaches the page underneath.
+ * opens it in a new tab. On a saved page the pick starts at that page.
+ * The popover opens before the pages are read, so nothing typed in the
+ * meantime reaches the page underneath.
  * @param options `drawer` slides the
  *     same list in from the right (the phone menu, Resolved 39);
  *     `focusFilter` false keeps a tap from raising the on-screen keyboard.
@@ -66,9 +70,13 @@ function renderPopover(
   const returnFocus = document.activeElement;
   /** In the default order; null until loaded. */
   let pages: ActiveRecord[] | null = null;
+  /** How the pages with a stored state show, by id (feature B). */
+  let statuses = new Map<string, PageStatus>();
   /** The pages listed, in option order. */
   let shown: ActiveRecord[] = [];
   let selected = -1;
+  /** The saved page being viewed, as the save button finds it. */
+  let currentId: string | null = null;
   // Hover selects only when the pointer really moves, so an option that
   // keyboard scrolling slides under a resting pointer is not picked.
   let lastPointer: {x: number; y: number} | null = null;
@@ -203,7 +211,26 @@ function renderPopover(
       await app.settingsReady;
       ({mode, dir} = defaultOrder());
       showOrder();
-      pages = sortPages(await listPages(user.id), mode, dir);
+      const here = sanitizeUrl(location.href);
+      const [saved, states, current] = await Promise.all([
+        listPages(user.id),
+        // The panel is still worth showing without them.
+        listPageStates(user.id).catch(err => {
+          console.warn(LOG_PREFIX, 'page states unavailable', err);
+          return new Map();
+        }),
+        here.ok
+          ? findSavedPage(user.id, here.url).catch(err => {
+              console.warn(LOG_PREFIX, 'current page lookup failed', err);
+              return null;
+            })
+          : null,
+      ]);
+      pages = sortPages(saved, mode, dir);
+      currentId = current ? current.id : null;
+      statuses = new Map(
+        [...states].map(([id, state]) => [id, describeStatus(state)]),
+      );
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));
@@ -248,7 +275,12 @@ function renderPopover(
     } else {
       setMessage(hidden ? `…and ${hidden} more (refine the filter)` : '');
     }
-    select(shown.length ? 0 : -1);
+    // The page being viewed while nothing is typed (user request,
+    // 2026-12-03), else the first match.
+    const here = filterInput.value.trim()
+      ? -1
+      : shown.findIndex(page => page.id === currentId);
+    select(here >= 0 ? here : shown.length ? 0 : -1);
   }
 
   /**
@@ -258,15 +290,23 @@ function renderPopover(
    * @param index
    */
   function makeOption(page: ActiveRecord, index: number): HTMLElement {
+    const status = statuses.get(page.id) || describeStatus(undefined);
     return makeElement(
       'a',
       {
         id: `${POPOVER_LIST_ID}-${index}`,
-        className: 'pfp-option',
+        className: [
+          'pfp-option',
+          status.dim ? 'pfp-option-dim' : '',
+          status.strike ? 'pfp-option-strike' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         role: 'option',
         href: openableUrl(page.url),
         tabindex: -1,
         'aria-selected': 'false',
+        'aria-current': page.id === currentId ? 'page' : null,
       },
       [
         makeElement('span', {className: 'pfp-option-head'}, [
@@ -297,10 +337,11 @@ function renderPopover(
                 className: 'pfp-option-pin pfp-option-pin-off',
               }),
         ]),
-        makeElement('span', {
-          className: 'pfp-option-url',
-          text: toSitePath(page.url),
-        }),
+        // The chips lead the address line, so the title keeps its room.
+        makeElement('span', {className: 'pfp-option-url'}, [
+          makeStatusChips(status),
+          toSitePath(page.url),
+        ]),
         page.memo
           ? makeElement('span', {
               className: 'pfp-option-memo',

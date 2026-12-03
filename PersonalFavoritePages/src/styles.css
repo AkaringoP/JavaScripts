@@ -879,6 +879,30 @@
   flex: none;
 }
 
+/* The alias band (B.6): the memo band's look, a sentence and its
+   answers; on a narrow screen the answers go under the sentence. */
+.pfp-alias-band {
+  flex-wrap: wrap;
+}
+
+.pfp-alias-band-note {
+  display: flex;
+  flex: 1 1 15em;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+
+.pfp-alias-band-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 2px;
+  margin-left: auto;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .pfp-toast,
   .pfp-popover {
@@ -1198,6 +1222,119 @@
   color: var(--muted-text-color);
   font-size: 0.85em;
   overflow-wrap: anywhere;
+}
+
+/* Feature B's status chips (B.6), drawn like Danbooru's forum topic
+   labels (forum.scss, a.topic-status.label): a thin border in the
+   label's colour. What is gone is muted; BUR labels take the forum's
+   status colours; FAILED is filled, apart from REJECTED's outline. */
+.pfp-statuses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 2px 0;
+}
+
+.pfp-status,
+.pfp-page button.pfp-status {
+  display: inline-block;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0.125rem 0.25rem;
+  border: 1px solid;
+  border-radius: 0.25rem;
+  background-color: var(--body-background-color);
+  box-shadow: none;
+  color: var(--muted-text-color);
+  font-family: inherit;
+  font-size: var(--text-xxs);
+  font-weight: normal;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pfp-status-pending {
+  color: var(--forum-topic-status-pending-color);
+}
+
+.pfp-status-approved {
+  color: var(--forum-topic-status-approved-color);
+}
+
+.pfp-status-rejected {
+  color: var(--forum-topic-status-rejected-color);
+}
+
+.pfp-status-failed {
+  border-color: var(--forum-topic-status-rejected-color);
+  background-color: var(--forum-topic-status-rejected-color);
+  color: var(--inverse-text-color);
+}
+
+/* ALIASED waits for an answer: a button on the list page. */
+.pfp-status-alias,
+.pfp-page button.pfp-status-alias {
+  color: var(--link-color);
+}
+
+.pfp-page button.pfp-status-alias {
+  cursor: pointer;
+}
+
+.pfp-page button.pfp-status-alias:hover,
+.pfp-page button.pfp-status-alias[aria-expanded="true"] {
+  border-color: var(--link-color);
+  background-color: var(--link-color);
+  box-shadow: none;
+  color: var(--inverse-text-color);
+}
+
+.pfp-page button.pfp-status-alias:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 1px;
+}
+
+/* Gone, hidden or finished: faint, all but the chips that say why and
+   the controls. A tag no longer in use: its title struck through,
+   readable still. */
+.pfp-table .pfp-row-dim .pfp-col-title > a,
+.pfp-table .pfp-row-dim .pfp-row-url,
+.pfp-table .pfp-row-dim .pfp-col-type,
+.pfp-table .pfp-row-dim .pfp-col-memo,
+.pfp-table .pfp-row-dim .pfp-col-added,
+.pfp-popover .pfp-option-dim .pfp-option-head,
+.pfp-popover .pfp-option-dim .pfp-option-memo {
+  opacity: 0.55;
+}
+
+.pfp-table .pfp-row-strike .pfp-col-title > a,
+.pfp-table .pfp-row-strike .pfp-col-title > a:hover,
+.pfp-popover .pfp-option-strike .pfp-option-title {
+  text-decoration-line: line-through;
+}
+
+/* In the panel the chips lead the address line. */
+.pfp-option-url .pfp-statuses {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  margin: 0 6px 0 0;
+  vertical-align: text-bottom;
+}
+
+.pfp-stale-only {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.pfp-stale-only input {
+  margin: 0;
+}
+
+.pfp-stale-count {
+  color: var(--muted-text-color);
 }
 
 /* Icons are drawn with currentColor, here and in the entry points on

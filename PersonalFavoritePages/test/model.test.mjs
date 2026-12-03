@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SITE, loadScript} from './harness.mjs';
+import {SITE, loadScript, plain} from './harness.mjs';
 
 const {probe} = loadScript();
 const at = (path) => SITE + path;
@@ -157,4 +157,93 @@ test('a report saved as latest opens with tomorrow as its end', () => {
     '/forum_topics/7?page=last', '/posts?tags=latest']) {
     assert.equal(openable(at(path)), at(path));
   }
+});
+
+test('a saved address points at the target its daily check asks about',
+    () => {
+      const target = (path) => {
+        const found = probe('targetOf')(at(path));
+        return found && {kind: found.kind, key: found.key};
+      };
+      assert.deepEqual(target('/posts/123'), {kind: 'post', key: 123});
+      assert.deepEqual(target('/posts/123?q=blue_sky'),
+          {kind: 'post', key: 123});
+      assert.deepEqual(target('/pools/5'), {kind: 'pool', key: 5});
+      assert.deepEqual(target('/forum_topics/7?page=last'),
+          {kind: 'forumTopic', key: 7});
+      assert.deepEqual(target('/forum_posts/9'), {kind: 'forumPost', key: 9});
+      assert.deepEqual(target('/comments/11'), {kind: 'comment', key: 11});
+      assert.deepEqual(target('/artists/13'), {kind: 'artist', key: 13});
+      assert.deepEqual(target('/bulk_update_requests/15'),
+          {kind: 'bur', key: 15});
+      assert.deepEqual(target('/wiki_pages/Blue%20Sky'),
+          {kind: 'tag', key: 'blue_sky'});
+      assert.deepEqual(target('/wiki_pages/help:tag_aliases'),
+          {kind: 'tag', key: 'help:tag_aliases'},
+          'asked about like any title; Danbooru knows no such tag');
+      for (const path of ['/posts', '/posts?tags=blue_sky', '/pools',
+        '/pools/5/edit', '/users/1', '/posts/0', '/posts/2147483648',
+        '/posts/99999999999999999999', '/artists/show_or_new?name=x',
+        '/posts/12.json', '/forum_topics/7/edit']) {
+        assert.equal(target(path), null, path);
+      }
+    });
+
+test('a stored check keeps only what is well-formed', () => {
+  const read = (raw) => {
+    const state = probe('readTargetState')(raw);
+    return state === undefined ? undefined : JSON.parse(JSON.stringify(state));
+  };
+  assert.deepEqual(read({checkedAt: 5, deleted: true, locked: true}),
+      {checkedAt: 5, deleted: true, locked: true});
+  assert.deepEqual(read({checkedAt: 5, bur: 'processing', pendingBurs: 2,
+    aliasedTo: 'new_name'}),
+  {checkedAt: 5, bur: 'processing', pendingBurs: 2, aliasedTo: 'new_name'});
+  assert.deepEqual(read({checkedAt: 5, deleted: 'yes', bur: 'closed',
+    pendingBurs: 0, aliasedTo: '', other: 1}), {checkedAt: 5});
+  assert.equal(read({deleted: true}), undefined, 'no time, no check');
+  assert.equal(read(null), undefined);
+});
+
+test('describeStatus: chips, dimming, strike and stale per finding', () => {
+  const describe = probe('describeStatus');
+  const show = (check, alias) => {
+    const {chips, dim, strike, stale, alias: asking} = plain(describe(
+        check || alias ? {id: 'a', userId: 1, check, alias} : undefined));
+    return {chips: chips.map((chip) => `${chip.text}:${chip.tone}`),
+      dim, strike, stale, asking};
+  };
+  const at = {checkedAt: 1};
+  const none = {chips: [], dim: false, strike: false, stale: false,
+    asking: null};
+  assert.deepEqual(show(), none, 'never checked');
+  assert.deepEqual(show(at), none, 'nothing found');
+  assert.deepEqual(show({...at, deleted: true, banned: true}), {...none,
+    chips: ['Deleted:gone', 'Banned:gone'], dim: true, stale: true});
+  assert.deepEqual(show({...at, missing: true}).chips, ['Unavailable:gone']);
+  assert.deepEqual(show({...at, deleted: true, locked: true,
+    pendingBurs: 2}), {...none, chips: ['Deleted:gone', 'Locked:gone',
+    '2 PENDING:pending'], dim: true, stale: true});
+  assert.deepEqual(show({...at, pendingBurs: 1}), {...none,
+    chips: ['1 PENDING:pending']}, 'a pending BUR is no reason to dim');
+  for (const [bur, chip, dim] of [
+    ['pending', 'PENDING:pending', false],
+    ['approved', 'APPROVED:approved', true],
+    ['processing', 'APPROVED:approved', true],
+    ['rejected', 'REJECTED:rejected', true],
+    ['failed', 'FAILED:failed', false],
+  ]) {
+    assert.deepEqual(show({...at, bur}),
+        {...none, chips: [chip], dim, stale: dim}, bur);
+  }
+  assert.deepEqual(show({...at, deprecated: true, empty: true}), {...none,
+    chips: ['DEPRECATED:tag', 'EMPTY:tag'], strike: true, stale: true});
+  assert.deepEqual(show({...at, empty: true}, {to: 'gaze'}), {...none,
+    chips: ['ALIASED → gaze:alias'], stale: true, asking: 'gaze'},
+  'the alias explains the empty tag');
+  assert.deepEqual(show({...at, empty: true}, {to: 'gaze', kept: true}),
+      none, 'kept: nothing to show');
+  assert.equal(plain(describe({id: 'a', userId: 1, check: {...at,
+    deleted: true, aliasedTo: 'new_name'}})).chips[0].title,
+  'Merged into new_name when its tag was aliased');
 });

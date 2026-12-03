@@ -2,6 +2,7 @@
 // menu, drag) read and write (task L).
 import type {SortDir, SortMode} from '../../config';
 import type {ActiveRecord} from '../../model/record';
+import {describeStatus, type PageStatus} from '../../model/status';
 import type {User} from '../../model/user';
 import {app} from '../../registry';
 import {makeElement} from '../../ui/dom';
@@ -19,11 +20,15 @@ export interface ListState {
   /** The table and paginator, replaced on every render. */
   readonly content: HTMLElement;
   pages: ActiveRecord[];
+  /** How the pages that have a stored state show, by id (feature B). */
+  statuses: Map<string, PageStatus>;
   /** Whether `pages` holds the stored list yet. */
   loaded: boolean;
   mode: SortMode;
   dir: SortDir;
   query: string;
+  /** "Stale only": just the pages that are dimmed, struck or asking. */
+  staleOnly: boolean;
   /** The list page shown, 1-based; kept in the address as ?page=. */
   pageNumber: number;
   /** Set while a move is being written, so moves never overlap. */
@@ -40,13 +45,26 @@ export function createListState(user: User): ListState {
     user,
     content: makeElement('div', {className: 'pfp-list'}),
     pages: [],
+    statuses: new Map(),
     loaded: false,
     mode,
     dir,
     query: '',
+    staleOnly: false,
     pageNumber: pageNumberFromUrl(),
     committing: false,
   };
+}
+
+const NO_STATUS = describeStatus(undefined);
+
+/**
+ * @param state
+ * @param id A page id.
+ * @return How the page shows.
+ */
+export function statusOf(state: ListState, id: string): PageStatus {
+  return state.statuses.get(id) || NO_STATUS;
 }
 
 /**
@@ -60,11 +78,11 @@ export function pageOffset(state: ListState): number {
 /**
  * Rows move (drag, ⋯ moves) only in the custom order with no
  * filter: in a filtered part of the list, where a row lands among the
- * hidden ones is undefined (PLAN D8).
+ * hidden ones is undefined (PLAN D8). "Stale only" is a filter too.
  * @param state
  */
 export function canMoveRows(state: ListState): boolean {
-  return state.mode === 'custom' && !state.query.trim();
+  return state.mode === 'custom' && !state.query.trim() && !state.staleOnly;
 }
 
 /**

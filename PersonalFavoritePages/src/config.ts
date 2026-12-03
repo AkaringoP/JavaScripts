@@ -10,9 +10,15 @@ export const LIST_PATH = '/favorite_pages';
 
 export const DB_NAME = 'PersonalFavoritePagesDB';
 // The IndexedDB version doubles as the record schema version (PLAN D1-5).
-export const DB_VERSION = 1;
+// 2 (v2.2.0, feature B) adds STORE_PAGE_STATE; the page records are as in 1.
+export const DB_VERSION = 2;
 export const STORE_PAGES = 'pages';
 export const STORE_SETTINGS = 'settings';
+/**
+ * What the daily checks learned about each saved page (feature B), keyed by
+ * the page's id. This device's own: never exported.
+ */
+export const STORE_PAGE_STATE = 'page_state';
 export const SETTINGS_KEY = 'global';
 
 // Character limits, shown as counters in the save dialog (Resolved 29,
@@ -225,19 +231,68 @@ export const REPORT_END_PARAM = 'search[to]';
 export const LATEST_DATE = 'latest';
 
 // An aliased tag's wiki (Resolved 49): the old address and the notice
-// that names the new tag (tag_relationships/_alias_and_implication_list).
+// that names the new tag (TagRelationshipsComponent; its link carries the
+// new tag's tag-type-N, danbooru/danbooru 317f586). An artist merged into
+// another moves to that one's page (B.5a).
 export const WIKI_PAGE_PATH = '/wiki_pages/';
+export const ARTIST_PATH = '/artists/';
 export const WIKI_PAGE_PATTERN = /^\/wiki_pages\/([^/]+)$/;
 export const ALIAS_NOTICE = 'This tag has been aliased to';
-// The list page's daily check of all saved wiki pages (Resolved 51): at
-// most once a day per browser and account, through /tag_aliases.json.
-// Tags go in batches that keep the address well under the usual 8KB
-// request-line limits, and no more than a list search takes
-// (SEARCH_LIST_MAX) or one response page can hold.
-export const ALIAS_CHECK_KEY = 'aliasCheckedAt';
-export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-export const ALIAS_QUERY_MAX_CHARS = 4000;
-export const ALIAS_QUERY_LIMIT = 1000;
+// The list page's daily checks of the saved pages (Resolved 51, feature
+// B): each kind at most once a day per browser and account; a page never
+// checked (saved, edited or moved since) the next time the list opens. A
+// kind's last time is a settings row of its own, `<kind>CheckedAt:<userId>`,
+// so it never mixes with the settings or travels in an export ('alias'
+// keeps the row v2.1 and older wrote).
+export type DailyCheckKind = 'alias' | TargetKind;
+
+// Feature B: what a saved single-record page points at (model/target.ts),
+// checked once a day per kind. A wiki page is checked by its tag.
+export type TargetKind =
+  | 'post'
+  | 'pool'
+  | 'forumTopic'
+  | 'forumPost'
+  | 'comment'
+  | 'artist'
+  | 'bur'
+  | 'tag';
+/** The numbered targets' paths (the query does not matter). */
+export const TARGET_PATTERNS: ReadonlyArray<
+  readonly [Exclude<TargetKind, 'tag'>, RegExp]
+> = Object.freeze([
+  ['post', /^\/posts\/(\d+)$/],
+  ['pool', /^\/pools\/(\d+)$/],
+  ['forumTopic', /^\/forum_topics\/(\d+)$/],
+  ['forumPost', /^\/forum_posts\/(\d+)$/],
+  ['comment', /^\/comments\/(\d+)$/],
+  ['artist', /^\/artists\/(\d+)$/],
+  ['bur', /^\/bulk_update_requests\/(\d+)$/],
+]);
+/** The largest id Danbooru's integer columns hold. */
+export const MAX_RECORD_ID = 2_147_483_647;
+/** BulkUpdateRequest::STATUSES (danbooru/danbooru 317f586). */
+export const BUR_STATUSES = Object.freeze([
+  'pending',
+  'approved',
+  'rejected',
+  'processing',
+  'failed',
+] as const);
+export type BurStatus = (typeof BUR_STATUSES)[number];
+export const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// Danbooru requests (features/danbooru-api.ts) go in batches whose list
+// stays under QUERY_MAX_CHARS of the address, well under the usual 8KB
+// request-line limits, and holds no more than a list search takes
+// (SEARCH_LIST_MAX names, QUERY_LIMIT ids) or one response page can hold.
+export const QUERY_MAX_CHARS = 4000;
+/**
+ * Danbooru's largest `limit`, and the most ids RangeParser takes in
+ * `search[id]=1,2` or `id:1,2` (more gives an empty list, not an error).
+ */
+export const QUERY_LIMIT = 1000;
+/** The most posts one /posts.json page holds (PostSets::Post). */
+export const POST_QUERY_LIMIT = 200;
 // The most items Danbooru takes in one list search, like
 // search[name_space]=a b c; more is a 422 error
 // (Searchable::MAX_SEARCH_LIST_ITEMS, danbooru/danbooru 8f97937, on the
@@ -339,6 +394,8 @@ export const NAV_LINK_ID = 'nav-favorite-pages';
 export const NAV_SAVE_ID = 'nav-favorite-pages-save';
 export const NAV_PANEL_ID = 'nav-favorite-pages-panel';
 export const MEMO_BAND_ID = 'pfp-memo-band';
+/** The alias band on a saved old wiki page (B.6), above the memo band. */
+export const ALIAS_BAND_ID = 'pfp-alias-band';
 /** Danbooru's phone breakpoint (020_base.scss: width <= 660px). */
 export const MOBILE_QUERY = '(max-width: 660px)';
 // Danbooru names subnav links subnav-<text> (subnav_link_to).

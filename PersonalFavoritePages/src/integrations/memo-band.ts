@@ -4,7 +4,7 @@
 // it is clicked; Hide puts it away until the page is left; Help turns it
 // off for good. The memo may come from another user's file: text only,
 // links left as text.
-import {LOG_PREFIX, MEMO_BAND_ID} from '../config';
+import {ALIAS_BAND_ID, LOG_PREFIX, MEMO_BAND_ID} from '../config';
 import {app} from '../registry';
 import {makeElement} from '../ui/dom';
 import {makeIcon} from '../ui/icons';
@@ -94,7 +94,8 @@ function createMemoBand(): MemoBand {
 }
 
 /**
- * Shows `memo` in the band as the first thing in Danbooru's #page, or
+ * Shows `memo` in the band as the first thing in Danbooru's #page (after
+ * the alias band, when that is there), or
  * takes the band away when there is none to show.
  * @param memo The saved page's memo; empty when the page is not
  *     saved.
@@ -114,7 +115,13 @@ export function showMemoBand(memo: string): void {
   }
   memoBand = memoBand || createMemoBand();
   memoBand.show(memo);
-  if (page.firstElementChild !== memoBand.element) {
+  // Under the alias band, which asks for a decision (B.6).
+  const above = document.getElementById(ALIAS_BAND_ID);
+  if (above && above.parentElement === page) {
+    if (above.nextElementSibling !== memoBand.element) {
+      above.after(memoBand.element);
+    }
+  } else if (page.firstElementChild !== memoBand.element) {
     page.prepend(memoBand.element);
   }
 }

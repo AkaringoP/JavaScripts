@@ -384,3 +384,62 @@ test('a clicked option in the popover takes the highlight too', async () => {
   optionsOf(pfp)[3].click();
   assert.equal(activeTitle(pfp), 'Hololive search');
 });
+
+const currentTitles = (pfp) =>
+  pfp.$$('.pfp-option[aria-current="page"] .pfp-option-title')
+      .map((e) => e.textContent);
+
+function sortBy(pfp, mode) {
+  const sort = pfp.$('.pfp-popover-sort');
+  sort.value = mode;
+  sort.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
+}
+
+test('on a saved page the highlight starts at that page', async () => {
+  const pfp = await open(PAGES, {url: `${SITE}/pools/5`});
+  await openAndList(pfp);
+  assert.equal(activeTitle(pfp), 'Favourite pool');
+  assert.deepEqual(currentTitles(pfp), ['Favourite pool']);
+  assert.equal(pfp.$('.pfp-popover-filter')
+      .getAttribute('aria-activedescendant'), optionsOf(pfp)[2].id);
+  press(pfp, 'ArrowDown');
+  assert.equal(activeTitle(pfp), 'Hololive search');
+
+  type(pfp, 'o');
+  assert.deepEqual(titlesOf(pfp),
+      ['Touhou wiki', 'Favourite pool', 'Hololive search']);
+  assert.equal(activeTitle(pfp), 'Touhou wiki',
+      'typing: the first match, though it matches too');
+  type(pfp, '');
+  assert.equal(activeTitle(pfp), 'Favourite pool', 'cleared: back to it');
+
+  sortBy(pfp, 'title');
+  assert.deepEqual(titlesOf(pfp).slice(0, 2),
+      ['Pinned artist', 'Favourite pool']);
+  assert.equal(activeTitle(pfp), 'Favourite pool', 're-sorted: still it');
+});
+
+test('a topic saved at its latest page is the current one on any page',
+    async () => {
+      const pfp = await open([...PAGES,
+        {url: '/forum_topics/7?page=last', title: 'Topic', sortOrder: 7000}],
+      {url: `${SITE}/forum_topics/7?page=2`});
+      await openAndList(pfp, PAGES.length + 1);
+      assert.equal(activeTitle(pfp), 'Topic');
+    });
+
+test('an unsaved page, or one past the panel\'s rows, starts at the top',
+    async () => {
+      const unsaved = await open(PAGES, {url: `${SITE}/pools/6`});
+      await openAndList(unsaved);
+      assert.equal(activeTitle(unsaved), 'Pinned artist');
+      assert.deepEqual(currentTitles(unsaved), []);
+
+      const many = Array.from({length: 51}, (_, i) =>
+        ({url: `/pools/${i + 1}`, title: `Pool ${i + 1}`,
+          sortOrder: i * 1000}));
+      const pfp = await open(many, {url: `${SITE}/pools/51`});
+      await openAndList(pfp, 50);
+      assert.equal(activeTitle(pfp), 'Pool 1');
+      assert.deepEqual(currentTitles(pfp), []);
+    });
