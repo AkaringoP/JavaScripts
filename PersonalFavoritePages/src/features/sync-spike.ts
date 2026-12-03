@@ -36,6 +36,7 @@ function gm(
   url: string,
   headers: Record<string, string> = {},
   body?: string,
+  nocache = false,
 ): Promise<Answer> {
   const start = performance.now();
   return new Promise((resolve, reject) => {
@@ -45,6 +46,7 @@ function gm(
       headers,
       data: body,
       anonymous: true,
+      nocache,
       timeout: 60_000,
       onload: response =>
         resolve({
@@ -87,6 +89,7 @@ function api(
   path: string,
   body?: unknown,
   extra: Record<string, string> = {},
+  nocache = false,
 ): Promise<Answer> {
   return gm(
     method,
@@ -99,6 +102,7 @@ function api(
       ...extra,
     },
     body === undefined ? undefined : JSON.stringify(body),
+    nocache,
   );
 }
 
@@ -426,6 +430,33 @@ export function openSyncSpike(user: User): void {
       });
       return `${first.status} then ${again.status} (304 = cheap re-reads)`;
     });
+    await step('read after write', async () => {
+      const marker = `fresh-${Date.now()}`;
+      const sees = (answer: Answer) => {
+        const files = (parse(answer).files ?? {}) as Record<
+          string,
+          {content?: string}
+        >;
+        return files[GIST_FILE]?.content === marker ? 'new' : 'OLD';
+      };
+      const path = `/gists/${id}`;
+      await api(token, 'GET', path);
+      const wrote = await api(token, 'PATCH', path, {
+        files: {[GIST_FILE]: {content: marker}},
+      });
+      const plain = await api(token, 'GET', path);
+      const nocache = await api(token, 'GET', path, undefined, {}, true);
+      const header = await api(token, 'GET', path, undefined, {
+        'Cache-Control': 'no-cache',
+      });
+      return [
+        `PATCH answer ${sees(wrote)}`,
+        `GET ${sees(plain)} in ${plain.ms} ms`,
+        `GET nocache ${sees(nocache)} in ${nocache.ms} ms`,
+        `GET Cache-Control: no-cache ${sees(header)} in ${header.ms} ms`,
+        `answer's Cache-Control ${headerOf(plain, 'Cache-Control')}`,
+      ].join('; ');
+    });
     await step('PATCH large', async () => {
       const chunk = Array.from({length: 64}, (_, i) =>
         String.fromCharCode(65 + ((i * 7) % 26)),
@@ -439,7 +470,14 @@ export function openSyncSpike(user: User): void {
       return `${answer.status} in ${answer.ms} ms, ${content.length} chars`;
     });
     await step('GET large', async () => {
-      const answer = await api(token, 'GET', `/gists/${id}`);
+      const answer = await api(
+        token,
+        'GET',
+        `/gists/${id}`,
+        undefined,
+        {},
+        true,
+      );
       const gist = parse(answer);
       const files = (gist.files ?? {}) as Record<
         string,
