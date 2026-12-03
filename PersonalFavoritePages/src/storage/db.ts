@@ -7,6 +7,7 @@ import {
   DB_NAME,
   DB_VERSION,
   LOG_PREFIX,
+  STORE_PAGE_STATE,
   STORE_PAGES,
   STORE_SETTINGS,
 } from '../config';
@@ -18,6 +19,8 @@ export function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
+    // Each step adds only what is missing, so an older database keeps its
+    // records and a new one gets everything at once.
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_PAGES)) {
@@ -29,6 +32,11 @@ export function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_SETTINGS)) {
         db.createObjectStore(STORE_SETTINGS, {keyPath: 'key'});
+      }
+      // Version 2 (feature B).
+      if (!db.objectStoreNames.contains(STORE_PAGE_STATE)) {
+        const state = db.createObjectStore(STORE_PAGE_STATE, {keyPath: 'id'});
+        state.createIndex('by_user', 'userId');
       }
     };
     request.onsuccess = () => {

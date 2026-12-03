@@ -10,9 +10,15 @@ export const LIST_PATH = '/favorite_pages';
 
 export const DB_NAME = 'PersonalFavoritePagesDB';
 // The IndexedDB version doubles as the record schema version (PLAN D1-5).
-export const DB_VERSION = 1;
+// 2 (v2.2.0, feature B) adds STORE_PAGE_STATE; the page records are as in 1.
+export const DB_VERSION = 2;
 export const STORE_PAGES = 'pages';
 export const STORE_SETTINGS = 'settings';
+/**
+ * What the daily checks learned about each saved page (feature B), keyed by
+ * the page's id. This device's own: never exported.
+ */
+export const STORE_PAGE_STATE = 'page_state';
 export const SETTINGS_KEY = 'global';
 
 // Character limits, shown as counters in the save dialog (Resolved 29,

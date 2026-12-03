@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
 import {SITE, loadScript, plain, seed, storedRecords} from './harness.mjs';
 
+const DB_NAME = 'PersonalFavoritePagesDB';
+
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -353,14 +355,143 @@ test('a newer version in another tab is not blocked by this one',
       const {pfp} = storage({indexedDB});
       await pfp.probe('listPages')(1);
       const db = await new Promise((resolve, reject) => {
-        const request = indexedDB.open('PersonalFavoritePagesDB', 2);
+        const request = indexedDB.open(DB_NAME, 3);
         request.onsuccess = () => resolve(request.result);
         request.onerror = () => reject(request.error);
         request.onblocked = () => reject(new Error('blocked'));
       });
-      assert.equal(db.version, 2);
+      assert.equal(db.version, 3);
       db.close();
       assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+    });
+
+/**
+ * Writes the database v2.1.x and older leave behind (version 1: `pages`
+ * and `settings`, with their indexes as they were).
+ * @param {!IDBFactory} indexedDB
+ * @param {!Array<!Object>} records `pages` records, stored as they are.
+ * @param {!Array<!Object>} rows `settings` rows.
+ */
+async function versionOneDatabase(indexedDB, records, rows) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      const pages = request.result.createObjectStore('pages', {keyPath: 'id'});
+      pages.createIndex('by_user', 'userId');
+      pages.createIndex('by_user_url', ['userId', 'url'], {unique: true});
+      pages.createIndex('by_user_created', ['userId', 'createdAt']);
+      pages.createIndex('by_user_order', ['userId', 'sortOrder']);
+      request.result.createObjectStore('settings', {keyPath: 'key'});
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['pages', 'settings'], 'readwrite');
+    records.forEach((record) => tx.objectStore('pages').put(record));
+    rows.forEach((row) => tx.objectStore('settings').put(row));
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  db.close();
+}
+
+/**
+ * The database's shape as stored: version, and for each store its key
+ * path and indexes (name → key path).
+ * @param {!IDBFactory} indexedDB
+ */
+async function schemaOf(indexedDB) {
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const tx = db.transaction([...db.objectStoreNames], 'readonly');
+  const stores = Object.fromEntries([...db.objectStoreNames].map((name) => {
+    const store = tx.objectStore(name);
+    const indexes = Object.fromEntries([...store.indexNames].map((index) =>
+      [index, store.index(index).keyPath]));
+    return [name, {keyPath: store.keyPath, indexes}];
+  }));
+  const version = db.version;
+  db.close();
+  return plain({version, stores});
+}
+
+const SCHEMA_2 = {
+  version: 2,
+  stores: {
+    page_state: {keyPath: 'id', indexes: {by_user: 'userId'}},
+    pages: {
+      keyPath: 'id',
+      indexes: {
+        by_user: 'userId',
+        by_user_created: ['userId', 'createdAt'],
+        by_user_order: ['userId', 'sortOrder'],
+        by_user_url: ['userId', 'url'],
+      },
+    },
+    settings: {keyPath: 'key', indexes: {}},
+  },
+};
+
+test('a new database starts at version 2 with page_state', async () => {
+  const indexedDB = new IDBFactory();
+  const {save} = storage({indexedDB});
+  await save({url: at('/pools/1')});
+  assert.deepEqual(await schemaOf(indexedDB), SCHEMA_2);
+});
+
+test('an older version open in another tab lets the upgrade through',
+    async () => {
+      const indexedDB = new IDBFactory();
+      await versionOneDatabase(indexedDB, [], []);
+      const older = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      // What v1.0.2 up to v2.1.x do when a newer version opens the database.
+      let released = false;
+      older.onversionchange = () => {
+        older.close();
+        released = true;
+      };
+      const {pfp, save} = storage({indexedDB});
+      await save({url: at('/pools/1')});
+      assert.ok(released, 'the older tab was asked to let go');
+      assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+      assert.equal((await schemaOf(indexedDB)).version, 2);
+    });
+
+test('a version 1 database keeps every record and gains page_state',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const old = {
+        id: 'old-1', userId: 1, url: at('/pools/1'), title: 'Old pool',
+        memo: 'kept as it was', type: 'pool', sortOrder: 1000,
+        pinned: true, createdAt: 1, updatedAt: 2, deletedAt: null,
+        tagMemo: false,
+      };
+      const tombstone = {
+        ...old, id: 'old-2', url: at('/pools/2'), pinned: false,
+        sortOrder: 2000, deletedAt: Date.now() - DAY,
+      };
+      const other = {...old, id: 'old-3', userId: 2};
+      const checkedAt = Date.now() - 60_000;
+      await versionOneDatabase(indexedDB, [old, tombstone, other], [
+        {key: 'global', value: {pageSize: 100}},
+        {key: 'aliasCheckedAt:1', value: checkedAt},
+      ]);
+
+      const {pfp, records} = storage({indexedDB});
+      assert.deepEqual(await records(), [old, tombstone]);
+      assert.deepEqual(await records(2), [other]);
+      assert.equal((await pfp.probe('getSettings')()).pageSize, 100);
+      assert.equal(await pfp.probe('claimAliasCheck')(1, Date.now()), null,
+          'the last alias check is still there');
+      assert.deepEqual(await schemaOf(indexedDB), SCHEMA_2);
     });
 
 test('a memo loses its leading whitespace and keeps one space at its end',
