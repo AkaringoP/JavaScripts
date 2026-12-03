@@ -32,6 +32,8 @@ export type AddEntry = {url: SanitizedUrl; title: string; memo: string};
 export type SyncEntry = AddEntry & {
   /** Absent in files from before A2: the record here keeps its own. */
   tagMemo?: boolean;
+  /** Absent in files from before v2.3: the record here keeps its own. */
+  watch?: boolean;
   id: string;
   sortOrder: number;
   pinned: boolean;
@@ -187,7 +189,8 @@ export function readImportedPage(
     updatedAt === null ||
     (raw.deletedAt !== null && deletedAt === null) ||
     !['boolean', 'undefined'].includes(typeof raw.pinned) ||
-    !['boolean', 'undefined'].includes(typeof raw.tagMemo)
+    !['boolean', 'undefined'].includes(typeof raw.tagMemo) ||
+    !['boolean', 'undefined'].includes(typeof raw.watch)
   ) {
     return {ok: false, reason: 'malformed'};
   }
@@ -200,6 +203,7 @@ export function readImportedPage(
       sortOrder: raw.sortOrder as number,
       pinned: raw.pinned === true,
       ...(typeof raw.tagMemo === 'boolean' ? {tagMemo: raw.tagMemo} : {}),
+      ...(typeof raw.watch === 'boolean' ? {watch: raw.watch} : {}),
       createdAt,
       updatedAt,
       deletedAt,

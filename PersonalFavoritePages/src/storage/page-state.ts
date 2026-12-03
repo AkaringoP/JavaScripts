@@ -7,10 +7,12 @@ import {STORE_PAGE_STATE, STORE_PAGES} from '../config';
 import {isPlainObject} from '../model/json';
 import {
   readTargetState,
+  readWatchState,
   readWikiAlias,
   sameFindings,
   type PageState,
   type TargetState,
+  type WatchState,
 } from '../model/page-state';
 import {isActive, type PageRecord} from '../model/record';
 import type {UserId} from '../model/user';
@@ -48,6 +50,8 @@ function readPageState(raw: unknown, userId: UserId): PageState | null {
   if (check) state.check = check;
   const alias = readWikiAlias(raw.alias);
   if (alias) state.alias = alias;
+  const watch = readWatchState(raw.watch);
+  if (watch) state.watch = watch;
   return state;
 }
 
@@ -202,4 +206,32 @@ export async function forgetPageState(
   await Promise.all(
     [...new Set(ids)].map(id => requestToPromise(store.delete(id))),
   );
+}
+
+/**
+ * Sets or clears a page's watch state inside the caller's transaction
+ * (the store must come from it, opened 'readwrite'). What else the row
+ * holds stays; a row left with nothing goes.
+ * @param store The page_state store.
+ * @param userId
+ * @param id The page's id.
+ * @param watch The new state, or null to forget it.
+ */
+export async function putWatchState(
+  store: IDBObjectStore,
+  userId: UserId,
+  id: string,
+  watch: WatchState | null,
+): Promise<void> {
+  const before = readPageState(
+    await requestToPromise(store.get(id)),
+    userId,
+  ) || {id, userId};
+  const {watch: _old, ...rest} = before;
+  const after: PageState = watch ? {...rest, watch} : rest;
+  if (after.check || after.alias || after.watch) {
+    await requestToPromise(store.put(after));
+  } else {
+    await requestToPromise(store.delete(id));
+  }
 }

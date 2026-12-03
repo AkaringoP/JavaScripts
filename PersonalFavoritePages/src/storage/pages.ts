@@ -9,20 +9,25 @@ import {
   STORE_PAGES,
   TITLE_MAX,
   TOMBSTONE_TTL_MS,
+  WATCH_LIMIT,
 } from '../config';
 import {latestByDefault, latestKind, withLatest} from '../model/latest';
+import {isSeenId} from '../model/page-state';
 import {
   ActiveRecord,
   isActive,
   isPinned,
+  isWatched,
   PageRecord,
   withTagMemo,
+  withWatch,
 } from '../model/record';
 import {clampMemo, clampText, fallbackTitle} from '../model/title';
 import {classify, SanitizedUrl, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
+import {canHoldWatch} from '../model/watch';
 import {newId, requestToPromise, withStore, withStores} from './db';
-import {forgetPageState} from './page-state';
+import {forgetPageState, putWatchState} from './page-state';
 
 /** @return All records of the account. */
 export function getAllForUser(
@@ -184,9 +189,13 @@ export async function savePage(
         updatedAt: now,
         deletedAt: null,
       };
-      record = existing
-        ? {...existing, ...values, ...placement}
-        : {id: newId(), userId, ...values, ...placement};
+      // Saved again, a removed page starts unwatched, as a new one does.
+      record = withWatch(
+        existing
+          ? {...existing, ...values, ...placement}
+          : {id: newId(), userId, ...values, ...placement},
+        false,
+      );
     }
     // Only when the dialog asked: a quick save leaves it as it was.
     record = withTagMemo(record, tagMemo);
@@ -238,9 +247,92 @@ export async function updatePage(
       if (changes.memo !== undefined) {
         next.memo = clampMemo(changes.memo, MEMO_MAX);
       }
-      const stored = withTagMemo(next, changes.tagMemo);
+      // An address that cannot be watched drops the watch; its starting
+      // point went with the old address's state.
+      const stored = withWatch(withTagMemo(next, changes.tagMemo));
       await requestToPromise(store.put(stored));
       return stored;
+    },
+  );
+}
+
+/** What watchPage did. */
+export type WatchOutcome = 'watching' | 'gone' | 'unwatchable' | 'full';
+
+/**
+ * Starts watching a saved post search or list for new items (feature C),
+ * with the newest item Danbooru gave as this device's starting point.
+ * One transaction: the page must still be the account's, not removed and
+ * at the address that was asked about, and the account watches at most
+ * WATCH_LIMIT pages. A page watched already keeps its starting point.
+ * @param userId
+ * @param page The page, at the address that was asked about.
+ * @param seenId The newest item's id there, 0 when it had none.
+ * @return 'watching', or why not.
+ */
+export async function watchPage(
+  userId: UserId,
+  page: {id: string; url: string},
+  seenId: number,
+): Promise<WatchOutcome> {
+  if (!isSeenId(seenId)) throw new Error('not an item id');
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (store, state): Promise<WatchOutcome> => {
+      const record: PageRecord | undefined = await requestToPromise(
+        store.get(page.id),
+      );
+      if (
+        !record ||
+        record.userId !== userId ||
+        !isActive(record) ||
+        record.url !== page.url
+      ) {
+        return 'gone';
+      }
+      if (isWatched(record)) return 'watching';
+      if (!canHoldWatch(record.url)) return 'unwatchable';
+      const all = await getAllForUser(store, userId);
+      const watched = all.filter(other => isActive(other) && isWatched(other));
+      if (watched.length >= WATCH_LIMIT) return 'full';
+      await requestToPromise(
+        store.put(withWatch({...record, updatedAt: Date.now()}, true)),
+      );
+      await putWatchState(state, userId, record.id, {seenId});
+      return 'watching';
+    },
+  );
+}
+
+/**
+ * Stops watching a page and forgets this device's starting point, in one
+ * transaction. The change syncs like an edit.
+ * @param userId
+ * @param id
+ * @return False when the page is gone or was not watched.
+ */
+export function unwatchPage(userId: UserId, id: string): Promise<boolean> {
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (store, state) => {
+      const record: PageRecord | undefined = await requestToPromise(
+        store.get(id),
+      );
+      if (
+        !record ||
+        record.userId !== userId ||
+        !isActive(record) ||
+        !isWatched(record)
+      ) {
+        return false;
+      }
+      await requestToPromise(
+        store.put(withWatch({...record, updatedAt: Date.now()}, false)),
+      );
+      await putWatchState(state, userId, id, null);
+      return true;
     },
   );
 }
@@ -252,27 +344,35 @@ export async function deletePage(userId: UserId, id: string): Promise<void> {
 
 /**
  * Deletes several pages in one transaction, all or none (Resolved 32).
- * Ids of other accounts or of pages already deleted are skipped.
+ * Ids of other accounts or of pages already deleted are skipped. A
+ * removed page is no longer watched (feature C).
  * @param userId
  * @param ids
  * @return How many pages were deleted.
  */
 export function deletePages(userId: UserId, ids: string[]): Promise<number> {
-  return withStore(STORE_PAGES, 'readwrite', async store => {
-    const now = Date.now();
-    let count = 0;
-    for (const id of new Set(ids)) {
-      const record: PageRecord | undefined = await requestToPromise(
-        store.get(id),
-      );
-      if (!record || record.userId !== userId || !isActive(record)) continue;
-      await requestToPromise(
-        store.put({...record, deletedAt: now, updatedAt: now}),
-      );
-      count++;
-    }
-    return count;
-  });
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (store, state) => {
+      const now = Date.now();
+      let count = 0;
+      for (const id of new Set(ids)) {
+        const record: PageRecord | undefined = await requestToPromise(
+          store.get(id),
+        );
+        if (!record || record.userId !== userId || !isActive(record)) {
+          continue;
+        }
+        await requestToPromise(
+          store.put(withWatch({...record, deletedAt: now, updatedAt: now})),
+        );
+        if (isWatched(record)) await putWatchState(state, userId, id, null);
+        count++;
+      }
+      return count;
+    },
+  );
 }
 
 /**

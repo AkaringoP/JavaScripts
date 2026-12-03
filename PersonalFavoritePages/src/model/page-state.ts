@@ -42,6 +42,18 @@ export interface WikiAlias {
   kept?: true;
 }
 
+/**
+ * Where watching a post search or list stands on this device (feature
+ * C). Never exported: each device has its own.
+ */
+export interface WatchState {
+  /**
+   * The id of the newest item seen here, 0 when there was none; only
+   * ever grows.
+   */
+  seenId: number;
+}
+
 /** One page_state row. */
 export interface PageState {
   /** The saved page's id. */
@@ -49,6 +61,7 @@ export interface PageState {
   userId: UserId;
   check?: TargetState;
   alias?: WikiAlias;
+  watch?: WatchState;
 }
 
 const FLAGS = [
@@ -96,6 +109,23 @@ export function readWikiAlias(raw: unknown): WikiAlias | undefined {
     return undefined;
   }
   return raw.kept === true ? {to: raw.to, kept: true} : {to: raw.to};
+}
+
+/**
+ * A stored watch state, when it is well-formed.
+ * @param raw
+ */
+export function readWatchState(raw: unknown): WatchState | undefined {
+  if (!isPlainObject(raw) || !isSeenId(raw.seenId)) return undefined;
+  return {seenId: raw.seenId};
+}
+
+/**
+ * @param value
+ * @return Whether it can be a WatchState's `seenId`.
+ */
+export function isSeenId(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
 }
 
 /** @return Whether two checks found the same, whenever they were made. */

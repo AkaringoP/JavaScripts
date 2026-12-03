@@ -86,7 +86,9 @@ import {
   reorderPage,
   savePage,
   setPagePinned,
+  unwatchPage,
   updatePage,
+  watchPage,
 } from './storage/pages';
 import {
   claimDailyCheck,
@@ -212,7 +214,9 @@ if (import.meta.env.MODE === 'test') {
     tagFromSavedUrl,
     targetOf,
     typeOfUrl,
+    unwatchPage,
     updatePage,
+    watchPage,
     withLatest,
     wikiTagOf,
     withStore,

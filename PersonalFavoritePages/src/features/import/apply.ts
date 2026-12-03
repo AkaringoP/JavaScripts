@@ -7,7 +7,8 @@ import {
 } from '../../config';
 import type {User} from '../../model/user';
 import {newId, requestToPromise, withStores} from '../../storage/db';
-import {forgetPageState} from '../../storage/page-state';
+import {isWatched} from '../../model/record';
+import {forgetPageState, putWatchState} from '../../storage/page-state';
 import {getAllForUser} from '../../storage/pages';
 import type {ReadImport} from './parse';
 import {planAdd, planSync, savedAfter} from './plan';
@@ -17,8 +18,9 @@ import {planAdd, planSync, savedAfter} from './plan';
  * at that moment (another tab may have changed it since the preview). A
  * record id that belongs to another account on this browser is never
  * written over: such a page gets a new id. A page deleted for good or
- * given another address loses its state (feature B). Any failure leaves
- * the list as it was.
+ * given another address loses its state (feature B), and one no longer
+ * watched its starting point (feature C). Any failure leaves the list as
+ * it was.
  * @param user
  * @param parsed What parseImport returned.
  * @param options Add mode.
@@ -61,6 +63,14 @@ export function applyImport(
         })
         .map(record => record.id);
       await forgetPageState(state, [...deleted, ...moved]);
+      // A watch turned off (or removed) on another device drops this
+      // device's starting point too (feature C).
+      for (const record of plan.puts) {
+        const before = own.get(record.id);
+        if (before && isWatched(before) && !isWatched(record)) {
+          await putWatchState(state, user.id, record.id, null);
+        }
+      }
       return plan.counts;
     },
   );

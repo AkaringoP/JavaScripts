@@ -34,6 +34,12 @@ export const MEMO_MAX = 1000;
 export const ENTRY_LIMIT = 10000;
 /** The error savePage and applyImport throw at ENTRY_LIMIT. */
 export const FULL_ERROR = 'list full';
+/**
+ * Post searches and lists one account can watch for new items (feature
+ * C): each costs a request every ten minutes while the list or the panel
+ * is open. Forum topics are not counted.
+ */
+export const WATCH_LIMIT = 30;
 /** Gap between neighbouring sortOrder values (PLAN D8). */
 export const SORT_STEP = 1000;
 /** Tombstones older than this are purged (PLAN D1-6). */
