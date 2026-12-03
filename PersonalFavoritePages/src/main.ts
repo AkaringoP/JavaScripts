@@ -125,6 +125,15 @@ import {
 } from './storage/settings';
 import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
 import {hideToast} from './ui/toast';
+import {GitHubError, failureOf} from './features/sync/github';
+import {
+  createGist,
+  deleteGist,
+  findGistsWithFile,
+  gistFileStore,
+  readGist,
+  writeGistFiles,
+} from './features/sync/gist';
 
 // The script runs at document-start (boot/document-start.ts); everything
 // else waits for the parsed document.
@@ -172,6 +181,14 @@ window.addEventListener('pageshow', event => {
 // (test/harness.mjs). A production build drops this branch and debug.ts.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
+    GitHubError,
+    createGist,
+    deleteGist,
+    failureOf,
+    findGistsWithFile,
+    gistFileStore,
+    readGist,
+    writeGistFiles,
     DEFAULT_SETTINGS,
     LIST_PATH,
     REJECT_MESSAGES,

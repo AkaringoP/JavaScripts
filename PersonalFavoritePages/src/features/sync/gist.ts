@@ -1,0 +1,276 @@
+// The user's Gists as sync's store (feature E, E.2): GitHub's Gist API as
+// the E.0 spike found it on the site (TASK.md, E.0 conclusions).
+// - Writes cannot be conditional: PATCH answers If-Match with 400 even for
+//   the Gist's own ETag. Callers read just before they write and merge.
+// - A file's content in an answer stops at 900 KiB (`truncated`); the
+//   whole file is read from its raw_url, which needs no token.
+// - A read with If-None-Match answers 304 when nothing changed.
+import {GIST_LIST_PAGES, GIST_RAW_ORIGIN} from '../../config';
+import {GitHubError, callApi, jsonOf, request} from './github';
+
+/** A Gist as sync reads it. */
+export type Gist = {
+  id: string;
+  description: string;
+  /** ms since the epoch. */
+  createdAt: number;
+  updatedAt: number;
+  /** Each file's whole text. */
+  files: Map<string, string>;
+  /** For If-None-Match; '' when GitHub gave none. */
+  etag: string;
+};
+
+/** A Gist in the list: its files' names, not their text. */
+export type GistSummary = {
+  id: string;
+  description: string;
+  createdAt: number;
+  fileNames: string[];
+};
+
+type RawFile = {
+  content?: unknown;
+  truncated?: unknown;
+  raw_url?: unknown;
+};
+
+type RawGist = {
+  id?: unknown;
+  description?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
+  files?: unknown;
+};
+
+const timeOf = (value: unknown) =>
+  typeof value === 'string' ? Date.parse(value) || 0 : 0;
+
+/** @return The Gist's fields sync reads; 'invalid' when it has no id. */
+function gistFields(body: unknown): {
+  id: string;
+  description: string;
+  createdAt: number;
+  updatedAt: number;
+  files: Record<string, RawFile>;
+} {
+  const raw = (body ?? {}) as RawGist;
+  if (typeof raw.id !== 'string' || !raw.id) {
+    throw new GitHubError('invalid', 200, 'no Gist id');
+  }
+  return {
+    id: raw.id,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    createdAt: timeOf(raw.created_at),
+    updatedAt: timeOf(raw.updated_at),
+    files:
+      raw.files && typeof raw.files === 'object'
+        ? (raw.files as Record<string, RawFile>)
+        : {},
+  };
+}
+
+/**
+ * A truncated file's whole text, from its raw_url. Only an https address
+ * on GitHub's raw host is read, and without the token.
+ */
+async function readRaw(rawUrl: unknown): Promise<string> {
+  const url = typeof rawUrl === 'string' ? rawUrl : '';
+  if (!url.startsWith(`${GIST_RAW_ORIGIN}/`)) {
+    throw new GitHubError('invalid', 200, 'unexpected raw_url');
+  }
+  const answer = await request('GET', url);
+  if (answer.status !== 200) {
+    throw new GitHubError(
+      answer.status >= 500 ? 'server' : 'missing',
+      answer.status,
+      'raw file',
+    );
+  }
+  return answer.text;
+}
+
+/**
+ * @param token
+ * @param description Shown in the user's Gist list.
+ * @param files Name to text; a Gist needs at least one.
+ * @return The new secret Gist's id and when it was made.
+ */
+export async function createGist(
+  token: string,
+  description: string,
+  files: Record<string, string>,
+): Promise<{id: string; createdAt: number}> {
+  const answer = await callApi(token, 'POST', '/gists', {
+    description,
+    public: false,
+    files: Object.fromEntries(
+      Object.entries(files).map(([name, content]) => [name, {content}]),
+    ),
+  });
+  const {id, createdAt} = gistFields(jsonOf(answer));
+  return {id, createdAt};
+}
+
+/**
+ * Reads a Gist with every file whole.
+ * @param token
+ * @param id
+ * @param etag The ETag of the copy in hand: an unchanged Gist answers
+ *     null without its files.
+ * @return The Gist, or null when it has not changed since `etag`. Throws
+ *     GitHubError 'missing' when it is not there.
+ */
+export async function readGist(
+  token: string,
+  id: string,
+  etag = '',
+): Promise<Gist | null> {
+  const answer = await callApi(
+    token,
+    'GET',
+    `/gists/${encodeURIComponent(id)}`,
+    undefined,
+    etag ? {'If-None-Match': etag} : {},
+  );
+  if (answer.status === 304) return null;
+  const fields = gistFields(jsonOf(answer));
+  const files = new Map<string, string>();
+  for (const [name, file] of Object.entries(fields.files)) {
+    files.set(
+      name,
+      file.truncated === true
+        ? await readRaw(file.raw_url)
+        : typeof file.content === 'string'
+          ? file.content
+          : '',
+    );
+  }
+  return {
+    id: fields.id,
+    description: fields.description,
+    createdAt: fields.createdAt,
+    updatedAt: fields.updatedAt,
+    files,
+    etag: answer.headers.get('etag') ?? '',
+  };
+}
+
+/**
+ * Writes files of a Gist; the others stay. Not conditional (GitHub has
+ * no If-Match for Gists): read just before, and merge.
+ * @param token
+ * @param id
+ * @param files Name to new text; null removes the file.
+ * @return When GitHub took the write.
+ */
+export async function writeGistFiles(
+  token: string,
+  id: string,
+  files: Record<string, string | null>,
+): Promise<{updatedAt: number}> {
+  const answer = await callApi(
+    token,
+    'PATCH',
+    `/gists/${encodeURIComponent(id)}`,
+    {
+      files: Object.fromEntries(
+        Object.entries(files).map(([name, content]) => [
+          name,
+          content === null ? null : {content},
+        ]),
+      ),
+    },
+  );
+  return {updatedAt: gistFields(jsonOf(answer)).updatedAt};
+}
+
+/**
+ * @param token
+ * @param id
+ * @return Nothing; a Gist already gone counts as deleted.
+ */
+export async function deleteGist(token: string, id: string): Promise<void> {
+  try {
+    await callApi(token, 'DELETE', `/gists/${encodeURIComponent(id)}`);
+  } catch (err) {
+    if (!(err instanceof GitHubError && err.failure === 'missing')) throw err;
+  }
+}
+
+/**
+ * The user's Gists that hold a file of this name, oldest first: how a
+ * device finds the key Gist another made. Reads the list 100 at a time,
+ * up to GIST_LIST_PAGES pages.
+ * @param token
+ * @param fileName
+ */
+export async function findGistsWithFile(
+  token: string,
+  fileName: string,
+): Promise<GistSummary[]> {
+  const found: GistSummary[] = [];
+  for (let page = 1; page <= GIST_LIST_PAGES; page++) {
+    const answer = await callApi(
+      token,
+      'GET',
+      `/gists?per_page=100&page=${page}`,
+    );
+    const list = jsonOf(answer);
+    if (!Array.isArray(list)) {
+      throw new GitHubError('invalid', answer.status, 'not a list');
+    }
+    for (const item of list) {
+      const fields = gistFields(item);
+      const fileNames = Object.keys(fields.files);
+      if (fileNames.includes(fileName)) {
+        found.push({
+          id: fields.id,
+          description: fields.description,
+          createdAt: fields.createdAt,
+          fileNames,
+        });
+      }
+    }
+    const more = /<[^>]*>;\s*rel="next"/.test(answer.headers.get('link') ?? '');
+    if (!more || list.length < 100) break;
+  }
+  return found.sort((a, b) => a.createdAt - b.createdAt);
+}
+
+/**
+ * One file of one Gist, as sync's store: read and write, nothing else, so
+ * another store (Cloudflare, later) can take its place.
+ */
+export type SyncStore = {
+  /** The file's text; null when the Gist has no such file. */
+  read(): Promise<string | null>;
+  /** Writes the file whole. */
+  write(text: string): Promise<void>;
+};
+
+/**
+ * @param token
+ * @param gistId
+ * @param fileName
+ * @return The file as a SyncStore. A read sends the ETag of the last one,
+ *     so an unchanged Gist costs no download.
+ */
+export function gistFileStore(
+  token: string,
+  gistId: string,
+  fileName: string,
+): SyncStore {
+  let last: Gist | null = null;
+  return {
+    async read() {
+      last = (await readGist(token, gistId, last?.etag)) ?? last;
+      return last?.files.get(fileName) ?? null;
+    },
+    async write(text) {
+      await writeGistFiles(token, gistId, {[fileName]: text});
+      // The next read asks again: the ETag in hand is from before this.
+      last = null;
+    },
+  };
+}

@@ -1,0 +1,154 @@
+/**
+ * A stand-in for GitHub's Gist API, as the E.0 spike found it on the site
+ * (TASK.md, E.0 conclusions), for loadScript's `github` option:
+ * - secret Gists made, read, written and deleted with the token only;
+ * - a file's content in an answer stops at 900 KiB (921,600 characters,
+ *   `truncated`), and its raw_url on gist.githubusercontent.com gives it
+ *   whole without the token;
+ * - If-None-Match answers 304 when nothing changed; If-Match on a PATCH is
+ *   a 400, whatever the ETag;
+ * - the list comes 100 at a time (`per_page`, `page`) with a Link header
+ *   while more follow.
+ */
+
+export const TOKEN = 'gho_testtoken';
+export const TRUNCATE_AT = 921600;
+const API = 'https://api.github.com';
+const RAW = 'https://gist.githubusercontent.com';
+const OWNER = 'tester';
+
+/** @return {!Object} A JSON answer. */
+const json = (status, body, headers = {}) => ({status, body, headers});
+
+/** Each answer's ETag, as GitHub gives it (weak). */
+const etagOf = (gist) => `W/"${gist.id}-${gist.revision}"`;
+
+export class FakeGitHub {
+  constructor() {
+    /** @type {!Map<string, !Object>} */
+    this.gists = new Map();
+    this.next = 1;
+    this.clock = Date.parse('2026-12-01T00:00:00Z');
+    /** Answers given in place of the next requests, in order. */
+    this.failures = [];
+    /** Every request, as the harness recorded it. */
+    this.seen = [];
+    this.handle = this.handle.bind(this);
+  }
+
+  /** @return {string} The next ISO time; each call is a second later. */
+  tick() {
+    this.clock += 1000;
+    return new Date(this.clock).toISOString();
+  }
+
+  /**
+   * Adds a Gist as if made earlier (another device, another app).
+   * @param {{description?: string, files: !Object<string, string>}} spec
+   * @return {string} Its id.
+   */
+  seed({description = '', files}) {
+    const id = `g${this.next++}`;
+    const time = this.tick();
+    this.gists.set(id, {id, description, public: false, created_at: time,
+      updated_at: time, revision: 1, files: new Map(Object.entries(files))});
+    return id;
+  }
+
+  /**
+   * The next request gets this answer instead.
+   * @param {number} status
+   * @param {!Object<string, string>=} headers
+   * @param {*=} body
+   */
+  failNext(status, headers = {}, body = {message: 'Failure'}) {
+    this.failures.push(json(status, body, headers));
+  }
+
+  /** @return {!Object} A Gist as the API shows it. */
+  view(gist, withContent) {
+    const files = {};
+    for (const [name, text] of gist.files) {
+      const truncated = text.length > TRUNCATE_AT;
+      files[name] = {
+        filename: name,
+        size: text.length,
+        raw_url: `${RAW}/${OWNER}/${gist.id}/raw/r${gist.revision}/${name}`,
+        ...(withContent ? {truncated,
+          content: truncated ? text.slice(0, TRUNCATE_AT) : text} : {}),
+      };
+    }
+    return {id: gist.id, description: gist.description, public: gist.public,
+      created_at: gist.created_at, updated_at: gist.updated_at, files};
+  }
+
+  /**
+   * @param {!Object} request What the harness recorded.
+   * @return {!Object} The answer.
+   */
+  handle(request) {
+    this.seen.push(request);
+    if (this.failures.length) return this.failures.shift();
+    const url = new URL(request.url);
+    if (url.origin === RAW) return this.raw(url);
+    if (url.origin !== API) return json(404, {message: 'Not Found'});
+    if (request.headers.Authorization !== `Bearer ${TOKEN}`) {
+      return json(401, {message: 'Bad credentials'});
+    }
+    const body = request.data ? JSON.parse(request.data) : undefined;
+    const path = url.pathname;
+    if (path === '/gists' && request.method === 'POST') {
+      const id = this.seed({description: body.description,
+        files: Object.fromEntries(Object.entries(body.files)
+            .map(([name, file]) => [name, file.content]))});
+      const gist = this.gists.get(id);
+      gist.public = body.public;
+      return json(201, this.view(gist, true), {ETag: etagOf(gist)});
+    }
+    if (path === '/gists' && request.method === 'GET') {
+      const perPage = Number(url.searchParams.get('per_page') ?? 30);
+      const page = Number(url.searchParams.get('page') ?? 1);
+      // Newest first, as GitHub lists them.
+      const all = [...this.gists.values()].reverse();
+      const slice = all.slice((page - 1) * perPage, page * perPage);
+      const more = page * perPage < all.length;
+      return json(200, slice.map((gist) => this.view(gist, false)), more ?
+        {Link: `<${API}/gists?per_page=${perPage}&page=${page + 1}>; ` +
+          'rel="next"'} : {});
+    }
+    const match = /^\/gists\/([^/]+)$/.exec(path);
+    const gist = match && this.gists.get(decodeURIComponent(match[1]));
+    if (!gist) return json(404, {message: 'Not Found'});
+    if (request.method === 'GET') {
+      if (request.headers['If-None-Match'] === etagOf(gist)) {
+        return {status: 304, headers: {ETag: etagOf(gist)}};
+      }
+      return json(200, this.view(gist, true), {ETag: etagOf(gist)});
+    }
+    if (request.method === 'PATCH') {
+      if (request.headers['If-Match']) {
+        return json(400, {message: 'Bad Request'});
+      }
+      for (const [name, file] of Object.entries(body.files ?? {})) {
+        if (file === null) gist.files.delete(name);
+        else gist.files.set(name, file.content);
+      }
+      gist.revision++;
+      gist.updated_at = this.tick();
+      return json(200, this.view(gist, true), {ETag: etagOf(gist)});
+    }
+    if (request.method === 'DELETE') {
+      this.gists.delete(gist.id);
+      return {status: 204};
+    }
+    return json(404, {message: 'Not Found'});
+  }
+
+  /** A raw file: any revision's address gives the file as it is now. */
+  raw(url) {
+    const [, , id, , , name] = url.pathname.split('/');
+    const text = this.gists.get(id)?.files.get(name);
+    return text === undefined ? {status: 404, body: '404: Not Found'} :
+      {status: 200, body: text};
+  }
+}

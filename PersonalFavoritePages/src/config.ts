@@ -500,3 +500,18 @@ export const TOAST_MS = 1500;
 export const TOAST_ERROR_MS = 3000;
 /** Pause after typing before an edited URL is checked against the list. */
 export const URL_CHECK_DELAY_MS = 150;
+
+// Sync through the user's own Gists (feature E). Checked on the site with
+// the E.0 spike (TASK.md), PC Chrome and Firefox for Android.
+/** GitHub's REST API, and the version of it the requests are written for. */
+export const GITHUB_API = 'https://api.github.com';
+export const GITHUB_API_VERSION = '2022-11-28';
+/**
+ * Where a Gist file's raw_url points. The API gives at most 900 KiB of a
+ * file's content (`truncated` above that); the rest is read from there.
+ */
+export const GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com';
+/** Gist list pages read when looking for the key Gist (100 Gists each). */
+export const GIST_LIST_PAGES = 30;
+/** One request to GitHub, at most. */
+export const GITHUB_TIMEOUT_MS = 30_000;
