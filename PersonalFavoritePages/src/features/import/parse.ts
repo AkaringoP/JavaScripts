@@ -21,7 +21,7 @@ import {
   UNSAFE_TEXT,
 } from '../../config';
 import {isPlainObject} from '../../model/json';
-import {clampText, fallbackTitle} from '../../model/title';
+import {clampMemo, clampText, fallbackTitle} from '../../model/title';
 import {SanitizedUrl, sanitizeUrl} from '../../model/url';
 import type {User} from '../../model/user';
 
@@ -79,10 +79,10 @@ export function cleanImportedText(
   const text = value
     .slice(0, max * IMPORT_TEXT_FACTOR)
     .replace(UNSAFE_TEXT, '');
-  return clampText(
-    multiline ? text.replace(/\r\n?/g, '\n') : text.replace(/\s+/g, ' '),
-    max,
-  );
+  // A memo keeps its lines and one space at its end, as saving does.
+  return multiline
+    ? clampMemo(text.replace(/\r\n?/g, '\n'), max)
+    : clampText(text.replace(/\s+/g, ' '), max);
 }
 
 /**

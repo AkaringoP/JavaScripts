@@ -17,7 +17,7 @@ import {
   PageRecord,
   withTagMemo,
 } from '../model/record';
-import {clampText, fallbackTitle} from '../model/title';
+import {clampMemo, clampText, fallbackTitle} from '../model/title';
 import {classify, SanitizedUrl, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
 import {newId, requestToPromise, withStore} from './db';
@@ -155,7 +155,7 @@ export async function savePage(
   const values = {
     url: cleanUrl,
     title: clampText(title, TITLE_MAX) || fallbackTitle(cleanUrl),
-    memo: clampText(memo, MEMO_MAX),
+    memo: clampMemo(memo, MEMO_MAX),
     type: classify(cleanUrl),
   };
   return withStore(STORE_PAGES, 'readwrite', async store => {
@@ -226,7 +226,7 @@ export async function updatePage(
         clampText(changes.title, TITLE_MAX) || fallbackTitle(next.url);
     }
     if (changes.memo !== undefined) {
-      next.memo = clampText(changes.memo, MEMO_MAX);
+      next.memo = clampMemo(changes.memo, MEMO_MAX);
     }
     const stored = withTagMemo(next, changes.tagMemo);
     await requestToPromise(store.put(stored));

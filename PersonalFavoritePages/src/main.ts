@@ -58,7 +58,7 @@ import {
   withLatest,
 } from './model/latest';
 import {filterPages, sortPages, typeOfUrl} from './model/order';
-import {suggestTitle} from './model/title';
+import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {requestToPromise, withStore} from './storage/db';
@@ -141,6 +141,7 @@ if (import.meta.env.MODE === 'test') {
     buildMemoIndex,
     checkCurrentPage,
     claimAliasCheck,
+    clampMemo,
     classify,
     countJsonValues,
     countPages,

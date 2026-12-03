@@ -40,7 +40,7 @@ test('saving stores a sanitized record at the top of the list', async () => {
   assert.equal(first.deletedAt, null);
   assert.equal(first.createdAt, first.updatedAt);
   assert.deepEqual([second.title, second.memo, second.type],
-      ['B', 'note\nline', 'wiki']);
+      ['B', 'note\nline ', 'wiki']);
   assert.equal(second.sortOrder, first.sortOrder - 1000, 'new goes on top');
   assert.deepEqual(urls(await records()), ['/wiki_pages/b', '/posts?tags=a']);
 });
@@ -137,7 +137,7 @@ test('editing changes the title, memo and address through the gate',
       assert.equal(next.url, at('/wiki_pages/a'));
       assert.equal(next.type, 'wiki');
       assert.equal(next.title, '/wiki_pages/a');
-      assert.equal(next.memo, 'm');
+      assert.equal(next.memo, 'm ');
       await assert.rejects(update(page.id, {url: at('/session/new')}),
           /url rejected/);
       assert.equal((await records())[0].url, at('/wiki_pages/a'));
@@ -355,4 +355,34 @@ test('a newer version in another tab is not blocked by this one',
       assert.equal(db.version, 2);
       db.close();
       assert.ok(!pfp.warnings.some((text) => text.includes('blocked')));
+    });
+
+test('a memo loses its leading whitespace and keeps one space at its end',
+    async () => {
+      // So tags copied from it into Danbooru's tag box end on a space and
+      // its autocomplete stays shut (user request, 2026-12-02).
+      const {pfp} = storage();
+      const memo = pfp.probe('clampMemo');
+      const cases = [
+        ['brown_hair blunt_bangs ', 'brown_hair blunt_bangs '],
+        ['brown_hair blunt_bangs      ', 'brown_hair blunt_bangs '],
+        ['     brown_hair blunt_bangs ', 'brown_hair blunt_bangs '],
+        ['  \t brown_hair blunt_bangs', 'brown_hair blunt_bangs'],
+        ['tags\n\n', 'tags '],
+        ['a  b\n\nc', 'a  b\n\nc'],
+        ['   ', ''],
+        ['', ''],
+      ];
+      for (const [input, kept] of cases) {
+        assert.equal(memo(input, 1000), kept, JSON.stringify(input));
+      }
+      assert.equal(memo('abc   ', 4), 'abc ', 'cut first, then tidied');
+
+      const save = pfp.probe('savePage');
+      const record = await save(1, {url: at('/wiki_pages/kamiya_nao'),
+        title: 'Nao', memo: '   brown_hair blunt_bangs      '});
+      assert.equal(record.memo, 'brown_hair blunt_bangs ');
+      const edited = await pfp.probe('updatePage')(1, record.id,
+          {memo: 'brown_hair \n'});
+      assert.equal(edited.memo, 'brown_hair ');
     });

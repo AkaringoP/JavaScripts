@@ -13,6 +13,22 @@ export function clampText(value: unknown, max: number): string {
 }
 
 /**
+ * A memo as it is kept: no whitespace in front, and whitespace at the end,
+ * however much, as one space (user request, 2026-12-02). Tags copied from
+ * a memo into Danbooru's tag box then end on a space, so its autocomplete
+ * stays shut. Whitespace inside is the memo's own.
+ * @param value
+ * @param max Characters kept, before the end is tidied.
+ */
+export function clampMemo(value: unknown, max: number): string {
+  const text = String(value === null || value === undefined ? '' : value);
+  return Array.from(text.replace(/^\s+/, ''))
+    .slice(0, max)
+    .join('')
+    .replace(/\s+$/, ' ');
+}
+
+/**
  * Readable title built from the URL itself, for pages without a usable
  * document title (Add URL, API addresses).
  */
