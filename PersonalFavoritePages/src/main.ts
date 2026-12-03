@@ -65,7 +65,12 @@ import {readTargetState} from './model/page-state';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
-import {listPageStates, recordChecks} from './storage/page-state';
+import {
+  keepAlias,
+  listPageStates,
+  recordAliases,
+  recordChecks,
+} from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
   countPages,
@@ -165,6 +170,7 @@ if (import.meta.env.MODE === 'test') {
     getSettings,
     knownCategories,
     initNavItem,
+    keepAlias,
     latestByDefault,
     listAllRecords,
     listPageHref,
@@ -186,6 +192,7 @@ if (import.meta.env.MODE === 'test') {
     readSettings,
     readTagCache,
     readTargetState,
+    recordAliases,
     recordChecks,
     renumberAll,
     reorderPage,

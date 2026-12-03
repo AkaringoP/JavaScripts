@@ -231,8 +231,11 @@ export const REPORT_END_PARAM = 'search[to]';
 export const LATEST_DATE = 'latest';
 
 // An aliased tag's wiki (Resolved 49): the old address and the notice
-// that names the new tag (tag_relationships/_alias_and_implication_list).
+// that names the new tag (TagRelationshipsComponent; its link carries the
+// new tag's tag-type-N, danbooru/danbooru 317f586). An artist merged into
+// another moves to that one's page (B.5a).
 export const WIKI_PAGE_PATH = '/wiki_pages/';
+export const ARTIST_PATH = '/artists/';
 export const WIKI_PAGE_PATTERN = /^\/wiki_pages\/([^/]+)$/;
 export const ALIAS_NOTICE = 'This tag has been aliased to';
 // The list page's daily checks of the saved pages (Resolved 51, feature

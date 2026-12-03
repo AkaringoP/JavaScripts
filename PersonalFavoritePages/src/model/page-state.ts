@@ -1,5 +1,7 @@
 // What feature B's daily checks learned about a saved page, as the
 // page_state store keeps it under the page's id (storage/page-state.ts).
+// Also the user's answer to an alias: what this device remembers about a
+// page that no other device needs.
 import {BUR_STATUSES, type BurStatus} from '../config';
 import {isPlainObject} from './json';
 import type {UserId} from './user';
@@ -28,12 +30,25 @@ export interface TargetState {
   aliasedTo?: string;
 }
 
+/**
+ * A saved wiki page whose tag was aliased to a tag that is not an
+ * artist's (B.5a): it stays where it is until the user picks Replace,
+ * Keep or Remove.
+ */
+export interface WikiAlias {
+  /** The new tag. */
+  to: string;
+  /** Keep was picked for this new tag; another one asks again. */
+  kept?: true;
+}
+
 /** One page_state row. */
 export interface PageState {
   /** The saved page's id. */
   id: string;
   userId: UserId;
   check?: TargetState;
+  alias?: WikiAlias;
 }
 
 const FLAGS = [
@@ -70,6 +85,17 @@ export function readTargetState(raw: unknown): TargetState | undefined {
     state.aliasedTo = raw.aliasedTo;
   }
   return state;
+}
+
+/**
+ * A stored alias, when it is well-formed.
+ * @param raw
+ */
+export function readWikiAlias(raw: unknown): WikiAlias | undefined {
+  if (!isPlainObject(raw) || typeof raw.to !== 'string' || !raw.to) {
+    return undefined;
+  }
+  return raw.kept === true ? {to: raw.to, kept: true} : {to: raw.to};
 }
 
 /** @return Whether two checks found the same, whenever they were made. */

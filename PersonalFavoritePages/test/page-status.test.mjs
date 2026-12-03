@@ -13,8 +13,8 @@ const at = (path) => SITE + path;
 
 /**
  * Danbooru as the checks see it: each list answers with the records it
- * holds among those asked for. `world` holds rows by id (tags by name;
- * `burs` is a list).
+ * holds among those asked for. `world` holds rows by id (tags by name,
+ * `aliases` by old tag as {to, category}; `burs` is a list).
  * @param {!Object} world
  * @param {function(!URL): boolean=} fail Requests answered with a 500.
  */
@@ -39,8 +39,24 @@ function danbooru(world, fail = () => false) {
         return jsonResponse(pick(world.topics, list('search[id]')));
       case '/forum_posts.json':
         return jsonResponse(pick(world.forumPosts, list('search[id]')));
-      case '/artists.json':
-        return jsonResponse(pick(world.artists, list('search[id]')));
+      case '/artists.json': {
+        if (params.has('search[id]')) {
+          return jsonResponse(pick(world.artists, list('search[id]')));
+        }
+        // Merged artists' new names; Danbooru's names are lower case.
+        const names = params.get('search[name_space]').split(' ');
+        const live = params.get('search[is_deleted]') === 'false';
+        return jsonResponse(Object.entries(world.artists || {})
+            .filter(([, row]) => names.includes(row.name) &&
+              !(live && row.is_deleted))
+            .map(([id, row]) => ({id: Number(id), name: row.name})));
+      }
+      case '/tag_aliases.json':
+        return jsonResponse(params.get('search[antecedent_name_space]')
+            .split(' ').filter((tag) => world.aliases && tag in world.aliases)
+            .map((tag) => ({antecedent_name: tag,
+              consequent_name: world.aliases[tag].to,
+              consequent_tag: {category: world.aliases[tag].category}})));
       case '/tags.json':
         return jsonResponse(params.get('search[name_space]').split(' ')
             .filter((name) => world.tags && name in world.tags)
@@ -172,16 +188,17 @@ test('each saved page gets what Danbooru says about it', async () => {
   assert.equal(posts.get('limit'), '200');
   assert.equal(posts.get('only'), 'id,is_deleted,is_banned');
   assert.deepEqual(paths(pfp), [
-    '/posts.json', '/pools.json', '/forum_topics.json',
+    '/tag_aliases.json', '/posts.json', '/pools.json', '/forum_topics.json',
     '/bulk_update_requests.json', '/forum_posts.json',
     '/bulk_update_requests.json', '/comments.json', '/artists.json',
-    '/bulk_update_requests.json', '/tags.json',
-  ], 'one request per list, kinds in order');
+    '/artists.json', '/bulk_update_requests.json', '/tags.json',
+  ], 'one request per list, aliases first, then kinds in order; the ' +
+      'merged artist\'s new name is looked up');
   const artists = new URL(pfp.requests.find((r) =>
     r.includes('/artists.json')), SITE).searchParams;
   assert.equal(artists.get('only'),
       'id,name,is_deleted,is_banned,tag_alias[consequent_name]');
-  const pending = new URL(pfp.requests[3], SITE).searchParams;
+  const pending = new URL(pfp.requests[4], SITE).searchParams;
   assert.equal(pending.get('search[status]'), 'pending');
 });
 
@@ -275,6 +292,92 @@ test('the answers refresh the flags\' cache, adding nothing', async () => {
   assert.deepEqual(plain([...cache.artists]), [[13, 'user_old']]);
   assert.deepEqual(plain([...cache.categories]), [['blue_sky', 0]]);
 });
+
+test('an artist merged into another moves on to that one', async () => {
+  // TagMover#merge_artists! marks the old artist deleted, with its tag
+  // aliased; one renamed instead (#move_artist!) keeps its id.
+  const merged = (name, to) =>
+    ({name, is_deleted: true, tag_alias: {consequent_name: to}});
+  const pfp = script(danbooru({artists: {
+    13: merged('user_old', 'new_name'), 30: {name: 'new_name'},
+    40: merged('second', 'other'), 41: {name: 'other'},
+    43: merged('third', 'taken'), 44: {name: 'taken'},
+    45: merged('gone', 'nobody'),
+    46: merged('again', 'twice'), 47: merged('twice', 'x'),
+    50: {name: 'renamed_now'},
+  }}));
+  await seed(pfp, [
+    {url: '/artists/13', title: 'User Old | Artist Profile', memo: 'kept'},
+    {url: '/artists/40', title: 'Mine', pinned: true},
+    {url: '/artists/43'}, {url: '/artists/44'}, {url: '/artists/45'},
+    {url: '/artists/46'}, {url: '/artists/50'},
+  ]);
+  await pfp.probe('checkPageStates')(ME);
+  const records = await storedRecords(pfp);
+  assert.deepEqual(records.map((r) =>
+    [r.id, r.url.slice(SITE.length), r.title, r.memo, r.pinned]), [
+    ['seed-0000', '/artists/30', 'New Name | Artist Profile', 'kept', false],
+    ['seed-0001', '/artists/41', 'Mine', '', true],
+    ['seed-0002', '/artists/43', 'Page 2', '', false],
+    ['seed-0003', '/artists/44', 'Page 3', '', false],
+    ['seed-0004', '/artists/45', 'Page 4', '', false],
+    ['seed-0005', '/artists/46', 'Page 5', '', false],
+    ['seed-0006', '/artists/50', 'Page 6', '', false],
+  ], 'the new artist saved already, no live artist under the new name ' +
+      'or one renamed: left where they are');
+  assert.deepEqual(await findingsByPath(pfp), {
+    '/artists/30': null,
+    '/artists/41': null,
+    '/artists/43': {deleted: true, aliasedTo: 'taken'},
+    '/artists/44': {},
+    '/artists/45': {deleted: true, aliasedTo: 'nobody'},
+    '/artists/46': {deleted: true, aliasedTo: 'twice'},
+    '/artists/50': {},
+  }, 'a moved page is checked at its new address the next day');
+  const lookup = new URL(pfp.requests.filter((r) =>
+    r.includes('/artists.json'))[1], SITE).searchParams;
+  assert.deepEqual(lookup.get('search[name_space]').split(' ').sort(),
+      ['new_name', 'nobody', 'other', 'taken', 'twice']);
+  assert.equal(lookup.get('search[is_deleted]'), 'false');
+  assert.equal(lookup.get('only'), 'id,name');
+  assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 2 artist pages to ' +
+      'the artists they were merged into: user_old → new_name, ' +
+      'second → other.');
+});
+
+test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
+    async () => {
+      const pfp = script(danbooru({
+        aliases: {
+          old_artist: {to: 'new_artist', category: 1},
+          eye_contact: {to: 'looking_at_viewer', category: 0},
+        },
+        artists: {13: {name: 'user_old', is_deleted: true,
+          tag_alias: {consequent_name: 'new_name'}}, 30: {name: 'new_name'}},
+        tags: {new_artist: {post_count: 3}, eye_contact: {post_count: 0}},
+      }));
+      await seed(pfp, [
+        {url: '/wiki_pages/old_artist', title: 'Old Artist Wiki'},
+        {url: '/wiki_pages/eye_contact'},
+        {url: '/artists/13'},
+      ]);
+      await pfp.probe('checkPageStates')(ME);
+      const states = await pfp.probe('listPageStates')(1);
+      assert.deepEqual((await storedRecords(pfp)).map((r) =>
+        [r.url.slice(SITE.length), r.title, plain(states.get(r.id) || null)]), [
+        ['/wiki_pages/new_artist', 'New Artist Wiki', {id: 'seed-0000',
+          userId: 1, check: {checkedAt: states.get('seed-0000').check.checkedAt}}],
+        ['/wiki_pages/eye_contact', 'Page 1', {id: 'seed-0001', userId: 1,
+          alias: {to: 'looking_at_viewer'},
+          check: {checkedAt: states.get('seed-0001').check.checkedAt,
+            empty: true}}],
+        ['/artists/30', 'Page 2', null],
+      ], 'the moved wiki is checked as its new tag the same day');
+      assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 1 artist wiki ' +
+          'page to the tag it was aliased to: old_artist → new_artist. ' +
+          'Moved 1 artist page to the artist it was merged into: ' +
+          'user_old → new_name.', 'one toast');
+    });
 
 test('the list page runs the checks in the background', async () => {
   const indexedDB = new IDBFactory();

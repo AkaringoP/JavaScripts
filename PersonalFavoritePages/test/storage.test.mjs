@@ -597,6 +597,57 @@ test('a check is stored only for the account\'s page at the address ' +
   assert.equal((await pfp.probe('listPageStates')(2)).size, 0);
 });
 
+test('an alias is noted beside the check, and Keep holds for its tag',
+    async () => {
+      const {pfp, update} = storage();
+      const [wiki, edited, theirs] = await seed(pfp, [
+        {url: '/wiki_pages/eye_contact'}, {url: '/wiki_pages/blue_sky'},
+        {url: '/wiki_pages/touhou', userId: 2},
+      ]);
+      const record = pfp.probe('recordAliases');
+      const keep = pfp.probe('keepAlias');
+      const alias = async () =>
+        plain((await pfp.probe('listPageStates')(1)).get(wiki.id) || null);
+      await pfp.probe('recordChecks')(1,
+          [{id: wiki.id, url: wiki.url, check: {checkedAt: 1, empty: true}}]);
+      assert.deepEqual(plain(await record(1, [
+        {id: wiki.id, url: wiki.url, to: 'gaze'},
+        {id: theirs.id, url: theirs.url, to: 'x'},
+      ])), [wiki.id], 'another account\'s page is left alone');
+      assert.deepEqual(await alias(), {id: wiki.id, userId: 1,
+        check: {checkedAt: 1, empty: true}, alias: {to: 'gaze'}});
+      await pfp.probe('recordChecks')(1,
+          [{id: wiki.id, url: wiki.url, check: {checkedAt: 2, empty: true}}]);
+      assert.deepEqual((await alias()).alias, {to: 'gaze'},
+          'a check keeps the alias');
+
+      assert.equal(await keep(1, wiki, 'other'), false, 'not the tag shown');
+      assert.equal(await keep(1, wiki, 'gaze'), true);
+      assert.equal(await keep(1, wiki, 'gaze'), false, 'kept already');
+      assert.deepEqual((await alias()).alias, {to: 'gaze', kept: true});
+      assert.deepEqual(plain(await record(1,
+          [{id: wiki.id, url: wiki.url, to: 'gaze'}])), [],
+      'the same alias again: no change, still kept');
+      assert.deepEqual((await alias()).alias, {to: 'gaze', kept: true});
+      assert.deepEqual(plain(await record(1,
+          [{id: wiki.id, url: wiki.url, to: 'eye_gaze'}])), [wiki.id]);
+      assert.deepEqual((await alias()).alias, {to: 'eye_gaze'},
+          'another new tag asks again');
+      await record(1, [{id: wiki.id, url: wiki.url, to: null}]);
+      assert.deepEqual(await alias(), {id: wiki.id, userId: 1,
+        check: {checkedAt: 2, empty: true}}, 'an alias that is gone goes');
+
+      await update(edited.id, {url: at('/wiki_pages/sky')});
+      assert.deepEqual(plain(await record(1,
+          [{id: edited.id, url: edited.url, to: 'sky'}])), [],
+      'not at the address that was looked at');
+      assert.equal(await keep(1, edited, 'sky'), false);
+      assert.deepEqual(await pageStateIds(pfp), [wiki.id]);
+      await putPageState(pfp, ['bad'], {alias: {to: '', kept: true}});
+      assert.equal(plain((await pfp.probe('listPageStates')(1)).get('bad'))
+          .alias, undefined, 'damage left out');
+    });
+
 test('page states are read per account, damage left out', async () => {
   const {pfp} = storage();
   await putPageState(pfp, ['a'], {check: {checkedAt: 1, banned: true}});

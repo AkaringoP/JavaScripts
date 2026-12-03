@@ -1,16 +1,17 @@
 /**
  * Aliased wiki pages and the latest forum page / report.
  *
- * The wiki fixture follows danbooru/danbooru at bbd9f40:
+ * The wiki fixture follows danbooru/danbooru at 317f586:
  * app/views/wiki_pages/show.html.erb (#wiki-page-body) and
- * app/views/tag_relationships/_alias_and_implication_list.html.erb (the
- * notice, with link_to_wiki_or_artist's a.wiki-link showing the tag name).
+ * TagRelationshipsComponent (the notice, with link_to_wiki_or_artist's
+ * a.wiki-link showing the tag name, classed with its tag-type-N; an
+ * artist's links to its artist entry).
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
-  pageReady, plain, seededDatabase, storedRecords, waitFor} from
-  './harness.mjs';
+  pageReady, plain, putPageState, seededDatabase, storedRecords, waitFor}
+  from './harness.mjs';
 
 const at = (path) => SITE + path;
 const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
@@ -20,12 +21,16 @@ const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
  * not exist" and the notice naming the new tag.
  * @param {string} oldTag
  * @param {?string} newTag Null for a page without the notice.
- * @param {!Object=} options loadScript options.
+ * @param {!Object=} options loadScript options, and the new tag's
+ *     `category` (1 is an artist's; 0 by default).
  */
-function aliasedWiki(oldTag, newTag, options = {}) {
+function aliasedWiki(oldTag, newTag, {category = 0, ...options} = {}) {
+  const href = category === 1 ?
+      `/artists/show_or_new?name=${newTag}` : `/wiki_pages/${newTag}`;
   const notice = newTag === null ? '' :
       '<p class="fineprint">This tag has been aliased to ' +
-      `<a class="wiki-link" href="/wiki_pages/${newTag}">${newTag}</a> ` +
+      `<a class="tag-type-${category} wiki-link" href="${href}">` +
+      `${newTag}</a> ` +
       '(<a class="wiki-link" href="/wiki_pages/help:tag_aliases">learn ' +
       'more</a>).</p>';
   return loadScript({
@@ -43,8 +48,15 @@ ${notice}</div></div></div>`),
   });
 }
 
-test('an aliased wiki page moves on when it is opened', async () => {
+/** A loaded page's page_state rows, by page id. */
+async function states(pfp) {
+  return Object.fromEntries([...await pfp.probe('listPageStates')(1)]
+      .map(([id, state]) => [id, plain(state)]));
+}
+
+test('an aliased artist wiki page moves on when it is opened', async () => {
   const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    category: 1,
     indexedDB: await seededDatabase([
       {url: '/wiki_pages/eye_contact', title: 'Eye Contact Wiki',
         memo: 'kept'},
@@ -62,6 +74,7 @@ test('an aliased wiki page moves on when it is opened', async () => {
 
 test('a title the user wrote stays when the page moves', async () => {
   const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    category: 1,
     indexedDB: await seededDatabase([
       {url: '/wiki_pages/eye_contact', title: 'Gaze tags'},
     ]),
@@ -73,6 +86,7 @@ test('a title the user wrote stays when the page moves', async () => {
 
 test('when the new tag is saved already, nothing moves', async () => {
   const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    category: 1,
     indexedDB: await seededDatabase([
       {url: '/wiki_pages/eye_contact'},
       {url: '/wiki_pages/looking_at_viewer'},
@@ -85,6 +99,35 @@ test('when the new tag is saved already, nothing moves', async () => {
   assert.deepEqual((await storedRecords(pfp)).map((r) => r.url), [
     at('/wiki_pages/eye_contact'), at('/wiki_pages/looking_at_viewer'),
   ]);
+  assert.deepEqual(await states(pfp), {'seed-0000': {id: 'seed-0000',
+    userId: 1, alias: {to: 'looking_at_viewer'}}}, 'left for the user');
+});
+
+test('any other aliased wiki page stays, noted as aliased', async () => {
+  const indexedDB = await seededDatabase([
+    {url: '/wiki_pages/eye_contact', title: 'Eye Contact Wiki'},
+    {url: '/wiki_pages/blue_sky'},
+  ]);
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {indexedDB});
+  await pageReady(pfp);
+  await waitFor(async () => (await states(pfp))['seed-0000']);
+  assert.deepEqual((await storedRecords(pfp)).map((r) => [r.url, r.title]), [
+    [at('/wiki_pages/eye_contact'), 'Eye Contact Wiki'],
+    [at('/wiki_pages/blue_sky'), 'Page 1'],
+  ]);
+  assert.deepEqual(await states(pfp), {'seed-0000': {id: 'seed-0000',
+    userId: 1, alias: {to: 'looking_at_viewer'}}});
+  assert.equal(toast(pfp), '');
+  assert.deepEqual(pfp.requests, [], 'the notice is enough');
+
+  // Keep holds while the alias goes to the same tag.
+  await putPageState(pfp, ['seed-0001'],
+      {alias: {to: 'sky', kept: true}});
+  const kept = aliasedWiki('blue_sky', 'sky', {indexedDB});
+  await pageReady(kept);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual((await states(kept))['seed-0001'].alias,
+      {to: 'sky', kept: true});
 });
 
 test('no notice, or no saved entry: the wiki page is left alone',
@@ -106,7 +149,7 @@ const aliasRequests = (pfp) => pfp.requests.filter((request) =>
 
 /**
  * The list page with `fields` saved and /tag_aliases.json answered by
- * `aliases` (old tag to new tag), or by `respond`.
+ * `aliases` (old tag to {to, category}), or by `respond`.
  */
 async function listPage(fields, {aliases = {}, respond, indexedDB} = {}) {
   const pfp = loadScript({
@@ -122,7 +165,8 @@ async function listPage(fields, {aliases = {}, respond, indexedDB} = {}) {
       const asked = new URL(url, SITE).searchParams
           .get('search[antecedent_name_space]').split(' ');
       return jsonResponse(asked.filter((tag) => tag in aliases).map(
-          (tag) => ({antecedent_name: tag, consequent_name: aliases[tag]})));
+          (tag) => ({antecedent_name: tag, consequent_name: aliases[tag].to,
+            consequent_tag: {category: aliases[tag].category}})));
     }),
   });
   await pageReady(pfp);
@@ -137,26 +181,37 @@ test('the list page checks saved wiki pages for aliases once a day',
         {url: '/wiki_pages/Blue%20Sky', title: 'Mine'},
         {url: '/wiki_pages/touhou'},
         {url: '/posts?tags=eye_contact'},
-      ], {aliases: {eye_contact: 'looking_at_viewer', blue_sky: 'sky'}});
+        {url: '/wiki_pages/scenery'},
+      ], {aliases: {
+        eye_contact: {to: 'looking_at_viewer', category: 1},
+        blue_sky: {to: 'sky', category: 1},
+        scenery: {to: 'landscape', category: 0},
+      }});
       await waitFor(() => toast(pfp) !== '');
       assert.equal(aliasRequests(pfp).length, 1);
       const params = new URL(aliasRequests(pfp)[0], SITE).searchParams;
       assert.equal(new URL(aliasRequests(pfp)[0], SITE).pathname,
           '/tag_aliases.json');
       assert.deepEqual(params.get('search[antecedent_name_space]')
-          .split(' ').sort(), ['blue_sky', 'eye_contact', 'touhou']);
+          .split(' ').sort(), ['blue_sky', 'eye_contact', 'scenery',
+        'touhou']);
       assert.equal(params.get('search[status]'), 'active');
       assert.equal(params.get('only'),
           'antecedent_name,consequent_name,consequent_tag[category]');
-      assert.equal(toast(pfp), 'Moved 2 wiki pages to the tags they were ' +
-          'aliased to: eye_contact → looking_at_viewer, blue_sky → sky.');
+      assert.equal(toast(pfp), 'Moved 2 artist wiki pages to the tags they ' +
+          'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
       assert.deepEqual(urls, [
         [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki'],
         [at('/wiki_pages/sky'), 'Mine'],
         [at('/wiki_pages/touhou'), 'Page 2'],
         [at('/posts?tags=eye_contact'), 'Page 3'],
-      ]);
+        [at('/wiki_pages/scenery'), 'Page 4'],
+      ], 'only artists\' wiki pages move');
+      assert.deepEqual(Object.values(await states(pfp))
+          .filter((state) => state.alias),
+      [{id: 'seed-0004', userId: 1, alias: {to: 'landscape'},
+        check: (await states(pfp))['seed-0004'].check}]);
       await waitFor(() => pfp.$$('tr.pfp-row a[href$="looking_at_viewer"]')
           .length > 0);
 
@@ -180,7 +235,7 @@ test('a failed check is tried again the next time the list opens',
       await new Promise((resolve) => setTimeout(resolve, 50));
       const again = await listPage([], {
         indexedDB: failing.window.indexedDB,
-        aliases: {eye_contact: 'looking_at_viewer'},
+        aliases: {eye_contact: {to: 'looking_at_viewer', category: 1}},
       });
       await waitFor(() => toast(again) !== '');
       assert.equal(aliasRequests(again).length, 1);

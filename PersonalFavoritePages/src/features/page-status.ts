@@ -7,7 +7,9 @@
 // account's level and a BUR whose post was deleted are left out for
 // accounts below Moderator. So what an answer leaves out is `missing`,
 // hidden or gone, never "deleted" — except for tags, where it means the
-// wiki page is not about a tag, and nothing is shown.
+// wiki page is not about a tag, and nothing is shown. Saved pages of
+// aliased tags are seen to first (wiki-alias.ts), so a page moved on is
+// checked at its new address; what moved is told in one toast.
 import {
   BUR_STATUSES,
   LOG_PREFIX,
@@ -22,6 +24,7 @@ import type {TargetState} from '../model/page-state';
 import {targetOf, type Target} from '../model/target';
 import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
+import type {PageRecord} from '../model/record';
 import {notifyPagesChanged} from '../registry';
 import {recordChecks} from '../storage/page-state';
 import {listPages} from '../storage/pages';
@@ -31,7 +34,15 @@ import {
   writeTagCache,
   type TagCacheUpdate,
 } from '../storage/tag-cache';
+import {showToast} from '../ui/toast';
+import {countOf} from '../ui/text';
 import {batches, getRows} from './danbooru-api';
+import {
+  checkWikiAliases,
+  listSome,
+  moveMergedArtists,
+  type StepOutcome,
+} from './wiki-alias';
 
 /** What a check found about one target, before its time is added. */
 type Findings = Omit<TargetState, 'checkedAt'>;
@@ -349,10 +360,36 @@ const CHECKS: Record<TargetKind, (keys: readonly Key[]) => Promise<Answer>> = {
 };
 
 /** A saved page and what it points at. */
-interface Checked {
-  id: string;
-  url: string;
+interface Checked extends Pick<PageRecord, 'id' | 'url' | 'title'> {
   target: Target;
+}
+
+/**
+ * Saved pages of artists merged into another move on to that one
+ * (moveMergedArtists); the check found which by their `aliasedTo`.
+ * @param userId
+ * @param pages The saved artist pages.
+ * @param answer
+ * @return What moved, for the toast.
+ */
+async function followMergedArtists(
+  userId: UserId,
+  pages: readonly Checked[],
+  answer: Answer,
+): Promise<string[]> {
+  const merged = pages.flatMap(page => {
+    const to = answer.findings.get(page.target.key)?.aliasedTo;
+    const from = answer.artists?.get(page.target.key as number);
+    return to && from ? [{page, from, to}] : [];
+  });
+  const moved = await moveMergedArtists(userId, merged);
+  return moved.length
+    ? [
+        `Moved ${countOf(moved.length, 'artist page')} to ` +
+          `${moved.length === 1 ? 'the artist it was' : 'the artists they were'} ` +
+          `merged into: ${listSome(moved)}.`,
+      ]
+    : [];
 }
 
 /**
@@ -383,13 +420,13 @@ async function refreshTagCache(
  * @param userId
  * @param kind
  * @param pages The account's saved pages of that kind.
- * @return Whether any page's findings changed.
  */
 async function checkKind(
   userId: UserId,
   kind: TargetKind,
   pages: readonly Checked[],
-): Promise<boolean> {
+): Promise<StepOutcome> {
+  const none: StepOutcome = {changed: false, notes: []};
   let last: number | null;
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
@@ -397,14 +434,20 @@ async function checkKind(
     last = await claimDailyCheck(userId, kind, Date.now());
   } catch (err) {
     console.warn(LOG_PREFIX, `${kind} check unavailable`, err);
-    return false;
+    return none;
   }
-  if (last === null) return false;
+  if (last === null) return none;
   let answer: Answer;
+  let notes: string[] = [];
   let changed: string[];
   const now = Date.now();
   try {
     answer = await CHECKS[kind]([...new Set(pages.map(p => p.target.key))]);
+    // Before the findings are stored: a page that moved keeps none of its
+    // old target's (recordChecks skips a changed address).
+    if (kind === 'artist') {
+      notes = await followMergedArtists(userId, pages, answer);
+    }
     changed = await recordChecks(
       userId,
       pages.map(({id, url, target}) => ({
@@ -421,42 +464,45 @@ async function checkKind(
     console.warn(LOG_PREFIX, `${kind} check failed`, err);
     // Nothing was stored: try again the next time the list opens.
     restoreDailyCheckTime(userId, kind, last).catch(() => {});
-    return false;
+    return none;
   }
   await refreshTagCache(userId, answer, now).catch(err =>
     console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
   );
-  return changed.length > 0;
+  return {changed: changed.length > 0 || notes.length > 0, notes};
 }
 
 /**
- * The daily checks of the account's saved pages, one kind after another,
- * in the background. Kinds with nothing saved are not asked about (nor
- * claimed, so a page saved later is checked the next time the list
- * opens). A failed kind is tried again the next time the list opens; the
- * others keep their answers.
+ * The daily checks of the account's saved pages, in the background: the
+ * aliases of saved wiki pages, then one kind after another. Kinds with
+ * nothing saved are not asked about (nor claimed, so a page saved later
+ * is checked the next time the list opens). A failed kind is tried again
+ * the next time the list opens; the others keep their answers.
  * @param user
  */
 export async function checkPageStates(user: User): Promise<void> {
-  let saved;
+  const outcomes: StepOutcome[] = [];
   try {
-    saved = await listPages(user.id);
+    let saved = await listPages(user.id);
+    const aliases = await checkWikiAliases(user.id, saved);
+    outcomes.push(aliases);
+    if (aliases.changed) saved = await listPages(user.id);
+    const byKind = new Map<TargetKind, Checked[]>();
+    for (const {id, url, title} of saved) {
+      const target = targetOf(url);
+      if (!target) continue;
+      const pages = byKind.get(target.kind) || [];
+      pages.push({id, url, title, target});
+      byKind.set(target.kind, pages);
+    }
+    for (const kind of ORDER) {
+      const pages = byKind.get(kind);
+      if (pages) outcomes.push(await checkKind(user.id, kind, pages));
+    }
   } catch (err) {
     console.warn(LOG_PREFIX, 'page checks unavailable', err);
-    return;
   }
-  const byKind = new Map<TargetKind, Checked[]>();
-  for (const {id, url} of saved) {
-    const target = targetOf(url);
-    if (!target) continue;
-    const pages = byKind.get(target.kind) || [];
-    pages.push({id, url, target});
-    byKind.set(target.kind, pages);
-  }
-  let changed = false;
-  for (const kind of ORDER) {
-    const pages = byKind.get(kind);
-    if (pages && (await checkKind(user.id, kind, pages))) changed = true;
-  }
-  if (changed) notifyPagesChanged();
+  if (outcomes.some(outcome => outcome.changed)) notifyPagesChanged();
+  const notes = outcomes.flatMap(outcome => outcome.notes);
+  if (notes.length) showToast(notes.join(' '), {long: true});
 }
