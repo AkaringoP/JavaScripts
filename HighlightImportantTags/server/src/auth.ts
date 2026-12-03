@@ -1,6 +1,6 @@
 /**
  * @fileoverview Identity: one-time challenges, the DMail-to-self check and
- * signed tokens. See TASK.md, section 4.
+ * signed tokens.
  *
  * Nothing about a session is stored. A challenge and a token are both a
  * payload with an HMAC-SHA256 signature; the label in the signed text keeps

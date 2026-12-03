@@ -1,7 +1,6 @@
 /**
- * @fileoverview Entry point of the hit-api Worker. Routes are listed in
- * TASK.md, section 5, "Endpoints". A daily Cron Trigger deletes what is kept
- * only for a while.
+ * @fileoverview Entry point of the hit-api Worker: `handle` routes every
+ * request. A daily Cron Trigger deletes what is kept only for a while.
  */
 
 import {handleAdmin} from './admin';

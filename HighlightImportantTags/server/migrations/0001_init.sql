@@ -1,5 +1,4 @@
 -- Marks, their history, blocks, verification attempts and settings.
--- See HighlightImportantTags/TASK.md, section 5.
 
 CREATE TABLE important_tags (
   post_id    INTEGER NOT NULL,

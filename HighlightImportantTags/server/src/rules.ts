@@ -1,6 +1,6 @@
 /**
  * @fileoverview Rules for marks that need no database: limits, tag checks,
- * undo and the merged history. See TASK.md, section 5.
+ * undo and the merged history.
  */
 
 export type Slot = 'uploader' | 'community';
@@ -109,14 +109,14 @@ export function checkReplace(
 
 /** Checks the parts of a move that need only the post. */
 export function checkMove(
-  post: Post | null,
+  post: Post,
   tag: string,
   target: Slot,
   userId: number,
 ): ErrorCode | null {
   if (!isValidTag(tag)) return 'invalid_tag';
   if (target === 'community') return null;
-  if (post === null || userId !== post.uploaderId) {
+  if (userId !== post.uploaderId) {
     return 'uploader_slot_locked';
   }
   return post.tags.has(tag) ? null : 'tag_not_on_post';

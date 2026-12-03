@@ -90,12 +90,11 @@ describe('checkMove', () => {
   it('lets only the uploader move a mark to the uploader slot', () => {
     expect(checkMove(post, 'a', 'uploader', 10)).toBeNull();
     expect(checkMove(post, 'a', 'uploader', 20)).toBe('uploader_slot_locked');
-    expect(checkMove(null, 'a', 'uploader', 10)).toBe('uploader_slot_locked');
     expect(checkMove(post, 'z', 'uploader', 10)).toBe('tag_not_on_post');
   });
 
   it('leaves a move to the community slot to the database', () => {
-    expect(checkMove(null, 'a', 'community', 20)).toBeNull();
+    expect(checkMove(post, 'a', 'community', 20)).toBeNull();
   });
 });
 

@@ -40,7 +40,7 @@ function remove(tag: string, userId: number, now = T0, isAdmin = false) {
 }
 
 function move(tag: string, target: Slot, userId: number, now = T0) {
-  return moveMark(db, {postId: post.id, post, tag, target, userId, now});
+  return moveMark(db, {post, tag, target, userId, now});
 }
 
 async function marks(): Promise<Mark[]> {
@@ -293,6 +293,47 @@ describe('moveMark', () => {
     await expectMarksMatchEvents();
   });
 
+  it('prunes stale community marks first, so a move to community fits', async () => {
+    await add('k', UPLOADER, 'uploader');
+    for (const tag of 'a b c d e f g'.split(' ')) await add(tag, ALICE);
+    const later = postWith(TAGS.filter(t => t !== 'a' && t !== 'b'));
+    const result = await moveMark(db, {
+      post: later,
+      tag: 'k',
+      target: 'community',
+      userId: UPLOADER,
+      now: T0 + 10,
+    });
+    expect(error(result)).toBeNull();
+    expect(result.state.tags.map(m => m.tag).sort()).toEqual(
+      'c d e f g k'.split(' '),
+    );
+    expect((await events()).filter(e => e.cause === 'prune')).toMatchObject([
+      {tag: 'a', action: 'remove', user_id: UPLOADER, mark_user_id: ALICE},
+      {tag: 'b', action: 'remove', user_id: UPLOADER, mark_user_id: ALICE},
+    ]);
+    await expectMarksMatchEvents();
+  });
+
+  it('prunes stale community marks on a move to the uploader slot too', async () => {
+    await add('a', ALICE);
+    await add('b', ALICE);
+    const later = postWith(TAGS.filter(t => t !== 'b'));
+    const result = await moveMark(db, {
+      post: later,
+      tag: 'a',
+      target: 'uploader',
+      userId: UPLOADER,
+      now: T0 + 10,
+    });
+    expect(error(result)).toBeNull();
+    expect(result.state.tags).toMatchObject([{tag: 'a', slot: 'uploader'}]);
+    expect((await events()).filter(e => e.cause === 'prune')).toMatchObject([
+      {tag: 'b', user_id: UPLOADER},
+    ]);
+    await expectMarksMatchEvents();
+  });
+
   it('gives the last slot to one of two moves at once', async () => {
     await add('a', UPLOADER, 'uploader');
     await add('b', UPLOADER, 'uploader');
@@ -352,6 +393,55 @@ describe('the one-hour window', () => {
       slot: 'uploader',
       created_at: T0,
     });
+  });
+
+  it('adds a new mark in the asked slot when the old mark kind is full', async () => {
+    for (const tag of ['a', 'b', 'c']) await add(tag, UPLOADER, 'uploader');
+    await remove('a', UPLOADER, T0 + 10);
+    await add('d', UPLOADER, 'uploader', T0 + 20);
+    const result = await add('a', UPLOADER, 'community', T0 + 30);
+    expect(error(result)).toBeNull();
+    expect(result.state.tags.find(m => m.tag === 'a')).toEqual({
+      tag: 'a',
+      slot: 'community',
+      user_id: UPLOADER,
+      created_at: T0 + 30,
+    });
+    expect((await events()).at(-1)).toMatchObject({tag: 'a', cause: 'user'});
+    await expectMarksMatchEvents();
+  });
+
+  it('adds a new uploader mark when the removed community mark has no room', async () => {
+    await add('a', ALICE, 'community', T0);
+    await remove('a', UPLOADER, T0 + 10);
+    for (const tag of 'b c d e f g h'.split(' ')) await add(tag, BOB);
+    const result = await add('a', UPLOADER, 'uploader', T0 + 30);
+    expect(error(result)).toBeNull();
+    expect(result.state.tags.find(m => m.tag === 'a')).toEqual({
+      tag: 'a',
+      slot: 'uploader',
+      user_id: UPLOADER,
+      created_at: T0 + 30,
+    });
+    expect((await events()).at(-1)).toMatchObject({tag: 'a', cause: 'user'});
+    await expectMarksMatchEvents();
+  });
+
+  it('restores the old mark when the prunes of the same add make room', async () => {
+    await add('a', ALICE, 'community', T0);
+    await remove('a', BOB, T0 + 10);
+    for (const tag of 'b c d e f g h'.split(' ')) await add(tag, ALICE);
+    const later = postWith(TAGS.filter(t => t !== 'h'));
+    const result = await add('a', BOB, 'community', T0 + 30, later);
+    expect(error(result)).toBeNull();
+    expect(result.state.tags.find(m => m.tag === 'a')).toEqual({
+      tag: 'a',
+      slot: 'community',
+      user_id: ALICE,
+      created_at: T0,
+    });
+    expect((await events()).at(-1)).toMatchObject({tag: 'a', cause: 'undo'});
+    await expectMarksMatchEvents();
   });
 
   it('shows the merged history, newest first', async () => {

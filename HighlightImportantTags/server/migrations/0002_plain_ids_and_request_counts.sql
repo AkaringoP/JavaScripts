@@ -2,7 +2,7 @@
 -- only grow: AUTOINCREMENT writes one more row per insert. Ids keep rising.
 -- Drops the per-user index of auth_events (nothing counts by user any more),
 -- adds the hash of the address's network (an IPv6 /48) for a second attempt
--- limit, and adds request_counts. See TASK.md, section 11 (F1, F5, F25).
+-- limit, and adds request_counts.
 
 CREATE TABLE events_new (
   id              INTEGER PRIMARY KEY,

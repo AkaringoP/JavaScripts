@@ -143,9 +143,11 @@ export async function handleWrite(
   if (op === 'add' && pre.state.tags.some(m => m.tag === tag)) {
     return answer(409, 'already_marked', pre.state);
   }
+  if (op === 'move' && !pre.state.tags.some(m => m.tag === tag)) {
+    return answer(404, 'not_marked', pre.state);
+  }
 
-  const needsPost = op === 'add' || (op === 'move' && slot === 'uploader');
-  const post = needsPost ? await fetchPost(danbooru, postId) : null;
+  const post = op === 'remove' ? null : await fetchPost(danbooru, postId);
   if (post === 'post_not_found') return answer(404, post, pre.state);
   if (post === 'danbooru_unavailable') return answer(502, post, pre.state);
 
@@ -174,12 +176,12 @@ export async function handleWrite(
               gate,
             })
           : await moveMark(db, {
-              postId,
-              post,
+              post: post as Post,
               tag,
               target: slot as Slot,
               userId: who.userId,
               now,
+              known: pre.state.tags,
               gate,
             });
   } catch (error) {

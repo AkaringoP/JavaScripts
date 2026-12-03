@@ -117,6 +117,20 @@ describe('POST /v1/posts/{id}/tags', () => {
     ).toBe(403);
   });
 
+  it('adds a new mark when an undo would land in a full slot', async () => {
+    for (const tag of ['a', 'b', 'c']) {
+      await write(UPLOADER, {op: 'add', tag, slot: 'uploader'});
+    }
+    await write(UPLOADER, {op: 'remove', tag: 'a'});
+    await write(UPLOADER, {op: 'add', tag: 'd', slot: 'uploader'});
+    const res = await write(UPLOADER, {op: 'add', tag: 'a', slot: 'community'});
+    expect(res.status).toBe(200);
+    expect(res.body.tags.find(m => m.tag === 'a')).toMatchObject({
+      slot: 'community',
+      user_id: UPLOADER,
+    });
+  });
+
   it('rejects malformed requests', async () => {
     expect((await write(ALICE, {op: 'add', tag: 'a'})).status).toBe(400);
     expect((await write(ALICE, {op: 'fly', tag: 'a'})).status).toBe(400);
@@ -142,15 +156,51 @@ describe('POST /v1/posts/{id}/tags', () => {
     expect(down.status).toBe(502);
   });
 
-  it('does not ask Danbooru for a remove or a move to the community slot', async () => {
+  it('asks Danbooru for every move, and not for a remove', async () => {
     await write(UPLOADER, {op: 'add', tag: 'a', slot: 'uploader'});
     const down = {post: {ok: false, reason: 'unavailable'} as const};
-    expect(
-      (await write(UPLOADER, {op: 'move', tag: 'a', slot: 'community'}, down))
-        .status,
-    ).toBe(200);
+    postRequests = 0;
+    const move = await write(
+      UPLOADER,
+      {op: 'move', tag: 'a', slot: 'community'},
+      down,
+    );
+    expect(move.status).toBe(502);
+    expect(postRequests).toBe(1);
+    expect(move.body.state.tags).toMatchObject([{tag: 'a', slot: 'uploader'}]);
     expect((await write(ALICE, {op: 'remove', tag: 'a'}, down)).status).toBe(
-      200,
+      403,
+    );
+    expect(postRequests).toBe(1);
+  });
+
+  it('answers not_marked for a move of an unmarked tag without asking Danbooru', async () => {
+    postRequests = 0;
+    const res = await write(UPLOADER, {op: 'move', tag: 'a', slot: 'uploader'});
+    expect(res.status).toBe(404);
+    expect(res.body.error).toBe('not_marked');
+    expect(postRequests).toBe(0);
+  });
+
+  it('prunes stale community marks before a move to community counts them', async () => {
+    await write(UPLOADER, {op: 'add', tag: 'a', slot: 'uploader'});
+    for (const tag of 'b c d e f g h'.split(' ')) {
+      await write(ALICE, {op: 'add', tag, slot: 'community'});
+    }
+    const later = {
+      post: {
+        ok: true,
+        value: {id: 5, uploader_id: UPLOADER, tag_string: 'a d e f g h'},
+      } as const,
+    };
+    const res = await write(
+      UPLOADER,
+      {op: 'move', tag: 'a', slot: 'community'},
+      later,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.tags.map(m => m.tag).sort()).toEqual(
+      'a d e f g h'.split(' '),
     );
   });
 

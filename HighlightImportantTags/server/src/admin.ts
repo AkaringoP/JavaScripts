@@ -1,6 +1,6 @@
 /**
- * @fileoverview Admin routes under /v1/admin (TASK.md, section 6): blocks,
- * the freeze, reverting a user's changes, and what the admin pages show.
+ * @fileoverview Admin routes under /v1/admin: blocks, the freeze, reverting
+ * a user's changes, and what the admin pages show.
  *
  * Every route needs an admin token issued in the last day. An older admin
  * token gets 401 fresh_token_required, and the script verifies again.

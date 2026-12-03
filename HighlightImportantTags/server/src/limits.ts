@@ -1,6 +1,6 @@
 /**
  * @fileoverview What may stop a write: a freeze, a block, the requests per
- * minute, or one of the per-user limits in TASK.md, section 6.
+ * minute or day, or one of the per-user limits below.
  *
  * `preflight` answers early, with the reason and the time to wait. The
  * limits are also checked by `limitGate`, the first statement of the write's

@@ -292,7 +292,6 @@ describe('revert', () => {
   it('puts a move back, with the earlier owner', async () => {
     await add('a', 30, 'community', NOW - 1000);
     await moveMark(db, {
-      postId: 1,
       post,
       tag: 'a',
       target: 'uploader',

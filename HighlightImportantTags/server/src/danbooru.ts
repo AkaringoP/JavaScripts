@@ -10,7 +10,7 @@
 export const DANBOORU_ORIGIN = 'https://danbooru.donmai.us';
 
 /** The script's version this Worker was last changed with. */
-export const VERSION = '0.3.1';
+export const VERSION = '0.3.6';
 
 /**
  * Danbooru asks programs on hosting providers to name their operator's

@@ -4,7 +4,7 @@
  * Each write is one `db.batch()`, which D1 runs as one transaction. Every
  * statement that changes something carries its own condition, so a check
  * made in an earlier call cannot go stale, and its history event is written
- * under the same condition. See TASK.md, "Transactions and concurrency".
+ * under the same condition.
  */
 
 import {
@@ -197,8 +197,9 @@ async function readKnown(
 
 /**
  * Adds a mark. Prunes stale community marks first. If the user removed this
- * tag within the hour, the mark comes back as it was instead, unless it
- * replaces an asleep uploader mark: then it is always a new uploader mark.
+ * tag within the hour, the mark comes back as it was instead, if its old slot
+ * has room, unless it replaces an asleep uploader mark: then it is always a
+ * new uploader mark.
  */
 export async function addMark(
   db: D1Database,
@@ -220,17 +221,19 @@ export async function addMark(
     }
   }
 
-  const restored =
+  const stale = staleCommunityTags(marks, post);
+  const kept = marks.filter(m => !stale.includes(m.tag));
+  const undone =
     replace === undefined ? undoMark(last, userId, post.uploaderId, now) : null;
+  // An undo whose old slot has filled up since is a new mark in the asked one.
+  const restored =
+    undone !== null &&
+    kept.filter(m => m.slot === undone.slot).length < LIMITS[undone.slot]
+      ? undone
+      : null;
   const mark: Mark = restored ?? {tag, slot, user_id: userId, created_at: now};
   const statements = [
-    ...pruneStatements(
-      db,
-      post.id,
-      staleCommunityTags(marks, post),
-      userId,
-      now,
-    ),
+    ...pruneStatements(db, post.id, stale, userId, now),
     ...(replace === undefined
       ? []
       : removeStatements(
@@ -335,13 +338,13 @@ export async function removeMark(
 }
 
 export interface MoveRequest {
-  postId: number;
-  /** Needed for a move to the uploader slot, else null. */
-  post: Post | null;
+  post: Post;
   tag: string;
   target: Slot;
   userId: number;
   now: number;
+  /** The post's marks, if already read. */
+  known?: Mark[];
   gate?: D1PreparedStatement;
 }
 
@@ -349,12 +352,14 @@ export interface MoveRequest {
  * Turns a mark into the other kind. Only the uploader can: a move to the
  * uploader slot is checked against the post, a move to the community slot
  * against the mark's owner. The mark keeps its date and the uploader owns it.
+ * Prunes stale community marks first, as an add does.
  */
 export async function moveMark(
   db: D1Database,
   req: MoveRequest,
 ): Promise<WriteResult> {
-  const {postId, post, tag, target, userId, now} = req;
+  const {post, tag, target, userId, now} = req;
+  const postId = post.id;
   const checked = checkMove(post, tag, target, userId);
   if (checked) return failure(db, postId, checked);
 
@@ -370,7 +375,16 @@ export async function moveMark(
     userId,
     LIMITS[target],
   ];
+  const marks = req.known ?? (await readState(db, postId)).tags;
+  const prunes = pruneStatements(
+    db,
+    postId,
+    staleCommunityTags(marks, post),
+    userId,
+    now,
+  );
   const results = await runWrite<Mark>(db, req.gate, [
+    ...prunes,
     db
       .prepare(
         `INSERT INTO events (${EVENT_COLUMNS}) ` +
@@ -384,8 +398,8 @@ export async function moveMark(
       .bind(...params),
     stateStatement(db, postId),
   ]);
-  const state = stateOf(postId, results[2].results);
-  if (results[1].meta.changes === 1) return {ok: true, state};
+  const state = stateOf(postId, results[results.length - 1].results);
+  if (results[prunes.length + 1].meta.changes === 1) return {ok: true, state};
 
   const mark = state.tags.find(m => m.tag === tag);
   if (mark === undefined) return {ok: false, error: 'not_marked', state};
