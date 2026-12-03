@@ -5,6 +5,17 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-03
+
+Script only; the server is unchanged.
+
+### Added
+- The history and the admin page show user names in place of `user #123`, in the colour of the user's level as on Danbooru. The script asks Danbooru for the names when one of them opens; a name it cannot get stays an id.
+- Tags in the history link to their wiki pages.
+
+### Changed
+- Times in the history and on the admin page are in English whatever the browser's language.
+
 ## [1.0.0] - 2026-12-03
 
 First public release. The script is the same as 0.3.7 apart from its version number, and the server is unchanged (no deploy).

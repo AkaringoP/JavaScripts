@@ -128,10 +128,12 @@ async function openPost(browser, opts) {
   const context = await browser.newContext({
     viewport: opts.viewport ?? {width: 1280, height: 900},
     ...(opts.mobile ? {isMobile: true, hasTouch: true} : {}),
+    ...(opts.locale ? {locale: opts.locale} : {}),
   });
   const page = await context.newPage();
   const errors = [];
   const dmails = {created: [], deleted: [], csrf: []};
+  const users = {asked: []};
   page.on('pageerror', e => errors.push(String(e)));
   await page.route('https://danbooru.donmai.us/posts/1', route =>
     route.fulfill({contentType: 'text/html', body: FIXTURE}),
@@ -144,6 +146,20 @@ async function openPost(browser, opts) {
       route.fulfill({contentType: 'text/css', body: CSS}),
     );
   }
+  // Danbooru's user search: `opts.users` are the users it knows, or a
+  // function that answers a request itself.
+  await page.route('https://danbooru.donmai.us/users.json?**', route => {
+    const query = Object.fromEntries(new URL(route.request().url()).searchParams);
+    users.asked.push(query);
+    if (typeof opts.users === 'function') return route.fulfill(opts.users(query));
+    const ids = (query['search[id]'] ?? '').split(',').map(Number);
+    const only = (query.only ?? '').split(',');
+    const found = (opts.users ?? [])
+      .filter(u => ids.includes(u.id))
+      .slice(0, Number(query.limit ?? 20))
+      .map(u => Object.fromEntries(Object.entries(u).filter(([k]) => only.includes(k))));
+    return route.fulfill({contentType: 'application/json', body: JSON.stringify(found)});
+  });
   await page.route('https://danbooru.donmai.us/dmails.json', route => {
     const body = JSON.parse(route.request().postData());
     dmails.created.push(body);
@@ -207,7 +223,7 @@ async function openPost(browser, opts) {
   });
   await page.addScriptTag({content: SCRIPT});
   await page.waitForTimeout(100);
-  return {page, context, errors, dmails};
+  return {page, context, errors, dmails, users};
 }
 
 /** [tag, kind, tooltip] for every highlighted row, in page order. */

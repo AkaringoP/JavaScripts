@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.0.1
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -280,7 +280,7 @@
     .hit-change svg { width: 11px; height: 11px; }
     .hit-kind-community svg { color: var(--hit-star-ink); }
     .hit-kind-uploader svg { color: var(--hit-lock-ink); }
-    .hit-change.hit-gone { text-decoration: line-through; }
+    .hit-change.hit-gone, .hit-change.hit-gone a { text-decoration: line-through; }
     .hit-admin-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
     .hit-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0; }
     .hit-form input[type="text"] { flex: 1 1 12rem; min-width: 0; }
@@ -1318,12 +1318,12 @@
 
   /**
    * @param {number} seconds
-   * @return {string} Local date and time.
+   * @return {string} Local date and time, in English like the rest.
    */
   function formatTime(seconds) {
     const date = new Date(seconds * 1000);
     return Number.isInteger(seconds) && !isNaN(date)
-      ? date.toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'})
+      ? date.toLocaleString('en-US', {dateStyle: 'medium', timeStyle: 'short'})
       : 'an unknown time';
   }
 
@@ -1337,11 +1337,68 @@
     const span = document.createElement('span');
     span.className = `hit-change hit-kind-${slot}${gone ? ' hit-gone' : ''}`;
     span.title = slot === 'uploader' ? 'uploader mark' : 'community mark';
-    span.append(svgIcon(slot === 'uploader' ? 'lock' : 'star'), tag.replace(/_/g, ' '));
+    const wiki = document.createElement('a');
+    // Danbooru reads a title of digits as a wiki page's id unless it has a ~.
+    wiki.href = `/wiki_pages/${/^\d+$/.test(tag) ? '~' : ''}${encodeURIComponent(tag)}`;
+    wiki.textContent = tag.replace(/_/g, ' ');
+    span.append(svgIcon(slot === 'uploader' ? 'lock' : 'star'), wiki);
     return span;
   }
 
+  /** Ids in one request to Danbooru's user search. */
+  const NAME_BATCH = 100;
+  /** Users Danbooru has answered for on this page, by id. @type {!Map<number, !Object>} */
+  const knownUsers = new Map();
+  /** Links that still show an id, by user id. @type {!Map<number, !Array<!Element>>} */
+  let unnamed = new Map();
+
   /**
+   * Shows a user as Danbooru does: the name with spaces, in the level's colour.
+   * @param {!Element} a
+   * @param {!Object} user
+   */
+  function showName(a, user) {
+    a.textContent = user.name.replace(/([^_])_+(?=[^_])/g, '$1 ');
+    const level = user.level_string.toLowerCase();
+    if (/^[a-z]+$/.test(level)) a.classList.add(`user-${level}`);
+  }
+
+  /**
+   * Asks Danbooru for the users behind the links made since the last call.
+   * A link whose user it does not answer for keeps its id.
+   */
+  async function nameLinks() {
+    const asked = unnamed;
+    unnamed = new Map();
+    const ids = [...asked.keys()];
+    for (let i = 0; i < ids.length; i += NAME_BATCH) {
+      const batch = ids.slice(i, i + NAME_BATCH);
+      const query = new URLSearchParams({
+        'search[id]': batch.join(','),
+        only: 'id,name,level_string',
+        limit: String(batch.length),
+      });
+      try {
+        const res = await danbooruFetch(`/users.json?${query}`, {});
+        const users = res.ok ? await res.json() : null;
+        if (!Array.isArray(users)) continue;
+        for (const user of users) {
+          const wanted =
+            Number.isInteger(user?.id) && typeof user.name === 'string' && user.name !== '' &&
+            typeof user.level_string === 'string' && asked.has(user.id);
+          if (!wanted) continue;
+          knownUsers.set(user.id, user);
+          for (const a of asked.get(user.id)) showName(a, user);
+        }
+      } catch {
+        // The ids stay.
+      }
+    }
+  }
+
+  /**
+   * A link to a user. It shows the id until Danbooru gives the name; links
+   * made in the same turn are asked for together.
    * @param {number} userId
    * @return {!Element}
    */
@@ -1354,6 +1411,13 @@
     const a = document.createElement('a');
     a.href = `/users/${userId}`;
     a.textContent = `user #${userId}`;
+    const user = knownUsers.get(userId);
+    if (user) {
+      showName(a, user);
+    } else {
+      if (unnamed.size === 0) setTimeout(nameLinks, 0);
+      unnamed.set(userId, [...(unnamed.get(userId) ?? []), a]);
+    }
     return a;
   }
 

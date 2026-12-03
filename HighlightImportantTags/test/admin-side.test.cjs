@@ -59,7 +59,121 @@ test('a cleanup in the history is plain text, not a link to user 0', async () =>
   await page.click('#post-history-important-tags a');
   await page.waitForTimeout(150);
   assert.match(await page.textContent('.hit-history-list .hit-when'), /^cleanup · /);
-  assert.equal(await page.locator('.hit-history a').count(), 0);
+  assert.equal(await page.locator('.hit-history .hit-when a').count(), 0);
+  await context.close();
+});
+
+const USERS = [
+  {id: 20, name: 'some_user', level_string: 'Gold', is_banned: false, post_upload_count: 5},
+  {id: 1, name: 'albert', level_string: 'Admin', is_banned: false, post_upload_count: 9},
+];
+
+/** The user links of the history: [text, href, class]. */
+function historyUsers(page) {
+  return page.$$eval('.hit-history-list .hit-when a', links =>
+    links.map(a => [a.textContent, a.getAttribute('href'), a.className]),
+  );
+}
+
+test('the history shows user names from Danbooru, coloured by level', async () => {
+  const {page, context, errors, users} = await withHistory({users: USERS});
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelector('.hit-history-list .hit-when a')?.textContent === 'some user');
+  assert.deepEqual(await historyUsers(page), [
+    ['some user', '/users/20', 'user-gold'],
+    ['albert', '/users/1', 'user-admin'],
+  ]);
+  assert.deepEqual(users.asked, [{'search[id]': '20,1', only: 'id,name,level_string', limit: '2'}], 'one request for both');
+  await shot(page, 'history-names', 'dialog.hit-dialog');
+
+  // The names are kept for the page: opening the history again asks nothing.
+  await page.click('dialog.hit-dialog >> text=Close');
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelector('.hit-history-list .hit-when a')?.textContent === 'some user');
+  assert.equal(users.asked.length, 1);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('a user Danbooru does not answer for keeps the id', async () => {
+  const {page, context, errors, users} = await withHistory({users: [USERS[1]]});
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelectorAll('.hit-history-list .hit-when a')[1]?.textContent === 'albert');
+  assert.deepEqual(await historyUsers(page), [
+    ['user #20', '/users/20', ''],
+    ['albert', '/users/1', 'user-admin'],
+  ]);
+  assert.equal(users.asked.length, 1);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('user names of the wrong shape, or none, leave the ids', async () => {
+  const answers = [
+    () => ({status: 500, contentType: 'application/json', body: '{}'}),
+    () => ({contentType: 'text/html', body: '<html>Just a moment...</html>'}),
+    () => ({contentType: 'application/json', body: JSON.stringify({id: 20, name: 'x', level_string: 'Gold'})}),
+    () => ({contentType: 'application/json', body: JSON.stringify([{id: 20, name: 7, level_string: 'Gold'}, {id: '1', name: 'albert', level_string: 'Admin'}])}),
+    () => ({contentType: 'application/json', body: JSON.stringify([{id: 20, name: '', level_string: 'Gold'}, {id: 1, name: 'albert'}])}),
+  ];
+  for (const users of answers) {
+    const opened = await withHistory({users});
+    await opened.page.click('#post-history-important-tags a');
+    await opened.page.waitForFunction(() => document.querySelectorAll('.hit-history-list > li').length === 2);
+    await opened.page.waitForTimeout(150);
+    assert.deepEqual((await historyUsers(opened.page)).map(u => u[0]), ['user #20', 'user #1']);
+    assert.equal(opened.users.asked.length, 1);
+    assert.deepEqual(opened.errors, []);
+    await opened.context.close();
+  }
+});
+
+test('a user name is shown as text and a strange level adds no class', async () => {
+  const odd = [
+    {id: 20, name: '<img src=x onerror=alert(1)>__a_b_', level_string: 'Gold" onclick="x'},
+    {id: 1, name: 'albert', level_string: 'Admin'},
+  ];
+  const {page, context, errors} = await withHistory({users: odd});
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelectorAll('.hit-history-list .hit-when a')[1]?.textContent === 'albert');
+  assert.deepEqual((await historyUsers(page))[0], ['<img src=x onerror=alert(1)> a b_', '/users/20', '']);
+  assert.equal(await page.locator('.hit-history img').count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('times in the history are in English whatever the browser language', async () => {
+  const {page, context} = await withHistory({locale: 'ko-KR'});
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelectorAll('.hit-history-list > li').length === 2);
+  const when = await page.$$eval('.hit-history-list .hit-when', rows => rows.map(r => r.textContent));
+  const time = String.raw`[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M`;
+  assert.match(when[0], new RegExp(`^user #20 · ${time} – ${time}$`));
+  assert.match(when[1], new RegExp(`^user #1 · ${time}$`));
+  await context.close();
+});
+
+test('tags in the history link to their wiki pages', async () => {
+  const history = [{
+    user_id: 20, from: T, to: T,
+    added: [{tag: 'long_hair', slot: 'community'}, {tag: '2024', slot: 'community'}],
+    removed: [{tag: ':3', slot: 'community'}],
+    converted: [{tag: 'fate/grand_order', from: 'community', to: 'uploader'}],
+  }];
+  const {page, context, errors} = await openPost(browser, {history});
+  await page.click('#post-history-important-tags a');
+  await page.waitForFunction(() => document.querySelectorAll('.hit-history-list .hit-change a').length === 4);
+  assert.deepEqual(
+    await page.$$eval('.hit-history-list .hit-change a', links => links.map(a => [a.textContent, a.getAttribute('href')])),
+    [
+      ['long hair', '/wiki_pages/long_hair'],
+      ['2024', '/wiki_pages/~2024'],
+      [':3', '/wiki_pages/%3A3'],
+      ['fate/grand order', '/wiki_pages/fate%2Fgrand_order'],
+    ],
+  );
+  assert.equal(await page.locator('.hit-history-list .hit-change.hit-gone a').count(), 1, 'a removed tag is still struck through');
+  assert.deepEqual(errors, []);
   await context.close();
 });
 
@@ -210,6 +324,7 @@ test('the admin page shows the overview, freezes, unblocks and looks up users', 
     path: '/important_tags',
     viewer: ADMIN,
     store: fresh(),
+    users: USERS,
     admin: {
       'GET /v1/admin/overview?days=7': [OVERVIEW(false), OVERVIEW(true), OVERVIEW(true)],
       'POST /v1/admin/freeze': {status: 200, body: {frozen: true}},
@@ -245,6 +360,8 @@ test('the admin page shows the overview, freezes, unblocks and looks up users', 
   await page.click('text=Show user');
   await page.waitForTimeout(150);
   assert.match(await page.textContent('#hit-admin'), /6 changes \(6 in 7 days\): 5 adds, 1 removals/);
+  await page.waitForFunction(() => [...document.querySelectorAll('#hit-admin a')].some(a => a.textContent === 'some user'));
+  assert.equal(await page.locator('#hit-admin a[href="/users/20"].user-gold').count() > 0, true);
 
   assert.deepEqual((await adminCalls(page)).map(c => `${c[0]} ${c[1]}`), [
     'GET /v1/admin/overview?days=7',

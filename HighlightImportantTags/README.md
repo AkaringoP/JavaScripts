@@ -10,7 +10,7 @@ Every post has **10 marks**: **3 for its uploader** and **7 for everyone else**.
 - **Two kinds.** Community marks are a **yellow** row with a ☆ star; any verified user can add or remove them. Uploader marks are a **purple** row with a 🔒 lock; only the uploader can change them.
 - **Leaves the tag list alone.** The icons sit over the end of each row and take no room, so no tag wraps and no row moves.
 - **Undo.** Re-mark a tag within an hour of removing it yourself and the old mark comes back as it was, with its original owner and date, if its kind has a free slot (otherwise it is a new mark).
-- **History.** *History → Important tags* in the sidebar shows who changed what, merged per user per hour like Danbooru's own tag history.
+- **History.** *History → Important tags* in the sidebar shows who changed what, merged per user per hour like Danbooru's own tag history. Tags link to their wiki pages. The server knows users only by id, so the script asks Danbooru for their names when you open the history.
 - Desktop and phone. Light and dark themes.
 
 ## Install
