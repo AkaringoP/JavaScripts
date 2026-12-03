@@ -130,7 +130,9 @@ The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Fa
 
 ## Changelog
 
-- **v2.1.0** (2026-12-02) — Memos while tagging: tags with a memo get a flag above the related tags on the upload page and the post edit form; open it to read, copy or edit the memo. A per-page switch in the save dialog. The list page's Help becomes **Help & Settings**: a folding guide, and settings for the memo band, the memo flags, quick save, the latest page and date, and 20, 50 or 100 rows to a list page.
+Major and minor versions; every release, fixes included, is in [CHANGELOG.md](CHANGELOG.md).
+
+- **v2.1.0** (2026-12-03) — Memos while tagging: tags with a memo get a flag above the related tags on the upload page and the post edit form; open it to read, copy or edit the memo. A per-page switch in the save dialog. The list page's Help becomes **Help & Settings**: a folding guide, and settings for the memo band, the memo flags, quick save, the latest page and date, and 20, 50 or 100 rows to a list page.
 - **v2.0.0** (2026-12-02) — Rebuilt in TypeScript; everything works as before. The install address moved to the `build` branch (the link above); a 1.x install moves over by itself on an update. On phones: only the round box ticks every row, a row's `≡` handle drags after a short hold so a quick swipe scrolls the page, and the panel keeps the page you tapped highlighted while it opens.
 - **v1.1.0** (2026-12-02) — A saved page shows its memo in a band at the top (click for the whole memo, Edit, Hide; off in Help).
 - **v1.0.0** (2026-11-01) — Initial release: saving from the navbar, `Shift+B` or a message's `…` menu; the list page with pins, custom order and bulk removal; the quick panel (`Shift+L`) and phone drawer; Export / Import; latest forum pages and report dates; aliased wiki pages followed.

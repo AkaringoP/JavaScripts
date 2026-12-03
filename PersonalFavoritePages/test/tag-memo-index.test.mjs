@@ -1,8 +1,9 @@
 /**
  * Tag memo flags (A2.4, A2.5): the memo index built from saved wiki and
- * artist pages, the two Danbooru lookups (danbooru/danbooru bbd9f40:
- * /artists.json search[id], /tags.json search[name_space]) and where a
- * flag's category comes from.
+ * artist pages, the two Danbooru lookups (danbooru/danbooru 8980b0a:
+ * /artists.json search[id], a RangeParser list of up to 1000 ids;
+ * /tags.json search[name_space], a list of up to 500 names since
+ * 8f97937) and where a flag's category comes from.
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -84,6 +85,22 @@ test('tag categories: batches count the address as it is encoded',
       const sent = pfp.requests.flatMap((r) =>
         query(r)['search[name_space]'].split(' '));
       assert.deepEqual(sent, tags);
+      pfp.close();
+    });
+
+test('tag categories: at most 500 names a request (8f97937)',
+    async () => {
+      const pfp = loadScript({
+        url: `${SITE}/static/blank`,
+        fetch: async () => jsonResponse([]),
+      });
+      // Short names: 1,200 of them would fit in the characters alone.
+      const tags = Array.from({length: 1200}, (_, i) => `t${i}`);
+      await pfp.probe('fetchTagCategories')(tags);
+      const sent = pfp.requests.map((r) =>
+        query(r)['search[name_space]'].split(' '));
+      assert.deepEqual(sent.map((names) => names.length), [500, 500, 200]);
+      assert.deepEqual(sent.flat(), tags);
       pfp.close();
     });
 

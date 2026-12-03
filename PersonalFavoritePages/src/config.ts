@@ -232,11 +232,18 @@ export const ALIAS_NOTICE = 'This tag has been aliased to';
 // The list page's daily check of all saved wiki pages (Resolved 51): at
 // most once a day per browser and account, through /tag_aliases.json.
 // Tags go in batches that keep the address well under the usual 8KB
-// request-line limits, and no more than one response page can hold.
+// request-line limits, and no more than a list search takes
+// (SEARCH_LIST_MAX) or one response page can hold.
 export const ALIAS_CHECK_KEY = 'aliasCheckedAt';
 export const ALIAS_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const ALIAS_QUERY_MAX_CHARS = 4000;
 export const ALIAS_QUERY_LIMIT = 1000;
+// The most items Danbooru takes in one list search, like
+// search[name_space]=a b c; more is a 422 error
+// (Searchable::MAX_SEARCH_LIST_ITEMS, danbooru/danbooru 8f97937, on the
+// site since 2026-11). An id list like search[id]=1,2 is RangeParser's
+// and takes 1000.
+export const SEARCH_LIST_MAX = 500;
 
 /** Danbooru's tag categories (TagCategory.mapping; tag-type-N classes). */
 export const TAG_CATEGORY = Object.freeze({

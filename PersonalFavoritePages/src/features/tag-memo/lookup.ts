@@ -1,11 +1,16 @@
 // Tag memo flags (A2.4, A2.5): the two same-origin lookups the flags
 // need, batched like the alias check so an address stays well under
 // request-line limits. Danbooru's search rules are from danbooru/danbooru
-// bbd9f40: `search[id]=1,2` is RangeParser's list (1000 at most, more
-// gives nothing), `search[name_space]` is an exact match on names split
-// at spaces (tag names have none), `only` trims the fields, and `limit`
-// goes up to 1000.
-import {ALIAS_QUERY_MAX_CHARS, TAG_CATEGORY} from '../../config';
+// 8980b0a, the code danbooru.donmai.us ran on 2026-12-03:
+// `search[id]=1,2` is RangeParser's list (1000 at most),
+// `search[name_space]` is an exact match on names split at spaces (tag
+// names have none, 500 at most since 8f97937), `only` trims the fields,
+// and `limit` goes up to 1000.
+import {
+  ALIAS_QUERY_MAX_CHARS,
+  SEARCH_LIST_MAX,
+  TAG_CATEGORY,
+} from '../../config';
 import {queryLength} from '../../model/url';
 
 /** Danbooru's page-size and id-list ceiling. */
@@ -16,10 +21,15 @@ const CATEGORIES = new Set<number>(Object.values(TAG_CATEGORY));
 /**
  * @param items
  * @param cost Characters an item adds to the address.
+ * @param most Items Danbooru takes in the list.
  * @return Groups whose cost stays under ALIAS_QUERY_MAX_CHARS, of at most
- *     LOOKUP_LIMIT items each.
+ *     `most` items each.
  */
-function batches<T>(items: readonly T[], cost: (item: T) => number): T[][] {
+function batches<T>(
+  items: readonly T[],
+  cost: (item: T) => number,
+  most: number,
+): T[][] {
   const out: T[][] = [];
   let size = 0;
   for (const item of items) {
@@ -28,7 +38,7 @@ function batches<T>(items: readonly T[], cost: (item: T) => number): T[][] {
     if (
       batch &&
       size + itemCost <= ALIAS_QUERY_MAX_CHARS &&
-      batch.length < LOOKUP_LIMIT
+      batch.length < most
     ) {
       batch.push(item);
       size += itemCost;
@@ -68,6 +78,7 @@ export async function fetchArtistNames(
   for (const batch of batches(
     unique,
     id => String(id).length + queryLength(','),
+    LOOKUP_LIMIT,
   )) {
     const params = new URLSearchParams({
       'search[id]': batch.join(','),
@@ -98,6 +109,7 @@ export async function fetchTagCategories(
   for (const batch of batches(
     unique,
     tag => queryLength(tag) + queryLength(' '),
+    SEARCH_LIST_MAX,
   )) {
     const params = new URLSearchParams({
       'search[name_space]': batch.join(' '),

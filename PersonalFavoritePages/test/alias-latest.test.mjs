@@ -189,15 +189,18 @@ test('alias requests go in batches that fit an address', async () => {
     ]),
   });
   const fetchAliases = pfp.probe('fetchAliases');
-  // Short names: 1,000 of them fit in the characters a request takes.
+  // Short names: more than 500 of them fit in the characters a request
+  // takes, but Danbooru answers a list of more than 500 with 422
+  // (danbooru/danbooru 8f97937).
   const short = Array.from({length: 1500}, (_, i) => String(i));
   const aliases = await fetchAliases(short);
-  assert.equal(pfp.requests.length, 2, 'at most 1,000 tags a request');
+  assert.equal(pfp.requests.length, 3, 'at most 500 tags a request');
   assert.deepEqual(plain([...aliases]), [['a1', 'b1']],
       'odd rows are skipped');
   const tags = (request) => new URL(request, SITE).searchParams
       .get('search[antecedent_name_space]').split(' ');
-  assert.equal(tags(pfp.requests[0]).length, 1000);
+  assert.equal(tags(pfp.requests[0]).length, 500);
+  assert.deepEqual(pfp.requests.flatMap(tags), short);
 
   pfp.requests.length = 0;
   const long = Array.from({length: 30}, (_, i) =>
