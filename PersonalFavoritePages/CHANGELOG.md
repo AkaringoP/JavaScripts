@@ -115,7 +115,7 @@ Follows Danbooru as danbooru.donmai.us ran it on 2026-12-03 (danbooru/danbooru `
 - Forum topics saved at their latest page and reports at their latest date; aliased wiki pages followed.
 - Help, and the keyboard shortcuts listed on Danbooru's shortcuts page.
 
-[2.3.0]: https://github.com/AkaringoP/JavaScripts/commits/main/PersonalFavoritePages
+[2.3.0]: https://github.com/AkaringoP/JavaScripts/pull/15
 [2.2.0]: https://github.com/AkaringoP/JavaScripts/pull/14
 [2.1.1]: https://github.com/AkaringoP/JavaScripts/pull/13
 [2.1.0]: https://github.com/AkaringoP/JavaScripts/pull/12
