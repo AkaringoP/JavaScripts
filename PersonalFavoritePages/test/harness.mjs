@@ -387,6 +387,32 @@ export async function storedRecords(loaded, userId = 1) {
 }
 
 /**
+ * Writes a page_state row for each page id (feature B), as the daily
+ * checks would.
+ * @param {!Loaded} loaded
+ * @param {!Array<string>} ids
+ * @param {!Object=} fields The rest of each row.
+ */
+export async function putPageState(loaded, ids, fields = {}) {
+  const requestToPromise = loaded.probe('requestToPromise');
+  await loaded.probe('withStore')('page_state', 'readwrite', (store) =>
+    Promise.all(ids.map((id) =>
+      requestToPromise(store.put({userId: 1, ...fields, id})))));
+}
+
+/**
+ * The page ids that have a page_state row, sorted.
+ * @param {!Loaded} loaded
+ * @return {!Promise<!Array<string>>}
+ */
+export async function pageStateIds(loaded) {
+  const requestToPromise = loaded.probe('requestToPromise');
+  const keys = await loaded.probe('withStore')('page_state', 'readonly',
+      (store) => requestToPromise(store.getAllKeys()));
+  return plain(keys).sort();
+}
+
+/**
  * Objects made in the page's realm fail deepEqual against test literals;
  * this copies them into the test's realm.
  * @param {*} value

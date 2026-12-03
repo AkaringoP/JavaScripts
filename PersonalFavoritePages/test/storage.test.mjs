@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {SITE, loadScript, plain, seed, storedRecords} from './harness.mjs';
+import {SITE, loadScript, pageStateIds, plain, putPageState, seed,
+  storedRecords} from './harness.mjs';
 
 const DB_NAME = 'PersonalFavoritePagesDB';
 
@@ -194,6 +195,42 @@ test('tombstones go after 30 days, and only those', async () => {
   assert.deepEqual(urls(await records()), ['/pools/2', '/pools/3']);
   assert.equal((await records(2)).length, 1);
 });
+
+test('a tombstone purged for good takes its page state along', async () => {
+  const {pfp} = storage();
+  const now = Date.now();
+  const [gone, young, active, theirs] = await seed(pfp, [
+    {url: '/pools/1', deletedAt: now - 31 * DAY},
+    {url: '/pools/2', deletedAt: now - 29 * DAY},
+    {url: '/pools/3'},
+    {url: '/pools/4', deletedAt: now - 40 * DAY, userId: 2},
+  ]);
+  await putPageState(pfp, [gone.id, young.id, active.id, theirs.id]);
+  assert.equal(await pfp.probe('purgeTombstones')(1), 1);
+  assert.deepEqual(await pageStateIds(pfp),
+      [young.id, active.id, theirs.id].sort());
+});
+
+test('a new address clears the page state; other edits keep it',
+    async () => {
+      const {pfp, update} = storage();
+      const [page, holder, other] = await seed(pfp, [
+        {url: '/pools/1'},
+        {url: '/pools/2', deletedAt: Date.now()},
+        {url: '/pools/3'},
+      ]);
+      await putPageState(pfp, [page.id, holder.id, other.id]);
+      await update(page.id, {title: 'Renamed', memo: 'm'});
+      assert.equal((await pageStateIds(pfp)).length, 3,
+          'title and memo keep it');
+      await update(page.id, {url: at('/pools/2')});
+      assert.deepEqual(await pageStateIds(pfp), [other.id],
+          'the moved page and the tombstone it replaced lose theirs');
+      await assert.rejects(update(other.id, {url: at('/pools/2')}),
+          /url already saved/);
+      assert.deepEqual(await pageStateIds(pfp), [other.id],
+          'a refused edit changes nothing');
+    });
 
 test('a pin goes to the end of the pinned pages, an unpin to the top of ' +
     'the rest', async () => {

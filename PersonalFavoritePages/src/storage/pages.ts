@@ -5,6 +5,7 @@ import {
   FULL_ERROR,
   MEMO_MAX,
   SORT_STEP,
+  STORE_PAGE_STATE,
   STORE_PAGES,
   TITLE_MAX,
   TOMBSTONE_TTL_MS,
@@ -20,7 +21,8 @@ import {
 import {clampMemo, clampText, fallbackTitle} from '../model/title';
 import {classify, SanitizedUrl, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
-import {newId, requestToPromise, withStore} from './db';
+import {newId, requestToPromise, withStore, withStores} from './db';
+import {forgetPageState} from './page-state';
 
 /** @return All records of the account. */
 export function getAllForUser(
@@ -196,7 +198,8 @@ export async function savePage(
 /**
  * Edits an active page. A new URL goes through the save gate; if another
  * active page already uses it the edit is refused, and if a tombstone holds
- * it the tombstone is dropped so the unique index stays satisfied.
+ * it the tombstone is dropped so the unique index stays satisfied. A new
+ * URL also clears the page's state, and the dropped tombstone's.
  * @param userId
  * @param id
  * @param changes
@@ -209,32 +212,37 @@ export async function updatePage(
 ): Promise<PageRecord> {
   const newUrl =
     changes.url === undefined ? null : requireSavableUrl(changes.url);
-  return withStore(STORE_PAGES, 'readwrite', async store => {
-    const record: PageRecord | undefined = await requestToPromise(
-      store.get(id),
-    );
-    if (!record || record.userId !== userId || !isActive(record)) {
-      throw new Error('page not found');
-    }
-    const next = {...record, updatedAt: Date.now()};
-    if (newUrl !== null && newUrl !== record.url) {
-      const holder = await getRecordByUrl(store, userId, newUrl);
-      if (holder && isActive(holder)) throw new Error('url already saved');
-      if (holder) await requestToPromise(store.delete(holder.id));
-      next.url = newUrl;
-      next.type = classify(newUrl);
-    }
-    if (changes.title !== undefined) {
-      next.title =
-        clampText(changes.title, TITLE_MAX) || fallbackTitle(next.url);
-    }
-    if (changes.memo !== undefined) {
-      next.memo = clampMemo(changes.memo, MEMO_MAX);
-    }
-    const stored = withTagMemo(next, changes.tagMemo);
-    await requestToPromise(store.put(stored));
-    return stored;
-  });
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (store, state) => {
+      const record: PageRecord | undefined = await requestToPromise(
+        store.get(id),
+      );
+      if (!record || record.userId !== userId || !isActive(record)) {
+        throw new Error('page not found');
+      }
+      const next = {...record, updatedAt: Date.now()};
+      if (newUrl !== null && newUrl !== record.url) {
+        const holder = await getRecordByUrl(store, userId, newUrl);
+        if (holder && isActive(holder)) throw new Error('url already saved');
+        if (holder) await requestToPromise(store.delete(holder.id));
+        await forgetPageState(state, holder ? [id, holder.id] : [id]);
+        next.url = newUrl;
+        next.type = classify(newUrl);
+      }
+      if (changes.title !== undefined) {
+        next.title =
+          clampText(changes.title, TITLE_MAX) || fallbackTitle(next.url);
+      }
+      if (changes.memo !== undefined) {
+        next.memo = clampMemo(changes.memo, MEMO_MAX);
+      }
+      const stored = withTagMemo(next, changes.tagMemo);
+      await requestToPromise(store.put(stored));
+      return stored;
+    },
+  );
 }
 
 /** Deletes a page by turning it into a tombstone (PLAN D1-6). */
@@ -268,7 +276,7 @@ export function deletePages(userId: UserId, ids: string[]): Promise<number> {
 }
 
 /**
- * Hard-deletes tombstones older than `olderThanMs`.
+ * Hard-deletes tombstones older than `olderThanMs`, with their state.
  * @param userId
  * @param olderThanMs
  * @return How many tombstones were removed.
@@ -278,16 +286,24 @@ export function purgeTombstones(
   olderThanMs: number = TOMBSTONE_TTL_MS,
 ): Promise<number> {
   const cutoff = Date.now() - olderThanMs;
-  return withStore(STORE_PAGES, 'readwrite', async store => {
-    const expired = (await getAllForUser(store, userId)).filter(
-      // A tombstone always has its deletedAt.
-      record => !isActive(record) && record.deletedAt! <= cutoff,
-    );
-    await Promise.all(
-      expired.map(record => requestToPromise(store.delete(record.id))),
-    );
-    return expired.length;
-  });
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readwrite',
+    async (store, state) => {
+      const expired = (await getAllForUser(store, userId)).filter(
+        // A tombstone always has its deletedAt.
+        record => !isActive(record) && record.deletedAt! <= cutoff,
+      );
+      await Promise.all(
+        expired.map(record => requestToPromise(store.delete(record.id))),
+      );
+      await forgetPageState(
+        state,
+        expired.map(record => record.id),
+      );
+      return expired.length;
+    },
+  );
 }
 
 /**

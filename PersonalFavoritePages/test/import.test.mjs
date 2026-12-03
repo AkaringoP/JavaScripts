@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {BASE_TIME, SITE, loadScript, plain, seed, storedRecords} from
-  './harness.mjs';
+import {BASE_TIME, SITE, loadScript, pageStateIds, plain, putPageState, seed,
+  storedRecords} from './harness.mjs';
 
 const ME = {id: 1, name: 'tester'};
 const at = (path) => SITE + path;
@@ -324,6 +324,30 @@ test('Apply writes the plan made on what is stored at that moment',
       const stored = await storedRecords(pfp);
       assert.deepEqual(stored.map((r) => r.title), ['One', 'Saved']);
     });
+
+test('Apply drops the state of pages it deletes or moves', async () => {
+  const {pfp, fn} = script();
+  await seed(pfp, [
+    {id: 'id-here-later', url: '/pools/1', createdAt: 7, updatedAt: 9},
+    {id: 'id-mover', url: '/pools/2', updatedAt: 1},
+    {id: 'id-edited', url: '/pools/3', updatedAt: 1},
+    {id: 'id-untouched', url: '/pools/4', updatedAt: 1},
+  ]);
+  await putPageState(pfp,
+      ['id-here-later', 'id-mover', 'id-edited', 'id-untouched']);
+  const parsed = fn('parseImport')(exportText([
+    // Saved there first: the record here gives way to that id.
+    entry(1, {id: 'id-there-first', createdAt: 5, updatedAt: 6}),
+    entry(5, {id: 'id-mover', updatedAt: 5}),
+    entry(3, {id: 'id-edited', title: 'New title', updatedAt: 5}),
+  ]), ME);
+  await fn('applyImport')(ME, parsed, {});
+  const stored = await storedRecords(pfp);
+  assert.deepEqual(stored.map((r) => [r.id, r.url.slice(SITE.length)]).sort(),
+      [['id-edited', '/pools/3'], ['id-mover', '/pools/5'],
+        ['id-there-first', '/pools/1'], ['id-untouched', '/pools/4']]);
+  assert.deepEqual(await pageStateIds(pfp), ['id-edited', 'id-untouched']);
+});
 
 test('Apply never writes over another account\'s record', async () => {
   const {pfp, fn} = script();
