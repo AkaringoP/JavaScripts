@@ -216,6 +216,52 @@ export const SINGULAR_LIST_PATHS = new Set(['/pools/gallery', '/modqueue']);
 /** Plural-looking paths that are not lists. */
 export const NOT_LIST_PATTERN = /^\/(?:static\/|statistics$)/;
 
+/**
+ * Lists that can be watched for new items (feature C, C.0): Danbooru
+ * lists them newest first by id, in HTML as in JSON, so "new" means an id
+ * above the last one seen. Each holds the `search[order]` values that keep
+ * that order, as Danbooru's own search forms send them; any other value
+ * is refused (danbooru/danbooru `03c4210`). Left out: lists ordered by
+ * update or event time (forum topics, pools, wiki pages, user feedback,
+ * post events, AI tags), lists whose HTML adds its own conditions
+ * (`/tags`, `/uploads`, `/tag_versions`), and lists not asked for yet
+ * (`/artist_commentaries`, `/media_assets`, votes; user decision
+ * 2026-12-03).
+ */
+export const WATCHABLE_LISTS: ReadonlyMap<string, readonly string[]> = new Map([
+  ['/post_versions', []],
+  ['/bulk_update_requests', ['id_desc', 'status_desc']],
+  ['/tag_aliases', []],
+  ['/tag_implications', []],
+  ['/wiki_page_versions', []],
+  ['/artist_versions', ['id', 'id_desc']],
+  ['/artist_commentary_versions', []],
+  ['/notes', []],
+  ['/note_versions', []],
+  ['/forum_posts', []],
+  ['/comments', ['id_desc']],
+  ['/dmails', []],
+  ['/post_flags', []],
+  ['/post_appeals', []],
+  ['/post_approvals', []],
+  ['/post_disapprovals', ['id_desc']],
+  ['/post_replacements', []],
+  ['/favorites', []],
+  ['/post_votes', []],
+  ['/mod_actions', ['created_at']],
+  ['/artists', ['created_at']],
+  ['/users', ['date']],
+  ['/bans', ['id_desc']],
+]);
+/**
+ * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`
+ * and `random:`); only `order:id_desc` keeps it.
+ */
+export const POST_ORDER_METATAG_PATTERN =
+  /^[-~(]*(order|ordfav|ordvote|ordfavgroup|ordpool|random):(.*)$/i;
+/** What Danbooru reads as true in a parameter (`String#truthy?`). */
+export const TRUTHY_PATTERN = /^(?:true|t|yes|y|on|1)$/i;
+
 export const TITLE_SUFFIX_PATTERN = /\s*\|\s*Danbooru\s*$/;
 
 // A forum topic saved as ?page=last opens at its newest page (Resolved

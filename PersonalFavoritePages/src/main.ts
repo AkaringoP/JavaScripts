@@ -17,6 +17,13 @@ import {
   stateRefreshers,
 } from './registry';
 import {exposeForTests} from './debug';
+import {
+  canHoldWatch,
+  newItemsUrl,
+  WATCH_PROBLEMS,
+  watchCheckUrl,
+  watchProblem,
+} from './model/watch';
 import {runDocumentStart} from './boot/document-start';
 import {exportData, exportFileName} from './features/export';
 import {applyImport} from './features/import/apply';
@@ -149,8 +156,10 @@ if (import.meta.env.MODE === 'test') {
     REJECT_MESSAGES,
     SORT_STEP,
     TAG_CATEGORY,
+    WATCH_PROBLEMS,
     applyImport,
     buildMemoIndex,
+    canHoldWatch,
     checkCurrentPage,
     checkPageStates,
     claimDailyCheck,
@@ -186,6 +195,7 @@ if (import.meta.env.MODE === 'test') {
     makeField,
     matchMemos,
     movePage,
+    newItemsUrl,
     notifyPagesChanged,
     openableUrl,
     pageNumberFromUrl,
@@ -216,7 +226,9 @@ if (import.meta.env.MODE === 'test') {
     typeOfUrl,
     unwatchPage,
     updatePage,
+    watchCheckUrl,
     watchPage,
+    watchProblem,
     withLatest,
     wikiTagOf,
     withStore,
