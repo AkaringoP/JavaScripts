@@ -24,9 +24,11 @@ import type {TargetState} from '../model/page-state';
 import {targetOf, type Target} from '../model/target';
 import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
+import type {PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
+import {describeStatus} from '../model/status';
 import {notifyPagesChanged} from '../registry';
-import {recordChecks} from '../storage/page-state';
+import {listPageStates, recordChecks} from '../storage/page-state';
 import {listPages} from '../storage/pages';
 import {claimDailyCheck, restoreDailyCheckTime} from '../storage/settings';
 import {
@@ -472,17 +474,57 @@ async function checkKind(
   return {changed: changed.length > 0 || notes.length > 0, notes};
 }
 
+/** Characters of a title a toast quotes. */
+const TITLE_IN_TOAST = 40;
+
+/**
+ * The toast's word on pages that went stale in this run (B.6): once, as
+ * the next run finds them stale already.
+ * @param userId
+ * @param before The states before the run.
+ */
+async function newlyStale(
+  userId: UserId,
+  before: ReadonlyMap<string, PageState>,
+): Promise<StepOutcome> {
+  const [saved, after] = await Promise.all([
+    listPages(userId),
+    listPageStates(userId),
+  ]);
+  const stale = saved.filter(
+    ({id}) =>
+      describeStatus(after.get(id)).stale &&
+      !describeStatus(before.get(id)).stale,
+  );
+  if (!stale.length) return {changed: false, notes: []};
+  const titles = stale.map(({title}) => {
+    const chars = Array.from(title);
+    return chars.length > TITLE_IN_TOAST
+      ? `${chars.slice(0, TITLE_IN_TOAST - 1).join('')}…`
+      : title;
+  });
+  return {
+    changed: false,
+    notes: [
+      `${countOf(stale.length, 'saved page')} changed on Danbooru: ` +
+        `${listSome(titles)}. "Stale only" lists them.`,
+    ],
+  };
+}
+
 /**
  * The daily checks of the account's saved pages, in the background: the
  * aliases of saved wiki pages, then one kind after another. Kinds with
  * nothing saved are not asked about (nor claimed, so a page saved later
  * is checked the next time the list opens). A failed kind is tried again
- * the next time the list opens; the others keep their answers.
+ * the next time the list opens; the others keep their answers. Pages
+ * that went stale are named in the toast.
  * @param user
  */
 export async function checkPageStates(user: User): Promise<void> {
   const outcomes: StepOutcome[] = [];
   try {
+    const before = await listPageStates(user.id);
     let saved = await listPages(user.id);
     const aliases = await checkWikiAliases(user.id, saved);
     outcomes.push(aliases);
@@ -498,6 +540,9 @@ export async function checkPageStates(user: User): Promise<void> {
     for (const kind of ORDER) {
       const pages = byKind.get(kind);
       if (pages) outcomes.push(await checkKind(user.id, kind, pages));
+    }
+    if (outcomes.some(outcome => outcome.changed)) {
+      outcomes.push(await newlyStale(user.id, before));
     }
   } catch (err) {
     console.warn(LOG_PREFIX, 'page checks unavailable', err);

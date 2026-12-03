@@ -16,10 +16,12 @@ import {openableUrl} from '../model/latest';
 import {filterPages, sortPages} from '../model/order';
 import {isPinned} from '../model/record';
 import type {ActiveRecord} from '../model/record';
+import {describeStatus, type PageStatus} from '../model/status';
 import {classify, toSitePath} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
 import {app, overlays} from '../registry';
+import {listPageStates} from '../storage/page-state';
 import {listPages} from '../storage/pages';
 import {
   describeError,
@@ -31,6 +33,7 @@ import {
   trapFocus,
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
+import {makeStatusChips} from '../ui/status';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
 
 /** For pagehide and bfcache restores: never touches the history. */
@@ -66,6 +69,8 @@ function renderPopover(
   const returnFocus = document.activeElement;
   /** In the default order; null until loaded. */
   let pages: ActiveRecord[] | null = null;
+  /** How the pages with a stored state show, by id (feature B). */
+  let statuses = new Map<string, PageStatus>();
   /** The pages listed, in option order. */
   let shown: ActiveRecord[] = [];
   let selected = -1;
@@ -203,7 +208,18 @@ function renderPopover(
       await app.settingsReady;
       ({mode, dir} = defaultOrder());
       showOrder();
-      pages = sortPages(await listPages(user.id), mode, dir);
+      const [saved, states] = await Promise.all([
+        listPages(user.id),
+        // The panel is still worth showing without them.
+        listPageStates(user.id).catch(err => {
+          console.warn(LOG_PREFIX, 'page states unavailable', err);
+          return new Map();
+        }),
+      ]);
+      pages = sortPages(saved, mode, dir);
+      statuses = new Map(
+        [...states].map(([id, state]) => [id, describeStatus(state)]),
+      );
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));
@@ -258,11 +274,18 @@ function renderPopover(
    * @param index
    */
   function makeOption(page: ActiveRecord, index: number): HTMLElement {
+    const status = statuses.get(page.id) || describeStatus(undefined);
     return makeElement(
       'a',
       {
         id: `${POPOVER_LIST_ID}-${index}`,
-        className: 'pfp-option',
+        className: [
+          'pfp-option',
+          status.dim ? 'pfp-option-dim' : '',
+          status.strike ? 'pfp-option-strike' : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
         role: 'option',
         href: openableUrl(page.url),
         tabindex: -1,
@@ -297,10 +320,11 @@ function renderPopover(
                 className: 'pfp-option-pin pfp-option-pin-off',
               }),
         ]),
-        makeElement('span', {
-          className: 'pfp-option-url',
-          text: toSitePath(page.url),
-        }),
+        // The chips lead the address line, so the title keeps its room.
+        makeElement('span', {className: 'pfp-option-url'}, [
+          makeStatusChips(status),
+          toSitePath(page.url),
+        ]),
         page.memo
           ? makeElement('span', {
               className: 'pfp-option-memo',

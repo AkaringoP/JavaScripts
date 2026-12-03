@@ -65,6 +65,22 @@ export async function listPageStates(
 }
 
 /**
+ * @param userId
+ * @param id A page id.
+ * @return The page's state, or null when it has none (or it is not the
+ *     account's).
+ */
+export async function getPageState(
+  userId: UserId,
+  id: string,
+): Promise<PageState | null> {
+  const raw: unknown = await withStore(STORE_PAGE_STATE, 'readonly', store =>
+    requestToPromise(store.get(id)),
+  );
+  return readPageState(raw, userId);
+}
+
+/**
  * Changes the states of saved pages, in one transaction with the pages
  * store. A page's state changes only while the page is still the
  * account's, not removed, and at the address that was looked at: an edit

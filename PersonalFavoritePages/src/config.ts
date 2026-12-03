@@ -393,6 +393,8 @@ export const NAV_LINK_ID = 'nav-favorite-pages';
 export const NAV_SAVE_ID = 'nav-favorite-pages-save';
 export const NAV_PANEL_ID = 'nav-favorite-pages-panel';
 export const MEMO_BAND_ID = 'pfp-memo-band';
+/** The alias band on a saved old wiki page (B.6), above the memo band. */
+export const ALIAS_BAND_ID = 'pfp-alias-band';
 /** Danbooru's phone breakpoint (020_base.scss: width <= 660px). */
 export const MOBILE_QUERY = '(max-width: 660px)';
 // Danbooru names subnav links subnav-<text> (subnav_link_to).

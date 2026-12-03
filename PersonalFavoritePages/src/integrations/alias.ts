@@ -2,21 +2,23 @@
 // Resolved 49, 51; B.5a). The rules and the daily check of the list are
 // in features/wiki-alias.ts.
 import {ALIAS_NOTICE, LOG_PREFIX, TAG_CATEGORY} from '../config';
-import {moveAliasedWiki} from '../features/wiki-alias';
+import {moveAliasedWiki, wikiPageUrl} from '../features/wiki-alias';
 import {wikiTagOf} from '../model/target';
 import {sanitizeUrl} from '../model/url';
 import type {User} from '../model/user';
 import {notifyPagesChanged} from '../registry';
-import {recordAliases} from '../storage/page-state';
+import {getPageState, recordAliases} from '../storage/page-state';
 import {getPageByUrl} from '../storage/pages';
 import {describeError} from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {showAliasBand} from './alias-band';
 
 /**
  * On an old tag's wiki page, the notice under "This wiki page does not
  * exist." names the new tag, in its category's colour. A saved entry for
  * an artist's wiki moves there; any other is noted as aliased, with no
- * request, so the list and the panel show it at once.
+ * request, so the list and the panel show it at once, and the alias band
+ * asks what to do with it (unless Keep was picked for this new tag).
  * @param user
  */
 export async function updateAliasedWiki(user: User): Promise<void> {
@@ -50,13 +52,11 @@ export async function updateAliasedWiki(user: User): Promise<void> {
       {id: saved.id, url: saved.url, to: newTag},
     ]);
     if (changed.length) notifyPagesChanged();
-    if (artist) {
-      showToast(
-        `This tag was aliased to ${newTag}, which is already ` +
-          'in Favorite Pages.',
-        {long: true},
-      );
-    }
+    const alias = (await getPageState(user.id, saved.id))?.alias;
+    if (!alias || alias.kept || alias.to !== newTag) return;
+    const target = wikiPageUrl(newTag);
+    const taken = !target || (await getPageByUrl(user.id, target)) !== null;
+    showAliasBand(user, {page: saved, to: newTag}, taken);
   } catch (err) {
     console.error(LOG_PREFIX, err);
     showToast(describeError(err), {error: true});

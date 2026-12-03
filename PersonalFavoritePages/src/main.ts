@@ -62,6 +62,7 @@ import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {readTargetState} from './model/page-state';
+import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
@@ -157,6 +158,7 @@ if (import.meta.env.MODE === 'test') {
     countPages,
     deletePage,
     deletePages,
+    describeStatus,
     exportData,
     exportFileName,
     fetchAliases,

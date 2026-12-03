@@ -342,7 +342,8 @@ test('an artist merged into another moves on to that one', async () => {
   assert.equal(lookup.get('only'), 'id,name');
   assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 2 artist pages to ' +
       'the artists they were merged into: user_old → new_name, ' +
-      'second → other.');
+      'second → other. 3 saved pages changed on Danbooru: Page 2, Page 4, ' +
+      'Page 5. "Stale only" lists them.');
 });
 
 test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
@@ -376,8 +377,36 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
       assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 1 artist wiki ' +
           'page to the tag it was aliased to: old_artist → new_artist. ' +
           'Moved 1 artist page to the artist it was merged into: ' +
-          'user_old → new_name.', 'one toast');
+          'user_old → new_name. 1 saved page changed on Danbooru: Page 1. ' +
+          '"Stale only" lists them.', 'one toast');
     });
+
+test('pages that went stale are named once', async () => {
+  const indexedDB = new IDBFactory();
+  const first = script(danbooru(WORLD), indexedDB);
+  await seed(first, [{url: '/posts/1', title: 'Gone post'},
+    {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool'}]);
+  await first.probe('checkPageStates')(ME);
+  assert.equal(first.$('#pfp-toast').textContent, '2 saved pages changed ' +
+      'on Danbooru: Gone post, Gone pool. "Stale only" lists them.');
+
+  // The next day: asked again, the same answers, nothing to say.
+  const restore = first.probe('restoreDailyCheckTime');
+  await restore(1, 'post', 0);
+  await restore(1, 'pool', 0);
+  const next = script(danbooru(WORLD), indexedDB);
+  await next.probe('checkPageStates')(ME);
+  assert.deepEqual(paths(next), ['/posts.json', '/pools.json']);
+  assert.equal(next.$('#pfp-toast'), null);
+
+  // A day later another post is deleted: only that one is news.
+  await restore(1, 'post', 0);
+  const later = script(danbooru({...WORLD,
+    posts: {...WORLD.posts, 4: {is_deleted: true}}}), indexedDB);
+  await later.probe('checkPageStates')(ME);
+  assert.equal(later.$('#pfp-toast').textContent, '1 saved page changed ' +
+      'on Danbooru: Page 1. "Stale only" lists them.');
+});
 
 test('the list page runs the checks in the background', async () => {
   const indexedDB = new IDBFactory();

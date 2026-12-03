@@ -8,14 +8,19 @@ import {filterPages, sortPages} from '../../model/order';
 import {isPinned} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
+import {describeStatus} from '../../model/status';
 import type {User} from '../../model/user';
+import {listPageStates} from '../../storage/page-state';
 import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
+import {makeStatusChips} from '../../ui/status';
 import {showToast} from '../../ui/toast';
+import {keepAliased, removeAliased, replaceAliased} from '../alias-choice';
 import {emptyListMessage, rememberOrder} from '../order';
 import {removeSavedPage} from '../remove-page';
 import {openSaveDialog} from '../save-dialog';
+import {wikiPageUrl} from '../wiki-alias';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
 import {movePage, partBounds} from './move';
@@ -28,6 +33,7 @@ import {
   canMoveRows,
   createListState,
   pageOffset,
+  statusOf,
   tableRows,
 } from './state';
 
@@ -103,6 +109,17 @@ export function createListView(user: User): ListView {
       resetPage();
     },
   });
+  // Feature B: only what the daily checks marked (dimmed, struck
+  // through, or an alias waiting for an answer).
+  const staleBox = makeElement('input', {
+    type: 'checkbox',
+    id: 'pfp-stale-only',
+    onchange: () => {
+      state.staleOnly = staleBox.checked;
+      resetPage();
+    },
+  });
+  const staleCount = makeElement('span', {className: 'pfp-stale-count'});
   const controlLabel = (control: HTMLElement, text: string) =>
     makeElement('label', {
       className: 'pfp-control-label',
@@ -124,6 +141,12 @@ export function createListView(user: User): ListView {
       filterInput,
       controlLabel(sortSelect, 'Order'),
       makeElement('div', {className: 'pfp-sort-row'}, [sortSelect, dirButton]),
+      controlLabel(staleBox, 'Status'),
+      makeElement('label', {className: 'pfp-stale-only'}, [
+        staleBox,
+        'Stale only',
+        staleCount,
+      ]),
     ]),
     selection.summary,
     selection.banner,
@@ -167,7 +190,18 @@ export function createListView(user: User): ListView {
 
   async function reload() {
     try {
-      state.pages = await listPages(user.id);
+      const [pages, states] = await Promise.all([
+        listPages(user.id),
+        // The list is still worth showing without them.
+        listPageStates(user.id).catch(err => {
+          console.warn(LOG_PREFIX, 'page states unavailable', err);
+          return new Map();
+        }),
+      ]);
+      state.pages = pages;
+      state.statuses = new Map(
+        [...states].map(([id, pageState]) => [id, describeStatus(pageState)]),
+      );
     } catch (err) {
       console.error(LOG_PREFIX, err);
       state.content.replaceChildren(
@@ -186,10 +220,13 @@ export function createListView(user: User): ListView {
     // The rows it belongs to are about to be replaced.
     rowMenu.close();
     const draggable = canMoveRows(state);
-    const matches = filterPages(
+    const isStale = (page: ActiveRecord) => statusOf(state, page.id).stale;
+    const filtered = filterPages(
       sortPages(state.pages, state.mode, state.dir),
       state.query,
     );
+    const matches = state.staleOnly ? filtered.filter(isStale) : filtered;
+    staleCount.textContent = `(${state.pages.filter(isStale).length})`;
     const size = pageSize();
     const lastPage = Math.max(1, Math.ceil(matches.length / size));
     // Past the end (an old address, or rows removed meanwhile): show the
@@ -291,8 +328,16 @@ export function createListView(user: User): ListView {
    * @param draggable
    */
   function makeRow(page: ActiveRecord, draggable: boolean): HTMLElement {
+    const status = statusOf(state, page.id);
     const row = makeElement('tr', {
-      className: isPinned(page) ? 'pfp-row pfp-row-pinned' : 'pfp-row',
+      className: [
+        'pfp-row',
+        isPinned(page) ? 'pfp-row-pinned' : '',
+        status.dim ? 'pfp-row-dim' : '',
+        status.strike ? 'pfp-row-strike' : '',
+      ]
+        .filter(Boolean)
+        .join(' '),
       'data-id': page.id,
       // Firefox on Android hands a tap on empty space to a button a few
       // millimetres away, which opened ⋯ from a tap beside it. With a
@@ -311,6 +356,9 @@ export function createListView(user: User): ListView {
           title: page.title,
           text: page.title,
         }),
+        makeStatusChips(status, button =>
+          rowMenu.toggle(button, () => aliasActions(page, true)),
+        ),
         makeElement('span', {
           className: 'pfp-row-url',
           text: toSitePath(page.url),
@@ -531,9 +579,50 @@ export function createListView(user: User): ListView {
         ]
       : [];
     const moves = canMoveRows(state) ? moveActions(state, id, sendRow) : [];
-    return rowActions.length && moves.length
-      ? [...rowActions, null, ...moves]
-      : [...rowActions, ...moves];
+    // Remove is there already on a phone.
+    const groups = [aliasActions(page, !rowActions.length), rowActions, moves];
+    return groups
+      .filter(group => group.length)
+      .flatMap((group, i) => (i ? [null, ...group] : group));
+  }
+
+  /**
+   * The answers to an alias the page's tag waits for, if it does (B.6):
+   * the ALIASED chip's menu, and the first part of ⋯.
+   * @param page
+   * @param withRemove
+   */
+  function aliasActions(page: ActiveRecord, withRemove: boolean): RowAction[] {
+    const to = statusOf(state, page.id).alias;
+    if (!to) return [];
+    const aliased = {page, to};
+    const target = wikiPageUrl(to);
+    const taken = !target || state.pages.some(other => other.url === target);
+    const answer = (label: string, run: () => unknown): RowAction => ({
+      label,
+      enabled: true,
+      run: () => {
+        rowMenu.close({restoreFocus: true});
+        void run();
+      },
+    });
+    return [
+      taken
+        ? {label: `Replace: ${to} is saved already`, enabled: false, run() {}}
+        : answer(`Replace with ${to}`, async () => {
+            const done = await replaceAliased(user.id, aliased);
+            if (done === 'moved') showToast(`Moved to ${to}.`);
+            if (done === 'taken') showToast(`${to} is saved already.`);
+          }),
+      answer('Keep as it is', async () => {
+        if (await keepAliased(user.id, aliased)) {
+          showToast('Kept. Not asked again unless the alias changes.');
+        }
+      }),
+      ...(withRemove
+        ? [answer('Remove', () => removeAliased(user.id, aliased))]
+        : []),
+    ];
   }
 
   /**

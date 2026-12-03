@@ -107,8 +107,9 @@ export function createRowMenu(): RowMenu {
   }
 
   /**
-   * Under the button, right edges aligned (the button is the last thing
-   * in the row); above it when there is no room below.
+   * Under the button, right edges aligned (⋯ is the last thing in the
+   * row); left edges aligned when that would leave the window (a status
+   * chip under a title, B.6); above it when there is no room below.
    * @param menu
    * @param button
    */
@@ -122,7 +123,11 @@ export function createRowMenu(): RowMenu {
       !fitsBelow && fitsAbove
         ? anchor.top - MENU_GAP_PX - size.height
         : anchor.bottom + MENU_GAP_PX;
-    const left = Math.max(MENU_GAP_PX, anchor.right - size.width);
+    const rightAligned = anchor.right - size.width;
+    const left = Math.max(
+      MENU_GAP_PX,
+      rightAligned >= MENU_GAP_PX ? rightAligned : anchor.left,
+    );
     menu.style.top = `${top + window.scrollY}px`;
     menu.style.left = `${left + window.scrollX}px`;
   }

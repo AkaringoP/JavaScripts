@@ -22,7 +22,7 @@ import {
 import {clampText} from '../model/title';
 import {wikiTagOf} from '../model/target';
 import type {PageRecord} from '../model/record';
-import {queryLength, sanitizeUrl} from '../model/url';
+import {queryLength, sanitizeUrl, type SanitizedUrl} from '../model/url';
 import type {UserId} from '../model/user';
 import {recordAliases, type AliasResult} from '../storage/page-state';
 import {getPageByUrl, updatePage} from '../storage/pages';
@@ -101,6 +101,15 @@ async function movePage(
   }
   await updatePage(userId, saved.id, changes);
   return true;
+}
+
+/**
+ * @param tag
+ * @return The address of the tag's wiki page, as it is saved.
+ */
+export function wikiPageUrl(tag: string): SanitizedUrl | null {
+  const checked = sanitizeUrl(`${WIKI_PAGE_PATH}${encodeURIComponent(tag)}`);
+  return checked.ok ? checked.url : null;
 }
 
 /**

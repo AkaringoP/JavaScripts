@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {SITE, loadScript} from './harness.mjs';
+import {SITE, loadScript, plain} from './harness.mjs';
 
 const {probe} = loadScript();
 const at = (path) => SITE + path;
@@ -203,4 +203,47 @@ test('a stored check keeps only what is well-formed', () => {
     pendingBurs: 0, aliasedTo: '', other: 1}), {checkedAt: 5});
   assert.equal(read({deleted: true}), undefined, 'no time, no check');
   assert.equal(read(null), undefined);
+});
+
+test('describeStatus: chips, dimming, strike and stale per finding', () => {
+  const describe = probe('describeStatus');
+  const show = (check, alias) => {
+    const {chips, dim, strike, stale, alias: asking} = plain(describe(
+        check || alias ? {id: 'a', userId: 1, check, alias} : undefined));
+    return {chips: chips.map((chip) => `${chip.text}:${chip.tone}`),
+      dim, strike, stale, asking};
+  };
+  const at = {checkedAt: 1};
+  const none = {chips: [], dim: false, strike: false, stale: false,
+    asking: null};
+  assert.deepEqual(show(), none, 'never checked');
+  assert.deepEqual(show(at), none, 'nothing found');
+  assert.deepEqual(show({...at, deleted: true, banned: true}), {...none,
+    chips: ['Deleted:gone', 'Banned:gone'], dim: true, stale: true});
+  assert.deepEqual(show({...at, missing: true}).chips, ['Unavailable:gone']);
+  assert.deepEqual(show({...at, deleted: true, locked: true,
+    pendingBurs: 2}), {...none, chips: ['Deleted:gone', 'Locked:gone',
+    '2 PENDING:pending'], dim: true, stale: true});
+  assert.deepEqual(show({...at, pendingBurs: 1}), {...none,
+    chips: ['1 PENDING:pending']}, 'a pending BUR is no reason to dim');
+  for (const [bur, chip, dim] of [
+    ['pending', 'PENDING:pending', false],
+    ['approved', 'APPROVED:approved', true],
+    ['processing', 'APPROVED:approved', true],
+    ['rejected', 'REJECTED:rejected', true],
+    ['failed', 'FAILED:failed', false],
+  ]) {
+    assert.deepEqual(show({...at, bur}),
+        {...none, chips: [chip], dim, stale: dim}, bur);
+  }
+  assert.deepEqual(show({...at, deprecated: true, empty: true}), {...none,
+    chips: ['DEPRECATED:tag', 'EMPTY:tag'], strike: true, stale: true});
+  assert.deepEqual(show({...at, empty: true}, {to: 'gaze'}), {...none,
+    chips: ['ALIASED → gaze:alias'], stale: true, asking: 'gaze'},
+  'the alias explains the empty tag');
+  assert.deepEqual(show({...at, empty: true}, {to: 'gaze', kept: true}),
+      none, 'kept: nothing to show');
+  assert.equal(plain(describe({id: 'a', userId: 1, check: {...at,
+    deleted: true, aliasedTo: 'new_name'}})).chips[0].title,
+  'Merged into new_name when its tag was aliased');
 });

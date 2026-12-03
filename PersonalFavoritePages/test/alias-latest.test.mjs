@@ -10,8 +10,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
-  pageReady, plain, putPageState, seededDatabase, storedRecords, waitFor}
-  from './harness.mjs';
+  pageReady, plain, putPageState, seededDatabase, settle, storedRecords,
+  waitFor} from './harness.mjs';
 
 const at = (path) => SITE + path;
 const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
@@ -47,6 +47,14 @@ ${notice}</div></div></div>`),
     ...options,
   });
 }
+
+const band = (pfp) => pfp.$('#pfp-alias-band');
+const bandText = (pfp) => band(pfp).querySelector('.pfp-alias-band-text')
+    .textContent;
+const bandActions = (pfp) => [...band(pfp).querySelectorAll('button')]
+    .map((button) => button.textContent);
+const bandButton = (pfp, label) => [...band(pfp).querySelectorAll('button')]
+    .find((button) => button.textContent === label);
 
 /** A loaded page's page_state rows, by page id. */
 async function states(pfp) {
@@ -93,9 +101,11 @@ test('when the new tag is saved already, nothing moves', async () => {
     ]),
   });
   await pageReady(pfp);
-  await waitFor(() => toast(pfp) !== '');
-  assert.equal(toast(pfp), 'This tag was aliased to looking_at_viewer, ' +
-      'which is already in Favorite Pages.');
+  await waitFor(() => band(pfp));
+  assert.equal(bandText(pfp), 'Favorite Pages: this tag was aliased to ' +
+      'looking_at_viewer, which is saved already.');
+  assert.deepEqual(bandActions(pfp), ['Keep', 'Remove'], 'no Replace');
+  assert.equal(toast(pfp), '');
   assert.deepEqual((await storedRecords(pfp)).map((r) => r.url), [
     at('/wiki_pages/eye_contact'), at('/wiki_pages/looking_at_viewer'),
   ]);
@@ -119,6 +129,7 @@ test('any other aliased wiki page stays, noted as aliased', async () => {
     userId: 1, alias: {to: 'looking_at_viewer'}}});
   assert.equal(toast(pfp), '');
   assert.deepEqual(pfp.requests, [], 'the notice is enough');
+  await waitFor(() => band(pfp));
 
   // Keep holds while the alias goes to the same tag.
   await putPageState(pfp, ['seed-0001'],
@@ -128,6 +139,76 @@ test('any other aliased wiki page stays, noted as aliased', async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.deepEqual((await states(kept))['seed-0001'].alias,
       {to: 'sky', kept: true});
+  assert.equal(band(kept), null, 'kept: not asked again');
+});
+
+test('the alias band asks above the memo band; Replace moves the entry ' +
+    'and stays on the page', async () => {
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer', {
+    indexedDB: await seededDatabase([
+      {url: '/wiki_pages/eye_contact', title: 'Eye Contact Wiki',
+        memo: 'gaze tags'},
+    ]),
+  });
+  await pageReady(pfp);
+  await waitFor(() => band(pfp) && pfp.$('#pfp-memo-band'));
+  const page = pfp.$('#page');
+  assert.equal(page.firstElementChild, band(pfp));
+  assert.equal(band(pfp).nextElementSibling, pfp.$('#pfp-memo-band'));
+  assert.equal(bandText(pfp),
+      'Favorite Pages: this tag was aliased to looking_at_viewer.');
+  assert.deepEqual(bandActions(pfp), ['Replace', 'Keep', 'Remove']);
+  // Another view changed the list: the memo band is drawn again, and
+  // stays under the alias band.
+  pfp.probe('notifyPagesChanged')();
+  await settle(30);
+  assert.equal(page.firstElementChild, band(pfp));
+  assert.equal(band(pfp).nextElementSibling, pfp.$('#pfp-memo-band'));
+
+  bandButton(pfp, 'Replace').click();
+  await waitFor(() => bandText(pfp).includes('moved'));
+  assert.equal(bandText(pfp), 'Favorite Pages: moved to looking_at_viewer.');
+  assert.equal(band(pfp).querySelector('.pfp-alias-band-text a').href,
+      at('/wiki_pages/looking_at_viewer'));
+  assert.deepEqual(bandActions(pfp), ['Hide']);
+  const [record] = await storedRecords(pfp);
+  assert.deepEqual([record.url, record.title, record.memo],
+      [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki',
+        'gaze tags']);
+  assert.deepEqual(pfp.navigations, [], 'the page stays');
+  // This page is not saved any more.
+  await waitFor(() => pfp.$('#pfp-memo-band') === null);
+  bandButton(pfp, 'Hide').click();
+  assert.equal(band(pfp), null);
+});
+
+test('Keep and Remove from the alias band', async () => {
+  const indexedDB = await seededDatabase([{url: '/wiki_pages/eye_contact'}]);
+  const keep = aliasedWiki('eye_contact', 'looking_at_viewer', {indexedDB});
+  await pageReady(keep);
+  await waitFor(() => band(keep));
+  bandButton(keep, 'Keep').click();
+  await waitFor(() => band(keep) === null);
+  assert.deepEqual((await states(keep))['seed-0000'].alias,
+      {to: 'looking_at_viewer', kept: true});
+
+  // Aliased on to another tag since: asked again.
+  const again = aliasedWiki('eye_contact', 'gaze', {indexedDB});
+  await pageReady(again);
+  await waitFor(() => band(again));
+  let answer = false;
+  const remove = aliasedWiki('eye_contact', 'gaze',
+      {indexedDB, confirm: () => answer});
+  await pageReady(remove);
+  await waitFor(() => band(remove));
+  bandButton(remove, 'Remove').click();
+  await waitFor(() => remove.dialogs.length === 1);
+  await waitFor(() => !bandButton(remove, 'Remove').disabled);
+  assert.ok(band(remove), 'cancelled: still asking');
+  answer = true;
+  bandButton(remove, 'Remove').click();
+  await waitFor(() => band(remove) === null);
+  assert.ok((await storedRecords(remove))[0].deletedAt !== null);
 });
 
 test('no notice, or no saved entry: the wiki page is left alone',
@@ -199,7 +280,8 @@ test('the list page checks saved wiki pages for aliases once a day',
       assert.equal(params.get('only'),
           'antecedent_name,consequent_name,consequent_tag[category]');
       assert.equal(toast(pfp), 'Moved 2 artist wiki pages to the tags they ' +
-          'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky.');
+          'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky. ' +
+          '1 saved page changed on Danbooru: Page 4. "Stale only" lists them.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
       assert.deepEqual(urls, [
         [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki'],
