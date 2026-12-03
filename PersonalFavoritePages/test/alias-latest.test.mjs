@@ -100,6 +100,10 @@ test('no notice, or no saved entry: the wiki page is left alone',
       assert.equal(toast(plain) + toast(unsaved), '');
     });
 
+/** The alias check's requests among a page's requests. */
+const aliasRequests = (pfp) => pfp.requests.filter((request) =>
+  new URL(request, SITE).pathname === '/tag_aliases.json');
+
 /**
  * The list page with `fields` saved and /tag_aliases.json answered by
  * `aliases` (old tag to new tag), or by `respond`.
@@ -111,6 +115,10 @@ async function listPage(fields, {aliases = {}, respond, indexedDB} = {}) {
     body: danbooruBody(NOT_FOUND),
     indexedDB: indexedDB ?? await seededDatabase(fields),
     fetch: respond ?? (async (url) => {
+      // The daily page checks ask too (/tags.json for wiki pages).
+      if (new URL(url, SITE).pathname !== '/tag_aliases.json') {
+        return jsonResponse([]);
+      }
       const asked = new URL(url, SITE).searchParams
           .get('search[antecedent_name_space]').split(' ');
       return jsonResponse(asked.filter((tag) => tag in aliases).map(
@@ -131,9 +139,9 @@ test('the list page checks saved wiki pages for aliases once a day',
         {url: '/posts?tags=eye_contact'},
       ], {aliases: {eye_contact: 'looking_at_viewer', blue_sky: 'sky'}});
       await waitFor(() => toast(pfp) !== '');
-      assert.equal(pfp.requests.length, 1);
-      const params = new URL(pfp.requests[0], SITE).searchParams;
-      assert.equal(new URL(pfp.requests[0], SITE).pathname,
+      assert.equal(aliasRequests(pfp).length, 1);
+      const params = new URL(aliasRequests(pfp)[0], SITE).searchParams;
+      assert.equal(new URL(aliasRequests(pfp)[0], SITE).pathname,
           '/tag_aliases.json');
       assert.deepEqual(params.get('search[antecedent_name_space]')
           .split(' ').sort(), ['blue_sky', 'eye_contact', 'touhou']);
@@ -175,7 +183,7 @@ test('a failed check is tried again the next time the list opens',
         aliases: {eye_contact: 'looking_at_viewer'},
       });
       await waitFor(() => toast(again) !== '');
-      assert.equal(again.requests.length, 1);
+      assert.equal(aliasRequests(again).length, 1);
       assert.equal((await storedRecords(again))[0].url,
           at('/wiki_pages/looking_at_viewer'));
     });

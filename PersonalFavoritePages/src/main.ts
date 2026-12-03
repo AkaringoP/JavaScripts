@@ -64,6 +64,7 @@ import {getCurrentUser} from './model/user';
 import {readTargetState} from './model/page-state';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
+import {checkPageStates} from './features/page-status';
 import {listPageStates, recordChecks} from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
@@ -143,6 +144,7 @@ if (import.meta.env.MODE === 'test') {
     applyImport,
     buildMemoIndex,
     checkCurrentPage,
+    checkPageStates,
     claimDailyCheck,
     clampMemo,
     classify,

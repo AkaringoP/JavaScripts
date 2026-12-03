@@ -1,0 +1,462 @@
+// Feature B: the list page's daily checks of what saved pages point at.
+// Each kind at most once a day per browser and account (claimDailyCheck),
+// in batches (danbooru-api.ts), the answers kept in page_state
+// (recordChecks). Danbooru's behaviour is from danbooru/danbooru 317f586
+// (TASK B.1): posts, pools, comments, forum topics and artists come back
+// deleted with is_deleted; a deleted forum post, a topic above the
+// account's level and a BUR whose post was deleted are left out for
+// accounts below Moderator. So what an answer leaves out is `missing`,
+// hidden or gone, never "deleted" — except for tags, where it means the
+// wiki page is not about a tag, and nothing is shown.
+import {
+  BUR_STATUSES,
+  LOG_PREFIX,
+  POST_QUERY_LIMIT,
+  QUERY_LIMIT,
+  SEARCH_LIST_MAX,
+  TAG_CATEGORY,
+  type BurStatus,
+  type TargetKind,
+} from '../config';
+import type {TargetState} from '../model/page-state';
+import {targetOf, type Target} from '../model/target';
+import {queryLength} from '../model/url';
+import type {User, UserId} from '../model/user';
+import {notifyPagesChanged} from '../registry';
+import {recordChecks} from '../storage/page-state';
+import {listPages} from '../storage/pages';
+import {claimDailyCheck, restoreDailyCheckTime} from '../storage/settings';
+import {
+  readTagCache,
+  writeTagCache,
+  type TagCacheUpdate,
+} from '../storage/tag-cache';
+import {batches, getRows} from './danbooru-api';
+
+/** What a check found about one target, before its time is added. */
+type Findings = Omit<TargetState, 'checkedAt'>;
+
+type Key = Target['key'];
+
+/** A check's answer: findings by key, and what the flags' cache can use. */
+interface Answer extends TagCacheUpdate {
+  findings: Map<Key, Findings>;
+}
+
+type Row = Record<string, unknown>;
+
+/** The kinds in the order they are asked about. */
+const ORDER: readonly TargetKind[] = [
+  'post',
+  'pool',
+  'forumTopic',
+  'forumPost',
+  'comment',
+  'artist',
+  'bur',
+  'tag',
+];
+
+const STATUSES = new Set<unknown>(BUR_STATUSES);
+const CATEGORIES = new Set<unknown>(Object.values(TAG_CATEGORY));
+
+/** The most pages of pending BURs asked for (1,000 rows each). */
+const MAX_BUR_PAGES = 10;
+
+const asRow = (row: unknown): Row =>
+  row && typeof row === 'object' ? (row as Row) : {};
+const isId = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) > 0;
+
+/** @return Only the flags that hold, so a stored check stays small. */
+function flags(found: Findings): Findings {
+  return Object.fromEntries(
+    Object.entries(found).filter(([, value]) => value !== undefined),
+  ) as Findings;
+}
+
+/**
+ * Asks one list about numbered records, in batches.
+ * @param path e.g. /pools.json
+ * @param param The parameter that takes the ids.
+ * @param ids
+ * @param only The fields wanted.
+ * @param options `more` parameters, `most` ids a request takes (and rows
+ *     a page holds), `wrap` around the comma-joined ids.
+ * @return Every row of every answer.
+ */
+async function rowsFor(
+  path: string,
+  param: string,
+  ids: readonly number[],
+  only: string,
+  {
+    more = {},
+    most = QUERY_LIMIT,
+    wrap = (list: string) => list,
+  }: {
+    more?: Record<string, string>;
+    most?: number;
+    wrap?: (list: string) => string;
+  } = {},
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  for (const batch of batches(
+    ids,
+    id => String(id).length + queryLength(','),
+    most,
+  )) {
+    const params = new URLSearchParams({
+      [param]: wrap(batch.join(',')),
+      ...more,
+      only,
+      limit: String(most),
+    });
+    rows.push(...(await getRows(`${path}?${params}`)).map(asRow));
+  }
+  return rows;
+}
+
+/**
+ * @param rows
+ * @param idField
+ * @param read The findings of one row.
+ * @return Findings by the rows' ids.
+ */
+function byId(
+  rows: readonly Row[],
+  idField: string,
+  read: (row: Row) => Findings,
+): Map<Key, Findings> {
+  const found = new Map<Key, Findings>();
+  for (const row of rows) {
+    if (isId(row[idField])) found.set(row[idField], flags(read(row)));
+  }
+  return found;
+}
+
+const deleted = (row: Row): Findings => ({
+  deleted: row.is_deleted === true || undefined,
+});
+
+/** A BUR row's status, when Danbooru gave a known one. */
+const burStatus = (row: Row): BurStatus | undefined =>
+  STATUSES.has(row.status) ? (row.status as BurStatus) : undefined;
+
+async function checkPosts(ids: readonly number[]): Promise<Answer> {
+  // `id:1,2` is free of the tag limit (PostQuery::UNLIMITED_METATAGS);
+  // a space would make each id its own term. Deleted posts come back:
+  // only the HTML gallery hides them.
+  const rows = await rowsFor(
+    '/posts.json',
+    'tags',
+    ids,
+    'id,is_deleted,is_banned',
+    {
+      most: POST_QUERY_LIMIT,
+      wrap: list => `id:${list}`,
+    },
+  );
+  return {
+    findings: byId(rows, 'id', row => ({
+      ...deleted(row),
+      banned: row.is_banned === true || undefined,
+    })),
+  };
+}
+
+async function checkPools(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor('/pools.json', 'search[id]', ids, 'id,is_deleted');
+  return {findings: byId(rows, 'id', deleted)};
+}
+
+async function checkComments(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor(
+    '/comments.json',
+    'search[id]',
+    ids,
+    'id,is_deleted',
+  );
+  return {findings: byId(rows, 'id', deleted)};
+}
+
+/** Topics: deleted, locked, and their pending BURs (one more request). */
+async function checkForumTopics(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor(
+    '/forum_topics.json',
+    'search[id]',
+    ids,
+    'id,is_deleted,is_locked',
+  );
+  const pending = await pendingBurs(ids);
+  return {
+    findings: byId(rows, 'id', row => ({
+      ...deleted(row),
+      locked: row.is_locked === true || undefined,
+      pendingBurs: pending.get(row.id as number),
+    })),
+  };
+}
+
+/**
+ * @param topicIds
+ * @return Pending BURs by topic, for the topics that have any.
+ */
+async function pendingBurs(
+  topicIds: readonly number[],
+): Promise<Map<number, number>> {
+  const counts = new Map<number, number>();
+  for (const batch of batches(
+    topicIds,
+    id => String(id).length + queryLength(','),
+    QUERY_LIMIT,
+  )) {
+    // A full page may have more after it.
+    for (let page = 1; page <= MAX_BUR_PAGES; page++) {
+      const params = new URLSearchParams({
+        'search[forum_topic_id]': batch.join(','),
+        'search[status]': 'pending',
+        only: 'forum_topic_id',
+        limit: String(QUERY_LIMIT),
+        page: String(page),
+      });
+      const rows = (await getRows(`/bulk_update_requests.json?${params}`)).map(
+        asRow,
+      );
+      for (const {forum_topic_id: id} of rows) {
+        if (isId(id)) counts.set(id, (counts.get(id) || 0) + 1);
+      }
+      if (rows.length < QUERY_LIMIT) break;
+    }
+  }
+  return counts;
+}
+
+/** Forum posts: deleted (only Moderators see those), and the BUR made. */
+async function checkForumPosts(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor(
+    '/forum_posts.json',
+    'search[id]',
+    ids,
+    'id,is_deleted',
+  );
+  // A post makes at most one BUR (ForumPost has_one); one quoted with
+  // [bur:N] is not linked to it.
+  const burs = await rowsFor(
+    '/bulk_update_requests.json',
+    'search[forum_post_id]',
+    ids,
+    'forum_post_id,status',
+  );
+  const made = new Map<unknown, BurStatus | undefined>(
+    burs.map(row => [row.forum_post_id, burStatus(row)]),
+  );
+  return {
+    findings: byId(rows, 'id', row => ({
+      ...deleted(row),
+      bur: made.get(row.id),
+    })),
+  };
+}
+
+/**
+ * Artists: deleted, banned, and the new name of one merged into another
+ * when its tag was aliased (TagMover#move_artist!). The names also
+ * refresh the flags' cache.
+ */
+async function checkArtists(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor(
+    '/artists.json',
+    'search[id]',
+    ids,
+    'id,name,is_deleted,is_banned,tag_alias[consequent_name]',
+  );
+  const artists = new Map<number, string>();
+  for (const {id, name} of rows) {
+    if (isId(id) && typeof name === 'string' && name) {
+      artists.set(id, name.toLowerCase());
+    }
+  }
+  return {
+    artists,
+    findings: byId(rows, 'id', row => {
+      const alias = asRow(row.tag_alias).consequent_name;
+      return {
+        ...deleted(row),
+        banned: row.is_banned === true || undefined,
+        aliasedTo:
+          row.is_deleted === true && typeof alias === 'string' && alias
+            ? alias
+            : undefined,
+      };
+    }),
+  };
+}
+
+async function checkBurs(ids: readonly number[]): Promise<Answer> {
+  const rows = await rowsFor(
+    '/bulk_update_requests.json',
+    'search[id]',
+    ids,
+    'id,status',
+  );
+  return {findings: byId(rows, 'id', row => ({bur: burStatus(row)}))};
+}
+
+/**
+ * Wiki pages, by their tag: deprecated, or on no posts. A title that is
+ * no tag is not in the answer. The categories also refresh the flags'
+ * cache.
+ */
+async function checkTags(tags: readonly string[]): Promise<Answer> {
+  const findings = new Map<Key, Findings>();
+  const categories = new Map<string, number>();
+  for (const batch of batches(
+    tags,
+    tag => queryLength(tag) + queryLength(' '),
+    SEARCH_LIST_MAX,
+  )) {
+    const params = new URLSearchParams({
+      'search[name_space]': batch.join(' '),
+      only: 'name,category,is_deprecated,post_count',
+      limit: String(QUERY_LIMIT),
+    });
+    for (const row of (await getRows(`/tags.json?${params}`)).map(asRow)) {
+      const {name, category} = row;
+      if (typeof name !== 'string' || !name) continue;
+      findings.set(
+        name,
+        flags({
+          deprecated: row.is_deprecated === true || undefined,
+          empty: row.post_count === 0 || undefined,
+        }),
+      );
+      if (CATEGORIES.has(category)) categories.set(name, category as number);
+    }
+  }
+  return {findings, categories};
+}
+
+const CHECKS: Record<TargetKind, (keys: readonly Key[]) => Promise<Answer>> = {
+  post: keys => checkPosts(keys as number[]),
+  pool: keys => checkPools(keys as number[]),
+  forumTopic: keys => checkForumTopics(keys as number[]),
+  forumPost: keys => checkForumPosts(keys as number[]),
+  comment: keys => checkComments(keys as number[]),
+  artist: keys => checkArtists(keys as number[]),
+  bur: keys => checkBurs(keys as number[]),
+  tag: keys => checkTags(keys as string[]),
+};
+
+/** A saved page and what it points at. */
+interface Checked {
+  id: string;
+  url: string;
+  target: Target;
+}
+
+/**
+ * Refreshes what the tag memo flags cached, for the artists and tags it
+ * holds already: a renamed artist does not keep its old name for the
+ * cache's seven days. Nothing new is added.
+ */
+async function refreshTagCache(
+  userId: UserId,
+  answer: Answer,
+  now: number,
+): Promise<void> {
+  if (!answer.artists?.size && !answer.categories?.size) return;
+  const cache = await readTagCache(userId, now);
+  const artists = new Map(
+    [...(answer.artists || [])].filter(([id]) => cache.artists.has(id)),
+  );
+  const categories = new Map(
+    [...(answer.categories || [])].filter(([tag]) => cache.categories.has(tag)),
+  );
+  if (artists.size || categories.size) {
+    await writeTagCache(userId, {artists, categories}, now);
+  }
+}
+
+/**
+ * Checks one kind, when its day has come.
+ * @param userId
+ * @param kind
+ * @param pages The account's saved pages of that kind.
+ * @return Whether any page's findings changed.
+ */
+async function checkKind(
+  userId: UserId,
+  kind: TargetKind,
+  pages: readonly Checked[],
+): Promise<boolean> {
+  let last: number | null;
+  try {
+    // Claimed before asking, so a second tab opening the list meanwhile
+    // does not ask too.
+    last = await claimDailyCheck(userId, kind, Date.now());
+  } catch (err) {
+    console.warn(LOG_PREFIX, `${kind} check unavailable`, err);
+    return false;
+  }
+  if (last === null) return false;
+  let answer: Answer;
+  let changed: string[];
+  const now = Date.now();
+  try {
+    answer = await CHECKS[kind]([...new Set(pages.map(p => p.target.key))]);
+    changed = await recordChecks(
+      userId,
+      pages.map(({id, url, target}) => ({
+        id,
+        url,
+        check: {
+          checkedAt: now,
+          ...(answer.findings.get(target.key) ||
+            (kind === 'tag' ? {} : {missing: true})),
+        },
+      })),
+    );
+  } catch (err) {
+    console.warn(LOG_PREFIX, `${kind} check failed`, err);
+    // Nothing was stored: try again the next time the list opens.
+    restoreDailyCheckTime(userId, kind, last).catch(() => {});
+    return false;
+  }
+  await refreshTagCache(userId, answer, now).catch(err =>
+    console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
+  );
+  return changed.length > 0;
+}
+
+/**
+ * The daily checks of the account's saved pages, one kind after another,
+ * in the background. Kinds with nothing saved are not asked about (nor
+ * claimed, so a page saved later is checked the next time the list
+ * opens). A failed kind is tried again the next time the list opens; the
+ * others keep their answers.
+ * @param user
+ */
+export async function checkPageStates(user: User): Promise<void> {
+  let saved;
+  try {
+    saved = await listPages(user.id);
+  } catch (err) {
+    console.warn(LOG_PREFIX, 'page checks unavailable', err);
+    return;
+  }
+  const byKind = new Map<TargetKind, Checked[]>();
+  for (const {id, url} of saved) {
+    const target = targetOf(url);
+    if (!target) continue;
+    const pages = byKind.get(target.kind) || [];
+    pages.push({id, url, target});
+    byKind.set(target.kind, pages);
+  }
+  let changed = false;
+  for (const kind of ORDER) {
+    const pages = byKind.get(kind);
+    if (pages && (await checkKind(user.id, kind, pages))) changed = true;
+  }
+  if (changed) notifyPagesChanged();
+}
