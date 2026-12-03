@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.5
+// @version      0.3.6
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -22,14 +22,12 @@
 
 /**
  * @fileoverview Draws a post's important tags in the sidebar and lets
- * logged-in users mark and unmark them (TASK.md, Phases 2 and 3). Adds the
- * post's history of marks, the admins' controls, and an admin page at
- * /important_tags (Phase 4).
+ * logged-in users mark and unmark them. Adds the post's history of marks,
+ * the admins' controls, and an admin page at /important_tags.
  *
  * The backend holds the marks and enforces every rule; this script only
  * draws what the backend answers. Writing needs a token, which the backend
- * gives out after the user sends a DMail with a one-time code to themself
- * (TASK.md, section 4).
+ * gives out after the user sends a DMail with a one-time code to themself.
  */
 
 (() => {
@@ -166,11 +164,13 @@
      * Without hover (phones), empty outlines on every row would read as
      * "all marked", so they show only after "Mark tags" in the first
      * heading is tapped. A tapped row stays :hover on a phone, so nothing
-     * here depends on hover.
+     * here depends on hover. Outside Mark tags the marked icons are display
+     * only too: a stray tap would remove someone's mark at once.
      */
     #tag-list .hit-mode { display: none; }
     @media (hover: none) {
       #tag-list .hit-add { opacity: 0; pointer-events: none; }
+      #tag-list:not(.hit-editing) button.hit-icon { pointer-events: none; }
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
       #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
@@ -698,7 +698,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // Verification (TASK.md, section 4)
+  // Verification
 
   const VERIFY_MESSAGES = {
     not_logged_in: 'Danbooru refused to send the DMail. Check that you are logged in and that your account can send DMails.',
@@ -723,6 +723,7 @@
       return Number.isInteger(body.eligible_at) ? `${rule} Yours can from ${formatDate(body.eligible_at)}.` : rule;
     }
     if (body.error === 'blocked') {
+      if (!isBlock(body)) return 'Your account is blocked from marking tags.';
       const until = Number.isInteger(body.expires_at) ? `until ${formatDate(body.expires_at)}` : 'until lifted';
       return `Your account is blocked from marking tags (${body.reason}), ${until}.`;
     }
@@ -785,14 +786,13 @@
         await new Promise(r => setTimeout(r, wait));
         answer = await api('POST', '/v1/auth/verify', request);
       }
-      if (answer.status === 200 && typeof answer.body?.token === 'string') {
-        GM_setValue(tokenKey(userId), {
-          token: answer.body.token,
-          role: answer.body.role,
-          expires_at: answer.body.expires_at,
-          verified_at: Date.now(),
-        });
-        return {token: answer.body.token, error: null};
+      if (answer.status === 200) {
+        const {token, role, expires_at: expiresAt} = answer.body ?? {};
+        if (typeof token !== 'string' || !Number.isInteger(expiresAt) || (role !== 'admin' && role !== 'user')) {
+          return {token: null, error: UNREADABLE};
+        }
+        GM_setValue(tokenKey(userId), {token, role, expires_at: expiresAt, verified_at: Date.now()});
+        return {token, error: null};
       }
       return {token: null, error: verifyMessage(answer.body ?? {error: 'no_answer'})};
     } finally {
@@ -854,15 +854,21 @@
         start.remove();
       }
 
+      /** @type {?Promise<{token: ?string, error: ?string}>} */
+      let running = null;
       start.addEventListener('click', async event => {
         // Only the user's own click, not one made by another script.
         if (!event.isTrusted) return;
         start.disabled = true;
         close.disabled = true;
         status.classList.remove('hit-error');
-        const result = await runVerification(userId, text => {
+        running = runVerification(userId, text => {
           status.textContent = text;
         });
+        const result = await running;
+        running = null;
+        // Closed by the browser while running: the close handler has it.
+        if (!dialog.open) return;
         close.disabled = false;
         if (result.token) {
           token = result.token;
@@ -877,13 +883,41 @@
         start.textContent = 'Try again';
       });
 
+      // Esc or a back gesture would drop the change while the DMail is out.
+      dialog.addEventListener('cancel', event => {
+        if (running !== null) event.preventDefault();
+      });
       dialog.addEventListener('close', () => {
         dialog.remove();
-        resolve(token);
+        if (running === null) {
+          resolve(token);
+          return;
+        }
+        // A second Esc cannot be stopped: the run still decides, and its
+        // error has no dialog left to show it.
+        running.then(result => {
+          if (result.error) toast(result.error);
+          resolve(result.token);
+        });
       });
       document.body.append(dialog);
       dialog.showModal();
     });
+  }
+
+  /** @type {?Promise<?string>} The verification every caller waits on. */
+  let verifying = null;
+
+  /**
+   * One verification at a time: requests refused together share it.
+   * @param {number} userId
+   * @return {!Promise<?string>}
+   */
+  function verify(userId) {
+    verifying ??= verifyDialog(userId).finally(() => {
+      verifying = null;
+    });
+    return verifying;
   }
 
   /**
@@ -891,7 +925,7 @@
    * @return {!Promise<?string>}
    */
   async function getToken(userId) {
-    return storedToken(userId) ?? verifyDialog(userId);
+    return storedToken(userId) ?? verify(userId);
   }
 
   // ---------------------------------------------------------------------
@@ -905,9 +939,9 @@
     const body = res.body ?? {};
     if (res.status === 0) {
       toast('The server did not answer. Try again.');
-    } else if (body.error === 'rate_limited') {
+    } else if (body.error === 'rate_limited' && Number.isInteger(body.retry_after)) {
       toast(`${body.message} (${formatWait(body.retry_after * 1000)})`);
-    } else if (body.error === 'blocked') {
+    } else if (body.error === 'blocked' && isBlock(body)) {
       page.blocked = {reason: body.reason, expires_at: body.expires_at};
       toast(verifyMessage(body));
     } else {
@@ -916,9 +950,10 @@
   }
 
   /**
-   * A request with the user's token. On 401 (expired, or an admin token
-   * older than a day) the token is dropped and the user verifies again,
-   * once. Admin requests verify first when the token is too old.
+   * A request with the user's token. On 401 the user verifies again, once.
+   * Admin requests verify first when the token is too old. A token that is
+   * still good for marking is kept until a new one replaces it; a refused
+   * one is dropped only if it is still the stored one, not a newer one.
    * @param {number} userId
    * @param {string} method
    * @param {string} path
@@ -927,13 +962,16 @@
    * @return {!Promise<?ApiResult>} null if the user did not verify.
    */
   async function authed(userId, method, path, body = null, admin = false) {
-    if (admin && !hasFreshAdminToken(userId)) dropToken(userId);
-    let token = await getToken(userId);
+    let token = await (admin && !hasFreshAdminToken(userId) ? verify(userId) : getToken(userId));
     if (token === null) return null;
     let res = await api(method, path, body, token);
     if (res.status === 401) {
-      dropToken(userId);
-      token = await getToken(userId);
+      if (res.body?.error === 'fresh_token_required') {
+        token = await verify(userId);
+      } else {
+        if (GM_getValue(tokenKey(userId), null)?.token === token) dropToken(userId);
+        token = await getToken(userId);
+      }
       if (token === null) return null;
       res = await api(method, path, body, token);
     }
@@ -1009,14 +1047,15 @@
     const uploader = tags.filter(m => m.slot === 'uploader');
     return {
       uploaderHeld: uploader.length,
-      communityHeld: tags.filter(m => m.slot === 'community').length,
+      // The server prunes community marks whose tag left the post before it counts.
+      communityHeld: tags.filter(m => m.slot === 'community' && onPage.has(m.tag)).length,
       asleep: uploader.filter(m => !onPage.has(m.tag)),
       limits: page.state.limits ?? {uploader: 3, community: 7},
     };
   }
 
   /**
-   * What clicking an unmarked or marked tag does (TASK.md, section 7).
+   * What clicking an unmarked or marked tag does.
    * @param {string} tag
    * @param {?Mark} mark
    * @param {!Object} counts From summary().
@@ -1272,7 +1311,7 @@
   }
 
   // ---------------------------------------------------------------------
-  // History and admin tools (TASK.md, section 6)
+  // History and admin tools
 
   /**
    * @param {number} seconds
@@ -1304,9 +1343,14 @@
    * @return {!Element}
    */
   function userLink(userId) {
+    if (userId === 0) {
+      const span = document.createElement('span');
+      span.textContent = 'cleanup';
+      return span;
+    }
     const a = document.createElement('a');
     a.href = `/users/${userId}`;
-    a.textContent = userId === 0 ? 'cleanup' : `user #${userId}`;
+    a.textContent = `user #${userId}`;
     return a;
   }
 
@@ -1712,16 +1756,18 @@
     idInput.inputMode = 'numeric';
     idInput.placeholder = 'Danbooru user id';
     idInput.setAttribute('aria-label', 'Danbooru user id');
-    const show = document.createElement('button');
-    show.type = 'submit';
-    show.className = 'button-outline-primary button-xs';
-    show.textContent = 'Show user';
-    lookup.append(idInput, show);
-    lookup.addEventListener('submit', event => {
-      event.preventDefault();
+    const onShow = () => {
       const id = Number(idInput.value.trim().replace(/^#/, ''));
       if (Number.isInteger(id) && id > 0) showUser(adminId, id, userBox);
+    };
+    // No submit button, as in blockForm: requestSubmit() counts as trusted.
+    idInput.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || !event.isTrusted) return;
+      event.preventDefault();
+      onShow();
     });
+    lookup.addEventListener('submit', event => event.preventDefault());
+    lookup.append(idInput, textButton('Show user', onShow));
     const userButton = userId => textButton(`#${userId}`, () => showUser(adminId, userId, userBox));
 
     root.append(

@@ -5,6 +5,26 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.6] - 2026-12-03
+
+Fixes from a code review. The server changed and needs a deploy (no migration).
+
+### Changed
+- On phones, marks are removed only in **Mark tags**: outside it, the icons of marked tags are for display and a tap does nothing. The uploader's menu and an admin's remove are there too.
+
+### Fixed
+- Closing the verify dialog (Esc, or the back gesture) while it was checking dropped the change without a word. It now stays open while a check runs; if the browser closes it anyway, the change still goes through, or the error shows as a message.
+- Two changes refused together (for example after the server's key changed) each opened a verify dialog and sent a DMail. They now share one, and a late refusal no longer deletes the token the verification just stored.
+- An admin action with an admin token older than a day deleted the token before the new verification; cancelling it meant verifying again even to mark tags. The old token now stays until a new one replaces it.
+- Verify answers and refusals are checked before use: a verify answer without a valid expiry or role stores nothing ("The answer could not be read."), a limit without a valid wait shows no "(NaN hours)", and a malformed block is not taken as one.
+- The uploader's "Make it a community mark" said the community slots were full when some of the 7 were marks whose tag had left the post.
+- The admin page's user lookup ignores a submit made by another script, like the block form.
+- "cleanup" in the history is no longer a link to user 0.
+
+### Server
+- Re-marking a tag within an hour of removing it brings the old mark back only while its old kind has a free slot; otherwise it is a new mark of the kind asked for, instead of "slots full".
+- A move also clears community marks whose tag left the post first, as an add does, so they no longer fill the community slots. Every move of a marked tag now asks Danbooru for the post; a move of an unmarked tag is answered `not_marked` before that.
+
 ## [0.3.5] - 2026-12-03
 
 Script only; the server is unchanged.

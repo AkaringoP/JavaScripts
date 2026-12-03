@@ -1,5 +1,5 @@
 /**
- * @fileoverview Phase 4 checks: the post's history window, the admins'
+ * @fileoverview Checks of the post's history window, the admins'
  * block and revert tools, admin removal on the tag list, and the admin page
  * at /important_tags.
  *
@@ -50,6 +50,16 @@ test('everyone gets an Important tags link under History that lists the changes'
   assert.equal(await page.locator('.hit-admin-row').count(), 0, 'no admin tools for others');
   await shot(page, 'history', 'dialog.hit-dialog');
   assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test('a cleanup in the history is plain text, not a link to user 0', async () => {
+  const cleanup = [{user_id: 0, from: T, to: T, added: [], removed: [{tag: 'bow', slot: 'community'}], converted: []}];
+  const {page, context} = await openPost(browser, {history: cleanup});
+  await page.click('#post-history-important-tags a');
+  await page.waitForTimeout(150);
+  assert.match(await page.textContent('.hit-history-list .hit-when'), /^cleanup · /);
+  assert.equal(await page.locator('.hit-history a').count(), 0);
   await context.close();
 });
 
@@ -138,6 +148,46 @@ test('an admin removes another user\'s uploader mark, verifying first when the t
   const writes = await page.evaluate(() => window.__backend.calls.filter(c => c.path === '/v1/posts/1/tags').map(c => c.body));
   assert.deepEqual(writes, [{op: 'remove', tag: 'cat_ears'}]);
   assert.equal(await page.locator('li.hit-uploader').count(), 0);
+  await context.close();
+});
+
+test('a cancelled admin verification keeps the old token for marking', async () => {
+  const state = {post_id: 1, limits: {uploader: 3, community: 7}, tags: [{tag: 'cat_ears', slot: 'uploader', user_id: 1, created_at: T}]};
+  const old = {'hit.token.10': {token: 'tok-1', role: 'admin', expires_at: 4e9, verified_at: Date.now() - 2 * 86400e3}};
+  const {page, context} = await openPost(browser, {viewer: ADMIN, store: old, state});
+  await page.hover('li[data-tag-name="cat_ears"]');
+  await page.click('li[data-tag-name="cat_ears"] button.hit-icon');
+  await page.click('text=Remove (admin)');
+  await page.waitForTimeout(100);
+  await page.click('.hit-dialog >> text=Cancel');
+  await page.waitForTimeout(100);
+  assert.equal((await page.evaluate(() => window.__gm.store['hit.token.10']))?.token, 'tok-1');
+
+  await page.hover('li[data-tag-name="smile"]');
+  await page.click('li[data-tag-name="smile"] button.hit-icon');
+  await page.waitForTimeout(100);
+  assert.equal(await page.locator('dialog.hit-dialog').count(), 0);
+  const writes = await page.evaluate(() => window.__backend.calls.filter(c => c.path === '/v1/posts/1/tags').map(c => c.body));
+  assert.deepEqual(writes, [{op: 'add', tag: 'smile', slot: 'community'}]);
+  await context.close();
+});
+
+test('fresh_token_required asks to verify again without dropping the token', async () => {
+  const {page, context} = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {'GET /v1/admin/overview?days=7': OVERVIEW(false)},
+  });
+  await page.evaluate(() => {
+    window.__backend.forced.push({route: 'POST /v1/admin/freeze', status: 401, body: {error: 'fresh_token_required'}});
+  });
+  await page.click('text=Freeze all changes');
+  await page.waitForTimeout(150);
+  assert.equal(await page.locator('dialog.hit-dialog').count(), 1);
+  await page.click('.hit-dialog >> text=Cancel');
+  await page.waitForTimeout(100);
+  assert.equal((await page.evaluate(() => window.__gm.store['hit.token.10']))?.token, 'tok-1');
   await context.close();
 });
 
@@ -360,6 +410,35 @@ test('the block form ignores a submit made by another script', async () => {
   await page.press('#hit-block-reason-20', 'Enter');
   await page.waitForTimeout(150);
   assert.deepEqual((await adminCalls(page)).map(c => c[1]), ['/v1/admin/blocks']);
+  await context.close();
+});
+
+test('the user lookup ignores a submit made by another script', async () => {
+  const user = {status: 200, body: {user_id: 20, counts: {events: 0}, recent: [], block: null}};
+  const {page, context} = await openPost(browser, {
+    path: '/important_tags',
+    viewer: ADMIN,
+    store: fresh(),
+    admin: {
+      'GET /v1/admin/overview?days=7': OVERVIEW(false),
+      'GET /v1/admin/users/20': [user, user],
+    },
+  });
+  await page.fill('#hit-admin-user', '20');
+  await page.evaluate(() => {
+    const form = document.getElementById('hit-admin-user').form;
+    form.requestSubmit();
+    [...form.querySelectorAll('button')].forEach(b => b.click());
+  });
+  await page.waitForTimeout(150);
+  const lookups = async () => (await adminCalls(page)).filter(c => c[1] === '/v1/admin/users/20').length;
+  assert.equal(await lookups(), 0);
+  await page.click('text=Show user');
+  await page.waitForTimeout(150);
+  assert.equal(await lookups(), 1);
+  await page.press('#hit-admin-user', 'Enter');
+  await page.waitForTimeout(150);
+  assert.equal(await lookups(), 2);
   await context.close();
 });
 

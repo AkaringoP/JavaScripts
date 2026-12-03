@@ -1,5 +1,5 @@
 /**
- * @fileoverview Phase 2 checks: what the userscript draws, for each viewer.
+ * @fileoverview Checks of what the userscript draws, for each viewer.
  *
  * Run from the repository root:
  *   node --test --test-concurrency=1 HighlightImportantTags/test/*.test.cjs
