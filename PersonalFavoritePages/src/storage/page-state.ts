@@ -321,6 +321,64 @@ export function claimWatchCheck<T extends Located>(
 }
 
 /**
+ * The page being viewed shows a watched page's newest items (C.4): the
+ * newest one Danbooru gave is seen, as the newest found and as a check.
+ * The last seen only ever grows. The page record is left as it is, so
+ * nothing syncs.
+ * @param userId
+ * @param page
+ * @param topId The newest item's id, 0 when the list was empty.
+ * @param now
+ * @return Whether the page's having new items changed.
+ */
+export async function recordWatchVisit(
+  userId: UserId,
+  page: Located,
+  topId: number,
+  now: number,
+): Promise<boolean> {
+  if (!isSeenId(topId)) throw new Error('not an item id');
+  const changed = await changeStates(userId, [page], (before, _, record) => {
+    if (!isWatched(record)) return null;
+    const watch: WatchState = before.watch ?? {};
+    const after: WatchState = {
+      ...watch,
+      seenId: Math.max(watch.seenId ?? 0, topId),
+      topId,
+      checkedAt: now,
+    };
+    return {
+      after: {...before, watch: after},
+      changed: hasNewItems(watch) !== hasNewItems(after),
+    };
+  });
+  return changed.length > 0;
+}
+
+/**
+ * Everything the last check found is seen: "new only" was opened (C.4).
+ * No request; the page record is left as it is.
+ * @param userId
+ * @param page
+ * @return False when there was nothing new, or the page is no longer
+ *     watched at that address.
+ */
+export async function markWatchSeen(
+  userId: UserId,
+  page: Located,
+): Promise<boolean> {
+  const changed = await changeStates(userId, [page], (before, _, record) => {
+    const watch = before.watch;
+    if (!isWatched(record) || !hasNewItems(watch)) return null;
+    return {
+      after: {...before, watch: {...watch, seenId: watch!.topId}},
+      changed: true,
+    };
+  });
+  return changed.length > 0;
+}
+
+/**
  * Stores the newest item a check found, while the page is still watched
  * at the address that was asked about. A page with no starting point
  * takes it as its starting point, so nothing shows as new (decision 4).

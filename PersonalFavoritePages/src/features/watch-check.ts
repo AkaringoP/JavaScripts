@@ -11,7 +11,7 @@
 // through the posts with its tag (decision 5); an artist's name comes
 // from the tag memo cache or one lookup, and an artist that cannot be
 // named is passed over until its next turn. A failed check keeps what
-// was stored.
+// was stored. C.4: opening a watched page reads it (readOnVisit).
 import {
   LOG_PREFIX,
   WATCH_LIMIT,
@@ -22,15 +22,29 @@ import {sortPages} from '../model/order';
 import {isWatchDue} from '../model/page-state';
 import {isWatched} from '../model/record';
 import {targetOf} from '../model/target';
+import {classify, type SanitizedUrl} from '../model/url';
 import type {User, UserId} from '../model/user';
-import {canHoldWatch, watchCheckUrl, watchedSearchUrl} from '../model/watch';
+import {
+  canHoldWatch,
+  searchedTag,
+  watchCheckUrl,
+  watchedSearchUrl,
+} from '../model/watch';
 import {notifyPagesChanged} from '../registry';
 import {
   claimWatchCheck,
   listPageStates,
   recordWatchCheck,
+  recordWatchVisit,
+  type Located,
 } from '../storage/page-state';
-import {listPages, watchPage, type WatchOutcome} from '../storage/pages';
+import {
+  getPageByUrl,
+  listPagesAt,
+  listPages,
+  watchPage,
+  type WatchOutcome,
+} from '../storage/pages';
 import {readTagCache, writeTagCache} from '../storage/tag-cache';
 import {getRows} from './danbooru-api';
 import {fetchArtistNames} from './tag-memo/lookup';
@@ -217,4 +231,66 @@ export async function startWatching(
   const ids = idsOf(await getRows(watchCheckUrl(search, WATCH_START_SAMPLE)));
   if (ids.some((id, i) => i > 0 && id >= ids[i - 1])) return 'notInOrder';
   return watchPage(user.id, page, ids[0] ?? 0);
+}
+
+/**
+ * The account's watched wiki and artist pages that are watched through
+ * the posts with `tag`. Artists are named from the tag memo cache only:
+ * a page view asks Danbooru nothing about them.
+ * @param userId
+ * @param tag
+ */
+async function pagesWatchedAs(userId: UserId, tag: string): Promise<Located[]> {
+  const [wikis, artists] = await Promise.all([
+    listPagesAt(userId, '/wiki_pages/'),
+    listPagesAt(userId, '/artists/'),
+  ]);
+  const watched = [...wikis, ...artists].filter(isWatched);
+  if (!watched.length) return [];
+  const names = artists.some(isWatched)
+    ? (await readTagCache(userId, Date.now())).artists
+    : new Map<number, string>();
+  return watched.filter(({url}) => {
+    const artist = artistIdOf(url);
+    const search = watchedSearchUrl(
+      url,
+      artist === null ? undefined : names.get(artist),
+    );
+    return search !== null && searchedTag(search) === tag;
+  });
+}
+
+/**
+ * Opening a watched page reads it (C.4): the saved post search or list
+ * itself, or for a tag's wiki or artist page the posts with its tag on
+ * their first page (decision 5; the wiki or artist page itself is not
+ * reading). One request finds the newest item, which becomes the last
+ * seen. A failure changes nothing.
+ * @param user
+ * @param here The page being viewed.
+ */
+export async function readOnVisit(
+  user: User,
+  here: SanitizedUrl,
+): Promise<void> {
+  const type = classify(here);
+  if ((type !== 'post-search' && type !== 'list') || !canHoldWatch(here)) {
+    return;
+  }
+  try {
+    const shown: Located[] = [];
+    const saved = await getPageByUrl(user.id, here);
+    if (saved && isWatched(saved)) shown.push(saved);
+    const tag = searchedTag(here);
+    if (tag) shown.push(...(await pagesWatchedAs(user.id, tag)));
+    if (!shown.length) return;
+    const [top = 0] = idsOf(await getRows(watchCheckUrl(here, 1)));
+    const now = Date.now();
+    const changed = await Promise.all(
+      shown.map(page => recordWatchVisit(user.id, page, top, now)),
+    );
+    if (changed.some(Boolean)) notifyPagesChanged();
+  } catch (err) {
+    console.warn(LOG_PREFIX, 'watched page not read', err);
+  }
 }

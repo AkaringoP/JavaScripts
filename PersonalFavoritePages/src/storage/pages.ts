@@ -4,6 +4,7 @@ import {
   ENTRY_LIMIT,
   FULL_ERROR,
   MEMO_MAX,
+  SITE_ORIGIN,
   SORT_STEP,
   STORE_PAGE_STATE,
   STORE_PAGES,
@@ -82,6 +83,29 @@ export function listPages(userId: UserId): Promise<ActiveRecord[]> {
   return withStore(STORE_PAGES, 'readonly', async store =>
     (await getAllForUser(store, userId)).filter(isActive),
   );
+}
+
+/**
+ * The account's saved pages under one path, through the address index,
+ * so the rest of the list is not read.
+ * @param userId
+ * @param path e.g. `/wiki_pages/`
+ */
+export function listPagesAt(
+  userId: UserId,
+  path: string,
+): Promise<ActiveRecord[]> {
+  const prefix = SITE_ORIGIN + path;
+  return withStore(STORE_PAGES, 'readonly', async store => {
+    const records: PageRecord[] = await requestToPromise(
+      store
+        .index('by_user_url')
+        .getAll(
+          IDBKeyRange.bound([userId, prefix], [userId, `${prefix}\uffff`]),
+        ),
+    );
+    return records.filter(isActive);
+  });
 }
 
 /** Every record including tombstones, for Sync export and import (D10). */

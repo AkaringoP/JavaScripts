@@ -163,6 +163,22 @@ export function watchedSearchUrl(
 }
 
 /**
+ * The tag whose newest posts a post search shows, when it is the search a
+ * tag's wiki or artist page is watched through (decision 5): one tag,
+ * newest first, on its first page.
+ * @param url A sanitized address.
+ * @return The tag, lower case, or '' for any other page.
+ */
+export function searchedTag(url: string): string {
+  const {path, params} = parse(url);
+  if (!POST_SEARCH_PATTERN.test(path) || !canHoldWatch(url)) return '';
+  const page = params.get('page');
+  if (page !== null && page !== '1') return '';
+  const words = (params.get('tags') || '').trim().split(/\s+/);
+  return words.length === 1 ? words[0].toLowerCase() : '';
+}
+
+/**
  * The address that asks Danbooru for the ids of a watched page's newest
  * items: its JSON, from the first page, newest first.
  * @param url A post search or list (watchedSearchUrl).

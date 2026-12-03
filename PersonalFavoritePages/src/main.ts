@@ -20,6 +20,7 @@ import {exposeForTests} from './debug';
 import {
   canHoldWatch,
   newItemsUrl,
+  searchedTag,
   WATCH_PROBLEMS,
   watchCheckUrl,
   watchedSearchUrl,
@@ -74,14 +75,16 @@ import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
-import {checkWatches, startWatching} from './features/watch-check';
+import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
   claimWatchCheck,
   keepAlias,
   listPageStates,
+  markWatchSeen,
   recordAliases,
   recordChecks,
   recordWatchCheck,
+  recordWatchVisit,
 } from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
@@ -91,6 +94,7 @@ import {
   findSavedPage,
   getPageByUrl,
   listAllRecords,
+  listPagesAt,
   listPages,
   purgeTombstones,
   renumberAll,
@@ -140,6 +144,8 @@ function init(): void {
   initSiteMapLink();
   initShortcutsHelp();
   void updateAliasedWiki(user);
+  const here = checkCurrentPage();
+  if (here.ok) void readOnVisit(user, here.url);
 }
 
 // Close overlays before the page goes into the bfcache, and re-read saved
@@ -197,10 +203,12 @@ if (import.meta.env.MODE === 'test') {
     listPageHref,
     listPageStates,
     listPages,
+    listPagesAt,
     localDate,
     lookUpCategories,
     makeElement,
     makeField,
+    markWatchSeen,
     matchMemos,
     movePage,
     newItemsUrl,
@@ -213,16 +221,19 @@ if (import.meta.env.MODE === 'test') {
     purgeTombstones,
     readSettings,
     readTagCache,
+    readOnVisit,
     readTargetState,
     recordAliases,
     recordChecks,
     recordWatchCheck,
+    recordWatchVisit,
     renumberAll,
     reorderPage,
     requestToPromise,
     restoreDailyCheckTime,
     sanitizeUrl,
     savePage,
+    searchedTag,
     saveSettings,
     setPagePinned,
     sortFlags,
