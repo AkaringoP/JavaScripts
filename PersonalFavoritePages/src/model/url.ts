@@ -100,6 +100,16 @@ export function decodeReadable(text: string, keepEncoded: RegExp): string {
 }
 
 /**
+ * @param text
+ * @return Its length in a query string as URLSearchParams writes it (form
+ *     encoding: `(` is `%28`, a comma `%2C`, a space `+`), for requests
+ *     batched to fit an address.
+ */
+export function queryLength(text: string): number {
+  return new URLSearchParams({q: text}).toString().length - 2;
+}
+
+/**
  * The site-relative "internal link" form of a saved URL, as shown in the
  * UI (e.g. /posts?tags=user:AkaringoP). Feeding it back to sanitizeUrl
  * gives the same saved URL.

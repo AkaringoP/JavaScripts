@@ -6,19 +6,12 @@
 // at spaces (tag names have none), `only` trims the fields, and `limit`
 // goes up to 1000.
 import {ALIAS_QUERY_MAX_CHARS, TAG_CATEGORY} from '../../config';
+import {queryLength} from '../../model/url';
 
 /** Danbooru's page-size and id-list ceiling. */
 const LOOKUP_LIMIT = 1000;
 
 const CATEGORIES = new Set<number>(Object.values(TAG_CATEGORY));
-
-/**
- * @param text
- * @return Its length in a query string (form encoding: `(` is `%28`).
- */
-function encodedLength(text: string): number {
-  return new URLSearchParams({q: text}).toString().length - 2;
-}
 
 /**
  * @param items
@@ -74,7 +67,7 @@ export async function fetchArtistNames(
   const unique = [...new Set(ids)];
   for (const batch of batches(
     unique,
-    id => String(id).length + encodedLength(','),
+    id => String(id).length + queryLength(','),
   )) {
     const params = new URLSearchParams({
       'search[id]': batch.join(','),
@@ -104,7 +97,7 @@ export async function fetchTagCategories(
   const unique = [...new Set(tags)];
   for (const batch of batches(
     unique,
-    tag => encodedLength(tag) + encodedLength(' '),
+    tag => queryLength(tag) + queryLength(' '),
   )) {
     const params = new URLSearchParams({
       'search[name_space]': batch.join(' '),
