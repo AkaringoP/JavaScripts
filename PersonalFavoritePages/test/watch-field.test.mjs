@@ -9,9 +9,12 @@
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {IDBFactory} from 'fake-indexeddb';
 import {
-  BASE_TIME, SITE, loadScript, pageStateIds, plain, putPageState, seed,
-  seededDatabase, storedRecords,
+  BASE_TIME, LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse,
+  loadScript, pageReady, pageStateIds, plain, putPageState, seed,
+  seededDatabase, storedRecords, waitFor,
 } from './harness.mjs';
 
 const ME = {id: 1, name: 'tester'};
@@ -357,5 +360,148 @@ test('Add ignores the switch in the file', async () => {
   const [record] = await storedRecords(pfp);
   assert.equal(record.url, SEARCH);
   assert.equal('watch' in record, false);
+  pfp.close();
+});
+
+/**
+ * The v1.x release (1.1.1, the v1.1.0 body), kept at the old install
+ * path. A browser that never updated still runs it.
+ */
+const OLD_RELEASE = readFileSync(
+    new URL('../PersonalFavoritePages.user.js', import.meta.url), 'utf8');
+
+/**
+ * The list page, drawn, of this bundle or of `source`.
+ * @param {!IDBFactory} indexedDB
+ * @param {string=} source Another script (the v1.x release).
+ */
+async function listPage(indexedDB, source) {
+  const pfp = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+    indexedDB,
+    fetch: async () => jsonResponse([]),
+    ...(source ? {source} : {}),
+  });
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('.pfp-list') !== null);
+  return pfp;
+}
+
+/** Presses one of the list page's Export / Import links. */
+async function openDialog(pfp, name) {
+  pfp.$$('.pfp-subnav-action')
+      .find((each) => each.textContent === name).click();
+  await waitFor(() => pfp.$('#pfp-dialog') !== null);
+}
+
+/**
+ * Exports through the dialog's Copy, memos included.
+ * @return {!Promise<string>} The text copied.
+ */
+async function copyExport(pfp, kind) {
+  await openDialog(pfp, 'Export');
+  const tick = (input) => {
+    input.checked = true;
+    input.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
+  };
+  tick(pfp.$(`#pfp-dialog input[name="kind"][value="${kind}"]`));
+  const memos = pfp.$('#pfp-dialog input[name="memos"]');
+  if (memos && !memos.disabled) tick(memos);
+  pfp.clipboard.text = '';
+  pfp.$$('#pfp-dialog button').find((b) => b.textContent === 'Copy').click();
+  await waitFor(() => pfp.clipboard.text !== '');
+  await waitFor(() => pfp.$('#pfp-dialog') === null);
+  return pfp.clipboard.text;
+}
+
+/**
+ * Pastes `text` into Import and applies it.
+ * @return {!Promise<string>} The toast that says what was imported.
+ */
+async function pasteImport(pfp, text) {
+  await openDialog(pfp, 'Import');
+  const box = pfp.$('textarea[name="paste"]');
+  box.value = text;
+  box.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
+  await waitFor(() => pfp.$('.pfp-import-counts') !== null ||
+      !pfp.$('.pfp-form-error').hidden);
+  assert.equal(pfp.$('.pfp-form-error').hidden, true,
+      pfp.$('.pfp-form-error').textContent);
+  const apply = pfp.$$('#pfp-dialog button')
+      .find((each) => each.textContent === 'Apply');
+  assert.equal(apply.disabled, false, pfp.$('.pfp-import-counts').textContent);
+  apply.click();
+  await waitFor(() => pfp.$('#pfp-dialog') === null);
+  return pfp.$('#pfp-toast').textContent;
+}
+
+/** The pages the v1.x release stored, read from its database. */
+function oldRecords(indexedDB) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('PersonalFavoritePagesDB');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const all = db.transaction('pages').objectStore('pages').getAll();
+      all.onerror = () => reject(all.error);
+      all.onsuccess = () => {
+        db.close();
+        resolve(plain(all.result).sort((a, b) => a.sortOrder - b.sortOrder));
+      };
+    };
+  });
+}
+
+test('the v1.x release and this one read each other\'s files', async () => {
+  // This browser: a pinned wiki page, a watched search, a pool.
+  const here = await seededDatabase([
+    {url: '/wiki_pages/help:home', title: 'Help', pinned: true},
+    {url: '/posts?tags=touhou', title: 'Touhou', memo: 'weekly',
+      watch: true},
+    {url: '/pools/5', title: 'Pool'},
+  ]);
+  const pfp = await listPage(here);
+  const [, watched] = await storedRecords(pfp);
+  const now = Date.now();
+  await putPageState(pfp, [watched.id],
+      {watch: {seenId: 7, topId: 9, checkedAt: now}});
+  const sync = await copyExport(pfp, 'sync');
+  const share = await copyExport(pfp, 'share');
+  assert.equal(JSON.parse(sync).pages[1].watch, true, 'the file has it');
+
+  // A browser still on v1.x takes both files.
+  const kept = new IDBFactory();
+  const old = await listPage(kept, OLD_RELEASE);
+  assert.equal(old.probe, undefined, 'the release, not the test bundle');
+  assert.match(await pasteImport(old, sync),
+      /Imported: 3 new, 0 updated, 0 removed\./);
+  const synced = await oldRecords(kept);
+  assert.deepEqual(synced.map((r) => [r.id, r.title, r.memo, r.pinned]),
+      (await storedRecords(pfp)).map((r) => [r.id, r.title, r.memo,
+        r.pinned]));
+  assert.ok(synced.every((record) => !('watch' in record)),
+      'v1.x keeps only the fields it knows');
+  old.close();
+
+  const shared = new IDBFactory();
+  const other = await listPage(shared, OLD_RELEASE);
+  assert.match(await pasteImport(other, share), /Added 3 pages\./);
+  assert.deepEqual((await oldRecords(shared)).map((r) => [r.title, r.memo]),
+      [['Help', ''], ['Touhou', 'weekly'], ['Pool', '']]);
+  // Its own Sync file, with no switch, back here: newer, so it updates
+  // the pages, and the watch and its starting point stay.
+  const back = await copyExport(other, 'sync');
+  assert.equal('watch' in JSON.parse(back).pages[0], false);
+  other.close();
+  assert.match(await pasteImport(pfp, back),
+      /Imported: 0 new, 3 updated, 0 removed\./);
+  const after = await storedRecords(pfp);
+  assert.equal(after.length, 3);
+  assert.deepEqual(after.filter((record) => record.watch)
+      .map((record) => [record.id, record.url]), [[watched.id, SEARCH]]);
+  assert.deepEqual((await stateOf(pfp, watched.id)).watch,
+      {seenId: 7, topId: 9, checkedAt: now});
   pfp.close();
 });

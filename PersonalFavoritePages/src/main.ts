@@ -18,6 +18,7 @@ import {
 } from './registry';
 import {exposeForTests} from './debug';
 import {
+  artistIdOf,
   canHoldWatch,
   newItemsUrl,
   searchedTag,
@@ -168,6 +169,7 @@ if (import.meta.env.MODE === 'test') {
     TAG_CATEGORY,
     WATCH_PROBLEMS,
     applyImport,
+    artistIdOf,
     buildMemoIndex,
     canHoldWatch,
     checkCurrentPage,
