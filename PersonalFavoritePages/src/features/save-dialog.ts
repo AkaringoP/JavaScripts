@@ -8,12 +8,13 @@ import {
   URL_CHECK_DELAY_MS,
 } from '../config';
 import {isLatest, LATEST_LABELS, latestKind, withLatest} from '../model/latest';
-import {isTagMemoOn} from '../model/record';
+import {isTagMemoOn, isWatched} from '../model/record';
 import type {PageRecord} from '../model/record';
 import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import type {SanitizedUrl} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
+import {watchedNoun, watchProblem} from '../model/watch';
 import {app, notifyPagesChanged, overlays} from '../registry';
 import {
   defaultSaveUrl,
@@ -202,6 +203,13 @@ function renderSaveDialog(
     'aria-live': 'polite',
     hidden: true,
   });
+  // A watched page edited to an address that cannot be watched stops
+  // being watched on Update (feature C): said before it happens.
+  const watchNote = makeElement('p', {
+    className: 'pfp-field-note',
+    'aria-live': 'polite',
+    hidden: true,
+  });
   // Shown for forum topics and reports only (latestKind); ticked when the
   // URL asks for the newest page or the latest end date.
   const latestBox = makeElement('input', {
@@ -289,6 +297,7 @@ function renderSaveDialog(
         urlError,
       ),
       twinNote,
+      watchNote,
       // Outside the URL field: an editable one is itself a <label>.
       latestField,
       tagMemoField,
@@ -349,6 +358,18 @@ function renderSaveDialog(
     latestText.textContent = kind ? LATEST_LABELS[kind] : '';
     latestBox.checked = checked.ok && Boolean(kind) && isLatest(checked.url);
     tagMemoField.hidden = !checked.ok || tagFromSavedUrl(checked.url) === null;
+    const problem =
+      checked.ok && isEdit && isWatched(existing)
+        ? watchProblem(checked.url)
+        : null;
+    setMessage(
+      watchNote,
+      problem
+        ? `Updating stops watching it for new ${watchedNoun(
+            existing!.url,
+          )}: ${problem}`
+        : '',
+    );
     if (!checked.ok) {
       typeChip.textContent = '?';
       // An empty Add URL form waits for input before complaining.
@@ -480,10 +501,13 @@ function renderSaveDialog(
       } else {
         await savePage(user.id, fields);
       }
+      const unwatched = !watchNote.hidden;
       close();
       showToast(
         isEdit
-          ? 'Updated.'
+          ? unwatched
+            ? 'Updated. No longer watched.'
+            : 'Updated.'
           : moved
             ? `Moved here from its ${moved.kind} page.`
             : 'Saved to Favorite Pages.',

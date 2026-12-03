@@ -11,7 +11,7 @@ import {
   TRUTHY_PATTERN,
   WATCHABLE_LISTS,
 } from '../config';
-import {wikiTagOf} from './target';
+import {targetOf, wikiTagOf} from './target';
 import {classify, SanitizedUrl, sanitizeUrl} from './url';
 
 /** Why a page cannot be watched (shown next to the switch). */
@@ -124,6 +124,24 @@ export function watchProblem(url: string): string | null {
  */
 export function canHoldWatch(url: string): boolean {
   return watchProblem(url) === null;
+}
+
+/**
+ * @param url A stored address.
+ * @return The artist an artist page is about, or null for another page.
+ */
+export function artistIdOf(url: string): number | null {
+  const target = targetOf(url);
+  return target?.kind === 'artist' ? target.key : null;
+}
+
+/**
+ * @param url A stored address.
+ * @return What the new items of the page, watched, are called: posts,
+ *     but items for a list.
+ */
+export function watchedNoun(url: string): 'posts' | 'items' {
+  return classify(url) === 'list' ? 'items' : 'posts';
 }
 
 /**

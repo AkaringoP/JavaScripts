@@ -12,19 +12,14 @@
 // from the tag memo cache or one lookup, and an artist that cannot be
 // named is passed over until its next turn. A failed check keeps what
 // was stored. C.4: opening a watched page reads it (readOnVisit).
-import {
-  LOG_PREFIX,
-  WATCH_LIMIT,
-  WATCH_REQUEST_GAP_MS,
-  WATCH_START_SAMPLE,
-} from '../config';
-import {sortPages} from '../model/order';
+import {LOG_PREFIX, WATCH_REQUEST_GAP_MS, WATCH_START_SAMPLE} from '../config';
+import {splitWatched} from '../model/order';
 import {isWatchDue} from '../model/page-state';
 import {isWatched} from '../model/record';
-import {targetOf} from '../model/target';
 import {classify, type SanitizedUrl} from '../model/url';
 import type {User, UserId} from '../model/user';
 import {
+  artistIdOf,
   canHoldWatch,
   searchedTag,
   watchCheckUrl,
@@ -71,12 +66,6 @@ let running: Promise<void> | null = null;
 const sleep = (ms: number) =>
   new Promise<void>(resolve => setTimeout(resolve, ms));
 
-/** @return The artist an artist page is about, or null for another page. */
-function artistIdOf(url: string): number | null {
-  const target = targetOf(url);
-  return target?.kind === 'artist' ? target.key : null;
-}
-
 /**
  * Artists' names from the tag memo cache, or one lookup for those it
  * lacks (kept in the cache for next time).
@@ -122,9 +111,7 @@ function idsOf(rows: readonly unknown[]): number[] {
  * @param gapMs Waited after a lookup, before the first check.
  */
 async function watchedPages(userId: UserId, gapMs: number): Promise<Watched[]> {
-  const watched = sortPages(await listPages(userId), 'custom', 'asc')
-    .filter(isWatched)
-    .slice(0, WATCH_LIMIT);
+  const watched = splitWatched(await listPages(userId)).checked;
   let names = new Map<number, string>();
   const artists = watched.filter(page => artistIdOf(page.url) !== null);
   if (artists.length) {

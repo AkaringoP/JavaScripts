@@ -17,6 +17,7 @@ import {openPopover} from '../features/popover';
 import type {ActiveRecord} from '../model/record';
 import type {User} from '../model/user';
 import {app, stateRefreshers} from '../registry';
+import {listNewItemPages} from '../storage/page-state';
 import {findSavedPage} from '../storage/pages';
 import {isMobileLayout, makeElement} from '../ui/dom';
 import {makeIcon} from '../ui/icons';
@@ -71,6 +72,32 @@ function trackCurrentPage(user: User, button: HTMLElement): void {
     showSavedState(button, saved !== null, checked.ok ? null : checked.reason);
     await app.settingsReady;
     showMemoBand(saved ? saved.memo : '');
+  };
+  stateRefreshers.add(update);
+  void update();
+}
+
+/**
+ * A dot on the panel button while a watched page's last check found new
+ * items (feature C): from what is stored, so no page view asks Danbooru.
+ * Kept in step as the list changes (a check, a visit, a watch turned
+ * off), like the save button.
+ * @param user
+ * @param button The panel button.
+ */
+function trackNewItems(user: User, button: HTMLElement): void {
+  const update = async () => {
+    let fresh = false;
+    try {
+      fresh = (await listNewItemPages(user.id)).length > 0;
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'new items unavailable', err);
+    }
+    button.classList.toggle('pfp-has-new', fresh);
+    const label = 'Open the Favorite Pages panel';
+    const news = fresh ? ': watched pages have new items' : '';
+    button.title = `${label} (${formatHotkey(LIST_HOTKEY)})${news}`;
+    button.setAttribute('aria-label', label + news);
   };
   stateRefreshers.add(update);
   void update();
@@ -253,4 +280,5 @@ export function initNavItem(user: User): void {
     menu.appendChild(item);
   }
   if (button) trackCurrentPage(user, button);
+  trackNewItems(user, panelButton);
 }

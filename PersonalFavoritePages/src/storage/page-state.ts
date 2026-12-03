@@ -73,6 +73,41 @@ export async function listPageStates(
 }
 
 /**
+ * The account's watched pages whose last check found new items (feature
+ * C): what the navbar's dot shows, from what is stored alone. Only the
+ * few rows with new items are looked up in the pages store.
+ * @param userId
+ * @return Their ids.
+ */
+export function listNewItemPages(userId: UserId): Promise<string[]> {
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE],
+    'readonly',
+    async (pages, states) => {
+      const rows: unknown[] = await requestToPromise(
+        states.index('by_user').getAll(userId),
+      );
+      const fresh = rows
+        .map(row => readPageState(row, userId))
+        .filter(state => state !== null && hasNewItems(state.watch))
+        .map(state => state!.id);
+      const records: Array<PageRecord | undefined> = await Promise.all(
+        fresh.map(id => requestToPromise(pages.get(id))),
+      );
+      return fresh.filter((_, i) => {
+        const record = records[i];
+        return (
+          record !== undefined &&
+          record.userId === userId &&
+          isActive(record) &&
+          isWatched(record)
+        );
+      });
+    },
+  );
+}
+
+/**
  * @param userId
  * @param id A page id.
  * @return The page's state, or null when it has none (or it is not the

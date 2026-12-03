@@ -1,25 +1,33 @@
 // The list page's view: filter, sort and the table of rows (phase 2,
 // T2.4 #10; PLAN D5, D8). The selection, paginator, row menu and pointer
 // drag are modules of their own around a shared state object (task L).
-import {LOG_PREFIX, SORT_MODES} from '../../config';
+import {LOG_PREFIX, SORT_MODES, WATCH_LIMIT} from '../../config';
 import type {SortMode} from '../../config';
 import {openableUrl} from '../../model/latest';
-import {filterPages, sortPages} from '../../model/order';
-import {isPinned} from '../../model/record';
+import {filterPages, sortPages, splitWatched} from '../../model/order';
+import {isPinned, isWatched} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
+import type {PageState} from '../../model/page-state';
 import {describeStatus} from '../../model/status';
 import type {User} from '../../model/user';
+import {WATCH_PROBLEMS, watchedNoun, watchProblem} from '../../model/watch';
 import {listPageStates} from '../../storage/page-state';
 import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
-import {makeStatusChips} from '../../ui/status';
+import {makeNewChip, makeStatusChips, makeUncheckedChip} from '../../ui/status';
 import {showToast} from '../../ui/toast';
 import {keepAliased, removeAliased, replaceAliased} from '../alias-choice';
 import {emptyListMessage, rememberOrder} from '../order';
 import {removeSavedPage} from '../remove-page';
 import {openSaveDialog} from '../save-dialog';
+import {
+  cachedArtistNames,
+  followNewItems,
+  newItemsHref,
+  toggleWatch,
+} from '../watch-view';
 import {wikiPageUrl} from '../wiki-alias';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
@@ -32,6 +40,7 @@ import {
   pageSize,
   canMoveRows,
   createListState,
+  hasNews,
   pageOffset,
   statusOf,
   tableRows,
@@ -120,6 +129,20 @@ export function createListView(user: User): ListView {
     },
   });
   const staleCount = makeElement('span', {className: 'pfp-stale-count'});
+  // Feature C: only the watched pages whose last check found new items.
+  const newBox = makeElement('input', {
+    type: 'checkbox',
+    id: 'pfp-new-only',
+    onchange: () => {
+      state.newOnly = newBox.checked;
+      resetPage();
+    },
+  });
+  const newCount = makeElement('span', {className: 'pfp-new-count'});
+  /** Pages whose watch is being turned on or off. */
+  const watchBusy = new Set<string>();
+  /** The last reload, for what waits on the list being redrawn. */
+  let reloading: Promise<void> = Promise.resolve();
   const controlLabel = (control: HTMLElement, text: string) =>
     makeElement('label', {
       className: 'pfp-control-label',
@@ -142,10 +165,17 @@ export function createListView(user: User): ListView {
       controlLabel(sortSelect, 'Order'),
       makeElement('div', {className: 'pfp-sort-row'}, [sortSelect, dirButton]),
       controlLabel(staleBox, 'Status'),
-      makeElement('label', {className: 'pfp-stale-only'}, [
-        staleBox,
-        'Stale only',
-        staleCount,
+      makeElement('div', {className: 'pfp-status-filters'}, [
+        makeElement('label', {className: 'pfp-stale-only'}, [
+          staleBox,
+          'Stale only',
+          staleCount,
+        ]),
+        makeElement('label', {className: 'pfp-new-only'}, [
+          newBox,
+          'New only',
+          newCount,
+        ]),
       ]),
     ]),
     selection.summary,
@@ -188,20 +218,31 @@ export function createListView(user: User): ListView {
     filterInput.setSelectionRange(end, end);
   }
 
-  async function reload() {
+  function reload(): Promise<void> {
+    reloading = load();
+    return reloading;
+  }
+
+  async function load() {
     try {
-      const [pages, states] = await Promise.all([
+      const [pages, states, artistNames] = await Promise.all([
         listPages(user.id),
         // The list is still worth showing without them.
         listPageStates(user.id).catch(err => {
           console.warn(LOG_PREFIX, 'page states unavailable', err);
-          return new Map();
+          return new Map<string, PageState>();
         }),
+        cachedArtistNames(user.id),
       ]);
       state.pages = pages;
       state.statuses = new Map(
         [...states].map(([id, pageState]) => [id, describeStatus(pageState)]),
       );
+      state.watches = new Map(
+        [...states].flatMap(([id, {watch}]) => (watch ? [[id, watch]] : [])),
+      );
+      state.unchecked = new Set(splitWatched(pages).over.map(page => page.id));
+      state.artistNames = artistNames;
     } catch (err) {
       console.error(LOG_PREFIX, err);
       state.content.replaceChildren(
@@ -225,8 +266,13 @@ export function createListView(user: User): ListView {
       sortPages(state.pages, state.mode, state.dir),
       state.query,
     );
-    const matches = state.staleOnly ? filtered.filter(isStale) : filtered;
+    const isNew = (page: ActiveRecord) => hasNews(state, page);
+    const matches = filtered.filter(
+      page =>
+        (!state.staleOnly || isStale(page)) && (!state.newOnly || isNew(page)),
+    );
     staleCount.textContent = `(${state.pages.filter(isStale).length})`;
+    newCount.textContent = `(${state.pages.filter(isNew).length})`;
     const size = pageSize();
     const lastPage = Math.max(1, Math.ceil(matches.length / size));
     // Past the end (an old address, or rows removed meanwhile): show the
@@ -294,6 +340,10 @@ export function createListView(user: User): ListView {
                 className: 'pfp-col-pin',
                 'aria-label': 'Pinned',
               }),
+              makeElement('th', {
+                className: 'pfp-col-watch',
+                'aria-label': 'Watched',
+              }),
               makeElement('th', {className: 'pfp-col-type', text: 'Type'}),
               makeElement('th', {className: 'pfp-col-memo', text: 'Memo'}),
               makeElement('th', {className: 'pfp-col-added', text: 'Added'}),
@@ -356,8 +406,10 @@ export function createListView(user: User): ListView {
           title: page.title,
           text: page.title,
         }),
-        makeStatusChips(status, button =>
-          rowMenu.toggle(button, () => aliasActions(page, true)),
+        makeStatusChips(
+          status,
+          button => rowMenu.toggle(button, () => aliasActions(page, true)),
+          watchChips(page),
         ),
         makeElement('span', {
           className: 'pfp-row-url',
@@ -382,6 +434,8 @@ export function createListView(user: User): ListView {
           [makeIcon('pin')],
         ),
       ]),
+      // Feature C: the bell, beside the pin and apart from it.
+      makeElement('td', {className: 'pfp-col-watch'}, [makeWatchButton(page)]),
       makeElement('td', {className: 'pfp-col-type'}, [
         // Computed, not stored: records saved under older type rules
         // still show the current type (Resolved 24).
@@ -501,6 +555,106 @@ export function createListView(user: User): ListView {
     const pinButton = row && row.querySelector<HTMLElement>('.pfp-pin');
     if (pinButton && document.activeElement === document.body) {
       pinButton.focus({preventScroll: true});
+    }
+  }
+
+  /**
+   * A watched page's labels: NEW, a link to only its new items, while its
+   * last check found some; "Not checked" past the first WATCH_LIMIT.
+   * @param page
+   */
+  function watchChips(page: ActiveRecord): HTMLElement[] {
+    if (!isWatched(page)) return [];
+    const chips: HTMLElement[] = [];
+    if (hasNews(state, page)) {
+      const href = newItemsHref(
+        page.url,
+        state.watches.get(page.id),
+        state.artistNames,
+      );
+      chips.push(
+        makeNewChip(
+          watchedNoun(page.url),
+          href,
+          href ? followNewItems(user, page) : undefined,
+        ),
+      );
+    }
+    if (state.unchecked.has(page.id)) {
+      chips.push(makeUncheckedChip(WATCH_LIMIT));
+    }
+    return chips;
+  }
+
+  /**
+   * The bell of a page that can be watched (feature C), filled while it
+   * is. A post search, list or wiki page that cannot be watched gets a
+   * faint one that says why; other kinds of page get none.
+   * @param page
+   */
+  function makeWatchButton(page: ActiveRecord): HTMLElement | null {
+    const problem = watchProblem(page.url);
+    if (problem === WATCH_PROBLEMS.notList) return null;
+    const noun = watchedNoun(page.url);
+    const on = isWatched(page);
+    const busy = watchBusy.has(page.id);
+    return makeElement(
+      'button',
+      {
+        type: 'button',
+        className: 'pfp-icon-button pfp-watch',
+        title: problem
+          ? `Cannot be watched: ${problem}`
+          : on
+            ? state.unchecked.has(page.id)
+              ? `Watched for new ${noun}, but not checked: more than ` +
+                `${WATCH_LIMIT} pages are watched`
+              : `Watching for new ${noun}`
+            : `Watch for new ${noun}`,
+        'aria-label': problem
+          ? `Cannot watch "${page.title}": ${problem}`
+          : `Watch "${page.title}" for new ${noun}`,
+        'aria-pressed': problem ? null : String(on),
+        'aria-disabled': problem ? 'true' : null,
+        'aria-busy': busy ? 'true' : null,
+        onclick: () => {
+          if (problem) {
+            showToast(problem);
+          } else {
+            void toggleRowWatch(page);
+          }
+        },
+      },
+      [makeIcon('bell')],
+    );
+  }
+
+  /**
+   * The bell: watching on (which asks Danbooru) or off. The keyboard
+   * stays on the row's bell once the list is redrawn.
+   * @param page
+   */
+  async function toggleRowWatch(page: ActiveRecord): Promise<void> {
+    if (watchBusy.has(page.id)) return;
+    watchBusy.add(page.id);
+    for (const row of tableRows(state)) {
+      if (row.dataset.id === page.id) {
+        row.querySelector('.pfp-watch')?.setAttribute('aria-busy', 'true');
+      }
+    }
+    try {
+      // Re-reads the list, with every other view of it.
+      await toggleWatch(user, page);
+    } finally {
+      watchBusy.delete(page.id);
+    }
+    await reloading;
+    const row = tableRows(state).find(
+      candidate => candidate.dataset.id === page.id,
+    );
+    const bell = row && row.querySelector<HTMLElement>('.pfp-watch');
+    if (bell && document.activeElement === document.body) {
+      bell.focus({preventScroll: true});
     }
   }
 
