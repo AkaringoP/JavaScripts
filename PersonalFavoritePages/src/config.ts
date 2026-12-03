@@ -529,3 +529,19 @@ export const SYNC_DATA_GIST_DESCRIPTION =
 export const SYNC_DATA_README = 'pfp-sync-readme.md';
 /** The manager's storage key of this device's copy of the sync key. */
 export const SYNC_KEY_VALUE = 'syncKey';
+/** The manager's storage key of the GitHub connection (token, accounts). */
+export const SYNC_CONNECTION_VALUE = 'syncConnection';
+/**
+ * Sync's schedule (feature E, E.4): when a page opens, at most this often
+ * (sooner when the list changed since the last sync, but not more often
+ * than SYNC_RETRY_MS); after the list changes, once it has been quiet
+ * this long.
+ */
+export const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+export const SYNC_RETRY_MS = 60 * 1000;
+export const SYNC_DEBOUNCE_MS = 5 * 1000;
+/** A tab's claim on an account's sync; longer than a sync takes. */
+export const SYNC_LEASE_MS = 2 * 60 * 1000;
+/** Another tab is syncing: try again after this, this many times. */
+export const SYNC_BUSY_RETRY_MS = 15 * 1000;
+export const SYNC_BUSY_RETRIES = 8;

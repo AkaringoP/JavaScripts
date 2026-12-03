@@ -71,6 +71,13 @@ export function fromBase64(text: string): Bytes | null {
 const toHex = (bytes: Uint8Array) =>
   Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 
+/** @return The SHA-256 of the text, hex. */
+export async function digest(text: string): Promise<string> {
+  return toHex(
+    new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text))),
+  );
+}
+
 /** @return A new key: 32 random bytes and a random 16-hex-digit number. */
 export function newSecret(): SyncSecret {
   return {

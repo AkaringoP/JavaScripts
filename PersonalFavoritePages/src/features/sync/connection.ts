@@ -1,0 +1,53 @@
+// This browser's GitHub connection (feature E, E.4): the token and the
+// Danbooru accounts that sync through it, in the manager's storage, which
+// pages and other scripts cannot read. The key is kept beside it
+// (key.ts). One connection serves the browser; an account syncs only once
+// sync was turned on for it, so logging in to another account here sends
+// nothing of it.
+import {GM_deleteValue, GM_getValue, GM_setValue} from '$';
+import {SYNC_CONNECTION_VALUE} from '../../config';
+import type {UserId} from '../../model/user';
+
+export type SyncConnection = {
+  token: string;
+  /** The Danbooru account ids sync is on for. */
+  accounts: number[];
+};
+
+/** Any of GitHub's token formats: letters, digits and underscores only. */
+const TOKEN_SHAPE = /^\w{4,255}$/;
+
+/** @return The connection; null when there is none or it is malformed. */
+export function readConnection(): SyncConnection | null {
+  // A manager without the grant (or none): no sync, and nothing breaks.
+  if (typeof GM_getValue !== 'function') return null;
+  const value: unknown = GM_getValue(SYNC_CONNECTION_VALUE, null);
+  if (!value || typeof value !== 'object') return null;
+  const {token, accounts} = value as Record<string, unknown>;
+  if (typeof token !== 'string' || !TOKEN_SHAPE.test(token)) return null;
+  return {
+    token,
+    accounts: Array.isArray(accounts)
+      ? accounts.filter(
+          (id): id is number => Number.isSafeInteger(id) && id > 0,
+        )
+      : [],
+  };
+}
+
+export function saveConnection(connection: SyncConnection): void {
+  GM_setValue(SYNC_CONNECTION_VALUE, {
+    token: connection.token,
+    accounts: [...new Set(connection.accounts)],
+  });
+}
+
+export function forgetConnection(): void {
+  GM_deleteValue(SYNC_CONNECTION_VALUE);
+}
+
+/** @return The token when sync is on for the account, else null. */
+export function syncTokenFor(userId: UserId): string | null {
+  const connection = readConnection();
+  return connection?.accounts.includes(userId) ? connection.token : null;
+}

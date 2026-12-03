@@ -1,0 +1,295 @@
+// Sync itself (feature E, E.4): an account's list against its file in the
+// data Gist, merged as a Sync import of the account's own export would be
+// (planSync, applyImport), with no dialog.
+// - When: as a page opens (at most every SYNC_INTERVAL_MS, sooner when
+//   the list changed since the last sync), and SYNC_DEBOUNCE_MS after the
+//   list changes (pageWriteListeners). One tab at a time per account
+//   (claimSync); a tab that finds another syncing tries again shortly.
+// - Read, merge here, then write only when the list here differs from the
+//   file. Gist writes cannot be conditional (E.0), so two devices writing
+//   at once can lose one's write from the file; the device keeps its
+//   list, finds the file without its change at its next sync, and writes
+//   again. Nothing is lost, only late.
+// - The key Gist is read first (with its ETag), as an account's file name
+//   comes from the key. A file that does not open is never overwritten:
+//   the sync stops with the reason.
+import {FULL_ERROR, LOG_PREFIX} from '../../config';
+import {
+  SYNC_BUSY_RETRIES,
+  SYNC_BUSY_RETRY_MS,
+  SYNC_DEBOUNCE_MS,
+  SYNC_INTERVAL_MS,
+  SYNC_RETRY_MS,
+} from '../../config';
+import type {User} from '../../model/user';
+import {notifyPagesChanged} from '../../registry';
+import {pageWriteListeners} from '../../storage/db';
+import {listAllRecords} from '../../storage/pages';
+import {claimSync, finishSync, type SyncState} from '../../storage/settings';
+import {exportData} from '../export';
+import {applyImport} from '../import/apply';
+import {parseImport} from '../import/parse';
+import {SyncFileError, dataFileName, digest, seal, unseal} from './cipher';
+import {syncTokenFor} from './connection';
+import {GitHubError} from './github';
+import {gistFileStore, type SyncStore} from './gist';
+import {
+  checkKey,
+  readLocalKey,
+  recreateDataGist,
+  saveLocalKey,
+  type SyncKey,
+} from './key';
+
+/** Why a sync starts. 'now' is the user asking: no interval, no block. */
+export type SyncReason = 'open' | 'change' | 'now';
+
+/**
+ * Why a sync stopped, as kept in the state row: a GitHubError's failure,
+ * a SyncFileError's problem, 'keyGone' (the key Gist was deleted: the
+ * user chooses), 'unreadable' (the file is no Sync export of this
+ * account), 'full' (merging would pass ENTRY_LIMIT), 'error' (anything
+ * else).
+ */
+export type SyncError = string;
+
+/** Errors that wait for the user (reconnect, choose) before trying again. */
+const WAITS_FOR_USER = new Set(['auth', 'permission', 'keyGone']);
+
+export type SyncOutcome =
+  | {state: 'off'}
+  | {state: 'skipped'; why: 'busy' | 'not due'}
+  | {state: 'synced'; wrote: boolean; counts: Record<string, number>}
+  | {state: 'failed'; error: SyncError};
+
+/** A sync that stops with a reason for the state row. */
+class SyncStop extends Error {
+  constructor(
+    readonly error: SyncError,
+    readonly retryAt = 0,
+  ) {
+    super(`Sync stopped: ${error}`);
+  }
+}
+
+/** @return The account's list as its export, and the hash of its pages. */
+async function localList(user: User): Promise<{text: string; hash: string}> {
+  const data = exportData(user, await listAllRecords(user.id), {
+    kind: 'sync',
+    includeMemos: true,
+  });
+  return {
+    text: JSON.stringify(data),
+    hash: await digest(JSON.stringify(data.pages)),
+  };
+}
+
+/**
+ * @param state The account's state row.
+ * @param reason
+ * @param hash The list's hash now.
+ * @param now
+ * @return Whether a sync is due.
+ */
+export function isSyncDue(
+  state: SyncState,
+  reason: SyncReason,
+  hash: string,
+  now: number,
+): boolean {
+  if (reason === 'now') return true;
+  if (WAITS_FOR_USER.has(state.error)) return false;
+  const changed = hash !== state.hash;
+  if (reason === 'change') return changed;
+  // A time ahead of now (a clock set back) holds nothing up.
+  const since = state.triedAt <= now ? now - state.triedAt : Infinity;
+  return since >= SYNC_INTERVAL_MS || (changed && since >= SYNC_RETRY_MS);
+}
+
+/** The data file of the account, through the key in hand. */
+type Place = {key: SyncKey; store: SyncStore};
+
+/**
+ * The page's stores, kept so the next sync's read sends the last ETag and
+ * an unchanged file costs no download.
+ */
+const stores = new Map<string, SyncStore>();
+
+async function placeOf(
+  token: string,
+  key: SyncKey,
+  user: User,
+): Promise<Place> {
+  saveLocalKey(key);
+  const fileName = await dataFileName(key, user.id);
+  const id = [token, key.dataGistId, fileName].join(' ');
+  if (!stores.has(id)) {
+    stores.set(id, gistFileStore(token, key.dataGistId, fileName));
+  }
+  return {
+    key,
+    store: stores.get(id)!,
+  };
+}
+
+/** The key Gist read (with the copy's ETag): the key to use, or stops. */
+async function freshKey(token: string, key: SyncKey): Promise<SyncKey> {
+  const check = await checkKey(token, key);
+  if (check.state === 'gone') throw new SyncStop('keyGone');
+  return check.key;
+}
+
+/**
+ * @return The file's text, or null when there is none yet; makes the data
+ *     Gist again when it was deleted (moving `place` to it).
+ */
+async function readFile(
+  token: string,
+  place: Place,
+  user: User,
+): Promise<{place: Place; text: string | null}> {
+  try {
+    return {place, text: await place.store.read()};
+  } catch (err) {
+    if (!(err instanceof GitHubError && err.failure === 'missing')) throw err;
+  }
+  const result = await recreateDataGist(token, place.key);
+  if (result.state === 'gone') throw new SyncStop('keyGone');
+  const next = await placeOf(token, result.key, user);
+  return {place: next, text: await next.store.read()};
+}
+
+/**
+ * One sync of the account, claimed already.
+ * @return Whether it wrote, what merging changed here, and the list's
+ *     hash as it left it.
+ */
+async function syncClaimed(
+  user: User,
+  token: string,
+  key: SyncKey,
+): Promise<{wrote: boolean; counts: Record<string, number>; hash: string}> {
+  // The key first: a file's name comes from the key, so with an old key
+  // the device would look for another file.
+  const read = await readFile(
+    token,
+    await placeOf(token, await freshKey(token, key), user),
+    user,
+  );
+  const {place} = read;
+  let counts: Record<string, number> = {};
+  let fileHash = '';
+  if (read.text !== null) {
+    const text = await unseal(place.key, user.id, read.text);
+    const parsed = parseImport(text, user);
+    if (!parsed.ok || parsed.mode !== 'sync') {
+      throw new SyncStop('unreadable');
+    }
+    counts = await applyImport(user, parsed, {
+      includeMemos: true,
+      skip: new Set(),
+    });
+    if ((counts.added ?? 0) + (counts.updated ?? 0) + (counts.removed ?? 0)) {
+      notifyPagesChanged();
+    }
+    fileHash = await digest(
+      JSON.stringify((JSON.parse(text) as {pages: unknown}).pages),
+    );
+  }
+  const local = await localList(user);
+  if (local.hash === fileHash) return {wrote: false, counts, hash: local.hash};
+  await place.store.write(await seal(place.key, user.id, local.text));
+  return {wrote: true, counts, hash: local.hash};
+}
+
+/** @return The reason a failed sync stopped, and when to try again. */
+function stopOf(err: unknown): SyncStop {
+  if (err instanceof SyncStop) return err;
+  if (err instanceof GitHubError) {
+    return new SyncStop(err.failure, err.extra.retryAt ?? 0);
+  }
+  if (err instanceof SyncFileError) return new SyncStop(err.problem);
+  if (err instanceof Error && err.message === FULL_ERROR) {
+    return new SyncStop('full');
+  }
+  console.warn(LOG_PREFIX, 'sync failed', err);
+  return new SyncStop('error');
+}
+
+/**
+ * Syncs the account once, if sync is on for it and a sync is due.
+ * @param user
+ * @param reason
+ */
+export async function syncAccount(
+  user: User,
+  reason: SyncReason,
+): Promise<SyncOutcome> {
+  const token = syncTokenFor(user.id);
+  const key = readLocalKey();
+  if (!token || !key) return {state: 'off'};
+  const {hash} = await localList(user);
+  const claimed = await claimSync(user.id, Date.now(), state =>
+    isSyncDue(state, reason, hash, Date.now()),
+  );
+  if (claimed === 'busy' || claimed === 'not due') {
+    return {state: 'skipped', why: claimed};
+  }
+  try {
+    const done = await syncClaimed(user, token, key);
+    await finishSync(user.id, {
+      hash: done.hash,
+      syncedAt: Date.now(),
+      error: '',
+    });
+    return {state: 'synced', wrote: done.wrote, counts: done.counts};
+  } catch (err) {
+    const stop = stopOf(err);
+    await finishSync(user.id, {error: stop.error, retryAt: stop.retryAt});
+    return {state: 'failed', error: stop.error};
+  }
+}
+
+/**
+ * Starts sync on a page: one sync as it opens, then one after each change
+ * to the list, once it has been quiet SYNC_DEBOUNCE_MS. A sync another tab
+ * is running is tried again a little later.
+ * @param user
+ * @return Stops following the changes (for tests).
+ */
+export function startSync(user: User): () => void {
+  if (!syncTokenFor(user.id)) return () => {};
+  let timer = 0;
+  let retry = 0;
+  let running: Promise<unknown> = Promise.resolve();
+  const run = (reason: SyncReason, tries: number) => {
+    running = running.then(async () => {
+      const outcome = await syncAccount(user, reason).catch(err => {
+        console.warn(LOG_PREFIX, 'sync failed', err);
+        return null;
+      });
+      if (
+        outcome?.state === 'skipped' &&
+        outcome.why === 'busy' &&
+        tries < SYNC_BUSY_RETRIES
+      ) {
+        window.clearTimeout(retry);
+        retry = window.setTimeout(
+          () => run(reason, tries + 1),
+          SYNC_BUSY_RETRY_MS,
+        );
+      }
+    });
+  };
+  const onWrite = () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => run('change', 0), SYNC_DEBOUNCE_MS);
+  };
+  pageWriteListeners.add(onWrite);
+  run('open', 0);
+  return () => {
+    pageWriteListeners.delete(onWrite);
+    window.clearTimeout(timer);
+    window.clearTimeout(retry);
+  };
+}

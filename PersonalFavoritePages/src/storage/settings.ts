@@ -7,6 +7,8 @@ import {
   SETTINGS_KEY,
   SORT_MODES,
   STORE_SETTINGS,
+  SYNC_INTERVAL_MS,
+  SYNC_LEASE_MS,
   type DailyCheckKind,
   type PageSize,
   type Settings,
@@ -139,4 +141,130 @@ export async function restoreDailyCheckTime(
       store.put({key: dailyCheckKey(userId, kind), value: time}),
     ),
   );
+}
+
+/**
+ * This browser's sync of one account (feature E, E.4), in the settings
+ * row `sync:<userId>`: never exported or synced.
+ */
+export type SyncState = {
+  /** When a tab claimed the sync that is running; 0 for none. */
+  claimedAt: number;
+  /** When the last sync was tried, and when one last went through. */
+  triedAt: number;
+  syncedAt: number;
+  /** The SHA-256 of the list as the last sync left it ('' for none). */
+  hash: string;
+  /** Why the last sync failed ('' when it went through). */
+  error: string;
+  /** No sync before this (GitHub's rate limit). */
+  retryAt: number;
+};
+
+const NO_SYNC: SyncState = {
+  claimedAt: 0,
+  triedAt: 0,
+  syncedAt: 0,
+  hash: '',
+  error: '',
+  retryAt: 0,
+};
+
+const syncKey = (userId: UserId) => `sync:${userId}`;
+
+/** @return The row's fields, any malformed one at its start value. */
+function readSyncRow(value: unknown): SyncState {
+  const row = isPlainObject(value) ? value : {};
+  const number = (name: keyof SyncState) =>
+    Number.isFinite(row[name]) ? (row[name] as number) : 0;
+  const text = (name: keyof SyncState) =>
+    typeof row[name] === 'string' ? (row[name] as string) : '';
+  return {
+    claimedAt: number('claimedAt'),
+    triedAt: number('triedAt'),
+    syncedAt: number('syncedAt'),
+    hash: text('hash'),
+    error: text('error'),
+    retryAt: number('retryAt'),
+  };
+}
+
+/** @return This browser's sync state of the account. */
+export async function readSyncState(userId: UserId): Promise<SyncState> {
+  const row = await withStore(STORE_SETTINGS, 'readonly', store =>
+    requestToPromise(store.get(syncKey(userId))),
+  );
+  return row ? readSyncRow(row.value) : {...NO_SYNC};
+}
+
+/**
+ * Claims the account's sync for this tab, in one transaction, so of two
+ * tabs only one syncs. Not while another tab's claim is younger than
+ * SYNC_LEASE_MS (a claim from the future, after the clock went back, is
+ * not held to), nor before `retryAt` (up to an hour ahead).
+ * @param userId
+ * @param now
+ * @param due Whether a sync is due, given the state.
+ * @return The state before the claim; 'busy' when another tab holds it;
+ *     'not due'.
+ */
+export function claimSync(
+  userId: UserId,
+  now: number,
+  due: (state: SyncState) => boolean,
+): Promise<SyncState | 'busy' | 'not due'> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    if (
+      state.claimedAt &&
+      state.claimedAt <= now &&
+      now - state.claimedAt < SYNC_LEASE_MS
+    ) {
+      return 'busy';
+    }
+    // A retryAt further off than a sync's interval came from a clock since
+    // set back (GitHub's limits reset within the hour).
+    const waiting =
+      state.retryAt > now && state.retryAt - now <= 12 * SYNC_INTERVAL_MS;
+    if (waiting || !due(state)) {
+      return 'not due';
+    }
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {...state, claimedAt: now, triedAt: now},
+      }),
+    );
+    return state;
+  });
+}
+
+/**
+ * Ends the claim with what the sync found.
+ * @param userId
+ * @param result A sync that went through gives `hash` and `syncedAt` and
+ *     clears `error`; a failed one gives `error` (and `retryAt`).
+ */
+export function finishSync(
+  userId: UserId,
+  result: Partial<Omit<SyncState, 'claimedAt' | 'triedAt'>>,
+): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {...state, retryAt: 0, ...result, claimedAt: 0},
+      }),
+    );
+  });
+}
+
+/** Forgets the account's sync state (sync turned off, or reconnected). */
+export function forgetSyncState(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    await requestToPromise(store.delete(syncKey(userId)));
+  });
 }

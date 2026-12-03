@@ -80,7 +80,7 @@ import {
 } from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
-import {requestToPromise, withStore} from './storage/db';
+import {pageWriteListeners, requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
 import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
@@ -118,8 +118,11 @@ import {
 } from './storage/pages';
 import {
   claimDailyCheck,
+  claimSync,
+  finishSync,
   getSettings,
   readSettings,
+  readSyncState,
   restoreDailyCheckTime,
   saveSettings,
 } from './storage/settings';
@@ -132,7 +135,13 @@ import {
   seal,
   sealedKeyId,
 } from './features/sync/cipher';
+import {
+  forgetConnection,
+  readConnection,
+  saveConnection,
+} from './features/sync/connection';
 import {GitHubError, failureOf} from './features/sync/github';
+import {isSyncDue, startSync, syncAccount} from './features/sync/run';
 import {
   checkKey,
   findKey,
@@ -183,6 +192,7 @@ function init(): void {
   void updateAliasedWiki(user);
   const here = checkCurrentPage();
   if (here.ok) void readOnVisit(user, here.url);
+  startSync(user);
 }
 
 // Close overlays before the page goes into the bfcache, and re-read saved
@@ -200,6 +210,12 @@ if (import.meta.env.MODE === 'test') {
   exposeForTests({
     GitHubError,
     SyncFileError,
+    forgetConnection,
+    isSyncDue,
+    readConnection,
+    saveConnection,
+    startSync,
+    syncAccount,
     checkKey,
     createGist,
     dataFileName,
@@ -251,6 +267,11 @@ if (import.meta.env.MODE === 'test') {
     flagLabel,
     findSavedPage,
     getCurrentUser,
+    claimSync,
+    finishSync,
+    readSyncState,
+    pageWriteListeners,
+    stateRefreshers,
     getPageByUrl,
     getSettings,
     hasNewItems,

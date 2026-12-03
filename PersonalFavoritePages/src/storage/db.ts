@@ -14,6 +14,13 @@ import {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
+/**
+ * Called after every committed read-write transaction over the pages
+ * store, whoever wrote: sync (feature E, E.4) follows the list's changes
+ * from here rather than from each place that changes it.
+ */
+export const pageWriteListeners = new Set<() => void>();
+
 /** Opens the database once per page and reuses the connection. */
 export function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -106,7 +113,17 @@ export async function withStores<T>(
     let result: T;
     let failed = false;
     tx.oncomplete = () => {
-      if (!failed) resolve(result);
+      if (failed) return;
+      resolve(result);
+      if (mode === 'readwrite' && storeNames.includes(STORE_PAGES)) {
+        for (const listener of pageWriteListeners) {
+          try {
+            listener();
+          } catch (err) {
+            console.error(LOG_PREFIX, err);
+          }
+        }
+      }
     };
     tx.onabort = () => {
       if (!failed) reject(tx.error || new Error('transaction aborted'));
