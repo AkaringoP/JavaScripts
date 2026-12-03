@@ -28,7 +28,8 @@ Open any post. Marked tags are highlighted in the sidebar tag list. Hover an ico
 ### Marking (logged-in users)
 
 - **Desktop**: hover a tag row and click the outline at its right end. Click a star to remove it.
-- **Phone**: tap **☆ Mark tags** at the right of the first tag heading; the outlines appear, each joined to its tag by a dashed line. Tap one to mark. **Done** hides them again.
+- **Phone**: tap **☆ Mark tags** at the right of the first tag heading; the outlines appear, each joined to its tag by a light dashed line. Tap one to mark. **Done** hides them again.
+- A tapped row is shaded from the moment it is pressed until the server answers, so you can see which tag you hit (slide your finger off to cancel).
 - **Uploaders** see a 🔒 outline while one of their 3 slots is free. Clicking one of their marked tags opens a small menu: convert it to the other kind, or remove it.
 - When a slot kind is full, the server says so and nothing changes.
 

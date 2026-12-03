@@ -5,6 +5,16 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.5] - 2026-12-03
+
+Script only; the server is unchanged.
+
+### Changed
+- The dashed line is drawn only for empty outlines in **Mark tags**, lighter and sparser (6px dashes, 10px apart). Marked rows have their colour and no line.
+
+### Added
+- A tapped row is shaded while its icon is pressed and until the server answers, so a wrong row shows before the finger lifts. The shade is grey, so a yellow row does not turn green. Desktops get it too.
+
 ## [0.3.4] - 2026-12-03
 
 Script only; the server is unchanged.

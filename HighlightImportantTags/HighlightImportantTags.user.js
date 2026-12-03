@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.4
+// @version      0.3.5
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -57,12 +57,13 @@
   /** Space on each side of the dashed line between a tag and its icon. */
   const LEAD_GAP_PX = 4;
   /**
-   * Its dashes, as a mask over the line's colour: 12px long with round
-   * ends, 4px apart. `space` draws only whole dashes.
+   * Its dashes, as a mask over the line's colour: 6px long with round ends,
+   * 10px apart, so the line guides the eye without ruling the list.
+   * `space` draws only whole dashes.
    */
   const LEAD_DASHES =
     "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='2'%3E" +
-    "%3Crect x='2' width='12' height='2' rx='1'/%3E%3C/svg%3E\") 0 0 / 16px 2px space";
+    "%3Crect x='5' width='6' height='2' rx='1'/%3E%3C/svg%3E\") 0 0 / 16px 2px space";
   /** A line with no room for one dash is not drawn. */
   const LEAD_MIN_PX = 16;
 
@@ -82,6 +83,7 @@
       --hit-star-ink: #7a6400;
       --hit-lock-bg: var(--purple-1, #ece5f8);
       --hit-lock-ink: var(--purple-6, #9000df);
+      --hit-press: rgb(0 0 0 / 10%);
     }
     body[data-current-user-theme="dark"],
     body[data-current-user-theme="halloween_night"] {
@@ -89,12 +91,24 @@
       --hit-star-ink: var(--yellow-2, #ead084);
       --hit-lock-bg: var(--purple-8, #421765);
       --hit-lock-ink: var(--purple-3, #c797ff);
+      --hit-press: rgb(255 255 255 / 11%);
     }
     #tag-list li.hit-community,
     #tag-list li.hit-uploader { border-radius: 3px; }
     #tag-list li.hit-community { background: var(--hit-star-bg); }
     #tag-list li.hit-uploader { background: var(--hit-lock-bg); }
     #tag-list li.hit-open { flex-wrap: wrap; }
+    /*
+     * The row itself answers a tap: shaded while its icon is pressed, so a
+     * wrong row shows before the finger lifts (sliding off cancels), and
+     * while its change is on the way to the server. An inset shadow lies
+     * over any row colour and takes no room; grey, so a yellow row does not
+     * turn green. The icon gets it too, or its own background shows as a box.
+     */
+    #tag-list li:has(> button.hit-icon:active),
+    #tag-list li:has(> button.hit-icon:active) > .hit-icon,
+    #tag-list li.hit-busy,
+    #tag-list li.hit-busy > .hit-icon { box-shadow: inset 0 0 0 100vmax var(--hit-press); }
     /*
      * The icon sits over the right end of the row's first line, as tall as
      * that line, and takes no room, so no tag wraps and no row grows. Where
@@ -161,11 +175,12 @@
       #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
       /*
-       * A dashed line from the tag to its icon, which can be far away on a
-       * wide phone row. Part of the icon, so it shows and fades with it;
+       * In Mark tags, a sparse dashed line from each tag to its outline,
+       * which can be far away on a wide phone row. Marked rows have their
+       * colour instead. Part of the outline, so it shows and fades with it;
        * fitIcons() sets its length.
        */
-      #tag-list .hit-icon::after {
+      #tag-list .hit-add::after {
         content: "";
         position: absolute;
         top: 50%;
@@ -176,9 +191,10 @@
         background: var(--muted-text-color, #777892);
         -webkit-mask: ${LEAD_DASHES};
         mask: ${LEAD_DASHES};
+        opacity: 0.7;
         pointer-events: none;
       }
-      #tag-list li.hit-tight .hit-icon::after { content: none; }
+      #tag-list li.hit-tight .hit-add::after { content: none; }
       #tag-list h3.hit-mode-host { position: relative; }
       #tag-list .hit-mode {
         position: absolute;

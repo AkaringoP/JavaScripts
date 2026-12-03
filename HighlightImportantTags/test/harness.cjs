@@ -24,7 +24,8 @@ const NOW_S = Math.floor(Date.now() / 1000);
 /**
  * A backend that keeps the post's marks in the page and applies writes
  * without checking rules; tests queue `forced` answers for refusals
- * ({route, status, body}, or {route, timeout: true} for no answer).
+ * ({route, status, body}, or {route, timeout: true} for no answer) and set
+ * `delayMs` for a slow server.
  * Runs in the page.
  */
 function fakeBackend({state, store, answer, admin, history}) {
@@ -34,6 +35,7 @@ function fakeBackend({state, store, answer, admin, history}) {
     calls: [],
     forced: [],
     validToken: 'tok-1',
+    delayMs: 5,
     verifyAnswers: [],
     history,
     /** Answers to admin routes, by "METHOD /v1/admin/...": one, or a queue. */
@@ -97,7 +99,7 @@ function fakeBackend({state, store, answer, admin, history}) {
       if (res === 'timeout' || res.timeout) return req.ontimeout?.();
       if (res === 'error') return req.onerror?.();
       req.onload({status: res.status, responseText: JSON.stringify(res.body)});
-    }, 5);
+    }, backend.delayMs);
   };
 }
 

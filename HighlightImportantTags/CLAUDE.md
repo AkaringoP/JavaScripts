@@ -21,7 +21,8 @@ User-facing documentation: [README.md](README.md). The full design log is `TASK.
 ### Userscript
 
 - **Never change the tag list's layout.** Danbooru's desktop sidebar is a fixed 245px; anything that takes room in a row makes long tags wrap. Icons are `position: absolute` over the right end of the row's first line and as tall as that line (`height: 1lh`, line-height inherited); rows whose first line reaches the icon get `.hit-tight` (icon on hover only). Touch areas grow with a `::before`, never with the icon's size, and **only sideways**: rows touch and the next row's icon is drawn over this one, so a taller touch area takes taps meant for the row below (0.3.1 on phones). The read-side test checks that no row changes width or height; the write-side test that each icon's top, middle and bottom reach its own row.
-- **Phones (`hover: none`) draw a dashed line from the tag to its icon**: the icon's `::after` (so it shows and fades with the icon, `pointer-events: none`), 2px tall, the grey of the post counts under a mask of 12px rounded dashes 4px apart (`LEAD_DASHES`, `space`: whole dashes only), its length `--hit-lead` set by `fitIcons()` together with `.hit-tight` (no line there), after each draw and on resize. Screenshots end `(hover: none)`, so a picture of it needs the rules added back.
+- **Phones (`hover: none`) draw a dashed line from the tag to its empty outline** (so only in Mark tags; marked rows have their colour instead): the outline's `::after` (so it shows and fades with it, `pointer-events: none`), 2px tall, the grey of the post counts at 70% under a mask of 6px rounded dashes 10px apart (`LEAD_DASHES`, `space`: whole dashes only), its length `--hit-lead` set by `fitIcons()` together with `.hit-tight` (no line there), after each draw and on resize. Screenshots end `(hover: none)`, so a picture of it needs the rules added back.
+- **A tapped row is shaded** (`--hit-press`, an inset `box-shadow` on the row and its icon) while its icon is `:active` and while `.hit-busy`. Neutral grey (black or white at about 10%), never a hue: blue over the yellow row reads as green.
 - **Phones (`hover: none`) hide empty outlines** until **Mark tags** (in the first `h3` of `#tag-list`) is tapped; outlines on every row read as "all marked". A tapped row stays `:hover` on a phone, so hover reveals live in `@media (hover: hover)`.
 - **Colours**: community = highlighter yellow, uploader = purple, per theme (`body[data-current-user-theme="dark"|"halloween_night"]`). **No green or red**: the "highlight recently added tags" script and Danbooru's diffs use them for added and removed tags. Danbooru's palette variables do not change with the theme.
 - **Danbooru styles every `<button>`**; icon buttons reset it under `#tag-list`.
@@ -56,7 +57,7 @@ User-facing documentation: [README.md](README.md). The full design log is `TASK.
 | Path | What |
 |---|---|
 | `HighlightImportantTags.user.js` | The userscript |
-| `test/harness.cjs` | Serves `fixtures/*.html` as Danbooru pages, fakes `GM_*` and the backend, records DMail requests |
+| `test/harness.cjs` | Serves `fixtures/*.html` as Danbooru pages, fakes `GM_*` and the backend (`__backend.delayMs` for a slow one), records DMail requests |
 | `test/{read,write,admin}-side.test.cjs` | Playwright checks per phase |
 | `server/src/rules.ts` | Pure rules: tag checks, undo, history merge |
 | `server/src/store.ts` | Reads and writes in D1 |

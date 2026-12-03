@@ -444,7 +444,7 @@ function leader(page, tag) {
   });
 }
 
-test('on a phone, a dashed line joins each shown icon to its tag', async () => {
+test('on a phone in Mark tags, a dashed line joins each empty outline to its tag', async () => {
   const {page, context} = await openPost(browser, {
     viewer: ALICE,
     store: TOKEN,
@@ -453,11 +453,13 @@ test('on a phone, a dashed line joins each shown icon to its tag', async () => {
     state: state([['bow', 'community', 30]]),
   });
   const joined = {afterText: 4, beforeIcon: 4, tapReachesButton: false, shown: true};
-  assert.deepEqual(await leader(page, 'bow'), joined);
+  // A marked row's colour already joins it; an outline is hidden until Mark tags.
+  assert.equal(await leader(page, 'bow'), null);
   assert.equal((await leader(page, 'smile'))?.shown ?? false, false);
   await page.tap('#tag-list .hit-mode');
   await page.waitForTimeout(250);
   assert.deepEqual(await leader(page, 'smile'), joined);
+  assert.equal(await leader(page, 'bow'), null);
 
   // Narrower, until one tag just fits: the lines follow, and that row,
   // whose text now reaches its icon, has none.
@@ -472,9 +474,50 @@ test('on a phone, a dashed line joins each shown icon to its tag', async () => {
     window.dispatchEvent(new Event('resize'));
   });
   await page.waitForTimeout(300);
-  assert.deepEqual(await leader(page, 'bow'), joined);
+  assert.deepEqual(await leader(page, 'smile'), joined);
   assert.equal(await page.$eval('li[data-tag-name="striped_background"]', li => li.classList.contains('hit-tight')), true);
   assert.equal(await leader(page, 'striped_background'), null);
+  await context.close();
+});
+
+/** A row's tint: the inset shadow laid over it, or 'none'. */
+function tint(page, tag) {
+  return page.$eval(`li[data-tag-name="${tag}"]`, li => getComputedStyle(li).boxShadow);
+}
+
+test('a tapped row is tinted from the press until the server answers', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    mobile: true,
+    viewport: {width: 390, height: 844},
+    state: state([['bow', 'community', 30]]),
+  });
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  await page.evaluate(() => {
+    window.__backend.delayMs = 600;
+  });
+  assert.equal(await tint(page, 'smile'), 'none');
+  const at = await page.$eval('li[data-tag-name="smile"] button.hit-icon', b => {
+    b.scrollIntoView({block: 'center'});
+    const r = b.getBoundingClientRect();
+    return {x: r.left + r.width / 2, y: r.top + r.height / 2};
+  });
+  // Pressed: the row shows before the finger lifts.
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  assert.notEqual(await tint(page, 'smile'), 'none');
+  assert.equal(await tint(page, 'solo'), 'none');
+  // Let go: the row stays tinted while the server is asked, and only it.
+  await page.mouse.up();
+  await page.waitForTimeout(150);
+  assert.notEqual(await tint(page, 'smile'), 'none');
+  assert.equal(await tint(page, 'solo'), 'none');
+  assert.deepEqual(await writes(page), [{op: 'add', tag: 'smile', slot: 'community'}]);
+  await page.waitForTimeout(700);
+  assert.equal(await tint(page, 'smile'), 'none');
+  assert.equal(await page.$eval('li[data-tag-name="smile"]', li => li.classList.contains('hit-community')), true);
   await context.close();
 });
 
