@@ -123,6 +123,8 @@ import {
   getSettings,
   readSettings,
   readSyncState,
+  isSyncHintDismissed,
+  dismissSyncHint,
   restoreDailyCheckTime,
   saveSettings,
 } from './storage/settings';
@@ -137,11 +139,20 @@ import {
 } from './features/sync/cipher';
 import {
   forgetConnection,
+  isTokenShaped,
   readConnection,
   saveConnection,
   tombstoneTtl,
 } from './features/sync/connection';
 import {GitHubError, failureOf} from './features/sync/github';
+import {
+  connectAccount,
+  expiryOf,
+  readGitHubUser,
+} from './features/sync/connect';
+import {requestDeviceCode, waitForToken} from './features/sync/device-flow';
+import {syncErrorText, tokenExpiryText} from './features/sync/messages';
+import {openSyncDialog} from './features/sync/onboarding';
 import {isSyncDue, startSync, syncAccount} from './features/sync/run';
 import {
   checkKey,
@@ -209,6 +220,17 @@ window.addEventListener('pageshow', event => {
 // (test/harness.mjs). A production build drops this branch and debug.ts.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
+    connectAccount,
+    expiryOf,
+    readGitHubUser,
+    requestDeviceCode,
+    waitForToken,
+    syncErrorText,
+    tokenExpiryText,
+    openSyncDialog,
+    isTokenShaped,
+    isSyncHintDismissed,
+    dismissSyncHint,
     GitHubError,
     SyncFileError,
     forgetConnection,

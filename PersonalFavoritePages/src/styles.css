@@ -323,6 +323,114 @@
   font-size: 0.85em;
 }
 
+/* Sync through GitHub (feature E, E.6): its row in Settings, and the
+   window that turns it on. A row with a button is not a label, so it
+   keeps the default cursor. */
+.pfp-settings .pfp-sync-setting {
+  cursor: auto;
+}
+
+.pfp-settings .pfp-sync-setting button {
+  flex: none;
+}
+
+/* Notices about sync: an expiring token, the Backup import's hint. In
+   Danbooru's notice colours, like the memo band. */
+.pfp-sync-warning,
+.pfp-popover .pfp-popover-notice,
+.pfp-import-preview .pfp-sync-hint {
+  padding: 4px 8px;
+  border: 1px solid var(--notice-info-border-color);
+  border-radius: var(--pfp-radius);
+  background: var(--notice-info-background);
+  color: var(--text-color);
+}
+
+.pfp-popover .pfp-popover-notice {
+  margin: 0;
+  font-size: 0.85em;
+  white-space: normal;
+}
+
+.pfp-import-preview .pfp-sync-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pfp-sync-hint-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--pfp-gap);
+}
+
+.pfp-sync {
+  display: flex;
+  flex-direction: column;
+  gap: var(--pfp-gap);
+}
+
+.pfp-sync p,
+.pfp-sync ul {
+  margin: 0;
+}
+
+.pfp-sync-points {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 1.25em;
+  list-style: disc;
+}
+
+/* Its buttons sit in the dialog's own button row. */
+.pfp-sync-actions {
+  display: contents;
+}
+
+.pfp-sync .pfp-sync-note {
+  color: var(--muted-text-color);
+  font-size: 0.85em;
+}
+
+.pfp-sync .pfp-sync-code {
+  padding: 8px;
+  border: 1px dashed var(--default-border-color);
+  border-radius: var(--pfp-radius);
+  font-family: monospace;
+  font-size: 1.6em;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  text-align: center;
+  user-select: all;
+}
+
+/* The way not taken: a button that reads as a link. */
+.pfp-dialog .pfp-link-button,
+.pfp-dialog .pfp-link-button:not(:disabled):hover,
+.pfp-dialog .pfp-link-button:not(:disabled):active {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--link-color);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pfp-dialog .pfp-link-button:not(:disabled):hover {
+  color: var(--link-hover-color);
+}
+
+/* A link in the dialog's button row, drawn as Danbooru's button. */
+.pfp-dialog a.pfp-button-link {
+  text-decoration: none;
+}
+
 /* Export's storage protection line, apart from the export itself. */
 .pfp-storage-line {
   margin: 0;

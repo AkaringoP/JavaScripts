@@ -7,6 +7,7 @@ import {
   SETTINGS_KEY,
   SORT_MODES,
   STORE_SETTINGS,
+  SYNC_HINT_KEY,
   SYNC_INTERVAL_MS,
   SYNC_LEASE_MS,
   type DailyCheckKind,
@@ -266,5 +267,26 @@ export function finishSync(
 export function forgetSyncState(userId: UserId): Promise<void> {
   return withStore(STORE_SETTINGS, 'readwrite', async store => {
     await requestToPromise(store.delete(syncKey(userId)));
+  });
+}
+
+const hintKey = (userId: UserId) => `${SYNC_HINT_KEY}:${userId}`;
+
+/**
+ * @param userId
+ * @return Whether the account's hint to turn sync on, shown when its
+ *     Backup is imported, was dismissed on this browser (E.6).
+ */
+export async function isSyncHintDismissed(userId: UserId): Promise<boolean> {
+  const row = await withStore(STORE_SETTINGS, 'readonly', store =>
+    requestToPromise(store.get(hintKey(userId))),
+  );
+  return row?.value === true;
+}
+
+/** Dismisses that hint for the account, on this browser. */
+export function dismissSyncHint(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    await requestToPromise(store.put({key: hintKey(userId), value: true}));
   });
 }

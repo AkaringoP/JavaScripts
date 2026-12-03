@@ -4,10 +4,12 @@
 // is put back and a toast says why.
 import {LOG_PREFIX, PAGE_SIZES} from '../config';
 import type {PageSize, Settings} from '../config';
+import {getCurrentUser} from '../model/user';
 import {app, notifyPagesChanged} from '../registry';
 import {saveSettings} from '../storage/settings';
 import {describeError, makeElement} from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {makeSyncSection} from './sync/settings-section';
 
 type Switch = 'showMemoBand' | 'showTagFlags' | 'quickSave' | 'openLatest';
 
@@ -119,6 +121,7 @@ export function makeSettingsPanel(): HTMLElement {
     ),
   );
   rows.value = String(app.settings.pageSize);
+  const user = getCurrentUser();
   return makeElement('div', {className: 'pfp-settings'}, [
     ...switches,
     settingRow(
@@ -126,6 +129,7 @@ export function makeSettingsPanel(): HTMLElement {
       'How many saved pages each page of this list shows.',
       rows,
     ),
+    ...(user ? [makeSyncSection(user)] : []),
     makeElement('p', {
       className: 'pfp-settings-footer',
       text: 'Changes are saved at once, in this browser.',

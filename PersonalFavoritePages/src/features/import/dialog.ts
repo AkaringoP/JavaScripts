@@ -9,12 +9,15 @@ import {
 import {isActive, PageRecord} from '../../model/record';
 import {toSitePath} from '../../model/url';
 import type {User} from '../../model/user';
-import {notifyPagesChanged} from '../../registry';
+import {notifyPagesChanged, overlays} from '../../registry';
 import {listAllRecords} from '../../storage/pages';
+import {dismissSyncHint, isSyncHintDismissed} from '../../storage/settings';
 import {describeError, isOverlayOpen, makeElement} from '../../ui/dom';
 import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
+import {syncTokenFor} from '../sync/connection';
+import {openSyncDialog} from '../sync/onboarding';
 import {applyImport} from './apply';
 import {parseImport, readImportFile, ReadImport} from './parse';
 import {ImportPlan, planAdd, planSync, savedAfter, SyncPlan} from './plan';
@@ -109,6 +112,55 @@ export function openImportDialog(user: User, file: File | null = null) {
     checked: true,
     onchange: update,
   });
+  // Importing this account's own Backup by hand is what sync does (feature
+  // E, E.6): said with the preview until it is dismissed for the account.
+  let hintDismissed = true;
+  const syncHint = makeElement(
+    'div',
+    {className: 'pfp-sync-hint', role: 'note', hidden: true},
+    [
+      makeElement('p', {
+        text:
+          'Sync through GitHub keeps this list the same on your devices, ' +
+          'with no exporting and importing.',
+      }),
+      makeElement('span', {className: 'pfp-sync-hint-buttons'}, [
+        makeElement('button', {
+          type: 'button',
+          text: 'Turn on sync…',
+          onclick: () => {
+            overlays.dialogClose?.();
+            openSyncDialog(user);
+          },
+        }),
+        makeElement('button', {
+          type: 'button',
+          className: 'pfp-link-button',
+          text: "Don't show again",
+          onclick: () => {
+            hintDismissed = true;
+            syncHint.hidden = true;
+            dismissSyncHint(user.id).catch(err =>
+              console.warn(LOG_PREFIX, err),
+            );
+          },
+        }),
+      ]),
+    ],
+  );
+  const showHint = () => {
+    syncHint.hidden =
+      hintDismissed ||
+      parsed?.mode !== 'sync' ||
+      Boolean(syncTokenFor(user.id));
+  };
+  isSyncHintDismissed(user.id).then(
+    dismissed => {
+      hintDismissed = dismissed;
+      showHint();
+    },
+    err => console.warn(LOG_PREFIX, err),
+  );
   const applyButton = makeElement('button', {
     type: 'button',
     className: 'button-primary',
@@ -206,7 +258,7 @@ export function openImportDialog(user: User, file: File | null = null) {
           ),
         );
       }
-      nodes.push(countsLine, limitLine);
+      nodes.push(countsLine, limitLine, syncHint);
       if (removed.length) {
         nodes.push(
           line(
@@ -278,6 +330,7 @@ export function openImportDialog(user: User, file: File | null = null) {
       );
     }
     preview.replaceChildren(...nodes);
+    showHint();
     update();
   }
 

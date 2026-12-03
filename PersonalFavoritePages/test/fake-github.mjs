@@ -8,14 +8,22 @@
  * - If-None-Match answers 304 when nothing changed; If-Match on a PATCH is
  *   a 400, whatever the ETag;
  * - the list comes 100 at a time (`per_page`, `page`) with a Link header
- *   while more follow.
+ *   while more follow;
+ * - GET /user names the account, with the headers `userHeaders` holds (a
+ *   classic token's `X-OAuth-Scopes`, an expiry);
+ * - the device flow on github.com (E.6): a code, then each poll takes the
+ *   next of `polls` ('pending', 'slow_down', 'denied', 'expired', or
+ *   'token' when they run out), answered 200 as GitHub does.
  */
 
 export const TOKEN = 'gho_testtoken';
 export const TRUNCATE_AT = 921600;
 const API = 'https://api.github.com';
 const RAW = 'https://gist.githubusercontent.com';
-const OWNER = 'tester';
+const SITE = 'https://github.com';
+export const OWNER = 'tester';
+export const USER_CODE = 'WDJB-MJHT';
+const DEVICE_CODE = 'device-code-1';
 
 /** @return {!Object} A JSON answer. */
 const json = (status, body, headers = {}) => ({status, body, headers});
@@ -33,6 +41,12 @@ export class FakeGitHub {
     this.failures = [];
     /** Every request, as the harness recorded it. */
     this.seen = [];
+    /** Headers on GET /user. */
+    this.userHeaders = {};
+    /** The device flow's answers to come, one per poll. */
+    this.polls = [];
+    /** The forms posted to the device flow, in order. */
+    this.forms = [];
     this.handle = this.handle.bind(this);
   }
 
@@ -91,12 +105,16 @@ export class FakeGitHub {
     if (this.failures.length) return this.failures.shift();
     const url = new URL(request.url);
     if (url.origin === RAW) return this.raw(url);
+    if (url.origin === SITE) return this.deviceFlow(url, request);
     if (url.origin !== API) return json(404, {message: 'Not Found'});
     if (request.headers.Authorization !== `Bearer ${TOKEN}`) {
       return json(401, {message: 'Bad credentials'});
     }
     const body = request.data ? JSON.parse(request.data) : undefined;
     const path = url.pathname;
+    if (path === '/user' && request.method === 'GET') {
+      return json(200, {login: OWNER, id: 7}, this.userHeaders);
+    }
     if (path === '/gists' && request.method === 'POST') {
       const id = this.seed({description: body.description,
         files: Object.fromEntries(Object.entries(body.files)
@@ -142,6 +160,41 @@ export class FakeGitHub {
       return {status: 204};
     }
     return json(404, {message: 'Not Found'});
+  }
+
+  /** github.com's device flow: form posts answered as JSON. */
+  deviceFlow(url, request) {
+    if (request.method !== 'POST' ||
+      request.headers.Accept !== 'application/json') {
+      return {status: 404, body: 'Not Found'};
+    }
+    const form = Object.fromEntries(new URLSearchParams(request.data ?? ''));
+    this.forms.push({path: url.pathname, form});
+    if (form.client_id !== 'Ov23li2cAXb9MJ4xGiwu') {
+      return json(200, {error: 'incorrect_client_credentials'});
+    }
+    if (url.pathname === '/login/device/code') {
+      return json(200, {device_code: DEVICE_CODE, user_code: USER_CODE,
+        verification_uri: `${SITE}/login/device`, expires_in: 899,
+        interval: 5});
+    }
+    if (url.pathname === '/login/oauth/access_token') {
+      if (form.device_code !== DEVICE_CODE || form.grant_type !==
+        'urn:ietf:params:oauth:grant-type:device_code') {
+        return json(200, {error: 'bad_verification_code'});
+      }
+      const next = this.polls.shift() ?? 'token';
+      if (next === 'token') {
+        return json(200, {access_token: TOKEN, token_type: 'bearer',
+          scope: 'gist'});
+      }
+      const error = {pending: 'authorization_pending',
+        slow_down: 'slow_down', denied: 'access_denied',
+        expired: 'expired_token'}[next];
+      return json(200, next === 'slow_down' ? {error, interval: 10} :
+        {error});
+    }
+    return {status: 404, body: 'Not Found'};
   }
 
   /** A raw file: any revision's address gives the file as it is now. */

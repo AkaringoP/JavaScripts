@@ -38,6 +38,7 @@ import {makeIcon} from '../ui/icons';
 import {makeNewChip, makeStatusChips} from '../ui/status';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
 import {checkWatches} from './watch-check';
+import {tokenExpiryText} from './sync/messages';
 import {
   cachedArtistNames,
   isPlainClick,
@@ -159,6 +160,8 @@ function renderPopover(
     onfocusin: () => filterInput.focus(),
   });
   const message = makeElement('p', {className: 'pfp-popover-message'});
+  // Sync's token runs out within the week (feature E, E.6).
+  const expiry = tokenExpiryText(user.id);
   const manage = makeElement('a', {
     className: 'pfp-popover-manage',
     href: LIST_PATH,
@@ -189,6 +192,15 @@ function renderPopover(
       },
     },
     [
+      ...(expiry
+        ? [
+            makeElement('p', {
+              className: 'pfp-popover-notice',
+              role: 'status',
+              text: expiry,
+            }),
+          ]
+        : []),
       makeElement('div', {className: 'pfp-popover-bar'}, [
         filterInput,
         sortSelect,

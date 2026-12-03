@@ -553,3 +553,28 @@ export const SYNC_LEASE_MS = 2 * 60 * 1000;
 /** Another tab is syncing: try again after this, this many times. */
 export const SYNC_BUSY_RETRY_MS = 15 * 1000;
 export const SYNC_BUSY_RETRIES = 8;
+/**
+ * Connecting (feature E, E.6): GitHub's device flow for the OAuth app
+ * "PFP Sync" (E.0a; the client id is public, there is no secret), the
+ * pages a person opens, and the token pages filled in for the fallback.
+ * E.0 found both token pages fill in the Gists permission; neither fills
+ * in an expiry (30 days by default).
+ */
+export const GITHUB_CLIENT_ID = 'Ov23li2cAXb9MJ4xGiwu';
+export const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code';
+export const GITHUB_ACCESS_TOKEN_URL =
+  'https://github.com/login/oauth/access_token';
+export const GITHUB_DEVICE_PAGE = 'https://github.com/login/device';
+export const GITHUB_TOKEN_PAGE =
+  'https://github.com/settings/personal-access-tokens/new' +
+  '?name=Danbooru+Favorite+Pages+sync' +
+  '&description=Sync+for+the+Personal+Favorite+Pages+userscript&gists=write';
+export const GITHUB_CLASSIC_TOKEN_PAGE =
+  'https://github.com/settings/tokens/new?scopes=gist' +
+  '&description=Danbooru+Favorite+Pages+sync';
+/** The longest a device code is waited for (GitHub's own is 15 min). */
+export const DEVICE_FLOW_MAX_MS = 15 * 60 * 1000;
+/** A token that expires within this is pointed out. */
+export const SYNC_EXPIRY_NOTICE_MS = 7 * 24 * 60 * 60 * 1000;
+/** The settings row key that a sync hint was dismissed for an account. */
+export const SYNC_HINT_KEY = 'syncHintDismissed';

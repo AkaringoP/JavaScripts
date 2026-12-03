@@ -16,10 +16,19 @@ export type SyncConnection = {
   token: string;
   /** The Danbooru account ids sync is on for. */
   accounts: number[];
+  /** The GitHub account, for the Settings tab ('' when unknown). */
+  login: string;
+  /** When the token stops working (ms since the epoch); 0 for never. */
+  expiresAt: number;
 };
 
 /** Any of GitHub's token formats: letters, digits and underscores only. */
 const TOKEN_SHAPE = /^\w{4,255}$/;
+
+/** @return Whether the text can be a token (and sent in a header). */
+export function isTokenShaped(text: string): boolean {
+  return TOKEN_SHAPE.test(text);
+}
 
 /** @return The connection; null when there is none or it is malformed. */
 export function readConnection(): SyncConnection | null {
@@ -27,8 +36,8 @@ export function readConnection(): SyncConnection | null {
   if (typeof GM_getValue !== 'function') return null;
   const value: unknown = GM_getValue(SYNC_CONNECTION_VALUE, null);
   if (!value || typeof value !== 'object') return null;
-  const {token, accounts} = value as Record<string, unknown>;
-  if (typeof token !== 'string' || !TOKEN_SHAPE.test(token)) return null;
+  const {token, accounts, login, expiresAt} = value as Record<string, unknown>;
+  if (typeof token !== 'string' || !isTokenShaped(token)) return null;
   return {
     token,
     accounts: Array.isArray(accounts)
@@ -36,13 +45,23 @@ export function readConnection(): SyncConnection | null {
           (id): id is number => Number.isSafeInteger(id) && id > 0,
         )
       : [],
+    login: typeof login === 'string' ? login.slice(0, 100) : '',
+    expiresAt:
+      typeof expiresAt === 'number' && Number.isFinite(expiresAt)
+        ? expiresAt
+        : 0,
   };
 }
 
-export function saveConnection(connection: SyncConnection): void {
+export function saveConnection(
+  connection: Pick<SyncConnection, 'token' | 'accounts'> &
+    Partial<SyncConnection>,
+): void {
   GM_setValue(SYNC_CONNECTION_VALUE, {
     token: connection.token,
     accounts: [...new Set(connection.accounts)],
+    login: connection.login ?? '',
+    expiresAt: connection.expiresAt ?? 0,
   });
 }
 
