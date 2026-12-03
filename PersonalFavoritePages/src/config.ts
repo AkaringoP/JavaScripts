@@ -53,6 +53,14 @@ export const WATCH_START_SAMPLE = 20;
 export const SORT_STEP = 1000;
 /** Tombstones older than this are purged (PLAN D1-6). */
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * An account synced through GitHub keeps them a year (feature E, E.5),
+ * so a removal reaches a device that was away for months. Every synced
+ * device purges at this same age, or one would write back what another
+ * purged, sync after sync. A device whose last sync is older asks before
+ * merging (`stale`).
+ */
+export const SYNC_TOMBSTONE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 /** A fixed hotkey: the physical key and whether Shift is held. */
 export interface Hotkey {

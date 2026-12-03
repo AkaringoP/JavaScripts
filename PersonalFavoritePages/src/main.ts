@@ -139,6 +139,7 @@ import {
   forgetConnection,
   readConnection,
   saveConnection,
+  tombstoneTtl,
 } from './features/sync/connection';
 import {GitHubError, failureOf} from './features/sync/github';
 import {isSyncDue, startSync, syncAccount} from './features/sync/run';
@@ -215,6 +216,7 @@ if (import.meta.env.MODE === 'test') {
     readConnection,
     saveConnection,
     startSync,
+    tombstoneTtl,
     syncAccount,
     checkKey,
     createGist,

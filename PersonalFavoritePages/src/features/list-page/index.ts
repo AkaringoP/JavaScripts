@@ -13,6 +13,7 @@ import type {Hotkey} from '../../config';
 import type {User} from '../../model/user';
 import {app, overlayClosers, stateRefreshers} from '../../registry';
 import {purgeTombstones} from '../../storage/pages';
+import {tombstoneTtl} from '../sync/connection';
 import {makeElement} from '../../ui/dom';
 import {isHotkeyEvent, matchesHotkey} from '../../ui/keys';
 import {openExportDialog} from '../export';
@@ -76,7 +77,7 @@ export async function initListPage(user: User | null): Promise<void> {
     });
     // Back / Forward between list pages (see goToPage).
     window.addEventListener('popstate', view.showPageFromUrl);
-    purgeTombstones(user.id).catch(err =>
+    purgeTombstones(user.id, tombstoneTtl(user.id)).catch(err =>
       console.warn(LOG_PREFIX, 'tombstone purge failed', err),
     );
     // The day's checks first, so a wiki page moved on to a new tag is

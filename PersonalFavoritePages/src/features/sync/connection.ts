@@ -5,7 +5,11 @@
 // sync was turned on for it, so logging in to another account here sends
 // nothing of it.
 import {GM_deleteValue, GM_getValue, GM_setValue} from '$';
-import {SYNC_CONNECTION_VALUE} from '../../config';
+import {
+  SYNC_CONNECTION_VALUE,
+  SYNC_TOMBSTONE_TTL_MS,
+  TOMBSTONE_TTL_MS,
+} from '../../config';
 import type {UserId} from '../../model/user';
 
 export type SyncConnection = {
@@ -44,6 +48,11 @@ export function saveConnection(connection: SyncConnection): void {
 
 export function forgetConnection(): void {
   GM_deleteValue(SYNC_CONNECTION_VALUE);
+}
+
+/** @return How long the account's tombstones are kept on this device. */
+export function tombstoneTtl(userId: UserId): number {
+  return syncTokenFor(userId) ? SYNC_TOMBSTONE_TTL_MS : TOMBSTONE_TTL_MS;
 }
 
 /** @return The token when sync is on for the account, else null. */

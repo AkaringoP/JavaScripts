@@ -13,7 +13,7 @@
 // - The key Gist is read first (with its ETag), as an account's file name
 //   comes from the key. A file that does not open is never overwritten:
 //   the sync stops with the reason.
-import {FULL_ERROR, LOG_PREFIX} from '../../config';
+import {FULL_ERROR, LOG_PREFIX, SYNC_TOMBSTONE_TTL_MS} from '../../config';
 import {
   SYNC_BUSY_RETRIES,
   SYNC_BUSY_RETRY_MS,
@@ -24,7 +24,12 @@ import {
 import type {User} from '../../model/user';
 import {notifyPagesChanged} from '../../registry';
 import {pageWriteListeners} from '../../storage/db';
-import {listAllRecords} from '../../storage/pages';
+import {isActive} from '../../model/record';
+import {
+  deletePages,
+  listAllRecords,
+  purgeTombstones,
+} from '../../storage/pages';
 import {claimSync, finishSync, type SyncState} from '../../storage/settings';
 import {exportData} from '../export';
 import {applyImport} from '../import/apply';
@@ -49,12 +54,21 @@ export type SyncReason = 'open' | 'change' | 'now';
  * a SyncFileError's problem, 'keyGone' (the key Gist was deleted: the
  * user chooses), 'unreadable' (the file is no Sync export of this
  * account), 'full' (merging would pass ENTRY_LIMIT), 'error' (anything
- * else).
+ * else), 'stale' (this device's last sync is older than the tombstones
+ * are kept: the user chooses how to merge).
  */
 export type SyncError = string;
 
+/**
+ * How a device away longer than SYNC_TOMBSTONE_TTL_MS merges, once the
+ * user chose: 'merge' as any other sync (pages removed elsewhere that long
+ * ago come back), or 'drop': pages here the file no longer has, unchanged
+ * since this device's last sync, were removed elsewhere and go here too.
+ */
+export type StaleChoice = 'merge' | 'drop';
+
 /** Errors that wait for the user (reconnect, choose) before trying again. */
-const WAITS_FOR_USER = new Set(['auth', 'permission', 'keyGone']);
+const WAITS_FOR_USER = new Set(['auth', 'permission', 'keyGone', 'stale']);
 
 export type SyncOutcome =
   | {state: 'off'}
@@ -168,6 +182,8 @@ async function syncClaimed(
   user: User,
   token: string,
   key: SyncKey,
+  last: SyncState,
+  stale: StaleChoice | undefined,
 ): Promise<{wrote: boolean; counts: Record<string, number>; hash: string}> {
   // The key first: a file's name comes from the key, so with an old key
   // the device would look for another file.
@@ -185,10 +201,33 @@ async function syncClaimed(
     if (!parsed.ok || parsed.mode !== 'sync') {
       throw new SyncStop('unreadable');
     }
+    // Away longer than removals are kept: the file may lack pages removed
+    // elsewhere whose tombstones are gone, and merging would bring them
+    // back. The user chooses.
+    const away = last.syncedAt > 0 && Date.now() - last.syncedAt;
+    if (away && away > SYNC_TOMBSTONE_TTL_MS && !stale) {
+      throw new SyncStop('stale');
+    }
     counts = await applyImport(user, parsed, {
       includeMemos: true,
       skip: new Set(),
     });
+    if (stale === 'drop') {
+      const inFile = new Set(parsed.pages.flatMap(page => [page.id, page.url]));
+      const gone = (await listAllRecords(user.id)).filter(
+        record =>
+          isActive(record) &&
+          record.updatedAt <= last.syncedAt &&
+          !inFile.has(record.id) &&
+          !inFile.has(record.url),
+      );
+      counts.removed =
+        (counts.removed ?? 0) +
+        (await deletePages(
+          user.id,
+          gone.map(record => record.id),
+        ));
+    }
     if ((counts.added ?? 0) + (counts.updated ?? 0) + (counts.removed ?? 0)) {
       notifyPagesChanged();
     }
@@ -196,6 +235,9 @@ async function syncClaimed(
       JSON.stringify((JSON.parse(text) as {pages: unknown}).pages),
     );
   }
+  // Every synced device purges at the same age before it writes, so none
+  // writes back what another purged.
+  await purgeTombstones(user.id, SYNC_TOMBSTONE_TTL_MS);
   const local = await localList(user);
   if (local.hash === fileHash) return {wrote: false, counts, hash: local.hash};
   await place.store.write(await seal(place.key, user.id, local.text));
@@ -220,10 +262,12 @@ function stopOf(err: unknown): SyncStop {
  * Syncs the account once, if sync is on for it and a sync is due.
  * @param user
  * @param reason
+ * @param options `stale`: the user's choice for a device away too long.
  */
 export async function syncAccount(
   user: User,
   reason: SyncReason,
+  options: {stale?: StaleChoice} = {},
 ): Promise<SyncOutcome> {
   const token = syncTokenFor(user.id);
   const key = readLocalKey();
@@ -236,7 +280,7 @@ export async function syncAccount(
     return {state: 'skipped', why: claimed};
   }
   try {
-    const done = await syncClaimed(user, token, key);
+    const done = await syncClaimed(user, token, key, claimed, options.stale);
     await finishSync(user.id, {
       hash: done.hash,
       syncedAt: Date.now(),
