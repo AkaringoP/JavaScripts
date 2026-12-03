@@ -385,15 +385,31 @@ export function openSyncSpike(user: User): void {
         return `${answer.status} in ${answer.ms} ms`;
       });
     }
-    await step('PATCH If-Match wrong etag', async () => {
-      const answer = await api(
-        token,
-        'PATCH',
-        `/gists/${id}`,
-        {files: {[GIST_FILE]: {content: JSON.stringify({step: 'if-match'})}}},
-        {'If-Match': '"0000"'},
-      );
-      return `${answer.status} (412 = conditional writes work)`;
+    await step('PATCH If-Match', async () => {
+      const said = (answer: Answer) =>
+        `${answer.status} ${String(parse(answer).message ?? '').slice(0, 80)}`;
+      const edit = (label: string, etag: string) =>
+        api(
+          token,
+          'PATCH',
+          `/gists/${id}`,
+          {files: {[GIST_FILE]: {content: JSON.stringify({step: label})}}},
+          {'If-Match': etag},
+        );
+      const current = headerOf(await api(token, 'GET', `/gists/${id}`), 'ETag');
+      const strong = current.replace(/^W\//, '');
+      const results = [
+        `etag ${current.startsWith('W/') ? 'weak' : 'strong'}`,
+        `wrong: ${said(await edit('wrong', '"0000"'))}`,
+        `current: ${said(await edit('current', current))}`,
+      ];
+      if (strong !== current) {
+        const again = headerOf(await api(token, 'GET', `/gists/${id}`), 'ETag');
+        results.push(
+          `current without W/: ${said(await edit('strong', again.replace(/^W\//, '')))}`,
+        );
+      }
+      return `${results.join('; ')} (wrong refused + current 200 = conditional writes work)`;
     });
     await step('GET If-None-Match', async () => {
       const first = await api(token, 'GET', `/gists/${id}`);
