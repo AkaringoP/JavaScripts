@@ -415,6 +415,78 @@ test('on a phone, a row left hovered by a tap shows no outline outside Mark tags
   await context.close();
 });
 
+/**
+ * The dotted line before a row's icon: where it starts and ends against the
+ * tag's first line and the icon, and what a tap on its middle reaches.
+ */
+function leader(page, tag) {
+  return page.$eval(`li[data-tag-name="${tag}"]`, li => {
+    const icon = li.querySelector(':scope > .hit-icon');
+    const after = getComputedStyle(icon, '::after');
+    const width = parseFloat(after.width);
+    if (after.content === 'none' || after.borderTopStyle !== 'dotted' || !(width > 0)) return null;
+    const box = icon.getBoundingClientRect();
+    const end = box.right - parseFloat(after.right);
+    const start = end - width;
+    const range = document.createRange();
+    range.selectNodeContents(li.querySelector('a.search-tag').parentElement);
+    const rects = [...range.getClientRects()].filter(r => r.width > 0);
+    const top = Math.min(...rects.map(r => r.top));
+    const textEnd = Math.max(...rects.filter(r => r.top < top + 4).map(r => r.right));
+    const y = box.top + box.height / 2;
+    return {
+      afterText: Math.round(start - textEnd),
+      beforeIcon: Math.round(box.left - end),
+      tapReachesButton: Boolean(document.elementFromPoint((start + end) / 2, y)?.closest('button')),
+      shown: getComputedStyle(icon).opacity !== '0',
+    };
+  });
+}
+
+test('on a phone, a dotted line joins each shown icon to its tag', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    mobile: true,
+    viewport: {width: 390, height: 844},
+    state: state([['bow', 'community', 30]]),
+  });
+  const joined = {afterText: 4, beforeIcon: 4, tapReachesButton: false, shown: true};
+  assert.deepEqual(await leader(page, 'bow'), joined);
+  assert.equal((await leader(page, 'smile'))?.shown ?? false, false);
+  await page.tap('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await leader(page, 'smile'), joined);
+
+  // Narrower, until one tag just fits: the lines follow, and that row,
+  // whose text now reaches its icon, has none.
+  await page.evaluate(() => {
+    const sidebar = document.getElementById('sidebar');
+    const text = document.querySelector('li[data-tag-name="striped_background"] a.search-tag').parentElement;
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const end = Math.max(...[...range.getClientRects()].map(r => r.right));
+    const width = Math.ceil(end - sidebar.getBoundingClientRect().left) + 4;
+    Object.assign(sidebar.style, {width: `${width}px`, minWidth: `${width}px`, maxWidth: `${width}px`});
+    window.dispatchEvent(new Event('resize'));
+  });
+  await page.waitForTimeout(300);
+  assert.deepEqual(await leader(page, 'bow'), joined);
+  assert.equal(await page.$eval('li[data-tag-name="striped_background"]', li => li.classList.contains('hit-tight')), true);
+  assert.equal(await leader(page, 'striped_background'), null);
+  await context.close();
+});
+
+test('on a desktop, no dotted line is drawn', async () => {
+  const {page, context} = await openPost(browser, {
+    viewer: ALICE,
+    store: TOKEN,
+    state: state([['bow', 'community', 30]]),
+  });
+  assert.equal(await leader(page, 'bow'), null);
+  await context.close();
+});
+
 test('on a desktop, the Mark tags switch is not shown', async () => {
   const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
   assert.equal(await page.$eval('#tag-list .hit-mode', e => getComputedStyle(e).display), 'none');

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.2
+// @version      0.3.3
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -54,6 +54,10 @@
   /** Waits before asking the backend again with the same DMail. */
   const VERIFY_RETRY_MS = [2000, 5000, 15000];
   const TOAST_MS = 5000;
+  /** Space on each side of the dotted line between a tag and its icon. */
+  const LEAD_GAP_PX = 4;
+  /** A shorter line is not drawn. */
+  const LEAD_MIN_PX = 8;
 
   /**
    * Danbooru's palette variables do not change with the theme, so each
@@ -149,6 +153,21 @@
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
       #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
+      /*
+       * A dotted line from the tag to its icon, which can be far away on a
+       * wide phone row. Part of the icon, so it shows and fades with it;
+       * fitIcons() sets its length.
+       */
+      #tag-list .hit-icon::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        right: calc(100% + ${LEAD_GAP_PX}px);
+        width: var(--hit-lead, 0px);
+        border-top: 1px dotted var(--muted-text-color, #777892);
+        pointer-events: none;
+      }
+      #tag-list li.hit-tight .hit-icon::after { content: none; }
       #tag-list h3.hit-mode-host { position: relative; }
       #tag-list .hit-mode {
         position: absolute;
@@ -1105,10 +1124,12 @@
   }
 
   /**
-   * Marks rows whose first line runs into the icon, so the icon there shows
-   * only on hover instead of covering the end of the tag.
+   * Fits each icon to its row's first line: rows whose text runs into the
+   * icon get .hit-tight, so the icon there shows only on hover instead of
+   * covering the end of the tag; the others get the length of the dotted
+   * line between the tag and the icon (drawn on phones).
    */
-  function markTight() {
+  function fitIcons() {
     for (const li of document.querySelectorAll('#tag-list li[data-tag-name]')) {
       const icon = li.querySelector(':scope > .hit-icon');
       const text = li.querySelector('a.search-tag')?.parentElement;
@@ -1126,6 +1147,8 @@
       );
       const iconStart = icon.getBoundingClientRect().left;
       li.classList.toggle('hit-tight', firstLineEnd > iconStart - 2);
+      const lead = iconStart - firstLineEnd - 2 * LEAD_GAP_PX;
+      icon.style.setProperty('--hit-lead', `${lead >= LEAD_MIN_PX ? lead : 0}px`);
     }
   }
 
@@ -1218,7 +1241,7 @@
     }
     tagList.classList.toggle('hit-editing', page.editing);
     if (canWrite()) modeSwitch(tagList);
-    markTight();
+    fitIcons();
   }
 
   // ---------------------------------------------------------------------
@@ -1777,7 +1800,7 @@
     let resizeTimer = 0;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(markTight, 150);
+      resizeTimer = setTimeout(fitIcons, 150);
     });
   }
 
