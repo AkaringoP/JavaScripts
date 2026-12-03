@@ -170,7 +170,7 @@ describe('overview and user detail', () => {
     await add('a', 20, 'community', NOW - 8 * 86400);
     await db
       .prepare(
-        "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (20, 'ok', 'h', ?), (21, 'ok', 'h', ?)",
+        "INSERT INTO auth_events (user_id, outcome, ip_hash, net_hash, created_at) VALUES (20, 'ok', 'h', 'h', ?), (21, 'ok', 'h', 'h', ?)",
       )
       .bind(NOW - 8 * 86400, NOW)
       .run();
@@ -188,6 +188,24 @@ describe('overview and user detail', () => {
       })
     ).body;
     expect(empty.daily).toEqual([]);
+  });
+
+  it("counts a user's removals without the marks their adds pruned", async () => {
+    await add('a', 30, 'community', NOW - 1000);
+    await addMark(db, {
+      post: {...post, tags: new Set(['b'])},
+      tag: 'b',
+      slot: 'community',
+      userId: 20,
+      now: NOW - 100,
+    });
+    const u = (await call('GET', '/users/20')).body;
+    expect(u.counts).toMatchObject({
+      events: 2,
+      adds: 1,
+      removes: 0,
+      others_removed: 0,
+    });
   });
 
   it("lists a user's latest changes first", async () => {
@@ -361,6 +379,33 @@ describe('revert', () => {
     });
     expect(preview.status).toBe(200);
     expect((preview.body.items as unknown[]).length).toBe(60);
+  });
+
+  it('frees the slots first, so a removed mark fits again', async () => {
+    for (const tag of 'a b c d e f g'.split(' ')) {
+      await add(tag, 20, 'community', NOW - 1000);
+    }
+    await removeMark(db, {
+      postId: 1,
+      tag: 'a',
+      userId: 30,
+      isAdmin: false,
+      now: NOW - 100,
+    });
+    await add('h', 30, 'community', NOW - 90);
+    const res = (
+      await call('POST', '/reverts', {user_id: 30, since: NOW - 500})
+    ).body;
+    expect(
+      (res.items as Array<{tag: string; outcome: string}>).map(i => [
+        i.tag,
+        i.outcome,
+      ]),
+    ).toEqual([
+      ['a', 'reverted'],
+      ['h', 'reverted'],
+    ]);
+    expect((await tags()).map(t => t[0])).toEqual('a b c d e f g'.split(' '));
   });
 
   it('reports a mark that no longer fits, and leaves it as it is', async () => {

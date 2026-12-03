@@ -14,14 +14,16 @@ Fixes from the security and performance review. Needs the server's migration `00
 - The verification dialog and DMail say the DMail is moved to your deleted DMails, and that Danbooru emails a copy to users with DMail emails on. The deletion is sent so that it finishes even if the tab closes.
 - Runs on `https://` pages only, and never sends cookies to the server.
 - Answers other than the post's marks (history, admin pages, reverts) are checked before they are drawn; a malformed one shows "could not be read". A revert stops on an answer without a valid cursor.
-- The verify button and the admin buttons ignore clicks made by other scripts in the page.
+- The verify button, the admin buttons and the block form ignore clicks and submits made by other scripts in the page.
+- A revert tries the marks that did not fit their slots once more at the end.
 
 ### Server
-- Limits hold for requests sent at the same moment; write requests are limited to 30 a minute per user, refused ones included; a tag name is checked, and an already marked tag refused, before Danbooru is asked.
-- Verification: at most 20 attempts an hour per connection (per IPv6 /64), counted exactly and without logging the refused ones; no per-user lock any more, so nobody can lock someone else out; a block is told only to the blocked user; Danbooru's answers are checked for their shape.
-- A revert puts back what the user's adds pruned, works on reverts of any size, and is planned from the marks as they are now, so a second account cannot shield changes from it. Admins cannot be blocked.
-- Verification attempts are deleted after 30 days by a daily job; every answer is JSON, never cached; POST bodies must be JSON of at most 4 KB.
-- Lighter queries for the admin overview, the user page and the history.
+- Limits hold for requests sent at the same moment; write requests are limited to 30 a minute and 1,000 a day per user, refused ones included; a tag name is checked, and an already marked tag refused, before Danbooru is asked.
+- Moving someone else's mark into the uploader slots counts as removing it; an add that replaces a mark counts as two changes.
+- Verification: at most 20 attempts an hour per connection (per IPv6 /64) and 100 per IPv6 /48, counted exactly and without logging the refused ones; no per-user lock any more, so nobody can lock someone else out; a block is told only to the blocked user; Danbooru's answers are checked for their shape.
+- A revert puts back what the user's adds pruned, works on reverts of any size, removes marks before it puts others back, and is planned from the marks as they are now, so a second account cannot shield changes from it. Admins cannot be blocked.
+- Verification attempts are deleted after 30 days by a daily job; every answer is JSON, never cached; POST bodies must be JSON of at most 4 KB, and reading stops there.
+- Lighter queries for the admin overview, the user page and the history; the user page no longer counts pruned marks as removals.
 
 ## [0.3.0] - 2026-12-02
 

@@ -18,6 +18,11 @@ const CLOCK_SKEW_S = 60;
 
 /** Three runs of the script with their retries (four attempts each) fit. */
 export const IP_ATTEMPTS_PER_HOUR = 20;
+/**
+ * Per IPv6 /48, which one person can get for free from a tunnel broker:
+ * without it, 65,536 /64s would each have their own 20.
+ */
+export const NET_ATTEMPTS_PER_HOUR = 100;
 export const ATTEMPTS_KEPT_S = 30 * 86400;
 
 export type AuthError =
@@ -171,16 +176,16 @@ export function adminIds(list: string | undefined): Set<number> {
 }
 
 /**
- * What the per-address limit counts: an IPv4 address, or the /64 of an IPv6
- * address, which is what one connection usually gets.
+ * The first `groups` groups of an IPv6 address, written short; an IPv4
+ * address (also one mapped into IPv6) as it is.
  */
-export function ipKey(ip: string): string {
+function ipPrefix(ip: string, groups: number): string {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
   if (mapped) return mapped[1];
   if (!ip.includes(':')) return ip;
   const [head, tail] = ip.toLowerCase().split('::');
   const part = (text: string | undefined) => (text ? text.split(':') : []);
-  const groups =
+  const all =
     tail === undefined
       ? part(head)
       : [
@@ -190,20 +195,36 @@ export function ipKey(ip: string): string {
           ),
           ...part(tail),
         ];
-  const prefix = groups.slice(0, 4).map(g => parseInt(g, 16));
-  return prefix.length === 4 && prefix.every(Number.isInteger)
+  const prefix = all.slice(0, groups).map(g => parseInt(g, 16));
+  return prefix.length === groups && prefix.every(Number.isInteger)
     ? prefix.map(n => n.toString(16)).join(':')
     : ip;
 }
 
-/** Keyed by the day, so hashes from different days cannot be linked. */
+/**
+ * What the per-address limit counts: an IPv4 address, or the /64 of an IPv6
+ * address, which is what one connection usually gets.
+ */
+export function ipKey(ip: string): string {
+  return ipPrefix(ip, 4);
+}
+
+/** What the per-network limit counts: an IPv6 /48, or an IPv4 address. */
+export function netKey(ip: string): string {
+  return ipPrefix(ip, 3);
+}
+
+/**
+ * Keyed by the day, so hashes from different days cannot be linked. The
+ * counts start again at 00:00 UTC with it.
+ */
 export async function hashIp(
   secret: string,
-  ip: string,
+  key: string,
   now: number,
 ): Promise<string> {
   const day = new Date(now * 1000).toISOString().slice(0, 10);
-  return sign(secret, `ip.${day}`, ipKey(ip));
+  return sign(secret, `ip.${day}`, key);
 }
 
 /** Run daily: verification attempts are kept for 30 days. */
@@ -238,9 +259,9 @@ export interface AuthEnv {
 /**
  * Checks a verification attempt. A challenge that is not ours or has expired
  * is turned away without a query. Otherwise the attempt takes one of the
- * address's 20 an hour, in one statement so that attempts sent together
- * cannot pass the limit, and its row gets the outcome at the end. An attempt
- * over the limit writes nothing.
+ * address's 20 an hour and of its network's 100, in one statement so that
+ * attempts sent together cannot pass the limits, and its row gets the
+ * outcome at the end. An attempt over a limit writes nothing.
  */
 export async function verify(
   env: AuthEnv,
@@ -254,17 +275,20 @@ export async function verify(
 
   const reserved = await db
     .prepare(
-      `INSERT INTO auth_events (user_id, outcome, ip_hash, created_at)
-       SELECT ?1, 'pending', ?2, ?3
-       WHERE (SELECT COUNT(*) FROM (SELECT 1 FROM auth_events WHERE ip_hash = ?2 AND created_at > ?4 LIMIT ?5)) < ?5
+      `INSERT INTO auth_events (user_id, outcome, ip_hash, net_hash, created_at)
+       SELECT ?1, 'pending', ?2, ?3, ?4
+       WHERE (SELECT COUNT(*) FROM (SELECT 1 FROM auth_events WHERE ip_hash = ?2 AND created_at > ?5 LIMIT ?6)) < ?6
+         AND (SELECT COUNT(*) FROM (SELECT 1 FROM auth_events WHERE net_hash = ?3 AND created_at > ?5 LIMIT ?7)) < ?7
        RETURNING id`,
     )
     .bind(
       userId,
-      await hashIp(secret, req.ip, now),
+      await hashIp(secret, ipKey(req.ip), now),
+      await hashIp(secret, netKey(req.ip), now),
       now,
       now - 3600,
       IP_ATTEMPTS_PER_HOUR,
+      NET_ATTEMPTS_PER_HOUR,
     )
     .first<{id: number}>();
   if (reserved === null) return {ok: false, error: 'too_many_attempts'};

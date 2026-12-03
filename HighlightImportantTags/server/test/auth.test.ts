@@ -4,6 +4,7 @@ import {
   AuthEnv,
   CHALLENGE_TTL_S,
   IP_ATTEMPTS_PER_HOUR,
+  NET_ATTEMPTS_PER_HOUR,
   TOKEN_TTL_S,
   adminIds,
   caller,
@@ -12,6 +13,7 @@ import {
   hashIp,
   ipKey,
   issueChallenge,
+  netKey,
   issueToken,
   readChallenge,
   readToken,
@@ -296,6 +298,24 @@ describe('verify', () => {
     ).toHaveLength(40 - IP_ATTEMPTS_PER_HOUR);
   });
 
+  it('stops after a hundred attempts an hour from one IPv6 /48', async () => {
+    expect(NET_ATTEMPTS_PER_HOUR).toBe(100);
+    for (let i = 0; i < NET_ATTEMPTS_PER_HOUR / 10; i++) {
+      for (let j = 0; j < 10; j++) {
+        await attempt(
+          fakeDanbooru({ok: false, reason: 'forbidden'}),
+          `2001:db8:1:${i.toString(16)}::1`,
+        );
+      }
+    }
+    expect(await attempt(goodDanbooru(), '2001:db8:1:ff::1')).toMatchObject({
+      error: 'too_many_attempts',
+    });
+    expect(await attempt(goodDanbooru(), '2001:db8:2:ff::1')).toMatchObject({
+      ok: true,
+    });
+  });
+
   it("does not let a stranger's failures stop a user", async () => {
     for (let i = 0; i < 5; i++) {
       await attempt(fakeDanbooru({ok: false, reason: 'forbidden'}), '6.6.6.6');
@@ -337,7 +357,7 @@ describe('deleteOldAttempts', () => {
   it('deletes attempts older than 30 days and keeps the rest', async () => {
     const insert = (at: number) =>
       env.DB.prepare(
-        "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (1, 'ok', 'h', ?)",
+        "INSERT INTO auth_events (user_id, outcome, ip_hash, net_hash, created_at) VALUES (1, 'ok', 'h', 'h', ?)",
       ).bind(at);
     await env.DB.batch([
       insert(NOW - 31 * 86400),
@@ -370,5 +390,14 @@ describe('hashIp', () => {
     expect(await hashIp(SECRET, '192.0.2.1', NOW + 60)).toBe(today);
     expect(await hashIp(SECRET, '192.0.2.1', NOW + 86400)).not.toBe(today);
     expect(today).not.toContain('192');
+  });
+});
+
+describe('netKey', () => {
+  it('keeps an IPv4 address and cuts an IPv6 address to its /48', () => {
+    expect(netKey('192.0.2.1')).toBe('192.0.2.1');
+    expect(netKey('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1');
+    expect(netKey('2001:db8::1')).toBe('2001:db8:0');
+    expect(netKey('::ffff:192.0.2.1')).toBe('192.0.2.1');
   });
 });

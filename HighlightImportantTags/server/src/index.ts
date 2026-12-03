@@ -45,6 +45,35 @@ type Json = Record<string, unknown>;
  * only: a web page cannot send that to another site without a preflight,
  * which fails, since the API sends no CORS headers.
  */
+/**
+ * The body's bytes, or null once they pass the limit: reading stops there,
+ * so a body sent without a length cannot make the Worker read all of it.
+ */
+async function readLimited(
+  stream: ReadableStream<Uint8Array> | null,
+): Promise<Uint8Array | null> {
+  if (stream === null) return new Uint8Array();
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const {done, value} = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  chunks.reduce((at, chunk) => {
+    bytes.set(chunk, at);
+    return at + chunk.byteLength;
+  }, 0);
+  return bytes;
+}
+
 async function body(request: Request): Promise<Json | Response> {
   const type = request.headers.get('Content-Type') ?? '';
   if (type.split(';')[0].trim().toLowerCase() !== 'application/json') {
@@ -54,10 +83,10 @@ async function body(request: Request): Promise<Json | Response> {
   if (Number(request.headers.get('Content-Length')) > MAX_BODY_BYTES) {
     return tooLarge();
   }
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) return tooLarge();
+  const bytes = await readLimited(request.body);
+  if (bytes === null) return tooLarge();
   try {
-    const value: unknown = JSON.parse(text);
+    const value: unknown = JSON.parse(new TextDecoder().decode(bytes));
     return typeof value === 'object' && value !== null ? (value as Json) : {};
   } catch {
     return {};

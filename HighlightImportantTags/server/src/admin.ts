@@ -268,7 +268,10 @@ function revertStatements(
   return {statements, deleteAt, insertAt};
 }
 
-/** Applies one piece of a revert plan in a single batch. */
+/**
+ * Applies one piece of a revert plan in a single batch. Marks that only go
+ * away are removed first, so the slots they free are there for the rest.
+ */
 export async function applyRevert(
   db: D1Database,
   items: readonly RevertItem[],
@@ -276,17 +279,23 @@ export async function applyRevert(
   now: number,
 ): Promise<Array<RevertItem & {outcome: RevertOutcome}>> {
   const parts = items.map(item => revertStatements(db, item, adminId, now));
-  const offsets = parts.map((_, i) =>
-    parts.slice(0, i).reduce((n, p) => n + p.statements.length, 0),
+  const order = [true, false].flatMap(removal =>
+    items.flatMap((item, i) => ((item.to === null) === removal ? [i] : [])),
   );
-  const all = parts.flatMap(p => p.statements);
+  const offsets = new Map(
+    order.map((i, k) => [
+      i,
+      order.slice(0, k).reduce((n, j) => n + parts[j].statements.length, 0),
+    ]),
+  );
+  const all = order.flatMap(i => parts[i].statements);
   const results = all.length > 0 ? await db.batch(all) : [];
 
   const outcomes = await Promise.all(
     items.map(async (item, i) => {
       const {deleteAt, insertAt} = parts[i];
       const changed = (at: number) =>
-        at < 0 || results[offsets[i] + at].meta.changes === 1;
+        at < 0 || results[offsets.get(i)! + at].meta.changes === 1;
       if (changed(deleteAt) && changed(insertAt)) {
         return {...item, outcome: 'reverted' as const};
       }
@@ -392,9 +401,9 @@ async function userDetail(db: D1Database, userId: number, now: number) {
       .prepare(
         `SELECT COUNT(*) AS events,
            SUM(created_at >= ?2) AS events_7d,
-           SUM(action = 'add') AS adds,
-           SUM(action = 'remove') AS removes,
-           SUM(action = 'remove' AND mark_user_id != user_id) AS others_removed
+           SUM(action = 'add' AND cause != 'prune') AS adds,
+           SUM(action = 'remove' AND cause IN ('user', 'admin')) AS removes,
+           SUM(action = 'remove' AND cause IN ('user', 'admin') AND mark_user_id != user_id) AS others_removed
          FROM events WHERE user_id = ?1`,
       )
       .bind(userId, week),

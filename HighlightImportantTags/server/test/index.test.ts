@@ -44,7 +44,7 @@ describe('the daily clean-up', () => {
     await env.DB.batch(
       [now - 40 * 86400, now - 86400].map(at =>
         env.DB.prepare(
-          "INSERT INTO auth_events (user_id, outcome, ip_hash, created_at) VALUES (1, 'ok', 'h', ?)",
+          "INSERT INTO auth_events (user_id, outcome, ip_hash, net_hash, created_at) VALUES (1, 'ok', 'h', 'h', ?)",
         ).bind(at),
       ),
     );

@@ -1,6 +1,7 @@
 import {env} from 'cloudflare:workers';
 import {describe, expect, it} from 'vitest';
 import {
+  REQUESTS_PER_DAY,
   REQUESTS_PER_MINUTE,
   WriteCheck,
   isGateError,
@@ -15,6 +16,7 @@ const db = env.DB;
 
 interface Ev {
   tag?: string;
+  slot?: 'uploader' | 'community';
   post?: number;
   action?: 'add' | 'remove' | 'move';
   cause?: 'user' | 'undo' | 'prune' | 'admin' | 'revert';
@@ -30,11 +32,12 @@ async function events(n: number, e: Ev = {}): Promise<void> {
       db
         .prepare(
           `INSERT INTO events (post_id, tag, slot, action, cause, user_id, mark_user_id, mark_created_at, created_at)
-           VALUES (?, ?, 'community', ?, ?, ?, ?, 0, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
         )
         .bind(
           e.post ?? 1,
           e.tag ?? `t${i}`,
+          e.slot ?? 'community',
           e.action ?? 'add',
           e.cause ?? 'user',
           e.user ?? ALICE,
@@ -116,6 +119,15 @@ describe("removing other users' marks", () => {
     });
   });
 
+  it("counts taking someone else's mark into the uploader slot as a removal", async () => {
+    await markOwnedBy(BOB);
+    await events(20, {action: 'move', owner: BOB, slot: 'uploader', ago: 600});
+    const move = {kind: 'move' as const, slot: 'uploader' as const};
+    expect(await check(move)).toMatchObject({limit: 'removals_per_hour'});
+    expect(await gateStops(move)).toBe(true);
+    expect(await gateStops({...move, slot: 'community'})).toBe(false);
+  });
+
   it("only limits removals of someone else's mark", async () => {
     await events(20, {action: 'remove', owner: BOB, ago: 600});
     await markOwnedBy(ALICE);
@@ -169,6 +181,15 @@ describe('the gate in a write batch', () => {
     expect(await gateStops({kind: 'remove'})).toBe(false);
   });
 
+  it('counts both events of an add that replaces a mark', async () => {
+    await events(29, {ago: 100});
+    expect(await gateStops({events: 2})).toBe(true);
+    expect(await check({events: 2})).toMatchObject({
+      limit: 'writes_per_10_minutes',
+    });
+    expect(await gateStops()).toBe(false);
+  });
+
   it('stops the fifth change to one tag', async () => {
     await events(4, {tag: 'x'});
     expect(await gateStops()).toBe(true);
@@ -189,12 +210,31 @@ describe('requests per minute', () => {
       retry_after: 40,
     });
     const {results} = await db
-      .prepare('SELECT n FROM request_counts WHERE user_id = ?')
+      .prepare(
+        'SELECT per_minute, per_day FROM request_counts WHERE user_id = ?',
+      )
       .bind(ALICE)
-      .all<{n: number}>();
-    expect(results).toEqual([{n: 30}]);
+      .all();
+    expect(results).toEqual([{per_minute: 30, per_day: 30}]);
     expect(await check({now: minute + 60})).toBeNull();
     expect(await check({userId: BOB, now: minute + 20})).toBeNull();
+  });
+
+  it('allows 1,000 requests a day, until the next day in UTC', async () => {
+    expect(REQUESTS_PER_DAY).toBe(1000);
+    const day = Math.floor(NOW / 86400);
+    await db
+      .prepare(
+        'INSERT INTO request_counts (user_id, day, minute, per_minute, per_day) VALUES (?, ?, 0, 0, 1000)',
+      )
+      .bind(ALICE, day)
+      .run();
+    expect(await check()).toEqual({
+      error: 'rate_limited',
+      limit: 'requests_per_day',
+      retry_after: (day + 1) * 86400 - NOW,
+    });
+    expect(await check({now: (day + 1) * 86400})).toBeNull();
   });
 
   it('does not count admins', async () => {

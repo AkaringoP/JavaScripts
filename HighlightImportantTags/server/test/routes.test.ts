@@ -128,6 +128,24 @@ describe('request bodies', () => {
     ).toBe(200);
   });
 
+  it('stops reading a streamed body after 4 KB', async () => {
+    const chunk = new TextEncoder().encode('x'.repeat(1024));
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent++;
+        if (sent > 100) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const res = await send({
+      body: stream,
+      headers: {'Content-Type': 'application/json'},
+    });
+    expect(res.status).toBe(413);
+    expect(sent).toBeLessThan(20);
+  });
+
   it('refuses a body over 4 KB', async () => {
     const res = await send({
       body: JSON.stringify({user_id: ME, pad: 'x'.repeat(5000)}),

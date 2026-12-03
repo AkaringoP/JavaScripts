@@ -1314,16 +1314,10 @@
       days.append(option);
     }
     days.value = '7';
-    const submit = document.createElement('button');
-    submit.type = 'submit';
-    submit.className = 'button-danger button-xs';
-    submit.textContent = `Block user #${userId}`;
     const status = document.createElement('span');
     status.className = 'hit-note';
-    form.append(reason, days, submit, status);
-    form.addEventListener('submit', async event => {
-      event.preventDefault();
-      if (!event.isTrusted) return;
+    const onBlock = async () => {
+      if (submit.disabled || !form.reportValidity()) return;
       submit.disabled = true;
       const body = {user_id: userId, reason: reason.value.trim()};
       if (days.value) body.days = Number(days.value);
@@ -1335,7 +1329,18 @@
           ? `Blocked ${Number.isInteger(res.body?.expires_at) ? `until ${formatDate(res.body.expires_at)}` : 'until lifted'}.`
           : adminError(res);
       if (res.status === 200) submit.disabled = true;
+    };
+    // A plain button and the Enter key, not a submit: another script's
+    // requestSubmit() makes a submit event that counts as trusted.
+    const submit = textButton(`Block user #${userId}`, onBlock);
+    submit.className = 'button-danger button-xs';
+    reason.addEventListener('keydown', event => {
+      if (event.key !== 'Enter' || !event.isTrusted) return;
+      event.preventDefault();
+      onBlock();
     });
+    form.addEventListener('submit', event => event.preventDefault());
+    form.append(reason, days, submit, status);
     container.append(form);
     reason.focus();
   }
@@ -1382,26 +1387,39 @@
     const go = textButton(`Revert user #${userId}`, async () => {
       go.disabled = true;
       const counts = {reverted: 0, slots_full: 0, changed_since: 0};
-      let cursor = 0;
-      do {
-        const res = await authed(
-          adminId, 'POST', '/v1/admin/reverts', {user_id: userId, since, cursor}, true,
-        );
-        if (res === null || res.status !== 200) {
-          status.textContent = res === null ? 'Stopped.' : adminError(res);
-          return;
-        }
-        if (isListOf(res.body?.items, i => i.outcome in counts)) {
-          res.body.items.forEach(i => counts[i.outcome]++);
-        }
-        cursor = res.body?.cursor;
-        // Anything but a number or null would never end the loop.
-        if (cursor !== null && !Number.isInteger(cursor)) {
-          status.textContent = `${UNREADABLE} Stopped after ${counts.reverted}.`;
-          return;
-        }
-        status.textContent = `Reverted ${counts.reverted} so far…`;
-      } while (cursor !== null);
+      /**
+       * Applies the plan piece by piece.
+       * @return {!Promise<boolean>} Whether it got to the end.
+       */
+      const run = async () => {
+        let cursor = 0;
+        do {
+          const res = await authed(
+            adminId, 'POST', '/v1/admin/reverts', {user_id: userId, since, cursor}, true,
+          );
+          if (res === null || res.status !== 200) {
+            status.textContent = res === null ? 'Stopped.' : adminError(res);
+            return false;
+          }
+          if (isListOf(res.body?.items, i => i.outcome in counts)) {
+            res.body.items.forEach(i => counts[i.outcome]++);
+          }
+          cursor = res.body?.cursor;
+          // Anything but a number or null would never end the loop.
+          if (cursor !== null && !Number.isInteger(cursor)) {
+            status.textContent = `${UNREADABLE} Stopped after ${counts.reverted}.`;
+            return false;
+          }
+          status.textContent = `Reverted ${counts.reverted} so far…`;
+        } while (cursor !== null);
+        return true;
+      };
+      if (!(await run())) return;
+      // A later piece may have freed the slots an earlier one needed.
+      if (counts.slots_full > 0) {
+        counts.slots_full = 0;
+        if (!(await run())) return;
+      }
       status.textContent =
         `Reverted ${counts.reverted}.` +
         (counts.slots_full ? ` ${counts.slots_full} did not fit their slots any more.` : '') +

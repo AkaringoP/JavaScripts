@@ -90,6 +90,7 @@ test('an admin previews a revert, then runs it in pieces', async () => {
       {status: 200, body: {dry_run: true, items: [a, b, c], skipped: 1, more: 0}},
       {status: 200, body: {items: [a, b], skipped: 1, remaining: 1, cursor: 5}},
       {status: 200, body: {items: [c], skipped: 1, remaining: 0, cursor: null}},
+      {status: 200, body: {items: [c], skipped: 3, remaining: 0, cursor: null}},
     ];
   }, [item('a', 'reverted'), item('b', 'reverted'), item('c', 'slots_full')]);
   await page.click('#post-history-important-tags a');
@@ -101,7 +102,7 @@ test('an admin previews a revert, then runs it in pieces', async () => {
     /^3 tags on 1 post\(s\) would go back to how they were before .+; 1 changed by others since are left alone\.$/,
   );
   await page.click('text=Revert user #20');
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(250);
   assert.equal(
     await page.textContent('.hit-history-list .hit-form .hit-note'),
     'Reverted 2. 1 did not fit their slots any more.',
@@ -111,6 +112,7 @@ test('an admin previews a revert, then runs it in pieces', async () => {
     {user_id: 20, since: T + 100, dry_run: true},
     {user_id: 20, since: T + 100, cursor: 0},
     {user_id: 20, since: T + 100, cursor: 5},
+    {user_id: 20, since: T + 100, cursor: 0},
   ]);
   await context.close();
 });
@@ -333,5 +335,51 @@ test('blocking an admin is refused with a plain message', async () => {
   await page.click('text=Block user #11');
   await page.waitForTimeout(150);
   assert.equal(await page.textContent('#hit-admin .hit-form .hit-note'), 'Admins cannot be blocked.');
+  await context.close();
+});
+
+test('the block form ignores a submit made by another script', async () => {
+  const {page, context} = await withHistory({viewer: ADMIN, store: fresh()});
+  await page.evaluate(() => {
+    window.__backend.admin['POST /v1/admin/blocks'] = {
+      status: 200,
+      body: {user_id: 20, reason: 'x', created_by: 10, created_at: 1, expires_at: null},
+    };
+  });
+  await page.click('#post-history-important-tags a');
+  await page.waitForTimeout(150);
+  await page.click('.hit-history-list > li:first-child >> text=Block…');
+  await page.fill('#hit-block-reason-20', 'Vandalism');
+  await page.evaluate(() => {
+    const form = document.querySelector('.hit-history-list .hit-form');
+    form.requestSubmit();
+    [...form.querySelectorAll('button')].forEach(b => b.click());
+  });
+  await page.waitForTimeout(150);
+  assert.deepEqual(await adminCalls(page), []);
+  await page.press('#hit-block-reason-20', 'Enter');
+  await page.waitForTimeout(150);
+  assert.deepEqual((await adminCalls(page)).map(c => c[1]), ['/v1/admin/blocks']);
+  await context.close();
+});
+
+test('a revert tries once more the marks that did not fit', async () => {
+  const {page, context} = await withHistory({viewer: ADMIN, store: fresh()});
+  const item = outcome => ({post_id: 1, tag: 'a', from: null, to: null, first_id: 1, last_id: 1, outcome});
+  await page.evaluate(([full, done]) => {
+    window.__backend.admin['POST /v1/admin/reverts'] = [
+      {status: 200, body: {dry_run: true, items: [full], skipped: 0, more: 0}},
+      {status: 200, body: {items: [full], skipped: 0, remaining: 0, cursor: null}},
+      {status: 200, body: {items: [done], skipped: 0, remaining: 0, cursor: null}},
+    ];
+  }, [item('slots_full'), item('reverted')]);
+  await page.click('#post-history-important-tags a');
+  await page.waitForTimeout(150);
+  await page.click('.hit-history-list > li:first-child >> text=/^Revert since/');
+  await page.waitForTimeout(150);
+  await page.click('text=Revert user #20');
+  await page.waitForTimeout(250);
+  assert.deepEqual((await adminCalls(page)).map(c => c[2].cursor ?? 'preview'), ['preview', 0, 0]);
+  assert.equal(await page.textContent('.hit-history-list .hit-form .hit-note'), 'Reverted 1.');
   await context.close();
 });

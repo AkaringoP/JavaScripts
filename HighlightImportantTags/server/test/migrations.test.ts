@@ -49,6 +49,7 @@ describe('migrations', () => {
     expect(schema.map(s => s.name).sort()).toEqual([
       'auth_events',
       'auth_events_ip',
+      'auth_events_net',
       'blocks',
       'events',
       'events_post',

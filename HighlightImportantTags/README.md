@@ -59,15 +59,15 @@ If you get emails for new DMails, Danbooru also emails you a copy of it. The cod
 | Limit | Value |
 |---|---|
 | Changes by one user | 30 per 10 minutes, 300 per day |
-| Removing other users' marks | 20 per hour, 60 per day (undone ones don't count) |
+| Removing other users' marks | 20 per hour, 60 per day (undone ones don't count; moving one into the uploader slots counts) |
 | Changes to the same tag on the same post | 4 per day |
-| Requests to change marks by one user | 30 per minute, refused ones included |
+| Requests to change marks by one user | 30 per minute, 1,000 per day, refused ones included |
 | Verifications started in one browser | 3 per hour, 6 per day |
-| Verification attempts from one connection | 20 per hour |
+| Verification attempts from one connection | 20 per hour (for IPv6, per /64; 100 per hour per /48) |
 
 ## Privacy
 
-The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and a hash of the IP address (of its first half, for IPv6) made with a key that changes every day, for 30 days, only to limit repeated attempts; a daily job deletes older ones. To count requests per minute it keeps a counter per user id and minute, deleted the next day. It does not store names, DMail contents, tokens or which posts anyone viewed.
+The server stores, for each change: the post id, the tag, the kind of mark, your Danbooru **user id** and the time. These make up the public history. For verification attempts it keeps the user id, the outcome and two hashes of the IP address (for IPv6, of its first 64 and first 48 bits) made with a key that changes every day, for 30 days, only to limit repeated attempts; a daily job deletes older ones. To count requests it keeps a counter per user id and day, deleted the next day. It does not store names, DMail contents, tokens or which posts anyone viewed.
 
 ## For the operator
 
@@ -83,7 +83,7 @@ npx wrangler d1 migrations apply hit --remote   # only when a migration was adde
 npx wrangler deploy
 ```
 
-A daily Cron Trigger (in `wrangler.toml`) deletes verification attempts older than 30 days; it shows under the Worker's *Settings → Triggers*.
+A daily Cron Trigger (in `wrangler.toml`) deletes verification attempts older than 30 days and old request counts; it shows under the Worker's *Settings → Triggers*.
 
 Setting up from nothing: `npx wrangler d1 create hit` and put its id in `wrangler.toml`; apply the migrations; set the signing key with
 
@@ -97,7 +97,7 @@ and deploy. Until the key is set the server refuses every write. Set `OPERATOR_U
 
 Admins verify like everyone else; admin actions need a verification from the last 24 hours and the script asks again when needed.
 
-- **History → Important tags** on a post: **Block…** a user (with a reason shown to them, for 1, 7 or 30 days or until lifted) or **Revert since…** their changes from that point on, marks their adds pruned included (a preview first; a tag is put back only while it is still as they left it, so tags in another state now are left alone).
+- **History → Important tags** on a post: **Block…** a user (with a reason shown to them, for 1, 7 or 30 days or until lifted) or **Revert since…** their changes from that point on, marks their adds pruned included (a preview first; a tag is put back only while it is still as they left it, so tags in another state now are left alone). Marks that did not fit their slots are tried once more at the end. A tag that ended up as they left it after others changed it in between is put back too, and a mark put back whose tag has since left the post is cleaned up on the next add.
 - Admins cannot be blocked.
 - **`/important_tags`** on Danbooru: the admin page. Freeze all changes, see and lift blocks, look a user up, and see changes by day, the most active users and posts, and verification results.
 - **Rotating `TOKEN_SECRET`** (`wrangler secret put TOKEN_SECRET` with a new value) logs everyone out. Last resort.

@@ -134,6 +134,8 @@ export async function handleWrite(
     postId,
     tag,
     kind: op,
+    slot: op === 'move' ? (slot as Slot) : undefined,
+    events: replace === undefined ? 1 : 2,
     now,
   };
   const pre = await preflight(db, check);
