@@ -4,7 +4,7 @@
 
 Users mark the important tags of a Danbooru post; everyone running the script sees the marks. Per post: 3 **uploader** slots (only the uploader changes them) and 7 **community** slots (any verified user adds or removes). Two parts:
 
-- **`HighlightImportantTags.user.js`**: single-file userscript (GJS). Runs on `/posts/*` (draws marks, lets users mark) and `/important_tags` (admin page over Danbooru's 404). `GM_xmlhttpRequest` to the backend; same-origin `fetch` to Danbooru only for the verification DMail.
+- **`HighlightImportantTags.user.js`**: single-file userscript (GJS). Runs on `/posts/*` (draws marks, lets users mark) and `/important_tags` (admin page over Danbooru's 404). `GM_xmlhttpRequest` to the backend; same-origin `fetch` to Danbooru only for the verification DMail and for user names.
 - **`server/`**: Cloudflare Worker + D1 (TypeScript, GTS, `wrangler`). Deployed as `https://hit-api.akaringop.workers.dev`, database `hit`. Holds the marks and enforces every rule.
 
 User-facing documentation: [README.md](README.md). The full design log is `TASK.md` / `TASK.ko.md` (gitignored, local only); the decisions that matter are summarised below so they survive without it.
@@ -33,8 +33,10 @@ User-facing documentation: [README.md](README.md). The full design log is `TASK.
   - While a verification runs, the dialog's `cancel` (Esc, back gesture) is prevented; if the browser closes it anyway, the run's outcome still counts and its error shows as a toast.
 - **A failed read backs off 10 minutes** (`hit.backoffUntil`) and draws nothing.
 - **Time-outs**: 8 s for reads, 20 s for writes (the Worker may wait 8 s for Danbooru, twice for a verification). A write with no answer reads the post's marks once and redraws. `anonymous: true` on every request: the backend takes no cookies.
-- **Every answer is shape-checked before use** (`isPostState`, `isHistory`, `isOverview`, `isUserDetail`, `isBlock`, ids and dates `Number.isInteger`; a verify answer needs a string token, an integer `expires_at` and role `admin` or `user`); a malformed one shows "could not be read". The verification code must match `CODE_PATTERN` before it goes into a DMail.
+- **Every answer is shape-checked before use** (`isPostState`, `isHistory`, `isOverview`, `isUserDetail`, `isBlock`, Danbooru's users in `nameLinks`, ids and dates `Number.isInteger`; a verify answer needs a string token, an integer `expires_at` and role `admin` or `user`); a malformed one shows "could not be read". The verification code must match `CODE_PATTERN` before it goes into a DMail.
 - **The verify button and admin actions answer only `event.isTrusted` clicks** (`textButton` does this for every button it makes). No submit buttons: another script's `requestSubmit()` makes a trusted `submit` event, so the block form and the admin page's user lookup run on their `textButton` or a trusted Enter key.
+- **User names come from Danbooru, not the server** (which stores ids only). `userLink` shows `user #id` first; links made in the same turn are asked for together (`nameLinks`: `/users.json?search[id]=…&only=id,name,level_string`, 100 ids a request, checked on the live site 2026-12-03) and kept for the page view. Shown as Danbooru's `link_to_user` does: `pretty_name` and the class `user-<level>`, without the class `user`, which would start Danbooru's user tooltips under the dialog. Only where someone opened something (history, admin page): never on a plain post view, which would cost Danbooru a request per view. Tags in the history link to `/wiki_pages/<tag>` (`~` before a title of digits, as `link_to_wiki`).
+- **Dates in English** (`en-US`), like the rest of the text; the time zone is the browser's.
 - **Text into the DOM** only through `textContent` / `append(string)`. Tag names come from other users.
 - **Danbooru markup relied on**: `body` data attributes (`postId`, `postUploaderId`, `currentUserId`, `currentUserTheme`), `#tag-list li[data-tag-name]` with `a.search-tag` + `.post-count`, `#tag-list h3`, `#post-history ul`, `#a-not-found`, `meta[name="csrf-token"]`.
 
