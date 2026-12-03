@@ -12,23 +12,36 @@
 // from the tag memo cache or one lookup, and an artist that cannot be
 // named is passed over until its next turn. A failed check keeps what
 // was stored. C.4: opening a watched page reads it (readOnVisit).
-import {LOG_PREFIX, WATCH_REQUEST_GAP_MS, WATCH_START_SAMPLE} from '../config';
+// Saved forum topics (decision 3) need no watch: each round first asks,
+// at most once a check interval, which of them the account has not read,
+// and opening a topic clears its NEW.
+import {
+  LOG_PREFIX,
+  QUERY_LIMIT,
+  WATCH_REQUEST_GAP_MS,
+  WATCH_START_SAMPLE,
+} from '../config';
 import {splitWatched} from '../model/order';
 import {isWatchDue} from '../model/page-state';
 import {isWatched} from '../model/record';
-import {classify, type SanitizedUrl} from '../model/url';
+import {targetOf} from '../model/target';
+import {classify, queryLength, type SanitizedUrl} from '../model/url';
 import type {User, UserId} from '../model/user';
 import {
   artistIdOf,
   canHoldWatch,
   searchedTag,
+  unreadTopicsPath,
   watchCheckUrl,
   watchedSearchUrl,
 } from '../model/watch';
 import {notifyPagesChanged} from '../registry';
 import {
+  claimTopicCheck,
   claimWatchCheck,
   listPageStates,
+  markTopicRead,
+  recordUnreadTopics,
   recordWatchCheck,
   recordWatchVisit,
   type Located,
@@ -41,7 +54,7 @@ import {
   type WatchOutcome,
 } from '../storage/pages';
 import {readTagCache, writeTagCache} from '../storage/tag-cache';
-import {getRows} from './danbooru-api';
+import {batches, getRows} from './danbooru-api';
 import {fetchArtistNames} from './tag-memo/lookup';
 
 /** A watched page, and the request that asks about it. */
@@ -142,10 +155,69 @@ async function watchedPages(userId: UserId, gapMs: number): Promise<Watched[]> {
 }
 
 /**
- * One round: claim, ask, record, until no page is due; each page once at
- * most.
+ * @param userId
+ * @param topic Only this topic's pages, when given.
+ * @return The account's saved forum topic pages (any page of a topic,
+ *     not its JSON), with their topics.
+ */
+async function savedTopics(
+  userId: UserId,
+  topic?: number,
+): Promise<Array<Located & {topic: number}>> {
+  return (await listPagesAt(userId, '/forum_topics/')).flatMap(({id, url}) => {
+    const target = targetOf(url);
+    return target?.kind === 'forumTopic' &&
+      (topic === undefined || target.key === topic)
+      ? [{id, url, topic: target.key}]
+      : [];
+  });
+}
+
+/**
+ * Asks which saved forum topics the account has not read, when it is
+ * this browser's time to (claimTopicCheck): every topic, in as few
+ * requests as the address limits allow, `gapMs` apart. Each answer is
+ * stored as it comes; a failure stops the check and keeps the rest.
+ * @param userId
+ * @param gapMs
+ */
+async function checkTopics(userId: UserId, gapMs: number): Promise<void> {
+  const topics = await savedTopics(userId);
+  if (!topics.length) return;
+  for (;;) {
+    const claim = await claimTopicCheck(userId, Date.now(), gapMs);
+    if (!claim) return;
+    if (claim === true) break;
+    await sleep(claim.waitMs);
+  }
+  const ids = [...new Set(topics.map(({topic}) => topic))];
+  for (const batch of batches(
+    ids,
+    id => String(id).length + queryLength(','),
+    QUERY_LIMIT,
+  )) {
+    try {
+      const unread = new Set(idsOf(await getRows(unreadTopicsPath(batch))));
+      const asked = new Set(batch);
+      const pages = topics.filter(({topic}) => asked.has(topic));
+      if (await recordUnreadTopics(userId, pages, unread)) {
+        notifyPagesChanged();
+      }
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'forum topic check failed', err);
+      return;
+    } finally {
+      await sleep(gapMs);
+    }
+  }
+}
+
+/**
+ * One round: the forum topics, then the watched pages: claim, ask,
+ * record, until no page is due; each page once at most.
  */
 async function runChecks(user: User, gapMs: number): Promise<void> {
+  await checkTopics(user.id, gapMs);
   const pages = await watchedPages(user.id, gapMs);
   if (!pages.length) return;
   const claimed = new Set<string>();
@@ -176,8 +248,9 @@ async function runChecks(user: User, gapMs: number): Promise<void> {
 }
 
 /**
- * Asks Danbooru about the watched pages that are due, in the background;
- * a second call while a round runs in this tab joins it.
+ * Asks Danbooru about the saved forum topics and the watched pages that
+ * are due, in the background; a second call while a round runs in this
+ * tab joins it.
  * @param user
  * @param gapMs The least time between two requests.
  */
@@ -248,11 +321,30 @@ async function pagesWatchedAs(userId: UserId, tag: string): Promise<Located[]> {
 }
 
 /**
+ * Opening any page of a forum topic reads it on Danbooru
+ * (`ForumTopic#mark_as_read!`, danbooru `bbd9f40`): the topic's saved
+ * pages lose NEW at once (decision 3). No request.
+ * @param userId
+ * @param topic
+ */
+async function readTopic(userId: UserId, topic: number): Promise<void> {
+  try {
+    const pages = await savedTopics(userId, topic);
+    if (pages.length && (await markTopicRead(userId, pages))) {
+      notifyPagesChanged();
+    }
+  } catch (err) {
+    console.warn(LOG_PREFIX, 'forum topic not read', err);
+  }
+}
+
+/**
  * Opening a watched page reads it (C.4): the saved post search or list
  * itself, or for a tag's wiki or artist page the posts with its tag on
  * their first page (decision 5; the wiki or artist page itself is not
  * reading). One request finds the newest item, which becomes the last
- * seen. A failure changes nothing.
+ * seen. A failure changes nothing. A forum topic is read with no request
+ * (readTopic).
  * @param user
  * @param here The page being viewed.
  */
@@ -260,6 +352,8 @@ export async function readOnVisit(
   user: User,
   here: SanitizedUrl,
 ): Promise<void> {
+  const target = targetOf(here);
+  if (target?.kind === 'forumTopic') return readTopic(user.id, target.key);
   const type = classify(here);
   if ((type !== 'post-search' && type !== 'list') || !canHoldWatch(here)) {
     return;

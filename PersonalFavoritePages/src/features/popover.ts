@@ -14,8 +14,8 @@ import {
 import type {SortMode} from '../config';
 import {openableUrl} from '../model/latest';
 import {filterPages, sortPages} from '../model/order';
-import {hasNewItems, type PageState} from '../model/page-state';
-import {isPinned, isWatched} from '../model/record';
+import {showsNew, type PageState} from '../model/page-state';
+import {isPinned} from '../model/record';
 import type {ActiveRecord} from '../model/record';
 import {describeStatus} from '../model/status';
 import {classify, sanitizeUrl, toSitePath} from '../model/url';
@@ -271,9 +271,9 @@ function renderPopover(
     render(again);
   }
 
-  /** Whether a page is watched and its last check found new items. */
+  /** Whether a page shows NEW (showsNew). */
   function hasNews(page: ActiveRecord): boolean {
-    return isWatched(page) && hasNewItems(states.get(page.id)?.watch);
+    return showsNew(page, states.get(page.id));
   }
 
   function showOrder() {
@@ -305,8 +305,9 @@ function renderPopover(
     const kept = keep ? shown[selected] : undefined;
     const typed = filterInput.value.trim() !== '';
     const matches = filterPages(pages, filterInput.value);
-    // Feature C: while nothing is typed, the watched pages with new items
-    // come first again, each opening only its new items.
+    // Feature C: while nothing is typed, the pages that show NEW come
+    // first again: watched pages open only their new items, unread forum
+    // topics open as saved (opening them reads them).
     const fresh: Entry[] = typed
       ? []
       : pages.filter(hasNews).map(page => {

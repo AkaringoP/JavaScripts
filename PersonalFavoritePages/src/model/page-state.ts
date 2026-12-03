@@ -4,6 +4,7 @@
 // page that no other device needs.
 import {BUR_STATUSES, WATCH_CHECK_INTERVAL_MS, type BurStatus} from '../config';
 import {isPlainObject} from './json';
+import {isWatched} from './record';
 import type {UserId} from './user';
 
 /** What the last daily check said about a page's target. */
@@ -68,6 +69,12 @@ export interface PageState {
   check?: TargetState;
   alias?: WikiAlias;
   watch?: WatchState;
+  /**
+   * A saved forum topic Danbooru had as unread for the account at the
+   * last check (feature C, decision 3): updated after the account last
+   * read it. Opening the topic clears it.
+   */
+  unread?: true;
 }
 
 const FLAGS = [
@@ -144,20 +151,43 @@ export function hasNewItems(watch: WatchState | undefined): boolean {
 }
 
 /**
+ * @param page A saved page.
+ * @param state Its stored state.
+ * @return Whether it shows NEW: watched with new items since the last
+ *     seen, or a forum topic Danbooru has as unread.
+ */
+export function showsNew(
+  page: {watch?: unknown},
+  state: PageState | undefined,
+): boolean {
+  return (
+    (isWatched(page) && hasNewItems(state?.watch)) || state?.unread === true
+  );
+}
+
+/**
+ * @param last When this device last asked, or claimed the asking.
+ * @param now
+ * @return Whether it is time to ask again: never asked here, asked
+ *     WATCH_CHECK_INTERVAL_MS ago or more, or at a time ahead of now (a
+ *     clock set back since).
+ */
+export function isCheckDue(last: number | undefined, now: number): boolean {
+  return (
+    last === undefined || last > now || now - last >= WATCH_CHECK_INTERVAL_MS
+  );
+}
+
+/**
  * @param watch
  * @param now
- * @return Whether a watched page is due for a check: never checked here,
- *     checked WATCH_CHECK_INTERVAL_MS ago or more, or at a time ahead of
- *     now (a clock set back since).
+ * @return Whether a watched page is due for a check (isCheckDue).
  */
 export function isWatchDue(
   watch: WatchState | undefined,
   now: number,
 ): boolean {
-  const last = watch?.checkedAt;
-  return (
-    last === undefined || last > now || now - last >= WATCH_CHECK_INTERVAL_MS
-  );
+  return isCheckDue(watch?.checkedAt, now);
 }
 
 /**

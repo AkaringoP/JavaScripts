@@ -567,9 +567,9 @@ test('the navbar dot shows stored news only, and follows the list',
       const pfp = await visit('/static/blank', indexedDB);
       await waitFor(() => pfp.$('.pfp-nav-panel.pfp-has-new'));
       assert.equal(pfp.$('.pfp-nav-panel').getAttribute('aria-label'),
-          'Open the Favorite Pages panel: watched pages have new items');
+          'Open the Favorite Pages panel: some pages show NEW');
       assert.match(pfp.$('.pfp-nav-panel').title,
-          /\(Shift\+L\): watched pages have new items$/);
+          /\(Shift\+L\): some pages show NEW$/);
       assert.deepEqual(pfp.requests, []);
       pfp.close();
 

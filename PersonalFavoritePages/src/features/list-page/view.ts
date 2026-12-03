@@ -238,9 +238,7 @@ export function createListView(user: User): ListView {
       state.statuses = new Map(
         [...states].map(([id, pageState]) => [id, describeStatus(pageState)]),
       );
-      state.watches = new Map(
-        [...states].flatMap(([id, {watch}]) => (watch ? [[id, watch]] : [])),
-      );
+      state.pageStates = states;
       state.unchecked = new Set(splitWatched(pages).over.map(page => page.id));
       state.artistNames = artistNames;
     } catch (err) {
@@ -560,16 +558,20 @@ export function createListView(user: User): ListView {
 
   /**
    * A watched page's labels: NEW, a link to only its new items, while its
-   * last check found some; "Not checked" past the first WATCH_LIMIT.
+   * last check found some; "Not checked" past the first WATCH_LIMIT. A
+   * saved forum topic's: NEW while Danbooru has it as unread (its title
+   * opens it).
    * @param page
    */
   function watchChips(page: ActiveRecord): HTMLElement[] {
-    if (!isWatched(page)) return [];
+    if (!isWatched(page)) {
+      return hasNews(state, page) ? [makeNewChip(watchedNoun(page.url))] : [];
+    }
     const chips: HTMLElement[] = [];
     if (hasNews(state, page)) {
       const href = newItemsHref(
         page.url,
-        state.watches.get(page.id),
+        state.pageStates.get(page.id)?.watch,
         state.artistNames,
       );
       chips.push(

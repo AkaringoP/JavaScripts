@@ -22,6 +22,7 @@ import {
   canHoldWatch,
   newItemsUrl,
   searchedTag,
+  unreadTopicsPath,
   WATCH_PROBLEMS,
   watchCheckUrl,
   watchedSearchUrl,
@@ -71,19 +72,28 @@ import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
-import {hasNewItems, isWatchDue, readTargetState} from './model/page-state';
+import {
+  hasNewItems,
+  isWatchDue,
+  readTargetState,
+  showsNew,
+} from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
 import {checkPageStates} from './features/page-status';
 import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
+  claimTopicCheck,
   claimWatchCheck,
   keepAlias,
+  listNewItemPages,
   listPageStates,
+  markTopicRead,
   markWatchSeen,
   recordAliases,
   recordChecks,
+  recordUnreadTopics,
   recordWatchCheck,
   recordWatchVisit,
 } from './storage/page-state';
@@ -176,6 +186,7 @@ if (import.meta.env.MODE === 'test') {
     checkPageStates,
     checkWatches,
     claimDailyCheck,
+    claimTopicCheck,
     claimWatchCheck,
     clampMemo,
     classify,
@@ -202,6 +213,7 @@ if (import.meta.env.MODE === 'test') {
     keepAlias,
     latestByDefault,
     listAllRecords,
+    listNewItemPages,
     listPageHref,
     listPageStates,
     listPages,
@@ -210,6 +222,7 @@ if (import.meta.env.MODE === 'test') {
     lookUpCategories,
     makeElement,
     makeField,
+    markTopicRead,
     markWatchSeen,
     matchMemos,
     movePage,
@@ -227,6 +240,7 @@ if (import.meta.env.MODE === 'test') {
     readTargetState,
     recordAliases,
     recordChecks,
+    recordUnreadTopics,
     recordWatchCheck,
     recordWatchVisit,
     renumberAll,
@@ -238,6 +252,7 @@ if (import.meta.env.MODE === 'test') {
     searchedTag,
     saveSettings,
     setPagePinned,
+    showsNew,
     sortFlags,
     sortOrderBetween,
     sortPages,
@@ -247,6 +262,7 @@ if (import.meta.env.MODE === 'test') {
     tagFromSavedUrl,
     targetOf,
     typeOfUrl,
+    unreadTopicsPath,
     unwatchPage,
     updatePage,
     watchCheckUrl,

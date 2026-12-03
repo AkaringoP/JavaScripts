@@ -78,10 +78,10 @@ function trackCurrentPage(user: User, button: HTMLElement): void {
 }
 
 /**
- * A dot on the panel button while a watched page's last check found new
- * items (feature C): from what is stored, so no page view asks Danbooru.
- * Kept in step as the list changes (a check, a visit, a watch turned
- * off), like the save button.
+ * A dot on the panel button while a saved page shows NEW (feature C: a
+ * watched page's new items, an unread forum topic): from what is stored,
+ * so no page view asks Danbooru. Kept in step as the list changes (a
+ * check, a visit, a watch turned off), like the save button.
  * @param user
  * @param button The panel button.
  */
@@ -95,7 +95,7 @@ function trackNewItems(user: User, button: HTMLElement): void {
     }
     button.classList.toggle('pfp-has-new', fresh);
     const label = 'Open the Favorite Pages panel';
-    const news = fresh ? ': watched pages have new items' : '';
+    const news = fresh ? ': some pages show NEW' : '';
     button.title = `${label} (${formatHotkey(LIST_HOTKEY)})${news}`;
     button.setAttribute('aria-label', label + news);
   };

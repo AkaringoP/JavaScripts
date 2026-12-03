@@ -103,7 +103,10 @@ test('rows show what the checks found, dimmed or struck through',
           .className, 'pfp-status pfp-status-failed');
       assert.equal(pfp.$$('button.pfp-status').length, 1,
           'only ALIASED is a button');
-      assert.deepEqual(pfp.requests, [], 'today\'s checks are done');
+      // The saved topic's unread check (feature C) is not a daily one.
+      assert.deepEqual(
+          pfp.requests.filter((url) => !url.includes('is_read')), [],
+          'today\'s checks are done');
     });
 
 test('"Stale only" shows only what needs a look, and stops moves',

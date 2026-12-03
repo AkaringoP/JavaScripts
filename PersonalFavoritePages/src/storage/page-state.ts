@@ -1,19 +1,22 @@
 // The page_state store (feature B): what the daily checks learned about
 // each saved page, keyed by the page's id, the user's answer to an alias
-// (B.5a), and where watching it stands (feature C). A state follows its
-// page: it goes when the record is
-// deleted for good and when the page's address changes, since it
-// described the old address. This device's own: never exported.
-import {STORE_PAGE_STATE, STORE_PAGES} from '../config';
+// (B.5a), where watching it stands and whether a saved forum topic is
+// unread (feature C; the time of that check is a settings row). A state
+// follows its page: it goes when the record is deleted for good and when
+// the page's address changes, since it described the old address. This
+// device's own: never exported.
+import {STORE_PAGE_STATE, STORE_PAGES, STORE_SETTINGS} from '../config';
 import {isPlainObject} from '../model/json';
 import {
   hasNewItems,
+  isCheckDue,
   isSeenId,
   isWatchDue,
   readTargetState,
   readWatchState,
   readWikiAlias,
   sameFindings,
+  showsNew,
   type PageState,
   type TargetState,
   type WatchState,
@@ -56,6 +59,7 @@ function readPageState(raw: unknown, userId: UserId): PageState | null {
   if (alias) state.alias = alias;
   const watch = readWatchState(raw.watch);
   if (watch) state.watch = watch;
+  if (raw.unread === true) state.unread = true;
   return state;
 }
 
@@ -73,9 +77,9 @@ export async function listPageStates(
 }
 
 /**
- * The account's watched pages whose last check found new items (feature
- * C): what the navbar's dot shows, from what is stored alone. Only the
- * few rows with new items are looked up in the pages store.
+ * The account's saved pages that show NEW (feature C, showsNew): what the
+ * navbar's dot shows, from what is stored alone. Only the few rows that
+ * may show it are looked up in the pages store.
  * @param userId
  * @return Their ids.
  */
@@ -89,20 +93,24 @@ export function listNewItemPages(userId: UserId): Promise<string[]> {
       );
       const fresh = rows
         .map(row => readPageState(row, userId))
-        .filter(state => state !== null && hasNewItems(state.watch))
-        .map(state => state!.id);
-      const records: Array<PageRecord | undefined> = await Promise.all(
-        fresh.map(id => requestToPromise(pages.get(id))),
-      );
-      return fresh.filter((_, i) => {
-        const record = records[i];
-        return (
-          record !== undefined &&
-          record.userId === userId &&
-          isActive(record) &&
-          isWatched(record)
+        .filter(
+          (state): state is PageState =>
+            state !== null && showsNew({watch: true}, state),
         );
-      });
+      const records: Array<PageRecord | undefined> = await Promise.all(
+        fresh.map(({id}) => requestToPromise(pages.get(id))),
+      );
+      return fresh
+        .filter((state, i) => {
+          const record = records[i];
+          return (
+            record !== undefined &&
+            record.userId === userId &&
+            isActive(record) &&
+            showsNew(record, state)
+          );
+        })
+        .map(({id}) => id);
     },
   );
 }
@@ -270,11 +278,139 @@ export async function putWatchState(
   ) || {id, userId};
   const {watch: _old, ...rest} = before;
   const after: PageState = watch ? {...rest, watch} : rest;
-  if (after.check || after.alias || after.watch) {
+  if (after.check || after.alias || after.watch || after.unread) {
     await requestToPromise(store.put(after));
   } else {
     await requestToPromise(store.delete(id));
   }
+}
+
+/** @return The settings row key of the account's last forum topic check. */
+function topicCheckKey(userId: UserId): string {
+  return `forumReadCheckedAt:${userId}`;
+}
+
+/**
+ * @param settings The settings store, from the caller's transaction.
+ * @param userId
+ * @return When this browser last asked about the account's forum topics,
+ *     or claimed the asking.
+ */
+async function topicCheckTime(
+  settings: IDBObjectStore,
+  userId: UserId,
+): Promise<number | undefined> {
+  const row = await requestToPromise(settings.get(topicCheckKey(userId)));
+  return row && Number.isFinite(row.value) ? row.value : undefined;
+}
+
+/**
+ * @param times When requests were claimed.
+ * @param now
+ * @return The latest that is not ahead of now, 0 for none.
+ */
+function lastClaim(
+  times: ReadonlyArray<number | undefined>,
+  now: number,
+): number {
+  return Math.max(
+    0,
+    ...times.filter(
+      (time): time is number => time !== undefined && time <= now,
+    ),
+  );
+}
+
+/**
+ * Claims the account's forum topic check (feature C, decision 3): one
+ * request, or a few, about every saved topic at once, at most once every
+ * WATCH_CHECK_INTERVAL_MS per browser. The watch claims' times count
+ * for the gap, and this claim's time for theirs, so a browser's tabs
+ * keep `gapMs` between any two of these requests. A failed check leaves
+ * the claim, as a watched page's does.
+ * @param userId
+ * @param now
+ * @param gapMs
+ * @return True when this tab asks now, a wait when another request was
+ *     claimed too recently, false when the check is not due.
+ */
+export function claimTopicCheck(
+  userId: UserId,
+  now: number,
+  gapMs: number,
+): Promise<boolean | {waitMs: number}> {
+  return withStores(
+    [STORE_PAGE_STATE, STORE_SETTINGS],
+    'readwrite',
+    async (states, settings) => {
+      const last = await topicCheckTime(settings, userId);
+      if (!isCheckDue(last, now)) return false;
+      const rows: unknown[] = await requestToPromise(
+        states.index('by_user').getAll(userId),
+      );
+      const latest = lastClaim(
+        [
+          last,
+          ...rows.map(row => readPageState(row, userId)?.watch?.checkedAt),
+        ],
+        now,
+      );
+      if (now - latest < gapMs) return {waitMs: gapMs - (now - latest)};
+      await requestToPromise(
+        settings.put({key: topicCheckKey(userId), value: now}),
+      );
+      return true;
+    },
+  );
+}
+
+/**
+ * @param before A page's state.
+ * @param unread Whether Danbooru has its topic as unread.
+ * @return The change, or null when it already says so.
+ */
+function withUnread(
+  before: PageState,
+  unread: boolean,
+): {after: PageState; changed: boolean} | null {
+  if (unread === (before.unread === true)) return null;
+  const {unread: _, ...rest} = before;
+  return {after: unread ? {...rest, unread: true} : rest, changed: true};
+}
+
+/**
+ * Stores which saved forum topics Danbooru has as unread (feature C).
+ * @param userId
+ * @param pages The saved topic pages asked about, with their topics.
+ * @param unread The topics Danbooru gave.
+ * @return Whether any page's NEW changed.
+ */
+export async function recordUnreadTopics(
+  userId: UserId,
+  pages: ReadonlyArray<Located & {topic: number}>,
+  unread: ReadonlySet<number>,
+): Promise<boolean> {
+  const changed = await changeStates(userId, pages, (before, {topic}) =>
+    withUnread(before, unread.has(topic)),
+  );
+  return changed.length > 0;
+}
+
+/**
+ * A forum topic was opened, which Danbooru counts as reading it
+ * (`ForumTopic#mark_as_read!`): its saved pages lose NEW. No request.
+ * @param userId
+ * @param pages The topic's saved pages.
+ * @return Whether any page's NEW changed.
+ */
+export async function markTopicRead(
+  userId: UserId,
+  pages: readonly Located[],
+): Promise<boolean> {
+  const changed = await changeStates(userId, pages, before =>
+    withUnread(before, false),
+  );
+  return changed.length > 0;
 }
 
 /** What claimWatchCheck answers. */
@@ -296,8 +432,9 @@ export type WatchClaim<T extends Located> =
  * @param pages The pages this tab would ask about, at their addresses;
  *     one that is no longer watched there is passed over.
  * @param now
- * @param gapMs The least time since the last claim among `pages`, which
- *     keeps a browser's tabs together at one request per gap.
+ * @param gapMs The least time since the last claim among `pages` and the
+ *     forum topic check's (claimTopicCheck), which keeps a browser's
+ *     tabs together at one request per gap.
  * @param claimed Ids of pages this round claimed already: they count for
  *     the gap but are not claimed again, even when a clock set back
  *     during the round makes them due.
@@ -310,9 +447,9 @@ export function claimWatchCheck<T extends Located>(
   claimed: ReadonlySet<string> = new Set(),
 ): Promise<WatchClaim<T>> {
   return withStores(
-    [STORE_PAGES, STORE_PAGE_STATE],
+    [STORE_PAGES, STORE_PAGE_STATE, STORE_SETTINGS],
     'readwrite',
-    async (records, states): Promise<WatchClaim<T>> => {
+    async (records, states, settings): Promise<WatchClaim<T>> => {
       const found = await Promise.all(
         pages.map(async page => {
           const record: PageRecord | undefined = await requestToPromise(
@@ -341,11 +478,12 @@ export function claimWatchCheck<T extends Located>(
         )
         .sort((a, b) => (a.watch?.checkedAt ?? 0) - (b.watch?.checkedAt ?? 0));
       if (!due.length) return null;
-      const last = Math.max(
-        0,
-        ...live
-          .map(({watch}) => watch?.checkedAt ?? 0)
-          .filter(time => time <= now),
+      const last = lastClaim(
+        [
+          ...live.map(({watch}) => watch?.checkedAt),
+          await topicCheckTime(settings, userId),
+        ],
+        now,
       );
       if (now - last < gapMs) return {waitMs: gapMs - (now - last)};
       const {page, watch} = due[0];

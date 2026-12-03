@@ -7,6 +7,7 @@ import {
   META_WIKI_PREFIXES,
   POST_ORDER_METATAG_PATTERN,
   POST_SEARCH_PATTERN,
+  QUERY_LIMIT,
   SITE_ORIGIN,
   TRUTHY_PATTERN,
   WATCHABLE_LISTS,
@@ -214,6 +215,25 @@ export function watchCheckUrl(url: string, limit: number): string {
   address.searchParams.set('limit', String(limit));
   address.searchParams.set('only', 'id');
   return address.href;
+}
+
+/**
+ * The request for which of some forum topics the account has not read
+ * since they were last updated (decision 3; `ForumTopic.search`'s
+ * `is_read`, the filter behind the forum's own "New" label, danbooru
+ * `bbd9f40`). Topics hidden from the account are left out, so they never
+ * show as unread.
+ * @param ids Topic ids, at most QUERY_LIMIT (batches).
+ * @return A site path.
+ */
+export function unreadTopicsPath(ids: readonly number[]): string {
+  const params = new URLSearchParams({
+    'search[id]': ids.join(','),
+    'search[is_read]': 'false',
+    only: 'id',
+    limit: String(QUERY_LIMIT),
+  });
+  return `/forum_topics.json?${params}`;
 }
 
 /**
