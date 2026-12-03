@@ -158,3 +158,49 @@ test('a report saved as latest opens with tomorrow as its end', () => {
     assert.equal(openable(at(path)), at(path));
   }
 });
+
+test('a saved address points at the target its daily check asks about',
+    () => {
+      const target = (path) => {
+        const found = probe('targetOf')(at(path));
+        return found && {kind: found.kind, key: found.key};
+      };
+      assert.deepEqual(target('/posts/123'), {kind: 'post', key: 123});
+      assert.deepEqual(target('/posts/123?q=blue_sky'),
+          {kind: 'post', key: 123});
+      assert.deepEqual(target('/pools/5'), {kind: 'pool', key: 5});
+      assert.deepEqual(target('/forum_topics/7?page=last'),
+          {kind: 'forumTopic', key: 7});
+      assert.deepEqual(target('/forum_posts/9'), {kind: 'forumPost', key: 9});
+      assert.deepEqual(target('/comments/11'), {kind: 'comment', key: 11});
+      assert.deepEqual(target('/artists/13'), {kind: 'artist', key: 13});
+      assert.deepEqual(target('/bulk_update_requests/15'),
+          {kind: 'bur', key: 15});
+      assert.deepEqual(target('/wiki_pages/Blue%20Sky'),
+          {kind: 'tag', key: 'blue_sky'});
+      assert.deepEqual(target('/wiki_pages/help:tag_aliases'),
+          {kind: 'tag', key: 'help:tag_aliases'},
+          'asked about like any title; Danbooru knows no such tag');
+      for (const path of ['/posts', '/posts?tags=blue_sky', '/pools',
+        '/pools/5/edit', '/users/1', '/posts/0', '/posts/2147483648',
+        '/posts/99999999999999999999', '/artists/show_or_new?name=x',
+        '/posts/12.json', '/forum_topics/7/edit']) {
+        assert.equal(target(path), null, path);
+      }
+    });
+
+test('a stored check keeps only what is well-formed', () => {
+  const read = (raw) => {
+    const state = probe('readTargetState')(raw);
+    return state === undefined ? undefined : JSON.parse(JSON.stringify(state));
+  };
+  assert.deepEqual(read({checkedAt: 5, deleted: true, locked: true}),
+      {checkedAt: 5, deleted: true, locked: true});
+  assert.deepEqual(read({checkedAt: 5, bur: 'processing', pendingBurs: 2,
+    aliasedTo: 'new_name'}),
+  {checkedAt: 5, bur: 'processing', pendingBurs: 2, aliasedTo: 'new_name'});
+  assert.deepEqual(read({checkedAt: 5, deleted: 'yes', bur: 'closed',
+    pendingBurs: 0, aliasedTo: '', other: 1}), {checkedAt: 5});
+  assert.equal(read({deleted: true}), undefined, 'no time, no check');
+  assert.equal(read(null), undefined);
+});

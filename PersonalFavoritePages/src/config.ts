@@ -240,7 +240,42 @@ export const ALIAS_NOTICE = 'This tag has been aliased to';
 // time is a settings row of its own, `<kind>CheckedAt:<userId>`, so it
 // never mixes with the settings or travels in an export ('alias' keeps
 // the row v2.1 and older wrote).
-export type DailyCheckKind = 'alias';
+export type DailyCheckKind = 'alias' | TargetKind;
+
+// Feature B: what a saved single-record page points at (model/target.ts),
+// checked once a day per kind. A wiki page is checked by its tag.
+export type TargetKind =
+  | 'post'
+  | 'pool'
+  | 'forumTopic'
+  | 'forumPost'
+  | 'comment'
+  | 'artist'
+  | 'bur'
+  | 'tag';
+/** The numbered targets' paths (the query does not matter). */
+export const TARGET_PATTERNS: ReadonlyArray<
+  readonly [Exclude<TargetKind, 'tag'>, RegExp]
+> = Object.freeze([
+  ['post', /^\/posts\/(\d+)$/],
+  ['pool', /^\/pools\/(\d+)$/],
+  ['forumTopic', /^\/forum_topics\/(\d+)$/],
+  ['forumPost', /^\/forum_posts\/(\d+)$/],
+  ['comment', /^\/comments\/(\d+)$/],
+  ['artist', /^\/artists\/(\d+)$/],
+  ['bur', /^\/bulk_update_requests\/(\d+)$/],
+]);
+/** The largest id Danbooru's integer columns hold. */
+export const MAX_RECORD_ID = 2_147_483_647;
+/** BulkUpdateRequest::STATUSES (danbooru/danbooru 317f586). */
+export const BUR_STATUSES = Object.freeze([
+  'pending',
+  'approved',
+  'rejected',
+  'processing',
+  'failed',
+] as const);
+export type BurStatus = (typeof BUR_STATUSES)[number];
 export const DAILY_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 // Danbooru requests (features/danbooru-api.ts) go in batches whose list
 // stays under QUERY_MAX_CHARS of the address, well under the usual 8KB

@@ -565,3 +565,48 @@ test('a memo loses its leading whitespace and keeps one space at its end',
           {memo: 'brown_hair \n'});
       assert.equal(edited.memo, 'brown_hair ');
     });
+
+test('a check is stored only for the account\'s page at the address ' +
+    'that was checked', async () => {
+  const {pfp, update, remove} = storage();
+  const [kept, edited, removed, theirs, changed] = await seed(pfp, [
+    {url: '/pools/1'}, {url: '/pools/2'}, {url: '/pools/3'},
+    {url: '/pools/4', userId: 2}, {url: '/pools/5'},
+  ]);
+  await pfp.probe('recordChecks')(1, [
+    {id: changed.id, url: changed.url, check: {checkedAt: 1}},
+  ]);
+  // Edited and removed while Danbooru was being asked.
+  await update(edited.id, {url: at('/pools/22')});
+  await remove([removed.id]);
+  const changedIds = await pfp.probe('recordChecks')(1, [
+    {id: kept.id, url: kept.url, check: {checkedAt: 2, deleted: true}},
+    {id: edited.id, url: edited.url, check: {checkedAt: 2, deleted: true}},
+    {id: removed.id, url: removed.url, check: {checkedAt: 2}},
+    {id: theirs.id, url: theirs.url, check: {checkedAt: 2}},
+    {id: changed.id, url: changed.url, check: {checkedAt: 2}},
+    {id: 'no-such-id', url: at('/pools/9'), check: {checkedAt: 2}},
+  ]);
+  assert.deepEqual(plain(changedIds), [kept.id],
+      'a check finding what the last one found is no change');
+  assert.deepEqual(await pageStateIds(pfp), [kept.id, changed.id].sort());
+  const states = await pfp.probe('listPageStates')(1);
+  assert.deepEqual(plain(states.get(kept.id)),
+      {id: kept.id, userId: 1, check: {checkedAt: 2, deleted: true}});
+  assert.deepEqual(plain(states.get(changed.id).check), {checkedAt: 2});
+  assert.equal((await pfp.probe('listPageStates')(2)).size, 0);
+});
+
+test('page states are read per account, damage left out', async () => {
+  const {pfp} = storage();
+  await putPageState(pfp, ['a'], {check: {checkedAt: 1, banned: true}});
+  await putPageState(pfp, ['b'], {userId: 2, check: {checkedAt: 1}});
+  await putPageState(pfp, ['c'], {check: {deleted: true}});
+  await putPageState(pfp, ['d'], {check: {checkedAt: 3, bur: 'odd',
+    locked: 1}});
+  const states = new Map(plain([...await pfp.probe('listPageStates')(1)]));
+  assert.deepEqual([...states.keys()].sort(), ['a', 'c', 'd']);
+  assert.deepEqual(states.get('a').check, {checkedAt: 1, banned: true});
+  assert.equal(states.get('c').check, undefined, 'a check with no time');
+  assert.deepEqual(states.get('d').check, {checkedAt: 3});
+});

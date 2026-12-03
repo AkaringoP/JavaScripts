@@ -11,9 +11,9 @@ import {
   TAG_CATEGORY,
   TITLE_MAX,
   WIKI_PAGE_PATH,
-  WIKI_PAGE_PATTERN,
 } from '../config';
 import {clampText} from '../model/title';
+import {wikiTagOf} from '../model/target';
 import type {PageRecord} from '../model/record';
 import {queryLength, sanitizeUrl} from '../model/url';
 import type {UserId} from '../model/user';
@@ -37,24 +37,6 @@ export interface Alias {
    * the answer had none.
    */
   category: number | null;
-}
-
-/**
- * @param url A sanitized URL.
- * @return The tag a wiki page is about, as Danbooru writes tag
- *     names (lower case, underscores); empty for other pages.
- */
-export function wikiTagOf(url: string): string {
-  const match = WIKI_PAGE_PATTERN.exec(new URL(url).pathname);
-  if (!match) return '';
-  try {
-    return decodeURIComponent(match[1])
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '_');
-  } catch {
-    return '';
-  }
 }
 
 /**

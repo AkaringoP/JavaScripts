@@ -61,7 +61,10 @@ import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
+import {readTargetState} from './model/page-state';
+import {targetOf, wikiTagOf} from './model/target';
 import {requestToPromise, withStore} from './storage/db';
+import {listPageStates, recordChecks} from './storage/page-state';
 import {readTagCache, writeTagCache} from './storage/tag-cache';
 import {
   countPages,
@@ -163,6 +166,7 @@ if (import.meta.env.MODE === 'test') {
     latestByDefault,
     listAllRecords,
     listPageHref,
+    listPageStates,
     listPages,
     localDate,
     lookUpCategories,
@@ -179,6 +183,8 @@ if (import.meta.env.MODE === 'test') {
     purgeTombstones,
     readSettings,
     readTagCache,
+    readTargetState,
+    recordChecks,
     renumberAll,
     reorderPage,
     requestToPromise,
@@ -193,9 +199,11 @@ if (import.meta.env.MODE === 'test') {
     splitTagInput,
     suggestTitle,
     tagFromSavedUrl,
+    targetOf,
     typeOfUrl,
     updatePage,
     withLatest,
+    wikiTagOf,
     withStore,
     writeTagCache,
     get titleBeforeList() {

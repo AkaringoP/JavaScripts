@@ -1,7 +1,8 @@
 // Aliased wiki pages: the on-visit move (phase 2, T2.4 #11; Resolved 49,
 // 51). The daily check of the list is in features/wiki-alias.ts.
 import {ALIAS_NOTICE, LOG_PREFIX} from '../config';
-import {moveAliasedWiki, wikiTagOf} from '../features/wiki-alias';
+import {moveAliasedWiki} from '../features/wiki-alias';
+import {wikiTagOf} from '../model/target';
 import {sanitizeUrl} from '../model/url';
 import type {User} from '../model/user';
 import {notifyPagesChanged} from '../registry';
