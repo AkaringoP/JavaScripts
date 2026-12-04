@@ -1353,9 +1353,9 @@ body {
   margin: 0;
 }
 
-/* The subnav's actions, in the page: shown on a phone only, where
-   Danbooru folds its subnav into the menu (final review R43). */
-.pfp-page .pfp-page-actions {
+/* New beside the filter: shown on a phone only, where Danbooru folds
+   its subnav into the menu (final review R43). */
+.pfp-page .pfp-page-new {
   display: none;
 }
 
@@ -1377,37 +1377,194 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* View settings in the manner of Danbooru's search forms (its
-   inline-form): bold labels right-aligned in a column, one control per
-   line; the sort and its direction share one. */
+/* View settings (user request, 2026-12-04): the filter in Danbooru's
+   own square box with a magnifier, then chips for the order, its
+   direction and the New and Stale filters, all in one line where the
+   window has room. The chips are Material's filter chips: outlined,
+   tinted with a tick when on. */
 .pfp-view-controls {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 30em);
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--pfp-gap) 1em;
+  gap: var(--pfp-gap) 16px;
   margin: 0 0 1em;
 }
 
-.pfp-view-controls .pfp-control-label {
-  font-weight: bold;
-  text-align: right;
-  white-space: nowrap;
+.pfp-filter-row {
+  display: flex;
+  flex: 0 1 30em;
+  gap: var(--pfp-gap);
+  min-width: 0;
 }
 
-.pfp-sort-row {
+.pfp-page .pfp-search {
+  position: relative;
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pfp-page .pfp-search .pfp-icon {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  width: 16px;
+  height: 16px;
+  translate: 0 -50%;
+  color: var(--pfp-muted-text-color);
+  pointer-events: none;
+}
+
+.pfp-page .pfp-filter {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding-left: 30px;
+}
+
+.pfp-sort-row,
+.pfp-status-filters {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--pfp-gap);
 }
 
-.pfp-page .pfp-sort,
-.pfp-page .pfp-sort-dir,
-.pfp-page .pfp-filter {
+.pfp-page .pfp-view-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   box-sizing: border-box;
-  margin: 0;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--form-input-border-color);
+  border-radius: 16px;
+  color: var(--text-color);
+  white-space: nowrap;
 }
 
-.pfp-page .pfp-filter {
+.pfp-page .pfp-view-chip .pfp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+/* The control lies unseen over its chip, so a click or a tap is its own
+   and the keyboard reaches it as ever; the chip shows its state. */
+.pfp-page .pfp-chip-toggle,
+.pfp-page .pfp-sort-chip {
+  position: relative;
+  display: inline-flex;
+}
+
+.pfp-page .pfp-chip-toggle input,
+.pfp-page .pfp-sort-chip select {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
   width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pfp-page .pfp-chip-toggle .pfp-icon-check {
+  display: none;
+  margin-left: -4px;
+}
+
+.pfp-page .pfp-chip-toggle input:checked + .pfp-view-chip {
+  border-color: var(--button-primary-background-color);
+  background: color-mix(
+    in srgb, var(--button-primary-background-color) 18%, transparent);
+  color: var(--link-color);
+}
+
+.pfp-page .pfp-chip-toggle input:checked + .pfp-view-chip .pfp-icon-check {
+  display: block;
+}
+
+.pfp-page .pfp-chip-toggle input:focus-visible + .pfp-view-chip,
+.pfp-page .pfp-sort-chip select:focus-visible + .pfp-view-chip {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+  border-color: transparent;
+}
+
+.pfp-page .pfp-sort-chip .pfp-view-chip {
+  padding: 0 8px 0 10px;
+}
+
+/* How many pages each filter keeps, as a badge. */
+.pfp-page .pfp-view-chip :is(.pfp-stale-count, .pfp-new-count) {
+  box-sizing: border-box;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--form-input-border-color);
+  color: var(--text-color);
+  font-size: 0.8em;
+  line-height: 18px;
+  text-align: center;
+}
+
+/* The direction, a round chip of its own; faint and off in Custom
+   order, which has none. */
+.pfp-page .pfp-sort-dir {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--form-input-border-color);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-color);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pfp-page .pfp-sort-dir .pfp-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.pfp-page .pfp-sort-dir.pfp-sort-desc .pfp-icon {
+  rotate: 180deg;
+}
+
+.pfp-page .pfp-sort-dir:disabled {
+  background: transparent;
+  color: var(--text-color);
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* Not Danbooru's grey for a button pressed or under the pointer, which
+   a phone keeps after a tap (buttons.scss). */
+.pfp-page .pfp-sort-dir:not(:disabled):is(:hover, :active) {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  .pfp-page .pfp-chip-toggle:hover .pfp-view-chip,
+  .pfp-page .pfp-sort-chip:hover .pfp-view-chip,
+  .pfp-page .pfp-sort-dir:not(:disabled):hover {
+    border-color: var(--link-color);
+  }
+
+  .pfp-page .pfp-chip-toggle:hover input:checked + .pfp-view-chip {
+    background-color: color-mix(
+      in srgb, var(--button-primary-background-color) 18%, transparent);
+  }
 }
 
 /* The count line: select-all box and count, or the selection and its
@@ -1749,31 +1906,6 @@ body {
   vertical-align: text-bottom;
 }
 
-.pfp-status-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  justify-self: start;
-}
-
-.pfp-stale-only,
-.pfp-new-only {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-}
-
-.pfp-stale-only input,
-.pfp-new-only input {
-  margin: 0;
-}
-
-.pfp-stale-count,
-.pfp-new-count {
-  color: var(--pfp-muted-text-color);
-}
-
 /* Icons are drawn with currentColor, here and in the entry points on
    Danbooru's own pages; each place sets the size. */
 .pfp-icon {
@@ -2061,14 +2193,6 @@ body {
 
 /* Danbooru's mobile breakpoint. */
 @media (max-width: 660px) {
-  .pfp-page .pfp-page-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--pfp-gap);
-    margin: 0 0 1em;
-  }
-
-  .pfp-page .pfp-page-actions button,
   .pfp-page .pfp-empty-actions button {
     flex: 1 1 auto;
     min-height: 44px;
@@ -2142,8 +2266,75 @@ body {
     display: none;
   }
 
+  /* The filter and New, then the order, then the filters: a line each
+     (user request, 2026-12-04). Chips 36px tall, each reaching 44px
+     for a finger (R50). */
   .pfp-view-controls {
-    grid-template-columns: max-content minmax(0, 1fr);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin: 0 0 12px;
+  }
+
+  .pfp-filter-row {
+    flex: none;
+  }
+
+  .pfp-page .pfp-search .pfp-icon {
+    left: 12px;
+    width: 18px;
+    height: 18px;
+  }
+
+  .pfp-page .pfp-filter {
+    padding-left: 38px;
+  }
+
+  /* Danbooru's solid blue button, as a pill without its shadow. */
+  .pfp-page .pfp-page-new.button-primary,
+  .pfp-page .pfp-page-new.button-primary:hover {
+    display: inline-flex;
+    flex: none;
+    gap: 6px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0 16px;
+    border-radius: 22px;
+    box-shadow: none;
+    font-weight: bold;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .pfp-page .pfp-page-new .pfp-icon {
+    width: 18px;
+    height: 18px;
+  }
+
+  .pfp-page .pfp-view-chip {
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 18px;
+  }
+
+  .pfp-page .pfp-sort-chip .pfp-view-chip {
+    padding: 0 10px 0 12px;
+  }
+
+  .pfp-page .pfp-sort-dir {
+    width: 36px;
+    height: 36px;
+  }
+
+  .pfp-page .pfp-chip-toggle input,
+  .pfp-page .pfp-sort-chip select {
+    top: -4px;
+    height: calc(100% + 8px);
+  }
+
+  .pfp-page .pfp-sort-dir::before {
+    content: '';
+    position: absolute;
+    inset: -5px;
   }
 
   /* Each row becomes a card (Resolved 43): the title and its link,
@@ -2382,13 +2573,12 @@ body {
   }
 
   /* R50: Remove selected and Clear, 44px tall and apart; the filter as
-     tall as the order picker under it. */
+     tall as New beside it. */
   .pfp-page .pfp-bulk-actions button {
     min-height: 44px;
   }
 
   .pfp-page .pfp-view-controls input.pfp-filter {
-    box-sizing: border-box;
     min-height: 44px;
   }
 

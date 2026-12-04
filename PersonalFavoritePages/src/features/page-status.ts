@@ -521,7 +521,7 @@ async function newlyStale(
     notes: [
       `${countOf(stale.length, 'saved page')} ` +
         `${stale.length === 1 ? 'needs' : 'need'} a look: ` +
-        `${listSome(titles)}. "Stale only" lists them.`,
+        `${listSome(titles)}. The Stale filter lists them.`,
     ],
   };
 }

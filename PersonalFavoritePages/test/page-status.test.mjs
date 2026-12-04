@@ -308,7 +308,7 @@ test('pages saved or moved after the day\'s check are asked about at once',
       assert.deepEqual(plain(states.get(eye.id).alias),
           {to: 'looking_at_viewer'});
       assert.equal(notes.join(' '), '3 saved pages need ' +
-          'a look: Eye, Blue sky, Busy topic. "Stale only" lists them.');
+          'a look: Eye, Blue sky, Busy topic. The Stale filter lists them.');
 
       const again = script(respond, indexedDB);
       await again.probe('checkPageStates')(ME);
@@ -470,7 +470,7 @@ test('an artist merged into another moves on to that one', async () => {
   assert.equal(notes.join(' '), 'Moved 2 artist pages to ' +
       'the artists they were merged into: user_old → new_name, ' +
       'second → other. 3 saved pages need a look: Page 2, Page 4, ' +
-      'Page 5. "Stale only" lists them.');
+      'Page 5. The Stale filter lists them.');
 
   const next = script(respond, indexedDB);
   await next.probe('checkPageStates')(ME);
@@ -512,7 +512,7 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
           'page to the tag it was aliased to: old_artist → new_artist. ' +
           'Moved 1 artist page to the artist it was merged into: ' +
           'user_old → new_name. 1 saved page needs a look: Page 1. ' +
-          '"Stale only" lists them.', 'one line');
+          'The Stale filter lists them.', 'one line');
     });
 
 test('pages that went stale are named once', async () => {
@@ -522,7 +522,7 @@ test('pages that went stale are named once', async () => {
     {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool', pinned: true}]);
   const firstRun = await first.probe('checkPageStates')(ME);
   assert.equal(firstRun.notes.join(' '), '2 saved pages need a ' +
-      'look: Gone pool, Gone post. "Stale only" lists them.',
+      'look: Gone pool, Gone post. The Stale filter lists them.',
   'as the list shows them, pinned first');
 
   // The next day: asked again, the same answers, nothing to say.
@@ -540,7 +540,7 @@ test('pages that went stale are named once', async () => {
     posts: {...WORLD.posts, 4: {is_deleted: true}}}), indexedDB);
   const laterRun = await later.probe('checkPageStates')(ME);
   assert.equal(laterRun.notes.join(' '), '1 saved page needs a ' +
-      'look: Page 1. "Stale only" lists them.');
+      'look: Page 1. The Stale filter lists them.');
 });
 
 test('the list page runs the checks in the background', async () => {

@@ -87,6 +87,12 @@ export interface PageAction {
   run: () => void;
   /** Offered by an empty list too. */
   whenEmpty?: boolean;
+  /**
+   * The page's main action ("New"): a phone shows it beside the filter,
+   * where Danbooru's subnav is folded into its menu (final review R43).
+   * The others are a tap away in that menu (user request, 2026-12-04).
+   */
+  primary?: boolean;
 }
 
 /**
@@ -108,9 +114,8 @@ function actionButton(action: PageAction, className = ''): HTMLElement {
  * Builds the list page: view settings, selection bar, table, paginator
  * and the drag-to-reorder logic.
  * @param user
- * @param actions The subnav's actions: a phone shows them in the page
- *     too, where Danbooru's subnav is folded into its menu (final review
- *     R43), and an empty list offers some of them.
+ * @param actions The subnav's actions: a phone shows the primary one in
+ *     the page too, and an empty list offers some of them.
  */
 export function createListView(
   user: User,
@@ -126,6 +131,7 @@ export function createListView(
     {
       id: 'pfp-sort',
       className: 'pfp-sort',
+      'aria-label': 'Order',
       onchange: () => {
         // The options are SORT_MODES' values.
         state.mode = sortSelect.value as SortMode;
@@ -139,20 +145,34 @@ export function createListView(
     ),
   );
   sortSelect.value = state.mode;
-  const dirButton = makeElement('button', {
-    type: 'button',
-    className: 'pfp-sort-dir',
-    onclick: () => {
-      state.dir = state.dir === 'asc' ? 'desc' : 'asc';
-      rememberOrder(state.mode, state.dir);
-      resetPage();
-    },
+  // What the order chip shows; the select lies unseen over it. Set now
+  // too, so the chips have their size before the list has loaded.
+  const modeLabel = () =>
+    SORT_MODES.find(({value}) => value === state.mode)!.label;
+  const sortLabel = makeElement('span', {
+    className: 'pfp-sort-label',
+    text: modeLabel(),
   });
+  const dirButton = makeElement(
+    'button',
+    {
+      type: 'button',
+      className: 'pfp-sort-dir',
+      disabled: state.mode === 'custom',
+      onclick: () => {
+        state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+        rememberOrder(state.mode, state.dir);
+        resetPage();
+      },
+    },
+    [makeIcon('up')],
+  );
   const filterInput = makeElement('input', {
     type: 'search',
     id: 'pfp-filter',
     className: 'pfp-filter',
-    placeholder: 'Title, memo or URL',
+    'aria-label': 'Filter',
+    placeholder: 'Filter by title, memo or URL',
     // Danbooru's wording for its own shortcut tooltips.
     title: 'Shortcut is q',
     oninput: () => {
@@ -186,6 +206,31 @@ export function createListView(
     },
   });
   const newCount = makeElement('span', {className: 'pfp-new-count'});
+  /**
+   * A filter chip: its checkbox, unseen but in the tab order, then what
+   * shows, a tick when on and the count.
+   * @param className
+   * @param box
+   * @param text
+   * @param count
+   * @param title
+   */
+  const filterChip = (
+    className: string,
+    box: HTMLInputElement,
+    text: string,
+    count: HTMLElement,
+    title: string,
+  ) =>
+    makeElement('label', {className: `pfp-chip-toggle ${className}`, title}, [
+      box,
+      makeElement('span', {className: 'pfp-view-chip'}, [
+        makeIcon('check'),
+        text,
+        count,
+      ]),
+    ]);
+  const primaryAction = actions.find(action => action.primary);
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * The pages in the order shown, kept until the list or the order
@@ -209,12 +254,6 @@ export function createListView(
   const watchBusy = new Set<string>();
   /** The last reload, for what waits on the list being redrawn. */
   let reloading: Promise<void> = Promise.resolve();
-  const controlLabel = (control: HTMLElement, text: string) =>
-    makeElement('label', {
-      className: 'pfp-control-label',
-      for: control.id,
-      text,
-    });
 
   // The day's checks: what they moved and what went stale, until put
   // away (final review R42: a toast went before it was read).
@@ -247,34 +286,64 @@ export function createListView(
       className: 'pfp-page-owner',
       text: `Saved by ${user.name}`,
     }),
-    actions.length
-      ? makeElement(
-          'div',
-          {className: 'pfp-page-actions'},
-          actions.map(action => actionButton(action)),
-        )
-      : null,
-    // View settings, laid out like Danbooru's search forms: bold labels
-    // in a column, one control per line. Page actions ("New") are in
-    // the subnav instead (Resolved 32).
+    // View settings (user request, 2026-12-04): the filter, with New
+    // beside it on a phone; the order and its direction as chips; then
+    // New and Stale as filter chips. Page actions are in the subnav
+    // (Resolved 32).
     makeElement('div', {className: 'pfp-view-controls'}, [
-      controlLabel(filterInput, 'Filter'),
-      filterInput,
-      controlLabel(sortSelect, 'Order'),
-      makeElement('div', {className: 'pfp-sort-row'}, [sortSelect, dirButton]),
-      controlLabel(staleBox, 'Status'),
-      makeElement('div', {className: 'pfp-status-filters'}, [
-        makeElement('label', {className: 'pfp-stale-only'}, [
-          staleBox,
-          'Stale only',
-          staleCount,
+      makeElement('div', {className: 'pfp-filter-row'}, [
+        makeElement('span', {className: 'pfp-search'}, [
+          makeIcon('search'),
+          filterInput,
         ]),
-        makeElement('label', {className: 'pfp-new-only'}, [
-          newBox,
-          'New only',
-          newCount,
-        ]),
+        primaryAction
+          ? makeElement(
+              'button',
+              {
+                type: 'button',
+                className: 'button-primary pfp-page-new',
+                title: primaryAction.title,
+                onclick: primaryAction.run,
+              },
+              [makeIcon('plus'), primaryAction.text],
+            )
+          : null,
       ]),
+      makeElement('div', {className: 'pfp-sort-row'}, [
+        makeElement('span', {className: 'pfp-sort-chip'}, [
+          sortSelect,
+          makeElement('span', {className: 'pfp-view-chip'}, [
+            makeIcon('sort'),
+            sortLabel,
+            makeIcon('chevron'),
+          ]),
+        ]),
+        dirButton,
+      ]),
+      makeElement(
+        'div',
+        {
+          className: 'pfp-status-filters',
+          role: 'group',
+          'aria-label': 'Status',
+        },
+        [
+          filterChip(
+            'pfp-new-only',
+            newBox,
+            'New',
+            newCount,
+            'Only the pages marked NEW',
+          ),
+          filterChip(
+            'pfp-stale-only',
+            staleBox,
+            'Stale',
+            staleCount,
+            'Only the pages that need a look',
+          ),
+        ],
+      ),
     ]),
     notice,
     selection.summary,
@@ -365,8 +434,12 @@ export function createListView(
       page =>
         (!state.staleOnly || isStale(page)) && (!state.newOnly || isNew(page)),
     );
-    staleCount.textContent = `(${state.pages.filter(isStale).length})`;
-    newCount.textContent = `(${state.pages.filter(isNew).length})`;
+    staleCount.textContent = state.pages
+      .filter(isStale)
+      .length.toLocaleString('en');
+    newCount.textContent = state.pages
+      .filter(isNew)
+      .length.toLocaleString('en');
     const size = pageSize();
     const lastPage = Math.max(1, Math.ceil(matches.length / size));
     // Past the end (an old address, or rows removed meanwhile): show the
@@ -378,8 +451,9 @@ export function createListView(
     }
     const offset = (state.pageNumber - 1) * size;
     const shown = matches.slice(offset, offset + size);
+    sortLabel.textContent = modeLabel();
     dirButton.disabled = state.mode === 'custom';
-    dirButton.textContent = state.dir === 'asc' ? '↑' : '↓';
+    dirButton.classList.toggle('pfp-sort-desc', state.dir === 'desc');
     dirButton.setAttribute(
       'aria-label',
       state.dir === 'asc' ? 'Ascending order' : 'Descending order',

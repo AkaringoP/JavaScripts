@@ -123,6 +123,45 @@ test('the subnav gets the list actions and Help & Settings opens',
   await waitFor(() => pfp.$('#pfp-dialog'));
 });
 
+test('New sits beside the filter; the other actions stay in the subnav',
+    async () => {
+      // User request, 2026-12-04: Export, Import and Help & Settings
+      // are in Danbooru's menu on a phone anyway.
+      const pfp = await openList(many(1));
+      const actions = ['New', 'Export', 'Import', 'Help & Settings'];
+      const inPage = pfp.$$('.pfp-page button')
+          .filter((button) => actions.includes(button.textContent));
+      assert.deepEqual(inPage.map((button) => button.textContent), ['New']);
+      const row = pfp.$('.pfp-filter-row');
+      assert.ok(row.contains(pfp.$('#pfp-filter')));
+      assert.ok(row.contains(inPage[0]));
+      assert.equal(pfp.$('#pfp-dialog'), null);
+      inPage[0].click();
+      await waitFor(() => pfp.$('#pfp-dialog'));
+    });
+
+test('the view settings name their controls and show the order as a chip',
+    async () => {
+      const pfp = await openList(many(2));
+      assert.equal(pfp.$('#pfp-filter').getAttribute('aria-label'), 'Filter');
+      assert.equal(pfp.$('#pfp-sort').getAttribute('aria-label'), 'Order');
+      assert.deepEqual(
+          pfp.$$('.pfp-status-filters .pfp-chip-toggle').map((chip) =>
+            [chip.querySelector('input').id, chip.textContent]),
+          [['pfp-new-only', 'New0'], ['pfp-stale-only', 'Stale0']]);
+      const label = () => pfp.$('.pfp-sort-label').textContent;
+      const dir = pfp.$('.pfp-sort-dir');
+      assert.equal(label(), 'Custom order');
+      assert.ok(dir.disabled, 'Custom order has no direction');
+      choose(pfp, pfp.$('#pfp-sort'), 'created');
+      assert.equal(label(), 'Date added');
+      assert.ok(!dir.disabled);
+      assert.ok(dir.classList.contains('pfp-sort-desc'));
+      dir.click();
+      assert.ok(!dir.classList.contains('pfp-sort-desc'));
+      assert.ok(dir.getAttribute('aria-label').startsWith('Ascending'));
+    });
+
 test('e opens Export and q focuses the filter', async () => {
   const pfp = await openList(many(1));
   press(pfp, 'KeyQ');

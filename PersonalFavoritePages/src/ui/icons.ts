@@ -35,6 +35,17 @@ const ICON_SHAPES = Object.freeze({
     ['circle', {cx: 4.5, cy: 18, r: 1.3}],
   ],
   next: [['path', {d: 'M9 5l7 7-7 7'}]],
+  // The list page's view settings (user request, 2026-12-04): the
+  // filter's magnifier, New's plus, the order chip's arrows and its
+  // opener, and the direction (CSS turns it for descending).
+  search: [
+    ['circle', {cx: 10.5, cy: 10.5, r: 6.5}],
+    ['path', {d: 'M15.5 15.5L20 20'}],
+  ],
+  plus: [['path', {d: 'M12 5v14M5 12h14'}]],
+  sort: [['path', {d: 'M8 18V6M4 10l4-4 4 4M16 6v12M12 14l4 4 4-4'}]],
+  chevron: [['path', {d: 'M7 10l5 5 5-5'}]],
+  up: [['path', {d: 'M12 19V5M6 11l6-6 6 6'}]],
   more: [
     ['circle', {cx: 5, cy: 12, r: 1.8}],
     ['circle', {cx: 12, cy: 12, r: 1.8}],

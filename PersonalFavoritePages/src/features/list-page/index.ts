@@ -138,6 +138,7 @@ function listActions(user: User): PageAction[] {
       title: 'Add a page by its URL',
       run: () => openSaveDialog({editable: true}),
       whenEmpty: true,
+      primary: true,
     },
     {
       text: 'Export',

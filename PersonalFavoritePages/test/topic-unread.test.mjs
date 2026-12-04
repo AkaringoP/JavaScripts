@@ -335,7 +335,7 @@ const rowFor = (pfp, title) => pfp.$$('.pfp-row').find((row) =>
 const chipsOf = (element) => [...element.querySelectorAll('.pfp-status')]
     .map((chip) => chip.textContent);
 
-test('the list shows NEW on unread topics, and "New only" lists them',
+test('the list shows NEW on unread topics, and the New filter lists them',
     async () => {
       const {indexedDB} = await database([
         {url: '/forum_topics/10', title: 'Unread'},
@@ -350,7 +350,7 @@ test('the list shows NEW on unread topics, and "New only" lists them',
       assert.deepEqual(chipsOf(rowFor(pfp, 'Read')), []);
       assert.equal(rowFor(pfp, 'Unread').querySelector('.pfp-watch'), null,
           'a topic has no bell');
-      assert.equal(pfp.$('.pfp-new-count').textContent, '(1)');
+      assert.equal(pfp.$('.pfp-new-count').textContent, '1');
       const box = pfp.$('#pfp-new-only');
       box.checked = true;
       box.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));

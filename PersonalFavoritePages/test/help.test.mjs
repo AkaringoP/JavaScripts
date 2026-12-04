@@ -54,7 +54,7 @@ test('Help tells what NEW means, for watched pages and forum topics',
       for (const words of ['bell', 'post search', 'wiki or artist page',
         'every 10 minutes', 'made after the newest you saw',
         'open only those', 'added_tags_include_any', 'forum topics',
-        'unread', 'New only', 'dot']) {
+        'unread', 'New filter', 'dot']) {
         assert.ok(topic.textContent.includes(words), words);
       }
     });
@@ -68,7 +68,7 @@ test('Help tells what the status labels mean and how to answer an alias',
             'Pages that changed on Danbooru');
       for (const words of ['Once a day', 'next time you open this list',
         'Unavailable', '2 PENDING', 'DEPRECATED', 'ALIASED',
-        'Replace', 'Keep', 'Remove', 'Stale only']) {
+        'Replace', 'Keep', 'Remove', 'Stale filter']) {
         assert.ok(topic.textContent.includes(words), words);
       }
     });

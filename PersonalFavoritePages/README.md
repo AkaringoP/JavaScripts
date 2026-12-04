@@ -65,7 +65,7 @@ Pages that make no sense to keep are refused with a short reason: login and acco
 
 Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the count on your profile page. It lives at `/favorite_pages`.
 
-- **Filter** by title, memo or address (`q` jumps to the filter), and **sort** by custom order, date added, title or type. The order you pick is remembered, here and in the quick panel. **Stale only** shows just the pages that changed on Danbooru (below).
+- **Filter** by title, memo or address in the box with the magnifier (`q` jumps to it), and **sort** with the chip beside it or under it: custom order, date added, title or type, and the arrow next to it turns the order round (custom order has none). The order you pick is remembered, here and in the quick panel. The **New** and **Stale** chips keep just the pages marked NEW, or those that changed on Danbooru (below); the number on each says how many.
 - **Pin** (the pin icon next to a title) keeps a page at the top in every order. New pages go right under the pinned ones.
 - **Custom order**: drag the `≡` handle with the mouse. With a finger, rest it on `≡` until the card pops out with a coloured ring round it, then move it. The `⋯` menu moves a page one place up or down, to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
 - **Removing a page asks first.** Tick **Don't ask again** to remove single pages at once from then on; **Ask before removing a page** in Settings turns the question back on.
@@ -81,7 +81,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 - The bookmark, the list button and the **Favorite Pages** link sit together in Danbooru's menu.
 - The list button slides the panel in from the right. Swipe it back to the right, or press **Back**, to close it.
 - The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo in a box under the card. The watch bell sits just before `⋯`. A long address shows in two lines; **Edit** shows it whole.
-- **New**, **Export**, **Import** and **Help & Settings** are buttons above the list (Danbooru keeps the list's own menu inside its closed menu). An empty list offers **New** and **Import**.
+- **New** sits beside the filter. **Export**, **Import** and **Help & Settings** are in Danbooru's menu (`☰`), with New, under **Favorite Pages**. An empty list offers **New** and **Import**.
 
 ## Other devices and backups
 
@@ -125,7 +125,7 @@ What changed shows as a label next to the title, in the style of Danbooru's foru
 | **DEPRECATED**, **EMPTY** | A wiki page's tag can no longer be added, or is on no posts | Struck through (still worth reading) |
 | **ALIASED → tag** | A wiki page's tag was aliased (below) | — |
 
-- **Stale only** (beside **Status**, under the filter and the order) shows just the pages that need a look: faded, struck through or aliased. After a check, a line above the list names the pages that newly need one, until you dismiss it.
+- **Stale** (a chip by the filter) shows just the pages that need a look: faded, struck through or aliased. After a check, a line above the list names the pages that newly need one, until you dismiss it.
 - **An artist follows on its own.** When an artist's tag is aliased, its saved wiki page moves to the new tag's wiki, and an artist entry merged into another moves to that artist. A title you wrote yourself stays as it is.
 - **Any other aliased wiki page asks first**, since an alias can change what a tag means. Click **ALIASED → tag** (or `⋯` on a phone) for **Replace with** the new tag's wiki, **Keep as it is** (asked again only if the tag is later aliased elsewhere) or **Remove**. Opening the old wiki page shows the same choice in a band at the top. Replace is not offered when the new tag's wiki is saved already.
 
@@ -143,7 +143,7 @@ Other pages of those kinds show a faint bell; click it for the reason. Up to **3
 
 - **NEW** marks a watched page that has items made after the newest one you saw on this device. **Click NEW to open only those** (`id:>N` added to a search, `search[id_gt]=N` to a list); that counts as seeing them. So does opening the page as you saved it (for a wiki or artist page: the posts with its tag, first page).
 - **When it is checked**: when you open the list page or the quick panel, each watched page at most once every 10 minutes, one request a second. Turning a watch on starts from what is there now, so nothing is new at first.
-- **New only** (beside Stale only) lists the pages marked NEW; the quick panel shows them first, under **New**; and a dot on the panel button in the navbar says some page shows NEW.
+- **New** (the chip beside Stale) lists the pages marked NEW; the quick panel shows them first, under **New**; and a dot on the panel button in the navbar says some page shows NEW.
 - **Only posts the search shows you count**: a deleted post, unless your Danbooru settings show deleted posts or the search names a `status:`, and a banned one, unless you are an approver, do not make a search NEW, as Danbooru hides them from the search too.
 - **New means made after**: an old post that gains the tag, or a list item that changes, is not new. To catch tags added to old posts, save and watch `/post_versions?search[added_tags_include_any]=tag`.
 - If a Sync import brings more than 30 watches, those past the first 30 in your custom order say **Not checked**. Editing a watched page into an address that cannot be watched stops the watch; the dialog says so first.

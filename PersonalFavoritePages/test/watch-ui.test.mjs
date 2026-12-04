@@ -363,7 +363,7 @@ test('NEW opens only the new items and reads them', async () => {
   assert.deepEqual(pfp.requests, []);
 });
 
-test('"New only" lists the watched pages with new items', async () => {
+test('the New filter lists the watched pages with new items', async () => {
   const now = Date.now();
   const {indexedDB} = await database([
     {url: '/posts?tags=a', title: 'New A', watch: true},
@@ -379,7 +379,7 @@ test('"New only" lists the watched pages with new items', async () => {
     4: {seenId: 0, topId: 2, checkedAt: now},
   });
   const pfp = await openList(indexedDB);
-  assert.equal(pfp.$('.pfp-new-count').textContent, '(2)');
+  assert.equal(pfp.$('.pfp-new-count').textContent, '2');
   assert.ok(pfp.$$('.pfp-col-handle').length > 0);
   tick(pfp, 'pfp-new-only');
   assert.deepEqual(titles(pfp), ['New A', 'New C']);
@@ -619,7 +619,7 @@ test('the dot is on the list page too, and goes with the last watch',
       bellOf(pfp, 'Search').click();
       await waitFor(() => toast(pfp) === 'No longer watched.');
       await waitFor(() => !pfp.$('.pfp-nav-panel.pfp-has-new'));
-      assert.equal(pfp.$('.pfp-new-count').textContent, '(0)');
+      assert.equal(pfp.$('.pfp-new-count').textContent, '0');
     });
 
 test('the edit dialog says when an edit stops a watch', async () => {

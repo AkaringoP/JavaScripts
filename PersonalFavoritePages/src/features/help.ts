@@ -156,8 +156,9 @@ export async function openHelpDialog({
             'asks the same.',
         ),
         item(
-          '"Stale only" lists just the pages that need a look. After a ' +
-            'check, a line above the list names those that newly do.',
+          'The Stale filter lists just the pages that need a look. ' +
+            'After a check, a line above the list names those that ' +
+            'newly do.',
         ),
       ]),
       section('New items and unread topics', [
@@ -182,7 +183,8 @@ export async function openHelpDialog({
             'them as unread for you, and goes when you open the topic.',
         ),
         item(
-          '"New only" lists the pages marked NEW; the panel shows them ' +
+          'The New filter lists the pages marked NEW; the panel shows ' +
+            'them ' +
             'first (Settings can leave them in place), and a dot on its ' +
             'button says there are some.',
         ),
@@ -217,6 +219,7 @@ export async function openHelpDialog({
             'file, drop it on this page, or paste the text. A preview ' +
             'shows what would change before you Apply.',
         ),
+        item("On a phone, Export and Import are in Danbooru's menu (☰)."),
         item(
           'Your own Backup merges (the newer change wins), watches ' +
             'included; any other file only adds pages.',
