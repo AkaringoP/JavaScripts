@@ -1229,6 +1229,69 @@ body {
     }
   }
 
+  /* Phones: ticking a row fills its round mark from the bottom like
+     water rising, then the tick pops in; unticking drains it (user
+     request, 2026-12-04). The card's tint fades with it. */
+  .pfp-page .pfp-select-mark {
+    transition: box-shadow 120ms ease;
+  }
+
+  .pfp-page .pfp-select-mark::before {
+    transition: transform 260ms cubic-bezier(0.4, 0, 0.6, 1);
+  }
+
+  .pfp-page input:checked + .pfp-select-mark::before,
+  .pfp-page input:indeterminate + .pfp-select-mark::before {
+    transition: transform 420ms cubic-bezier(0.35, 0.1, 0.25, 1);
+  }
+
+  .pfp-page .pfp-select-mark .pfp-icon {
+    transition: opacity 80ms ease, transform 80ms ease;
+  }
+
+  .pfp-page input:checked + .pfp-select-mark .pfp-icon-check,
+  .pfp-page input:indeterminate + .pfp-select-mark .pfp-icon-dash {
+    transition: opacity 120ms ease 300ms,
+      transform 260ms cubic-bezier(0.3, 1.6, 0.5, 1) 300ms;
+  }
+
+  /* Ahead of the row-move rules below, which replace it while a row
+     moves. */
+  @media (max-width: 660px) {
+    .pfp-table .pfp-row {
+      transition: background-color 300ms ease;
+    }
+  }
+
+  /* A finger has rested on ≡ long enough and the row lifts: it pops
+     and its ring flashes, so it is plain the row now moves (user
+     request, 2026-12-04; the lift of iOS and Android's reorder lists).
+     The ring itself stays without motion too (below). */
+  .pfp-table.striped .pfp-row.pfp-row-lifted {
+    animation: pfp-row-lift 320ms ease-out;
+  }
+
+  @keyframes pfp-row-lift {
+    0% {
+      scale: 1;
+      box-shadow: inset 0 0 0 0 var(--button-primary-background-color),
+        var(--shadow-lg);
+    }
+    35% {
+      scale: 1.025;
+      box-shadow: inset 0 0 0 4px var(--button-primary-background-color),
+        var(--shadow-lg);
+    }
+    70% {
+      scale: 0.995;
+    }
+    100% {
+      scale: 1;
+      box-shadow: inset 0 0 0 2px var(--button-primary-background-color),
+        var(--shadow-lg);
+    }
+  }
+
   /* Row moves: neighbours slide aside, the lifted row follows the
      pointer without lag, then slides into its gap when released. */
   .pfp-table-sorting .pfp-row {
@@ -1895,6 +1958,23 @@ body {
   user-select: none;
 }
 
+/* Lifted by a finger's rest on ≡ (drag.ts): ringed until it is let go.
+   A mouse lifts a row at once and needs no sign. */
+.pfp-table.striped .pfp-row.pfp-row-lifted {
+  box-shadow: inset 0 0 0 2px var(--button-primary-background-color),
+    var(--shadow-lg);
+}
+
+/* Touch screens keep :hover on the last thing tapped, so Danbooru's
+   hover tint stayed on a row just unticked, as if it were still
+   ticked. Its even rows ignore hover already. */
+@media (hover: none) {
+  .pfp-table.striped
+    .pfp-row:nth-child(odd):not(.pfp-row-selected, .pfp-row-dragging):hover {
+    background-color: transparent;
+  }
+}
+
 /* Row menu: the box of Danbooru's popup menus (their common-tooltip
    theme). It lives on <body>, outside .pfp-page, below our overlays. */
 .pfp-menu {
@@ -2136,34 +2216,59 @@ body {
   /* As big as the ⋯ and bar icons beside it; the tick or dash inside
      is an icon centred in it (Resolved 50). */
   .pfp-page .pfp-select-mark {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
-    box-sizing: border-box;
     width: 18px;
     height: 18px;
-    border: 2px solid var(--muted-text-color);
+    overflow: hidden;
     border-radius: 50%;
+    box-shadow: inset 0 0 0 2px var(--muted-text-color);
     color: var(--button-text-color);
     pointer-events: none;
   }
 
   .pfp-page input:checked + .pfp-select-mark,
   .pfp-page input:indeterminate + .pfp-select-mark {
-    border-color: var(--button-primary-background-color);
+    box-shadow: inset 0 0 0 2px var(--button-primary-background-color);
+  }
+
+  /* The water: a wide rounded square that rises over the ring and
+     turns, so its top sways as it fills (the motion is above, under
+     prefers-reduced-motion). The ring is a shadow, not a border, so
+     the water meets only the mark's own edge and no hairline shows
+     between them. */
+  .pfp-page .pfp-select-mark::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    border-radius: 42%;
     background: var(--button-primary-background-color);
+    transform: translateY(75%);
+  }
+
+  .pfp-page input:checked + .pfp-select-mark::before,
+  .pfp-page input:indeterminate + .pfp-select-mark::before {
+    transform: translateY(20%) rotate(180deg);
   }
 
   .pfp-page .pfp-select-mark .pfp-icon {
-    display: none;
+    position: absolute;
     width: 12px;
     height: 12px;
+    opacity: 0;
     stroke-width: 3.5;
+    transform: scale(0.3);
   }
 
   .pfp-page input:checked + .pfp-select-mark .pfp-icon-check,
   .pfp-page input:indeterminate + .pfp-select-mark .pfp-icon-dash {
-    display: block;
+    opacity: 1;
+    transform: none;
   }
 
   .pfp-page input:focus-visible + .pfp-select-mark {

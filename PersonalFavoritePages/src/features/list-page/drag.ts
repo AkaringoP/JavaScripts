@@ -188,7 +188,11 @@ export function createRowDrag(
     const table = state.content.querySelector('table');
     if (table) table.classList.remove('pfp-table-sorting');
     for (const {row} of move.slots) row.style.transform = '';
-    move.row.classList.remove('pfp-row-dragging', 'pfp-row-settling');
+    move.row.classList.remove(
+      'pfp-row-dragging',
+      'pfp-row-settling',
+      'pfp-row-lifted',
+    );
     if (move.to !== move.from && move.row.isConnected) {
       const rows = move.slots.map(({row}) => row);
       rows.splice(move.from, 1);
@@ -229,11 +233,24 @@ export function createRowDrag(
         const {pointerId, y} = hold!;
         endHold();
         startDrag(row, handle, pointerId, y);
+        if (move && move.row === row) signalLift(row);
       }, DRAG_HOLD_MS),
     };
     document.addEventListener('pointermove', onHoldMove);
     document.addEventListener('pointerup', endHold);
     document.addEventListener('pointercancel', endHold);
+  }
+
+  /**
+   * Tells the finger the row it rests on now moves: the row pops and is
+   * ringed until let go (pfp-row-lifted in styles.css), and phones that
+   * can buzz once, as the navbar's quick save does (user request,
+   * 2026-12-04: nothing showed when the wait was over).
+   * @param row
+   */
+  function signalLift(row: HTMLElement) {
+    row.classList.add('pfp-row-lifted');
+    if (navigator.vibrate) navigator.vibrate(30);
   }
 
   /** A finger that wanders off ≡ before the row lifts is scrolling. */

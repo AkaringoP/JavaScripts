@@ -93,8 +93,10 @@ export async function openHelpDialog({
             'the pinned ones.',
         ),
         item(
-          'In Custom order, drag ≡ to move a page; ⋯ moves it one ' +
-            'place up or down, to another list page, or to either end.',
+          'In Custom order, drag ≡ to move a page (with a finger, rest ' +
+            'it on ≡ until the page pops out with a ring round it); ⋯ ' +
+            'moves it one place up or down, to another list page, or to ' +
+            'either end.',
         ),
         item(
           'Tick pages to remove several at once. After ticking a ' +

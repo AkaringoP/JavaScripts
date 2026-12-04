@@ -849,6 +849,35 @@ test('a finger lifts a row only after resting on its handle', async () => {
   assert.equal(touchmove(), false);
 });
 
+test('a row a finger lifts is ringed and buzzes once; a mouse lifts plainly',
+    async () => {
+      // User request, 2026-12-04: nothing showed when the wait was over.
+      const pfp = await openList(many(3), {reducedMotion: true, phone: true});
+      const buzzes = [];
+      pfp.window.navigator.vibrate = (ms) => {
+        buzzes.push(ms);
+        return true;
+      };
+      const ringed = (title) =>
+        rowFor(pfp, title).classList.contains('pfp-row-lifted');
+      pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 01'),
+          {pointerType: 'touch'});
+      await sleep(120);
+      assert.equal(ringed('Page 01'), false, 'not while the finger waits');
+      await waitFor(() => lifted(pfp, 'Page 01'));
+      assert.equal(ringed('Page 01'), true);
+      assert.deepEqual(buzzes, [30]);
+      pointer(pfp, 'pointerup', pfp.document, {pointerType: 'touch'});
+      await waitFor(() => !lifted(pfp, 'Page 01'));
+      assert.equal(ringed('Page 01'), false, 'let go, the ring goes');
+      pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 02'));
+      assert.ok(lifted(pfp, 'Page 02'));
+      assert.equal(ringed('Page 02'), false, 'a mouse lifts at once');
+      pointer(pfp, 'pointerup', pfp.document);
+      await waitFor(() => !lifted(pfp, 'Page 02'));
+      assert.deepEqual(buzzes, [30]);
+    });
+
 test('a finger that moves or scrolls first never lifts the row', async () => {
   const pfp = await openList(many(3), {reducedMotion: true, phone: true});
   pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 01'),
