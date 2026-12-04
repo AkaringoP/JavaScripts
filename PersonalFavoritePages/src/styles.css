@@ -2171,8 +2171,12 @@
    Index flags standing on a baseline before the related tags: a cap in the
    tag's category colour over a film of the same colour, the tag's first
    four characters written top to bottom. Larger for touch. */
+/* Important: closing Danbooru's edit dialog runs jQuery's show() on what
+   stands before the tag box (posts.js close_edit_dialog, 03c4210), which
+   writes display: block on a hidden row: shown empty, and without the
+   grid the height no longer opens and closes (final review R22). */
 .pfp-tag-flags {
-  display: grid;
+  display: grid !important;
   grid-template-rows: 1fr;
   margin: 0.5rem 0;
   transition: grid-template-rows 200ms ease, margin 200ms ease;
@@ -2185,7 +2189,7 @@
 }
 
 .pfp-tag-flags[hidden] {
-  display: none;
+  display: none !important;
 }
 
 .pfp-tag-flags-inner {

@@ -1,5 +1,6 @@
 // The save dialog (phase 2, T2.4 #8; PLAN D4).
 import {
+  BACKDROP_GRACE_MS,
   DIALOG_ID,
   LOG_PREFIX,
   MEMO_MAX,
@@ -310,15 +311,19 @@ function renderSaveDialog(
     ],
   );
   // Close only when a press both starts and ends on the backdrop, so a drag
-  // that leaves the form, or a touch scroll, does not dismiss it.
+  // that leaves the form, or a touch scroll, does not dismiss it; and not
+  // just after opening (BACKDROP_GRACE_MS).
   let pressedBackdrop = false;
+  const openedAt = Date.now();
   const overlay = makeElement(
     'div',
     {
       id: DIALOG_ID,
       className: 'pfp-overlay',
       onpointerdown: (event: PointerEvent) => {
-        pressedBackdrop = event.target === overlay;
+        pressedBackdrop =
+          event.target === overlay &&
+          Date.now() - openedAt >= BACKDROP_GRACE_MS;
       },
       onclick: (event: MouseEvent) => {
         if (pressedBackdrop && event.target === overlay) close();

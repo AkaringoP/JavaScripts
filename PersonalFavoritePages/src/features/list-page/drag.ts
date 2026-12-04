@@ -3,7 +3,9 @@
 import {SWIPE_START_PX} from '../../config';
 import {makeElement, prefersReducedMotion} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
-import {pageOffset, tableRows} from './state';
+import {moveRequest} from './move';
+import type {MoveRequest} from './move';
+import {tableRows} from './state';
 import type {ListState} from './state';
 
 /** Distance from the viewport edge that scrolls the page while dragging. */
@@ -47,12 +49,12 @@ export interface RowDrag {
 
 /**
  * @param state
- * @param commit Saves a move (positions across all list pages).
+ * @param commit Saves a move, named by ids.
  * @return The pointer drag of the list's rows.
  */
 export function createRowDrag(
   state: ListState,
-  commit: (from: number, to: number) => Promise<boolean>,
+  commit: (request: MoveRequest) => Promise<boolean>,
 ): RowDrag {
   /** Row drag in progress; null when none. */
   let move: Move | null = null;
@@ -341,11 +343,13 @@ export function createRowDrag(
   function onDragEnd(event: PointerEvent) {
     if (!isDragEvent(event)) return;
     releasePointer();
-    const {from, to} = move!;
-    const offset = pageOffset(state);
+    const {from, to, slots} = move!;
+    // The rows as the user saw them: the list may have been read again
+    // while this one was lifted (no redraw meanwhile).
+    const ids = slots.map(slot => slot.row.dataset.id!);
     settleMove(move!, () => {
       move = null;
-      if (from !== to) void commit(offset + from, offset + to);
+      if (from !== to) void commit(moveRequest(ids, from, to));
     });
   }
 

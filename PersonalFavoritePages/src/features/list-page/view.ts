@@ -31,7 +31,8 @@ import {
 import {wikiPageUrl} from '../wiki-alias';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
-import {movePage, partBounds} from './move';
+import {movePage, placeMove} from './move';
+import type {MoveRequest} from './move';
 import {makePager} from './pager';
 import {createRowMenu, moveActions} from './row-menu';
 import type {RowAction} from './row-menu';
@@ -665,27 +666,25 @@ export function createListView(user: User): ListView {
   }
 
   /**
-   * Saves a new position, then re-reads the list (also on failure, which
-   * puts the rows back where the stored order has them). Positions count
-   * across all list pages. A row stays within its part, pinned or not
-   * (Resolved 52): `to` past the part's end stops at it.
-   * @param from Position in the whole custom order.
-   * @param to
+   * Saves a move on the list as it is now, then re-reads the list (also
+   * when nothing was saved, which puts the rows back where the stored
+   * order has them). A row stays within its part, pinned or not
+   * (Resolved 52). The move names its page and where it goes by id: a
+   * list read again meanwhile moves that page or none (final review R19).
+   * @param request
    * @return Whether the move was saved.
    */
-  async function commitMove(from: number, to: number): Promise<boolean> {
+  async function commitMove(request: MoveRequest): Promise<boolean> {
     state.committing = true;
     let saved = true;
     try {
-      const ordered = sortPages(state.pages, 'custom', 'asc');
-      const {start, end} = partBounds(ordered, from);
-      const group = ordered.slice(start, end + 1);
-      await movePage(
-        user.id,
-        group,
-        from - start,
-        Math.min(Math.max(to, start), end) - start,
-      );
+      const place = placeMove(sortPages(state.pages, 'custom', 'asc'), request);
+      if (place) {
+        await movePage(user.id, place.group, place.from, place.to);
+      } else {
+        saved = false;
+        showToast('The list changed meanwhile, so the page was not moved.');
+      }
     } catch (err) {
       saved = false;
       console.error(LOG_PREFIX, err);
@@ -771,7 +770,7 @@ export function createListView(user: User): ListView {
             if (done === 'taken') showToast(`${to} is saved already.`);
           }),
       answer('Keep as it is', async () => {
-        if (await keepAliased(user.id, aliased)) {
+        if ((await keepAliased(user.id, aliased)) === 'kept') {
           showToast('Kept. Not asked again unless the alias changes.');
         }
       }),
@@ -784,15 +783,15 @@ export function createListView(user: User): ListView {
   /**
    * Runs a menu move, then hands the keyboard to the row that took the
    * moved row's place on this page.
-   * @param from
-   * @param to
+   * @param request
+   * @param from The row's position in the whole custom order.
    * @param done Toast text.
    */
-  async function sendRow(from: number, to: number, done: string) {
+  async function sendRow(request: MoveRequest, from: number, done: string) {
     const place = from - pageOffset(state);
     rowMenu.close();
     if (drag.isMoving() || state.committing) return;
-    if (await commitMove(from, to)) showToast(done);
+    if (await commitMove(request)) showToast(done);
     const rows = tableRows(state);
     const row = rows[Math.min(place, rows.length - 1)];
     const next = row && row.querySelector<HTMLElement>('.pfp-row-menu-button');

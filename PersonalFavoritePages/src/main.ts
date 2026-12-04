@@ -3,6 +3,7 @@
 // (phase 2, T2.6): document-start work first, then the lifecycle hooks,
 // then init once the document is parsed.
 import {
+  BACKDROP_GRACE_MS,
   DEFAULT_SETTINGS,
   LIST_PATH,
   REJECT_MESSAGES,
@@ -35,7 +36,13 @@ import {countJsonValues, parseImport} from './features/import/parse';
 import {planAdd, planSync} from './features/import/plan';
 import {initListPage} from './features/list-page';
 import {listPageHref, pageNumberFromUrl} from './features/list-page/address';
-import {movePage, planMove, sortOrderBetween} from './features/list-page/move';
+import {
+  movePage,
+  moveRequest,
+  placeMove,
+  planMove,
+  sortOrderBetween,
+} from './features/list-page/move';
 import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
@@ -272,6 +279,7 @@ if (import.meta.env.MODE === 'test') {
     gistFileStore,
     readGist,
     writeGistFiles,
+    BACKDROP_GRACE_MS,
     DEFAULT_SETTINGS,
     LIST_PATH,
     REJECT_MESSAGES,
@@ -336,6 +344,8 @@ if (import.meta.env.MODE === 'test') {
     markWatchSeen,
     matchMemos,
     movePage,
+    moveRequest,
+    placeMove,
     planMove,
     newItemsUrl,
     notifyPagesChanged,

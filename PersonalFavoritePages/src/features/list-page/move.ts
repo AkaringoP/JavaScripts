@@ -94,6 +94,64 @@ export function planMove(
 }
 
 /**
+ * A move as the user made it: the page `id` goes right before or right
+ * after the page `target`. Named by ids, so a list read again while the
+ * move was made (another tab, a sync) cannot make it move another page
+ * (final review R19).
+ */
+export interface MoveRequest {
+  id: string;
+  target: string;
+  side: 'before' | 'after';
+}
+
+/**
+ * @param ids The pages in the order the move was made on.
+ * @param from
+ * @param to Where the page at `from` goes, in the same order.
+ * @return The move as ids: down puts it after the page at `to`, up
+ *     before it.
+ */
+export function moveRequest(
+  ids: readonly string[],
+  from: number,
+  to: number,
+): MoveRequest {
+  return {id: ids[from], target: ids[to], side: to > from ? 'after' : 'before'};
+}
+
+/**
+ * Where a move puts its page in the list as it is now.
+ * @param ordered Pages in custom order.
+ * @param request
+ * @return The page's part and its positions there for movePage; null
+ *     when either page is gone or the two are in different parts now.
+ */
+export function placeMove(
+  ordered: ActiveRecord[],
+  {id, target, side}: MoveRequest,
+): {group: ActiveRecord[]; from: number; to: number} | null {
+  const from = ordered.findIndex(page => page.id === id);
+  const at = ordered.findIndex(page => page.id === target);
+  if (
+    from < 0 ||
+    at < 0 ||
+    from === at ||
+    isPinned(ordered[from]) !== isPinned(ordered[at])
+  ) {
+    return null;
+  }
+  const {start, end} = partBounds(ordered, from);
+  // The target's place once the moved page is out of the line.
+  const targetAt = (at > from ? at - 1 : at) - start;
+  return {
+    group: ordered.slice(start, end + 1),
+    from: from - start,
+    to: side === 'after' ? targetAt + 1 : targetAt,
+  };
+}
+
+/**
  * Moves the page at `from` to position `to` within its part of the
  * custom order: the pinned pages, or the rest. Pages never cross from
  * one part to the other by a move (Resolved 52).

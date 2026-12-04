@@ -292,6 +292,29 @@ test('a single mouse click opens the dialog once the wait is over',
       assert.deepEqual(await storedRecords(pfp), []);
     });
 
+test('a slow double click leaves the dialog it opened open', async () => {
+  // The second click lands on the backdrop of the dialog the first one
+  // opened (final review R21): it does not close it.
+  const pfp = await ready();
+  const button = pfp.$(SAVE_BUTTON);
+  pointer(pfp, 'pointerdown', button, {pointerType: 'mouse'});
+  click(pfp, button, 1);
+  await waitFor(() => pfp.$('#pfp-dialog') !== null);
+  const backdrop = () => {
+    const overlay = pfp.$('#pfp-dialog');
+    pointer(pfp, 'pointerdown', overlay, {pointerType: 'mouse'});
+    click(pfp, overlay, 2);
+  };
+  backdrop();
+  assert.notEqual(pfp.$('#pfp-dialog'), null);
+  // Later, a press on the backdrop closes it as before.
+  await new Promise((resolve) =>
+    setTimeout(resolve, pfp.probe('BACKDROP_GRACE_MS')));
+  backdrop();
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.deepEqual(await storedRecords(pfp), []);
+});
+
 test('a long touch on a phone saves without the dialog', async () => {
   const pfp = await ready({phone: true});
   const button = pfp.$(SAVE_BUTTON);

@@ -196,6 +196,20 @@ test('in the edit dialog the row sits between "Tags" and the box',
           'related-tags-container');
     });
 
+test('the row keeps its own display whatever is written on it', async () => {
+  // Closing Danbooru's edit dialog runs jQuery's show() on what stands
+  // before the tag box (posts.js close_edit_dialog, 03c4210), which writes
+  // display: block on a hidden row (final review R22). Only rules marked
+  // important win over that; jsdom does not apply them, so the rules are
+  // checked here, and the outcome was checked in Chromium.
+  const pfp = await postPage('touhou');
+  await waitFor(() => flags(pfp).length === 1);
+  const css = pfp.$('#pfp-style').textContent.replace(/\s+/g, ' ');
+  assert.match(css, /\.pfp-tag-flags \{ display: grid !important;/);
+  assert.match(css,
+      /\.pfp-tag-flags\[hidden\] \{ display: none !important; \}/);
+});
+
 test('pressing a flag keeps the box focused and submits nothing',
     async () => {
       const pfp = await postPage('touhou');

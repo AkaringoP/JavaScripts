@@ -3,7 +3,8 @@
 import {sortPages} from '../../model/order';
 import {isPinned} from '../../model/record';
 import {makeElement} from '../../ui/dom';
-import {partBounds} from './move';
+import {moveRequest, partBounds} from './move';
+import type {MoveRequest} from './move';
 import {pageOffset, pageSize} from './state';
 import type {ListState} from './state';
 
@@ -196,7 +197,7 @@ export function createRowMenu(): RowMenu {
 export function moveActions(
   state: ListState,
   id: string,
-  send: (from: number, to: number, done: string) => unknown,
+  send: (request: MoveRequest, from: number, done: string) => unknown,
 ): Array<RowAction | null> {
   const ordered = sortPages(state.pages, 'custom', 'asc');
   const from = ordered.findIndex(page => page.id === id);
@@ -212,7 +213,16 @@ export function moveActions(
   ): RowAction => ({
     label,
     enabled,
-    run: () => send(from, to, done),
+    run: () =>
+      send(
+        moveRequest(
+          ordered.map(page => page.id),
+          from,
+          to,
+        ),
+        from,
+        done,
+      ),
   });
   // "of list": the whole list's ends, not this page's; under the
   // pinned pages for the rest.

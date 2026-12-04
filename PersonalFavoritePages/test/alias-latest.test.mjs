@@ -211,6 +211,28 @@ test('Keep and Remove from the alias band', async () => {
   assert.ok((await storedRecords(remove))[0].deletedAt !== null);
 });
 
+test('Keep that fails to save leaves the band asking', async () => {
+  // Final review R22: the band went whatever the save did.
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer',
+      {indexedDB: await seededDatabase([{url: '/wiki_pages/eye_contact'}])});
+  await pageReady(pfp);
+  await waitFor(() => band(pfp));
+  const db = await pfp.probe('openDB')();
+  const transaction = db.transaction;
+  db.transaction = () => {
+    throw new pfp.window.Error('The database is broken');
+  };
+  bandButton(pfp, 'Keep').click();
+  await waitFor(() => !bandButton(pfp, 'Keep').disabled);
+  assert.ok(band(pfp), 'still asking');
+  assert.equal(toast(pfp), 'Could not access browser storage.');
+  db.transaction = transaction;
+  bandButton(pfp, 'Keep').click();
+  await waitFor(() => band(pfp) === null);
+  assert.deepEqual((await states(pfp))['seed-0000'].alias,
+      {to: 'looking_at_viewer', kept: true});
+});
+
 test('no notice, or no saved entry: the wiki page is left alone',
     async () => {
       const plain = aliasedWiki('eye_contact', null, {

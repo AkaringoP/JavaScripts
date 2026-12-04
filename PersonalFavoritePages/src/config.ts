@@ -515,6 +515,11 @@ export const DRAWER_SLIDE_MS = 200;
 // after a quick save matches pfp-quick-saved in GLOBAL_CSS.
 export const DOUBLE_CLICK_MS = 250;
 export const LONG_PRESS_MS = 1200;
+// A click on the save dialog's backdrop this soon after it opened does not
+// close it: it is the second half of a double click slower than
+// DOUBLE_CLICK_MS but within the system's (500 ms by default on Windows),
+// which landed on the dialog the first click opened (final review R21).
+export const BACKDROP_GRACE_MS = 500;
 export const QUICK_SAVED_MS = 600;
 export const TOAST_ID = 'pfp-toast';
 export const TOAST_MS = 1500;

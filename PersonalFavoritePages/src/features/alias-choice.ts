@@ -48,21 +48,22 @@ export async function replaceAliased(
  * while the alias goes to the same tag.
  * @param userId
  * @param aliased
- * @return Whether it was kept (false when the page or its alias changed
- *     meanwhile, or saving failed).
+ * @return 'kept'; 'unchanged' when the page or its alias changed
+ *     meanwhile (answered elsewhere); 'failed' when saving failed, said in
+ *     a toast, and the question still stands.
  */
 export async function keepAliased(
   userId: UserId,
   {page, to}: AliasedPage,
-): Promise<boolean> {
+): Promise<'kept' | 'unchanged' | 'failed'> {
   try {
     const kept = await keepAlias(userId, page, to);
     notifyPagesChanged();
-    return kept;
+    return kept ? 'kept' : 'unchanged';
   } catch (err) {
     console.error(LOG_PREFIX, err);
     showToast(describeError(err), {error: true});
-    return false;
+    return 'failed';
   }
 }
 

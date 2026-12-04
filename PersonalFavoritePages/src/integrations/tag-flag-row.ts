@@ -491,9 +491,15 @@ export function createFlagRow(
     element,
     render(next) {
       // Redrawn only when something shown changed, so a flag being
-      // pressed or hovered is not replaced under the pointer.
+      // pressed or hovered is not replaced under the pointer. A page's
+      // updatedAt moves with its memo and title, whoever changed them
+      // (final review R18: an edited memo stayed old in an open panel).
       const key = JSON.stringify(
-        next.map(f => [f.tag, f.category, f.memos.map(m => m.page.id)]),
+        next.map(f => [
+          f.tag,
+          f.category,
+          f.memos.map(m => [m.page.id, m.page.updatedAt]),
+        ]),
       );
       if (key === drawn) return;
       drawn = key;

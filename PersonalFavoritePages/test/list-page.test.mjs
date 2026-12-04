@@ -593,6 +593,30 @@ test('movePage puts a page where it was dropped', async () => {
       ['Page 03', 'Page 01', 'Page 02', 'Page 00']);
 });
 
+test('placeMove finds a move by its ids, or refuses it', () => {
+  const {probe} = loadScript({url: `${SITE}/static/blank`});
+  const page = (id, fields = {}) => ({id, sortOrder: 0, ...fields});
+  const list = [page('p1', {pinned: true}), page('a'), page('b'), page('c')];
+  const place = (request) => {
+    const found = probe('placeMove')(list, request);
+    return found && [found.group.map((p) => p.id), found.from, found.to];
+  };
+  // Down: after the target; up: before it. Positions are in the part.
+  assert.deepEqual(place({id: 'a', target: 'c', side: 'after'}),
+      [['a', 'b', 'c'], 0, 2]);
+  assert.deepEqual(place({id: 'c', target: 'a', side: 'before'}),
+      [['a', 'b', 'c'], 2, 0]);
+  assert.deepEqual(place({id: 'a', target: 'b', side: 'after'}),
+      [['a', 'b', 'c'], 0, 1]);
+  // A page gone, or now in the other part: nothing to do.
+  assert.equal(place({id: 'a', target: 'gone', side: 'after'}), null);
+  assert.equal(place({id: 'gone', target: 'a', side: 'after'}), null);
+  assert.equal(place({id: 'a', target: 'p1', side: 'before'}), null);
+  assert.equal(place({id: 'a', target: 'a', side: 'after'}), null);
+  assert.deepEqual(plain(probe('moveRequest')(['x', 'y', 'z'], 2, 0)),
+      {id: 'z', target: 'x', side: 'before'});
+});
+
 test('planMove gives the moved page the middle of its gap', () => {
   const {probe} = loadScript({url: `${SITE}/static/blank`});
   const group = [0, 1000, 2000, 3000].map((sortOrder, i) =>
@@ -693,6 +717,58 @@ test('a mouse lifts a row as soon as its handle is pressed', async () => {
   pointer(pfp, 'pointerup', pfp.document);
   await waitFor(() => !lifted(pfp, 'Page 01'));
   assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 01', 'Page 02']);
+});
+
+test('a row dropped after the list changed under it moves that row only',
+    async () => {
+      // Another tab's save, a sync, going back: the list is read again
+      // while the row is lifted, and positions now name other pages
+      // (final review R19).
+      const pfp = await openList(many(3), {reducedMotion: true});
+      const before = await storedRecords(pfp);
+      pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 00'));
+      // jsdom lays nothing out: any move down takes the row to the end.
+      pointer(pfp, 'pointermove', pfp.document, {clientY: 40});
+      await pfp.probe('savePage')(1, {url: `${SITE}/posts?tags=new`,
+        title: 'New'});
+      pfp.probe('notifyPagesChanged')();
+      await settle(30);
+      assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 01', 'Page 02'],
+          'nothing is redrawn under the pointer');
+      pointer(pfp, 'pointerup', pfp.document, {clientY: 40});
+      await waitFor(() => titlesOf(pfp).length === 4);
+      const after = plain(pfp.probe('sortPages')(await storedRecords(pfp),
+          'custom', 'asc'));
+      assert.deepEqual(titleOrder(after).filter((title) => title !== 'New'),
+          ['Page 01', 'Page 02', 'Page 00'], 'it went where it was dropped');
+      const kept = (record) => before.some((old) =>
+        old.id === record.id && old.updatedAt === record.updatedAt);
+      assert.deepEqual(after.filter((record) => !kept(record))
+          .map((record) => record.title).sort(), ['New', 'Page 00'],
+      'no other page is given a new place');
+      assert.deepEqual(titlesOf(pfp), titleOrder(after));
+    });
+
+test('a row dropped next to a page removed meanwhile stays put', async () => {
+  const pfp = await openList(many(3), {reducedMotion: true});
+  const before = await storedRecords(pfp);
+  pointer(pfp, 'pointerdown', handleOf(pfp, 'Page 00'));
+  pointer(pfp, 'pointermove', pfp.document, {clientY: 40});
+  const gone = before.find((record) => record.title === 'Page 02');
+  await pfp.probe('deletePage')(1, gone.id);
+  pfp.probe('notifyPagesChanged')();
+  await settle(30);
+  pointer(pfp, 'pointerup', pfp.document, {clientY: 40});
+  await waitFor(() => titlesOf(pfp).length === 2);
+  assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 01']);
+  const after = await storedRecords(pfp);
+  assert.deepEqual(after.filter((record) => record.deletedAt === null)
+      .map((record) => [record.title, record.updatedAt]),
+  before.filter((record) => record.id !== gone.id)
+      .map((record) => [record.title, record.updatedAt]));
+  await waitFor(() => pfp.$('#pfp-toast'));
+  assert.equal(pfp.$('#pfp-toast').textContent,
+      'The list changed meanwhile, so the page was not moved.');
 });
 
 test('a finger lifts a row only after resting on its handle', async () => {
