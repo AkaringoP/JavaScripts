@@ -328,10 +328,12 @@ export function createListView(
           'aria-label': 'Status',
         },
         [
+          // Not "New": that is the subnav's, which adds a page (user
+          // decision, 2026-12-04).
           filterChip(
             'pfp-new-only',
             newBox,
-            'New',
+            'New items',
             newCount,
             'Only the pages marked NEW',
           ),

@@ -184,10 +184,9 @@ export async function openHelpDialog({
             'them as unread for you, and goes when you open the topic.',
         ),
         item(
-          'The New filter lists the pages marked NEW; the panel shows ' +
-            'them ' +
-            'first (Settings can leave them in place), and a dot on its ' +
-            'button says there are some.',
+          'The New items filter lists the pages marked NEW; the panel ' +
+            'shows them first (Settings can leave them in place), and a ' +
+            'dot on its button says there are some.',
         ),
       ]),
       section('Other devices and backups', [

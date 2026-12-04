@@ -54,7 +54,7 @@ test('Help tells what NEW means, for watched pages and forum topics',
       for (const words of ['bell', 'post search', 'wiki or artist page',
         'every 10 minutes', 'made after the newest you saw',
         'open only those', 'added_tags_include_any', 'forum topics',
-        'unread', 'New filter', 'dot']) {
+        'unread', 'New items filter', 'dot']) {
         assert.ok(topic.textContent.includes(words), words);
       }
     });

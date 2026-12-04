@@ -148,7 +148,7 @@ test('the view settings name their controls and show the order as a chip',
       assert.deepEqual(
           pfp.$$('.pfp-status-filters .pfp-chip-toggle').map((chip) =>
             [chip.querySelector('input').id, chip.textContent]),
-          [['pfp-new-only', 'New0'], ['pfp-stale-only', 'Stale0']]);
+          [['pfp-new-only', 'New items0'], ['pfp-stale-only', 'Stale0']]);
       const label = () => pfp.$('.pfp-sort-label').textContent;
       const dir = pfp.$('.pfp-sort-dir');
       assert.equal(label(), 'Custom order');

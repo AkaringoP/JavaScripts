@@ -363,7 +363,7 @@ test('NEW opens only the new items and reads them', async () => {
   assert.deepEqual(pfp.requests, []);
 });
 
-test('the New filter lists the watched pages with new items', async () => {
+test('the New items filter lists the watched pages with new items', async () => {
   const now = Date.now();
   const {indexedDB} = await database([
     {url: '/posts?tags=a', title: 'New A', watch: true},

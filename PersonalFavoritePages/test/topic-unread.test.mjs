@@ -335,7 +335,8 @@ const rowFor = (pfp, title) => pfp.$$('.pfp-row').find((row) =>
 const chipsOf = (element) => [...element.querySelectorAll('.pfp-status')]
     .map((chip) => chip.textContent);
 
-test('the list shows NEW on unread topics, and the New filter lists them',
+test('the list shows NEW on unread topics, and the New items filter ' +
+    'lists them',
     async () => {
       const {indexedDB} = await database([
         {url: '/forum_topics/10', title: 'Unread'},
