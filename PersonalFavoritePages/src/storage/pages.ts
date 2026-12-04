@@ -390,7 +390,28 @@ export async function deletePage(userId: UserId, id: string): Promise<void> {
  * @param ids
  * @return How many pages were deleted.
  */
-export function deletePages(userId: UserId, ids: string[]): Promise<number> {
+export async function deletePages(
+  userId: UserId,
+  ids: string[],
+): Promise<number> {
+  return (await removePages(userId, ids)).pages.length;
+}
+
+/** What a removal took away, so Undo can put it back. */
+export interface Removal {
+  /** The records as they were before the removal. */
+  pages: PageRecord[];
+  /** The removal's time: the tombstones' `deletedAt` and `updatedAt`. */
+  at: number;
+}
+
+/**
+ * Deletes several pages as deletePages does.
+ * @param userId
+ * @param ids
+ * @return The records removed, as they were, and when.
+ */
+export function removePages(userId: UserId, ids: string[]): Promise<Removal> {
   return withStores(
     [STORE_PAGES, STORE_PAGE_STATE],
     'readwrite',
@@ -427,9 +448,64 @@ export function deletePages(userId: UserId, ids: string[]): Promise<number> {
           .filter(isWatched)
           .map(record => putWatchState(state, userId, record.id, null)),
       ]);
-      return removed.length;
+      return {pages: removed, at: now};
     },
   );
+}
+
+/**
+ * Undoes a removal (user request, 2026-12-04): puts back each page as it
+ * was, title, memo, place, pin and watch, with a new `updatedAt`, so a
+ * sync carries it back too. Only a tombstone nothing touched since is put
+ * back: one saved again, synced over or purged is left as it is. A watch
+ * comes back without its starting point, which the next check takes.
+ * @param userId
+ * @param removal What removePages answered.
+ * @return How many pages came back.
+ */
+export function restorePages(
+  userId: UserId,
+  removal: Removal,
+): Promise<number> {
+  return withStore(STORE_PAGES, 'readwrite', async store => {
+    const now = Math.max(Date.now(), removal.at + 1);
+    const records: Array<PageRecord | undefined> = await Promise.all(
+      removal.pages.map(page => requestToPromise(store.get(page.id))),
+    );
+    const back = removal.pages.filter((page, i) => {
+      const record = records[i];
+      return (
+        page.userId === userId &&
+        record !== undefined &&
+        record.userId === userId &&
+        record.url === page.url &&
+        record.deletedAt === removal.at &&
+        record.updatedAt === removal.at
+      );
+    });
+    if (!back.length) return 0;
+    // Room, as for a page saved anew: the tombstones are among the
+    // records counted, so only a list near the limit is read.
+    const counted = await requestToPromise(
+      store.index('by_user').count(IDBKeyRange.only(userId)),
+    );
+    if (
+      counted > ENTRY_LIMIT &&
+      (await getAllForUser(store, userId)).filter(isActive).length +
+        back.length >
+        ENTRY_LIMIT
+    ) {
+      throw new Error(FULL_ERROR);
+    }
+    await Promise.all(
+      back.map(page =>
+        requestToPromise(
+          store.put(withWatch({...page, deletedAt: null, updatedAt: now})),
+        ),
+      ),
+    );
+    return back.length;
+  });
 }
 
 /**

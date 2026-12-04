@@ -334,7 +334,7 @@ test('Remove page removes it, the flag goes, the caret comes back',
           .deletedAt !== null);
       assert.equal(pfp.document.activeElement, field);
       assert.deepEqual([field.selectionStart, field.selectionEnd], [3, 5]);
-      assert.equal(pfp.$('#pfp-toast').textContent,
+      assert.equal(pfp.$('#pfp-toast .pfp-toast-text').textContent,
           'Removed from Favorite Pages.');
     });
 

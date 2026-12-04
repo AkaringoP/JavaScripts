@@ -39,7 +39,8 @@ function type(pfp, field, value) {
 }
 
 function toastText(pfp) {
-  const toast = pfp.$('#pfp-toast');
+  // The words alone, without a button such as Undo.
+  const toast = pfp.$('#pfp-toast .pfp-toast-text');
   return toast ? toast.textContent : null;
 }
 
@@ -213,6 +214,17 @@ test('Remove leaves a tombstone and the button goes back to unsaved',
       assert.equal(toastText(pfp), 'Removed from Favorite Pages.');
       assert.equal(pfp.$(SAVE_BUTTON).title,
           'Save this page to Favorite Pages');
+
+      // Undo brings it back as it was, and the button with it.
+      const undo = pfp.$('#pfp-toast .pfp-toast-action');
+      assert.equal(undo.textContent, 'Undo');
+      undo.click();
+      await waitFor(() => isSaved(pfp));
+      assert.equal(toastText(pfp), 'Back in Favorite Pages.');
+      const [back] = await storedRecords(pfp);
+      assert.equal(back.id, 'seed-0000');
+      assert.equal(back.title, 'Old title');
+      assert.equal(back.deletedAt, null);
     });
 
 test('title and memo are limited to 300 and 1,000 characters', async () => {

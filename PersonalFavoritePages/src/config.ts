@@ -595,6 +595,8 @@ export const TOAST_ID = 'pfp-toast';
 export const TOAST_MS = 1500;
 export const TOAST_ERROR_MS = 3000;
 export const TOAST_MAX_MS = 10000;
+/** The least a toast with a button stays (Material's snackbar: 4 to 10 s). */
+export const TOAST_ACTION_MS = 6000;
 /** Reading time per character, after a second to notice the toast. */
 export const TOAST_CHAR_MS = 65;
 /** Pause after typing before an edited URL is checked against the list. */

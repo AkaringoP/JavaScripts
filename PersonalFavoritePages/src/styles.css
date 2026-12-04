@@ -996,6 +996,56 @@ body {
   color: var(--error-color, ActiveText);
 }
 
+/* A toast with a button (Undo): the words, then the button at the right,
+   drawn as a bold link; Danbooru's own button look taken off. */
+.pfp-toast-with-action {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pfp-toast-with-action .pfp-toast-text {
+  flex: 1 1 auto;
+}
+
+.pfp-toast .pfp-toast-action,
+.pfp-toast .pfp-toast-action:not(:disabled):hover,
+.pfp-toast .pfp-toast-action:not(:disabled):active {
+  flex: none;
+  margin: -4px -6px -4px 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--pfp-radius);
+  background: none;
+  box-shadow: none;
+  color: var(--link-color, LinkText);
+  font: inherit;
+  font-weight: bold;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.pfp-toast .pfp-toast-action:not(:disabled):hover {
+  color: var(--link-hover-color, LinkText);
+  text-decoration: underline;
+}
+
+.pfp-toast .pfp-toast-action:focus-visible {
+  outline: 2px solid var(--focus-ring-color, Highlight);
+  outline-offset: 0;
+}
+
+@media (pointer: coarse) {
+  .pfp-toast .pfp-toast-action,
+  .pfp-toast .pfp-toast-action:not(:disabled):hover,
+  .pfp-toast .pfp-toast-action:not(:disabled):active {
+    min-height: 44px;
+    margin-block: -12px;
+    padding-inline: 12px;
+    margin-right: -12px;
+  }
+}
+
 /* Navbar items: save button, panel button (a list icon), link. The link
    wears Danbooru's own menu classes; the buttons drop the global button
    look to read as part of the menu. The wrapper keeps them on one line

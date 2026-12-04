@@ -69,6 +69,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 - **Pin** (the pin icon next to a title) keeps a page at the top in every order. New pages go right under the pinned ones.
 - **Custom order**: drag the `≡` handle with the mouse. With a finger, rest it on `≡` until the card pops out with a coloured ring round it, then move it. The `⋯` menu moves a page one place up or down, to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
 - **Removing a page asks first.** Tick **Don't ask again** to remove single pages at once from then on; **Ask before removing a page** in Settings turns the question back on.
+- **Undo**: the message after you remove pages (one or several, from the list, the save dialog, a tag memo's panel or an alias's Remove) has an **Undo** button that puts the pages back as they were, memo, place and pin included. A page saved again, or changed by a sync, in the meantime is left as it is.
 - **Remove several at once**: tick them and press **Remove selected**; two or more always ask (one ticked is removed as from its row). After ticking a whole list page, **Select all N** takes every match on every page; the question says how many are on other list pages.
 - 20 pages per list page (50 or 100 in Settings); the `…` in the page numbers asks for a page to jump to.
 

@@ -129,7 +129,75 @@ test('the 10,000th page fits, the next does not; edits still work',
       await assert.rejects(save({url: at('/posts/1'), title: 'Revived'}),
           /list full/, 'bringing back a removal needs room too');
       assert.equal((await records()).length, 10001);
+      // Undo needs room as well.
+      const removal = await pfp.probe('removePages')(1, [seeded[1].id]);
+      await save({url: at('/pools/2'), title: 'Took its place'});
+      await assert.rejects(pfp.probe('restorePages')(1, removal),
+          /list full/);
     });
+
+test('Undo puts removed pages back as they were, newer, so a sync takes ' +
+    'them back too', async () => {
+  const {pfp, records} = storage();
+  const seeded = await seed(pfp, [
+    {url: '/pools/1', title: 'Pinned', memo: 'note ', pinned: true},
+    {url: '/posts?tags=cat', title: 'Cats', watch: true},
+    {url: '/pools/3', title: 'Stays'},
+  ]);
+  await putPageState(pfp, [seeded[1].id], {watch: {seenId: 5, topId: 9}});
+  const removal = await pfp.probe('removePages')(1,
+      [seeded[0].id, seeded[1].id, seeded[1].id, 'no-such-id']);
+  assert.equal(removal.pages.length, 2);
+  const gone = await records();
+  assert.equal(gone[0].title, '/pools/1', 'the tombstone lost its title');
+  assert.equal(gone[0].deletedAt, removal.at);
+
+  assert.equal(await pfp.probe('restorePages')(1, removal), 2);
+  const back = await records();
+  for (const [i, record] of back.slice(0, 2).entries()) {
+    const {updatedAt, ...rest} = record;
+    const {updatedAt: before, ...was} = seeded[i];
+    assert.deepEqual(rest, was);
+    assert.ok(updatedAt > removal.at, 'newer than the removal');
+  }
+  // The watch is back, its starting point to be taken again.
+  assert.equal(back[1].watch, true);
+  const states = await pfp.probe('listPageStates')(1);
+  assert.equal(states.get(seeded[1].id)?.watch ?? null, null);
+  // A second Undo finds nothing to put back.
+  assert.equal(await pfp.probe('restorePages')(1, removal), 0);
+});
+
+test('Undo leaves alone a page saved again, synced over, purged or of ' +
+    'another account', async () => {
+  const {pfp, save, update, records} = storage();
+  const seeded = await seed(pfp, [
+    {url: '/pools/1', title: 'Saved again'},
+    {url: '/pools/2', title: 'Synced over'},
+    {url: '/pools/3', title: 'Purged'},
+    {url: '/pools/4', title: 'Untouched'},
+  ]);
+  const removal = await pfp.probe('removePages')(1,
+      seeded.map((record) => record.id));
+  await save({url: at('/pools/1'), title: 'Anew'});
+  // As a sync's merge writes a newer tombstone from another device.
+  const tombstone = (await records())[1];
+  await pfp.probe('withStore')('pages', 'readwrite', (store) =>
+    pfp.probe('requestToPromise')(store.put(
+        {...tombstone, updatedAt: removal.at + 5, deletedAt: removal.at + 5})));
+  await pfp.probe('withStore')('pages', 'readwrite', (store) =>
+    pfp.probe('requestToPromise')(store.delete(seeded[2].id)));
+
+  assert.equal(await pfp.probe('restorePages')(2, removal), 0,
+      'another account puts back nothing');
+  assert.equal(await pfp.probe('restorePages')(1, removal), 1);
+  const after = await records();
+  assert.deepEqual(after.map((r) => [r.title, r.deletedAt === null]), [
+    ['Anew', true],
+    ['/pools/2', false],
+    ['Untouched', true],
+  ]);
+});
 
 test('editing changes the title, memo and address through the gate',
     async () => {

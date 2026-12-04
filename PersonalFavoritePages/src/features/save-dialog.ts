@@ -19,9 +19,9 @@ import {watchedNoun, watchProblem} from '../model/watch';
 import {app, notifyPagesChanged, overlays} from '../registry';
 import {
   defaultSaveUrl,
-  deletePage,
   findSavedPage,
   getPageByUrl,
+  removePages,
   savePage,
   updatePage,
 } from '../storage/pages';
@@ -40,7 +40,7 @@ import {
 } from '../ui/dom';
 import {askToConfirm} from '../ui/confirm';
 import {showToast} from '../ui/toast';
-import {confirmRemoval, removedText} from './remove-page';
+import {confirmRemoval, removedText, showRemoved} from './remove-page';
 import {findArtistTwin, twinMessage} from './tag-memo/artist-twin';
 import type {ArtistTwin} from './tag-memo/artist-twin';
 import {tagFromSavedUrl} from './tag-memo/parse';
@@ -552,9 +552,9 @@ function renderSaveDialog(
     }
     try {
       // The Remove button exists only in edit mode, where `existing` is set.
-      await deletePage(user.id, existing!.id);
+      const removal = await removePages(user.id, [existing!.id]);
       close();
-      showToast(removedText(stoppedAsking));
+      showRemoved(user.id, removal, removedText(stoppedAsking));
       notifyPagesChanged();
     } catch (err) {
       console.error(LOG_PREFIX, err);

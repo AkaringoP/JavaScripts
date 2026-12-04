@@ -78,7 +78,7 @@ test('a single removal asks once; "Don\'t ask again" stops the question, ' +
   yes.click();
   await waitFor(() => !rowFor(pfp, 'Pool 2'));
   assert.equal(question(pfp), null);
-  assert.equal(pfp.$('#pfp-toast').textContent, 'Removed from Favorite ' +
+  assert.equal(pfp.$('#pfp-toast .pfp-toast-text').textContent, 'Removed from Favorite ' +
       'Pages. Help & Settings can turn the question back on.');
   await waitFor(async () =>
     (await pfp.probe('getSettings')()).confirmRemove === false);
@@ -87,7 +87,7 @@ test('a single removal asks once; "Don\'t ask again" stops the question, ' +
   rowFor(pfp, 'Pool 3').querySelector('.pfp-remove').click();
   await waitFor(() => !rowFor(pfp, 'Pool 3'));
   assert.equal(question(pfp), null);
-  assert.equal(pfp.$('#pfp-toast').textContent,
+  assert.equal(pfp.$('#pfp-toast .pfp-toast-text').textContent,
       'Removed from Favorite Pages.');
 
   // Settings shows the switch off; on again, the question is back.
@@ -253,7 +253,7 @@ test('one ticked page is one removal: asked by its title, with "Don\'t ' +
       [...PAGES, {url: '/pools/4', title: 'Pool 4'}]);
   const pfp = await openList(indexedDB);
   const tick = (title) => rowFor(pfp, title).querySelector('.pfp-select');
-  const toast = () => pfp.$('.pfp-toast').textContent;
+  const toast = () => pfp.$('.pfp-toast-text').textContent;
   tick('Pool 1').click();
   pfp.$('.pfp-remove-selected').click();
   await waitFor(() => question(pfp));
@@ -287,4 +287,53 @@ test('one ticked page is one removal: asked by its title, with "Don\'t ' +
   await settle();
   assert.equal(await alive(pfp), 2);
   assert.equal(pfp.$('.pfp-count-wide').textContent, '2 saved pages selected');
+});
+
+test('a removal\'s toast offers Undo, which puts the pages back in their ' +
+    'places, also with the question turned off', async () => {
+  const indexedDB = await seededDatabase(
+      [...PAGES, {url: '/pools/4', title: 'Pool 4', memo: 'kept'}]);
+  const pfp = await openList(indexedDB);
+  const titles = () => pfp.$$('.pfp-row').map((row) =>
+    row.querySelector('.pfp-col-title > a').textContent);
+  const toast = () => pfp.$('.pfp-toast-text').textContent;
+  const undo = () => pfp.$('#pfp-toast .pfp-toast-action');
+
+  // One, asked: "Don't ask again" ticked.
+  const form = await askToRemove(pfp, 'Pool 2');
+  form.querySelector('input[name=dontAsk]').click();
+  buttonsOf(form)[0].click();
+  await waitFor(() => !rowFor(pfp, 'Pool 2'));
+  assert.equal(undo().textContent, 'Undo');
+  undo().click();
+  assert.equal(undo(), null, 'the toast goes as Undo is pressed');
+  await waitFor(() => rowFor(pfp, 'Pool 2'));
+  assert.equal(toast(), 'Back in Favorite Pages.');
+  assert.deepEqual(titles(), ['Pool 1', 'Pool 2', 'Pool 3', 'Pool 4']);
+
+  // Not asked any more: Undo is the way back.
+  rowFor(pfp, 'Pool 4').querySelector('.pfp-remove').click();
+  await waitFor(() => !rowFor(pfp, 'Pool 4'));
+  assert.equal(question(pfp), null);
+  undo().click();
+  await waitFor(() => rowFor(pfp, 'Pool 4'));
+  const pool4 = (await storedRecords(pfp)).find((r) => r.url.endsWith('/4'));
+  assert.equal(pool4.memo, 'kept');
+
+  // Several, and one of them saved again before Undo.
+  const tick = (title) => rowFor(pfp, title).querySelector('.pfp-select');
+  tick('Pool 1').click();
+  tick('Pool 3').click();
+  pfp.$('.pfp-remove-selected').click();
+  await waitFor(() => question(pfp));
+  buttonsOf(question(pfp))[0].click();
+  await waitFor(() => titles().length === 2);
+  assert.equal(toast(), 'Removed 2 saved pages.');
+  const button = undo();
+  await pfp.probe('savePage')(1, {url: `${SITE}/pools/3`, title: 'Anew'});
+  button.click();
+  await waitFor(() => rowFor(pfp, 'Pool 1'));
+  assert.equal(toast(), 'Put back 1 of 2 saved pages; the others changed ' +
+      'since they were removed.');
+  assert.deepEqual(titles(), ['Anew', 'Pool 1', 'Pool 2', 'Pool 4']);
 });

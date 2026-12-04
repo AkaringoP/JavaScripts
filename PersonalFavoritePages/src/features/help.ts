@@ -168,7 +168,8 @@ export async function openHelpDialog({
         ),
         item(
           'Removing a page asks first; "Don\'t ask again" stops that ' +
-            'for single pages, and Settings turns it back on.',
+            'for single pages, and Settings turns it back on. Undo on ' +
+            'the message that follows puts back what was removed.',
         ),
       ]),
       section('Memos', [

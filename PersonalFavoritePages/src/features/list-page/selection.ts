@@ -4,13 +4,13 @@
 import {LOG_PREFIX} from '../../config';
 import type {ActiveRecord} from '../../model/record';
 import {notifyPagesChanged} from '../../registry';
-import {deletePages} from '../../storage/pages';
+import {removePages} from '../../storage/pages';
 import {askToConfirm} from '../../ui/confirm';
 import {describeError, makeElement} from '../../ui/dom';
 import {makeSelectBox} from '../../ui/icons';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
-import {removeSavedPage} from '../remove-page';
+import {removeSavedPage, showRemoved} from '../remove-page';
 import {tableRows} from './state';
 import type {ListState} from './state';
 
@@ -281,8 +281,12 @@ export function createSelection(state: ListState): Selection {
     });
     if (!confirmed) return;
     try {
-      const count = await deletePages(state.user.id, ids);
-      showToast(`Removed ${countOf(count, 'saved page')}.`);
+      const removal = await removePages(state.user.id, ids);
+      showRemoved(
+        state.user.id,
+        removal,
+        `Removed ${countOf(removal.pages.length, 'saved page')}.`,
+      );
     } catch (err) {
       console.error(LOG_PREFIX, err);
       showToast(describeError(err), {error: true});
