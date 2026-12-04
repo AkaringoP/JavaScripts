@@ -443,3 +443,36 @@ test('an unsaved page, or one past the panel\'s rows, starts at the top',
       assert.equal(activeTitle(pfp), 'Pool 1');
       assert.deepEqual(currentTitles(pfp), []);
     });
+
+test('the drawer has a Close button; the desktop panel needs none (R49)',
+    async () => {
+      const desk = await open();
+      await openAndList(desk);
+      assert.equal(desk.$('.pfp-popover-close'), null);
+
+      const pfp = await open(PAGES, {phone: true});
+      let pops = 0;
+      pfp.window.addEventListener('popstate', () => pops++);
+      pfp.$('#main-menu .pfp-nav-panel').click();
+      await waitFor(() => optionsOf(pfp).length === 4);
+      const close = pfp.$('.pfp-popover-footer .pfp-popover-close');
+      assert.equal(close.textContent, 'Close');
+      assert.equal(close.nextElementSibling,
+          pfp.$('.pfp-popover-manage'), 'beside Manage');
+      close.click();
+      assert.equal(panelOf(pfp), null);
+      await waitFor(() => pops === 1, 1000);
+      assert.deepEqual(pfp.navigations, []);
+    });
+
+test('Tab goes round the panel through Manage (R49)', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  const filter = pfp.$('.pfp-popover-filter');
+  const manage = pfp.$('.pfp-popover-manage');
+  assert.equal(pfp.document.activeElement, filter);
+  press(pfp, 'Tab', {shiftKey: true});
+  assert.equal(pfp.document.activeElement, manage, 'the last stop');
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement, filter);
+});

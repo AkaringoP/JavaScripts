@@ -93,12 +93,16 @@ export async function openHelpDialog({
             'the pinned ones.',
         ),
         item(
-          'In Custom order, drag ≡ to move a page; ⋯ moves it to ' +
-            'another list page or to either end.',
+          'In Custom order, drag ≡ to move a page; ⋯ moves it one ' +
+            'place up or down, to another list page, or to either end.',
         ),
         item(
           'Tick pages to remove several at once. After ticking a ' +
             'whole page, "Select all" takes every match, on every page.',
+        ),
+        item(
+          'Removing a page asks first; "Don\'t ask again" stops that ' +
+            'for single pages, and Settings turns it back on.',
         ),
       ]),
       section('Memos', [
@@ -151,7 +155,7 @@ export async function openHelpDialog({
         ),
         item(
           '"Stale only" lists just the pages that need a look. After a ' +
-            'check, a message names those that newly do.',
+            'check, a line above the list names those that newly do.',
         ),
       ]),
       section('New items and unread topics', [
@@ -177,7 +181,8 @@ export async function openHelpDialog({
         ),
         item(
           '"New only" lists the pages marked NEW; the panel shows them ' +
-            'first, and a dot on its button says there are some.',
+            'first (Settings can leave them in place), and a dot on its ' +
+            'button says there are some.',
         ),
       ]),
       section('Other devices and backups', [

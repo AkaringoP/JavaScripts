@@ -264,7 +264,7 @@ test('a second device finds the list and says what it added', async () => {
   second.probe('openSyncDialog')(USER);
   await click(second, 'Connect with GitHub');
   await shows(second,
-      /your synced list was found, and 2 pages added here \(3 saved pages/);
+      /your synced list was found, and 2 saved pages added here \(3 saved pages/);
   assert.equal(github.gists.size, 2, 'no second pair');
 });
 
@@ -388,9 +388,10 @@ test('a pasted token: shape checked here, then on GitHub, with the next ' +
   pasteToken(pfp, 'not a token');
   assert.equal(error().hidden, false);
   assert.equal(github.seen.length, 0);
-  // A revoked one: back to the token, with why.
+  // A refused one: back to the token, with why. Just pasted, it was
+  // most likely copied short, not revoked (R51).
   pasteToken(pfp, 'ghp_revokedtoken');
-  await shows(pfp, /GitHub did not accept the token/);
+  await shows(pfp, /GitHub did not accept this token\. If you pasted it, /);
   await click(pfp, 'Try again');
   await waitFor(() => error() && !error().hidden);
   assert.match(error().textContent, /did not accept/);
@@ -603,6 +604,13 @@ async () => {
   const notice = page.$('.pfp-popover-notice');
   assert.ok(notice, 'the panel has the notice');
   assert.equal(page.$('.pfp-popover').firstElementChild, notice);
+  // A button to the place it names (R51).
+  assert.equal(notice.tagName, 'BUTTON');
+  notice.click();
+  await waitFor(() => page.$('.pfp-settings .pfp-sync-setting'));
+  assert.equal(page.$('.pfp-popover'), null);
+  assert.equal(page.$('#pfp-tab-settings').getAttribute('aria-selected'),
+      'true');
   // Far from expiring: nothing.
   const far = page.probe('tokenExpiryText')(1, Date.now() - 30 * DAY);
   assert.equal(far, null);

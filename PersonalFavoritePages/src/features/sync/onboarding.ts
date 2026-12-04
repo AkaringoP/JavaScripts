@@ -74,7 +74,11 @@ export function openSyncDialog(
   // Why that connection's token was refused, once it was: a new one is
   // asked for, as on a first time.
   let refused = '';
-  const view = makeElement('div', {className: 'pfp-sync'});
+  // Each step is read out as it shows (final review R51).
+  const view = makeElement('div', {
+    className: 'pfp-sync',
+    'aria-live': 'polite',
+  });
   const actions = makeElement('span', {className: 'pfp-sync-actions'});
   let closed = false;
   let done = false;
@@ -159,7 +163,7 @@ export function openSyncDialog(
         : [
             para(
               'Keeps this list the same on your devices, through your own ' +
-                'GitHub account.',
+                'GitHub account (a free one will do).',
             ),
             points(),
           ];
@@ -178,10 +182,13 @@ export function openSyncDialog(
 
   function points(): HTMLElement {
     return makeElement('ul', {className: 'pfp-sync-points'}, [
+      // What a Gist is, for someone who has never met one (final review
+      // R52).
       makeElement('li', {
         text:
           'Two secret Gists are made in your GitHub account: your ' +
-          'list, encrypted, and the key that opens it.',
+          'list, encrypted, and the key that opens it. A Gist is a ' +
+          'small file GitHub keeps for you.',
       }),
       makeElement('li', {
         text:
@@ -377,6 +384,13 @@ export function openSyncDialog(
     if (!result.ok) {
       const needsToken =
         result.error === 'auth' || result.error === 'permission';
+      // A token just given that GitHub turns away was most likely
+      // pasted short, not revoked (final review R51).
+      const said =
+        token !== null && result.error === 'auth'
+          ? 'GitHub did not accept this token. If you pasted it, check ' +
+            'that it was copied whole and has not expired.'
+          : syncErrorText(result.error, result);
       if (token === null && needsToken) {
         // The browser's token no longer works, so this account cannot
         // join through it (final review R9: Try again led back to the
@@ -390,10 +404,10 @@ export function openSyncDialog(
         token === null
           ? explain()
           : needsToken
-            ? pasteToken(syncErrorText(result.error, result))
+            ? pasteToken(said)
             : void finish(token);
       show(
-        [para(syncErrorText(result.error, result))],
+        [para(said)],
         [
           makeElement('button', {
             type: 'button',
@@ -414,7 +428,7 @@ export function openSyncDialog(
               ? `Sync is on: ${countOf(result.saved, 'saved page')} synced.`
               : `Sync is on: your synced list was found, and ${countOf(
                   added,
-                  'page',
+                  'saved page',
                 )} added here (${countOf(result.saved, 'saved page')} in all).`,
           ),
       ...(reconnect

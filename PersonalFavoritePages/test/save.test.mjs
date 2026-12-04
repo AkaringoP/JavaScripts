@@ -198,11 +198,14 @@ test('Remove leaves a tombstone and the button goes back to unsaved',
       const indexedDB = await seededDatabase([
         {url: PAGE_URL, title: 'Old title'},
       ]);
-      const pfp = await ready({indexedDB});
+      const pfp = await ready({indexedDB, confirm: true});
       await waitFor(() => isSaved(pfp));
       await openByKey(pfp);
       dialogButton(pfp, 'Remove').click();
       await waitFor(() => pfp.$('#pfp-dialog') === null && !isSaved(pfp));
+      // Asked as every single removal is (final review R41).
+      assert.deepEqual(pfp.dialogs, [{type: 'confirm',
+        message: 'Remove "Old title" from Favorite Pages?'}]);
       const records = await storedRecords(pfp);
       assert.equal(records.length, 1);
       assert.equal(records[0].id, 'seed-0000');
@@ -411,11 +414,13 @@ test('keys pressed in the open dialog do not reach the page', async () => {
   const form = pfp.$('#pfp-dialog form');
   press(pfp, 'KeyB', {shiftKey: true, target: form});
   press(pfp, 'KeyL', {shiftKey: true, target: form});
-  // Same keys aimed at the page itself are ignored while the dialog is up.
+  // Aimed at the page behind it, they do not reach it either (final
+  // review R44: a key meant for the memo could turn the page).
   press(pfp, 'KeyB', {shiftKey: true, target: pfp.document.body});
+  press(pfp, 'KeyD', {target: pfp.document.body});
   assert.equal(pfp.$$('.pfp-overlay').length, 1);
   assert.equal(pfp.$$('#pfp-dialog').length, 1);
-  assert.equal(reached, 1);
+  assert.equal(reached, 0);
 });
 
 test('the button re-reads storage after a bfcache restore', async () => {

@@ -469,6 +469,33 @@ test('the panel puts the pages with new items first', async () => {
   assert.equal((await watchOf(pfp, 'seed-0000')).seenId, 9);
 });
 
+test('NEW pages first off: no New group, each keeps its place and label',
+    async () => {
+      const now = Date.now();
+      const {indexedDB} = await database([
+        {url: '/posts?tags=a', title: 'Search', watch: true},
+        {url: '/pools/5', title: 'Pool'},
+        {url: '/posts?tags=b', title: 'Seen', watch: true},
+      ], {
+        0: {seenId: 5, topId: 9, checkedAt: now},
+        2: {seenId: 9, topId: 9, checkedAt: now},
+      });
+      const setup = loadScript({url: `${SITE}/static/blank`, indexedDB});
+      await setup.probe('saveSettings')({newFirst: false});
+      setup.close();
+      const pfp = await visit('/pools/5', indexedDB);
+      await waitFor(() => pfp.$('.pfp-nav-panel.pfp-has-new'));
+      press(pfp, 'KeyL', {shiftKey: true});
+      await waitFor(() => pfp.$$('.pfp-option').length === 3);
+      assert.equal(pfp.$('.pfp-option-group'), null);
+      const options = pfp.$$('.pfp-option');
+      assert.deepEqual(options.map((option) => option.getAttribute('href')),
+          [`${SITE}/posts?tags=a`, `${SITE}/pools/5`, `${SITE}/posts?tags=b`],
+          'each opens as saved');
+      assert.deepEqual(options.map((option) => chipsOf(option)),
+          [['NEW'], [], []]);
+    });
+
 test('the panel: a typed filter drops the group, a click reads too',
     async () => {
       const now = Date.now();

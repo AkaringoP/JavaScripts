@@ -138,17 +138,45 @@ export function isOverlayOpen(): boolean {
   return document.querySelector('.pfp-overlay') !== null;
 }
 
+/**
+ * @param container
+ * @return What Tab reaches in `container`, in order: not disabled, not
+ *     taken out of the order (`tabindex="-1"`, as the tabs not chosen
+ *     in Help & Settings), not hidden, not inside a folded <details>
+ *     (final review R46: the first of them was taken for a tab Tab never
+ *     reaches, so Shift+Tab left the window).
+ */
+export function tabbables(container: Element): HTMLElement[] {
+  const controls = container.querySelectorAll<HTMLElement>(
+    'input:not([type="hidden"]), textarea, select, button, a[href], ' +
+      'summary, [tabindex]',
+  );
+  return [...controls].filter(node => {
+    // `disabled` is undefined on links and summaries.
+    const disabled = (node as {disabled?: boolean}).disabled === true;
+    if (node.tabIndex < 0 || disabled || node.closest('[hidden]')) {
+      return false;
+    }
+    const folded = node.closest('details:not([open])');
+    return (
+      !folded || (node.tagName === 'SUMMARY' && node.parentElement === folded)
+    );
+  });
+}
+
 /** Keeps Tab inside `container` while a modal is open. */
 export function trapFocus(event: KeyboardEvent, container: Element): void {
-  // Typed as buttons: only `disabled` (undefined on links) and focus()
-  // are read.
-  const controls = container.querySelectorAll<HTMLButtonElement>(
-    'input, textarea, select, button, a[href]:not([tabindex="-1"])',
-  );
-  const focusable = [...controls].filter(node => !node.disabled);
+  const focusable = tabbables(container);
   if (!focusable.length) return;
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
+  // The window itself (a click on its text) or a control Tab does not
+  // reach: Tab goes on from the ends.
+  if (!focusable.includes(document.activeElement as HTMLElement)) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+    return;
+  }
   if (event.shiftKey && document.activeElement === first) {
     event.preventDefault();
     last.focus();
@@ -156,6 +184,41 @@ export function trapFocus(event: KeyboardEvent, container: Element): void {
     event.preventDefault();
     first.focus();
   }
+}
+
+/**
+ * Keeps the keys for a window of ours while it is open, when the focus
+ * has left it for the page behind (a click on the page, a focused
+ * button that turned disabled): Esc closes it, Tab goes back into it,
+ * and nothing reaches Danbooru's shortcuts or ours (final review R44: a
+ * key meant for the memo could turn the page). Only the topmost window
+ * does this; keys inside a window are its own to handle.
+ * @param overlay The window's backdrop (`.pfp-overlay`).
+ * @param onEscape
+ * @return Stops it.
+ */
+export function holdKeys(
+  overlay: HTMLElement,
+  onEscape: () => void,
+): () => void {
+  const onKey = (event: KeyboardEvent) => {
+    const open = document.querySelectorAll('.pfp-overlay');
+    if (open[open.length - 1] !== overlay) return;
+    const target = event.target;
+    if (target instanceof Node && overlay.contains(target)) return;
+    event.stopPropagation();
+    if (event.isComposing) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onEscape();
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      const focusable = tabbables(overlay);
+      focusable[event.shiftKey ? focusable.length - 1 : 0]?.focus();
+    }
+  };
+  window.addEventListener('keydown', onKey, true);
+  return () => window.removeEventListener('keydown', onKey, true);
 }
 
 /**

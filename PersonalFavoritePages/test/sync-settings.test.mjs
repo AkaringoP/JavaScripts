@@ -153,6 +153,8 @@ async function turnOffWindow(pfp) {
   rowButton(pfp, 'Turn off…').click();
   await waitFor(() => dialogButton(pfp, 'Turn off'));
   assert.equal(pfp.$('.pfp-settings'), null, 'Help & Settings gave way');
+  // Not the "Also delete" box, where a Space would tick it (R49).
+  assert.equal(pfp.document.activeElement, dialogButton(pfp, 'Turn off'));
 }
 
 test('turning off keeps the Gists and the list, forgets the token and the ' +
@@ -273,7 +275,7 @@ test('the key Gist deleted: Start afresh makes a new pair from the list ' +
       'keyGone');
   const pfp = await settingsOf(github, a);
   assert.match(row(pfp).textContent,
-      /key Gist was deleted.*Start afresh makes a new key/);
+      /key Gist, which holds the key .+, was deleted.*Start afresh makes a new key/);
   assert.equal(rowButton(pfp, 'Sync now'), undefined);
   rowButton(pfp, 'Start afresh').click();
   await waitFor(() => /Synced/.test(toast(pfp)));
@@ -327,11 +329,34 @@ test('a stale device: the row explains both choices, and Follow the ' +
   await setup.probe('finishSync')(1, {syncedAt: Date.now() - 400 * DAY});
   assert.equal(plain(await setup.probe('syncAccount')(USER, 'now')).error,
       'stale');
-  const pfp = await settingsOf(github, device);
+  const pfp = await settingsOf(github, device, {confirm: 'manual'});
   assert.match(row(pfp).textContent, /over a year ago/);
   assert.match(row(pfp).textContent, /Merge all: such pages come back/);
   assert.ok(rowButton(pfp, 'Merge all'));
-  rowButton(pfp, 'Follow the synced list').click();
+  // It removes pages: it asks with how many, and does not look like
+  // Merge all (final review R45).
+  assert.equal(rowButton(pfp, 'Follow the synced list').className,
+      'button-outline-danger');
+  const question = async () => {
+    rowButton(pfp, 'Follow the synced list').click();
+    await waitFor(() => pfp.$('.pfp-confirm'));
+    const form = pfp.$('.pfp-confirm');
+    assert.equal(form.querySelector('.pfp-confirm-text').textContent,
+        'Remove 1 saved page that the synced list lacks?');
+    assert.match(form.querySelector('.pfp-confirm-detail').textContent,
+        /^"[^"]+"\. They haven't changed here since this device last synced/);
+    return [...form.querySelectorAll('.pfp-dialog-buttons button')];
+  };
+  const [, cancel] = await question();
+  cancel.click();
+  await waitFor(() => rowButton(pfp, 'Follow the synced list') &&
+      !rowButton(pfp, 'Follow the synced list').disabled);
+  assert.equal(plain(await pfp.probe('readSyncState')(1)).error, 'stale');
+  assert.equal((await storedRecords(pfp)).filter((r) => !r.deletedAt).length,
+      2, 'a no changes nothing');
+  const [yes] = await question();
+  assert.equal(yes.textContent, 'Remove them');
+  yes.click();
   await waitFor(() => /Synced: 1 removed here\./.test(toast(pfp)));
   const active = (await storedRecords(pfp)).filter((r) => !r.deletedAt)
       .map((r) => r.url.split('=')[1]);

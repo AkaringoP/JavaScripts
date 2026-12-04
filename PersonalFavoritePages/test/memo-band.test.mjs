@@ -107,12 +107,14 @@ test('Edit opens the page in the save dialog; an update redraws the band',
     });
 
 test('removing the page takes the band away', async () => {
-  const pfp = await openPage([{url: '/posts?tags=touhou', memo: MEMO}]);
+  const pfp = await openPage([{url: '/posts?tags=touhou', memo: MEMO}],
+      {confirm: true});
   await waitFor(() => band(pfp));
   action(pfp, 'Edit memo').click();
   await waitFor(() => pfp.$('#pfp-dialog'));
   dialogButton(pfp, 'Remove').click();
   await waitFor(() => band(pfp) === null);
+  assert.equal(pfp.dialogs.length, 1, 'asked first');
   assert.notEqual((await storedRecords(pfp))[0].deletedAt, null);
 });
 

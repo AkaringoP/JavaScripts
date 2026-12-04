@@ -273,9 +273,9 @@ export async function openExportDialog(user: User): Promise<void> {
     const sharing = kind() === 'share';
     memoField.hidden = !sharing;
     summary.textContent = sharing
-      ? `${countOf(active.length, 'page')}, ` +
+      ? `${countOf(active.length, 'saved page')}, ` +
         (memoBox.checked ? 'with memos.' : 'without memos.')
-      : `${countOf(active.length, 'page')}` +
+      : `${countOf(active.length, 'saved page')}` +
         (removed ? ` and ${countOf(removed, 'removal')}.` : '.');
     const empty = sharing ? !active.length : !records.length;
     for (const button of actions) button.disabled = empty;

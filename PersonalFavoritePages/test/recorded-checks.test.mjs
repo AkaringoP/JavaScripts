@@ -31,7 +31,7 @@ test('the recorded answers give each saved page its state', async () => {
     },
   });
   await seed(pfp, RECORDING.pages.map(([url, title]) => ({url, title})));
-  await pfp.probe('checkPageStates')({id: 1, name: 'tester'});
+  const {notes} = await pfp.probe('checkPageStates')({id: 1, name: 'tester'});
   assert.deepEqual(pfp.warnings, []);
   assert.deepEqual([...asked].sort(),
       Object.keys(RECORDING.responses).sort(), 'every answer was asked for');
@@ -77,7 +77,7 @@ test('the recorded answers give each saved page its state', async () => {
     'not a tag': ['/wiki_pages/help:api', '', ''],
     'a search: not checked': ['/posts?tags=touhou', '', ''],
   });
-  assert.match(pfp.$('#pfp-toast').textContent, new RegExp(
+  assert.match(notes.join(' '), new RegExp(
       '^Moved 1 artist wiki page to the tag it was aliased to: ' +
       'ninbusu → gumugusi\\. Moved 1 artist page to the artist it was ' +
       'merged into: ninbusu → gumugusi\\. 14 saved pages need a look: '));

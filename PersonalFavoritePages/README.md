@@ -67,19 +67,21 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 
 - **Filter** by title, memo or address (`q` jumps to the filter), and **sort** by custom order, date added, title or type. The order you pick is remembered, here and in the quick panel. **Stale only** shows just the pages that changed on Danbooru (below).
 - **Pin** (the pin icon next to a title) keeps a page at the top in every order. New pages go right under the pinned ones.
-- **Custom order**: drag the `≡` handle with the mouse (or a finger on a phone). The `⋯` menu moves a page to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
-- **Remove several at once**: tick them and press **Remove selected**. After ticking a whole list page, **Select all N** takes every match on every page; the confirmation says how many are out of sight.
+- **Custom order**: drag the `≡` handle with the mouse (or a finger on a phone). The `⋯` menu moves a page one place up or down, to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
+- **Removing a page asks first.** Tick **Don't ask again** to remove single pages at once from then on; **Ask before removing a page** in Settings turns the question back on.
+- **Remove several at once**: tick them and press **Remove selected**; that always asks. After ticking a whole list page, **Select all N** takes every match on every page; the question says how many are on other list pages.
 - 20 pages per list page (50 or 100 in Settings); the `…` in the page numbers asks for a page to jump to.
 
 ## The quick panel
 
-`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New**.
+`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New** (or, with **NEW pages first in the panel** off in Settings, keep their place with the label).
 
 ## On a phone
 
 - The bookmark, the list button and the **Favorite Pages** link sit together in Danbooru's menu.
 - The list button slides the panel in from the right. Swipe it back to the right, or press **Back**, to close it.
-- The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo. The watch bell sits just before `⋯`.
+- The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo in a box under the card. The watch bell sits just before `⋯`. A long address shows in two lines; **Edit** shows it whole.
+- **New**, **Export**, **Import** and **Help & Settings** are buttons above the list (Danbooru keeps the list's own menu inside its closed menu). An empty list offers **New** and **Import**.
 
 ## Other devices and backups
 
@@ -123,7 +125,7 @@ What changed shows as a label next to the title, in the style of Danbooru's foru
 | **DEPRECATED**, **EMPTY** | A wiki page's tag can no longer be added, or is on no posts | Struck through (still worth reading) |
 | **ALIASED → tag** | A wiki page's tag was aliased (below) | — |
 
-- **Stale only** (beside **Status**, under the filter and the order) shows just the pages that need a look: faded, struck through or aliased. After a check, a message names the pages that newly need one.
+- **Stale only** (beside **Status**, under the filter and the order) shows just the pages that need a look: faded, struck through or aliased. After a check, a line above the list names the pages that newly need one, until you dismiss it.
 - **An artist follows on its own.** When an artist's tag is aliased, its saved wiki page moves to the new tag's wiki, and an artist entry merged into another moves to that artist. A title you wrote yourself stays as it is.
 - **Any other aliased wiki page asks first**, since an alias can change what a tag means. Click **ALIASED → tag** (or `⋯` on a phone) for **Replace with** the new tag's wiki, **Keep as it is** (asked again only if the tag is later aliased elsewhere) or **Remove**. Opening the old wiki page shows the same choice in a band at the top. Replace is not offered when the new tag's wiki is saved already.
 
@@ -174,7 +176,7 @@ What the checks find, and what you have seen, stay on this device; exports leave
 
 ¹ Except where Danbooru has the same key: on the upload page `Shift+B` and `Shift+L` dock its window to the bottom and to the left, so use the navbar buttons there.
 
-The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Favorite Pages**. **Help & Settings** on the list page sums all of this up, and its **Settings** tab turns the memo band, the memo flags and quick save on or off, chooses whether forum topics and reports save at their latest page and date, and sets 20, 50 or 100 rows to a list page.
+The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Favorite Pages**. **Help & Settings** on the list page sums all of this up, and its **Settings** tab turns the memo band, the memo flags and quick save on or off, chooses whether forum topics and reports save at their latest page and date, sets 20, 50 or 100 rows to a list page, and chooses whether NEW pages come first in the quick panel and whether removing a page asks first.
 
 ## Compatibility
 

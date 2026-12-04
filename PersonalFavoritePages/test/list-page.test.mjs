@@ -94,8 +94,11 @@ test('a logged-out visitor gets a message instead of the list', async () => {
   });
   await pageReady(pfp);
   await waitFor(() => pfp.$('#a-not-found.pfp-ready'));
-  assert.equal(pfp.$('#a-not-found .pfp-page-message').textContent,
-      'Log in to use Favorite Pages.');
+  const message = pfp.$('#a-not-found .pfp-page-message');
+  assert.equal(message.textContent, 'Log in to use Favorite Pages.');
+  // Danbooru's Login, back here after (R51).
+  assert.equal(message.querySelector('a').getAttribute('href'),
+      '/login?url=%2Ffavorite_pages');
   assert.equal(pfp.$('.pfp-list'), null);
   assert.equal(pfp.$('#subnav-new'), null);
 });
@@ -105,7 +108,7 @@ test('an empty list shows its message', async () => {
   const message = pfp.$('.pfp-list .pfp-page-message').textContent;
   assert.match(message, /^No favorite pages yet\. Press .+ on any page/);
   assert.equal(rowsOf(pfp).length, 0);
-  assert.equal(countLine(pfp), '0 items');
+  assert.equal(countLine(pfp), '0 saved pages');
 });
 
 test('the subnav gets the list actions and Help & Settings opens',
@@ -145,7 +148,7 @@ test('a row shows title, link, memo and type', async () => {
   assert.equal(row.querySelector('.pfp-memo-text').textContent, 'to read');
   assert.equal(row.querySelector('.pfp-chip').textContent,
       pfp.probe('classify')(`${SITE}/posts?tags=touhou`));
-  assert.equal(countLine(pfp), '1 item');
+  assert.equal(countLine(pfp), '1 saved page');
 });
 
 test('pinned pages come first', async () => {
@@ -167,7 +170,7 @@ test('the filter matches title, memo and URL, and says when none do',
       const filter = pfp.$('#pfp-filter');
       type(pfp, filter, 'MANGO');
       assert.deepEqual(titlesOf(pfp), ['Mango pool']);
-      assert.equal(countLine(pfp), '1 of 4 items');
+      assert.equal(countLine(pfp), '1 of 4 saved pages');
       type(pfp, filter, 'zebra');
       assert.deepEqual(titlesOf(pfp), ['First']);
       type(pfp, filter, 'beta_tag');
@@ -213,7 +216,7 @@ test('more rows than a page holds get a paginator that updates the URL',
     async () => {
       const pfp = await openList(many(25));
       assert.equal(rowsOf(pfp).length, 20);
-      assert.equal(countLine(pfp), '25 items');
+      assert.equal(countLine(pfp), '25 saved pages');
       assert.ok(pfp.$('.pfp-paginator'));
       const next = pfp.$$('.pfp-paginator a.paginator-page')
           .find((link) => link.textContent === '2');
@@ -280,12 +283,12 @@ test('ticking rows counts them; Clear unticks', async () => {
   const pfp = await openList(many(4));
   rowFor(pfp, 'Page 00').querySelector('.pfp-select').click();
   rowFor(pfp, 'Page 01').querySelector('.pfp-select').click();
-  assert.equal(countLine(pfp), '2 items selected');
+  assert.equal(countLine(pfp), '2 saved pages selected');
   assert.ok(rowFor(pfp, 'Page 00').classList.contains('pfp-row-selected'));
   assert.ok(pfp.$('.pfp-select-all').indeterminate);
   assert.equal(pfp.$('.pfp-bulk-actions').hidden, false);
   pfp.$('.pfp-clear-selection').click();
-  assert.equal(countLine(pfp), '4 items');
+  assert.equal(countLine(pfp), '4 saved pages');
   assert.equal(pfp.$$('.pfp-select:checked').length, 0);
   assert.equal(pfp.$('.pfp-bulk-actions').hidden, true);
 });
@@ -293,28 +296,35 @@ test('ticking rows counts them; Clear unticks', async () => {
 test('select all on a short list selects every row, no offer', async () => {
   const pfp = await openList(many(4));
   pfp.$('.pfp-select-all').click();
-  assert.equal(countLine(pfp), '4 items selected');
+  assert.equal(countLine(pfp), '4 saved pages selected');
   assert.equal(pfp.$$('.pfp-select:checked').length, 4);
   assert.equal(pfp.$('.pfp-select-banner').hidden, true);
 });
 
 test('Select all N offers every row across pages, and says so on removal',
     async () => {
-      const pfp = await openList(many(25), {confirm: false});
+      const pfp = await openList(many(25), {confirm: 'manual'});
       pfp.$('.pfp-select-all').click();
-      assert.equal(countLine(pfp), '20 items selected');
+      assert.equal(countLine(pfp), '20 saved pages selected');
       const banner = pfp.$('.pfp-select-banner');
       assert.equal(banner.hidden, false);
-      assert.match(banner.textContent, /All 20 on this page are selected/);
+      assert.match(banner.textContent, /All 20 on this list page are selected/);
       pfp.$('.pfp-select-banner .pfp-link-button').click();
-      assert.equal(countLine(pfp), 'All 25 items selected');
+      assert.equal(countLine(pfp), 'All 25 saved pages selected');
       assert.match(pfp.$('.pfp-select-banner').textContent,
-          /All 25 items are selected, on every page\./);
+          /All 25 saved pages are selected, on every list page\./);
       pfp.$('.pfp-remove-selected').click();
-      assert.deepEqual(pfp.dialogs, [{type: 'confirm', message:
-          'Remove 25 items from Favorite Pages? 5 of them are on other ' +
-          'list pages.'}]);
+      await waitFor(() => pfp.$('.pfp-confirm'));
+      const form = pfp.$('.pfp-confirm');
+      assert.equal(form.querySelector('.pfp-confirm-text').textContent,
+          'Remove 25 saved pages from Favorite Pages?');
+      assert.equal(form.querySelector('.pfp-confirm-detail').textContent,
+          '5 of them are on other list pages.');
+      // Several at once: no "Don't ask again" (final review R41).
+      assert.equal(form.querySelector('input[name=dontAsk]'), null);
+      form.querySelector('.pfp-dialog-buttons button:last-child').click();
       await settle();
+      assert.equal(pfp.$('.pfp-confirm'), null);
       assert.equal(rowsOf(pfp).length, 20);
       const stored = await storedRecords(pfp);
       assert.ok(stored.every((r) => r.deletedAt === null));
@@ -335,7 +345,7 @@ test('unticking a row drops the selection back to this page', async () => {
   pfp.$('.pfp-select-all').click();
   pfp.$('.pfp-select-banner .pfp-link-button').click();
   rowsOf(pfp)[0].querySelector('.pfp-select').click();
-  assert.equal(countLine(pfp), '19 items selected');
+  assert.equal(countLine(pfp), '19 saved pages selected');
   assert.equal(pfp.$('.pfp-select-banner').hidden, true);
 });
 
@@ -344,9 +354,9 @@ test('removing the selection asks first, then makes tombstones', async () => {
   rowFor(pfp, 'Page 01').querySelector('.pfp-select').click();
   rowFor(pfp, 'Page 03').querySelector('.pfp-select').click();
   pfp.$('.pfp-remove-selected').click();
-  assert.deepEqual(pfp.dialogs, [{type: 'confirm',
-    message: 'Remove 2 items from Favorite Pages?'}]);
   await waitFor(() => rowsOf(pfp).length === 2);
+  assert.deepEqual(pfp.dialogs, [{type: 'confirm',
+    message: 'Remove 2 saved pages from Favorite Pages?'}]);
   assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 02']);
   const stored = await storedRecords(pfp);
   const removed = stored.filter((r) => r.deletedAt !== null);
@@ -355,7 +365,7 @@ test('removing the selection asks first, then makes tombstones', async () => {
       ['/posts?tags=tag1', '/posts?tags=tag3']);
   assert.ok(removed.every((r) => r.memo === ''));
   assert.equal(stored.length, 4);
-  assert.equal(countLine(pfp), '2 items');
+  assert.equal(countLine(pfp), '2 saved pages');
 });
 
 test('refusing the removal confirm changes nothing', async () => {
@@ -364,7 +374,7 @@ test('refusing the removal confirm changes nothing', async () => {
   pfp.$('.pfp-remove-selected').click();
   await settle();
   assert.equal(rowsOf(pfp).length, 3);
-  assert.equal(countLine(pfp), '1 item selected');
+  assert.equal(countLine(pfp), '1 saved page selected');
   assert.ok((await storedRecords(pfp)).every((r) => r.deletedAt === null));
 });
 
@@ -372,6 +382,7 @@ test('a row remove button confirms by title and removes the page',
     async () => {
       const pfp = await openList(many(3), {confirm: false});
       rowFor(pfp, 'Page 01').querySelector('.pfp-remove').click();
+      await waitFor(() => pfp.dialogs.length === 1);
       assert.deepEqual(pfp.dialogs, [{type: 'confirm',
         message: 'Remove "Page 01" from Favorite Pages?'}]);
       await settle();
@@ -389,9 +400,10 @@ test('a row remove button confirms by title and removes the page',
 test('the row menu moves a page to the top and the bottom', async () => {
   const pfp = await openList(many(4));
   const labels = openMenu(pfp, 'Page 02').map((item) => item.textContent);
-  assert.deepEqual(labels, ['Move to previous page', 'Move to next page',
+  assert.deepEqual(labels, ['Move up', 'Move down',
+    'Move to previous list page', 'Move to next list page',
     'Move to top of list', 'Move to bottom of list']);
-  assert.ok(menuItem(pfp, 'Move to previous page').disabled);
+  assert.ok(menuItem(pfp, 'Move to previous list page').disabled);
   menuItem(pfp, 'Move to top of list').click();
   await waitFor(() => titlesOf(pfp)[0] === 'Page 02');
   assert.deepEqual(titleOrder(await storedRecords(pfp)),
@@ -405,11 +417,31 @@ test('the row menu moves a page to the top and the bottom', async () => {
       ['Page 02', 'Page 01', 'Page 03', 'Page 00']);
 });
 
+test('the row menu moves a page one place up or down (R47)', async () => {
+  const pfp = await openList(many(4, (i) => ({pinned: i === 0})));
+  openMenu(pfp, 'Page 01');
+  assert.ok(menuItem(pfp, 'Move up').disabled, 'not above the pinned');
+  menuItem(pfp, 'Move down').click();
+  await waitFor(() => titlesOf(pfp)[2] === 'Page 01');
+  assert.deepEqual(titleOrder(await storedRecords(pfp)),
+      ['Page 00', 'Page 02', 'Page 01', 'Page 03']);
+  assert.equal(pfp.$('#pfp-toast').textContent, 'Moved down.');
+  openMenu(pfp, 'Page 03');
+  assert.ok(menuItem(pfp, 'Move down').disabled, 'the last');
+  menuItem(pfp, 'Move up').click();
+  await waitFor(() => titlesOf(pfp)[2] === 'Page 03');
+  assert.deepEqual(titlesOf(pfp),
+      ['Page 00', 'Page 02', 'Page 03', 'Page 01']);
+  openMenu(pfp, 'Page 00');
+  assert.ok(menuItem(pfp, 'Move up').disabled);
+  assert.ok(menuItem(pfp, 'Move down').disabled, 'the only pinned page');
+});
+
 test('the row menu moves a page to the next list page', async () => {
   const pfp = await openList(many(25));
   openMenu(pfp, 'Page 03');
-  assert.ok(!menuItem(pfp, 'Move to next page').disabled);
-  menuItem(pfp, 'Move to next page').click();
+  assert.ok(!menuItem(pfp, 'Move to next list page').disabled);
+  menuItem(pfp, 'Move to next list page').click();
   await waitFor(() => !titlesOf(pfp).includes('Page 03'));
   assert.equal(rowsOf(pfp).length, 20);
   const stored = titleOrder(await storedRecords(pfp));
@@ -516,6 +548,7 @@ test('on a phone the row menu holds Edit and Remove', async () => {
 
   openMenu(pfp, 'Page 02');
   menuItem(pfp, 'Remove').click();
+  await waitFor(() => pfp.dialogs.length > 0);
   assert.deepEqual(pfp.dialogs.at(-1), {type: 'confirm',
     message: 'Remove "Page 02" from Favorite Pages?'});
   await waitFor(() => rowsOf(pfp).length === 2);
@@ -536,7 +569,7 @@ test('another account\'s pages never show', async () => {
     {url: '/posts?tags=also', title: 'Also theirs', userId: 2, pinned: true},
   ]);
   assert.deepEqual(titlesOf(pfp), ['Mine']);
-  assert.equal(countLine(pfp), '1 item');
+  assert.equal(countLine(pfp), '1 saved page');
   type(pfp, pfp.$('#pfp-filter'), 'theirs');
   assert.equal(rowsOf(pfp).length, 0);
   assert.equal((await storedRecords(pfp, 2)).length, 2);
@@ -547,7 +580,7 @@ test('removed pages are not listed', async () => {
     deletedAt: i === 1 ? Date.now() - DAY : null,
   })));
   assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 02']);
-  assert.equal(countLine(pfp), '2 items');
+  assert.equal(countLine(pfp), '2 saved pages');
 });
 
 test('tombstones older than 30 days are purged when the list opens',
@@ -578,9 +611,9 @@ test('the filter waits for typing to pause on a long list', async () => {
   const pfp = await openList(many(1001));
   const filter = pfp.$('#pfp-filter');
   type(pfp, filter, 'Page 1000');
-  assert.equal(countLine(pfp), '1001 items', 'not yet');
+  assert.equal(countLine(pfp), '1,001 saved pages', 'not yet');
   type(pfp, filter, 'Page 999');
-  await waitFor(() => countLine(pfp) === '1 of 1001 items');
+  await waitFor(() => countLine(pfp) === '1 of 1,001 saved pages');
   assert.deepEqual(titlesOf(pfp), ['Page 999']);
   pfp.close();
 });

@@ -23,6 +23,7 @@ import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
 import {makeNewChip, makeStatusChips, makeUncheckedChip} from '../../ui/status';
+import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
 import {keepAliased, removeAliased, replaceAliased} from '../alias-choice';
 import {emptyListMessage, rememberOrder} from '../order';
@@ -75,14 +76,46 @@ export interface ListView {
   focusFilter: () => void;
   showPageFromUrl: () => void;
   closeMenu: (options?: {restoreFocus?: boolean}) => void;
+  /** Puts what the day's checks did in the line above the list. */
+  showNotes: (notes: readonly string[]) => void;
+}
+
+/** One of the list page's actions (New, Export, Import, Help). */
+export interface PageAction {
+  text: string;
+  title: string;
+  run: () => void;
+  /** Offered by an empty list too. */
+  whenEmpty?: boolean;
+}
+
+/**
+ * @param action
+ * @param className
+ * @return The action as a button.
+ */
+function actionButton(action: PageAction, className = ''): HTMLElement {
+  return makeElement('button', {
+    type: 'button',
+    className,
+    title: action.title,
+    text: action.text,
+    onclick: action.run,
+  });
 }
 
 /**
  * Builds the list page: view settings, selection bar, table, paginator
  * and the drag-to-reorder logic.
  * @param user
+ * @param actions The subnav's actions: a phone shows them in the page
+ *     too, where Danbooru's subnav is folded into its menu (final review
+ *     R43), and an empty list offers some of them.
  */
-export function createListView(user: User): ListView {
+export function createListView(
+  user: User,
+  actions: readonly PageAction[] = [],
+): ListView {
   const state = createListState(user);
   const selection = createSelection(state);
   const drag = createRowDrag(state, commitMove);
@@ -183,12 +216,44 @@ export function createListView(user: User): ListView {
       text,
     });
 
+  // The day's checks: what they moved and what went stale, until put
+  // away (final review R42: a toast went before it was read).
+  const noticeText = makeElement('span', {className: 'pfp-list-notice-text'});
+  const notice = makeElement(
+    'div',
+    {className: 'pfp-list-notice', role: 'status', hidden: true},
+    [
+      noticeText,
+      makeElement('button', {
+        type: 'button',
+        className: 'pfp-link-button',
+        text: 'Dismiss',
+        onclick: () => {
+          notice.hidden = true;
+        },
+      }),
+    ],
+  );
+
+  function showNotes(notes: readonly string[]) {
+    if (!notes.length) return;
+    noticeText.textContent = notes.join(' ');
+    notice.hidden = false;
+  }
+
   const element = makeElement('div', {className: 'pfp-page'}, [
     makeElement('h1', {text: 'Favorite Pages'}),
     makeElement('p', {
       className: 'pfp-page-owner',
       text: `Saved by ${user.name}`,
     }),
+    actions.length
+      ? makeElement(
+          'div',
+          {className: 'pfp-page-actions'},
+          actions.map(action => actionButton(action)),
+        )
+      : null,
     // View settings, laid out like Danbooru's search forms: bold labels
     // in a column, one control per line. Page actions ("New") are in
     // the subnav instead (Resolved 32).
@@ -211,6 +276,7 @@ export function createListView(user: User): ListView {
         ]),
       ]),
     ]),
+    notice,
     selection.summary,
     selection.banner,
     state.content,
@@ -318,19 +384,21 @@ export function createListView(user: User): ListView {
       'aria-label',
       state.dir === 'asc' ? 'Ascending order' : 'Descending order',
     );
-    // "items", not "pages": the paginator below has pages of its own.
-    const total = `${state.pages.length} ${
-      state.pages.length === 1 ? 'item' : 'items'
-    }`;
+    // "saved pages", as everywhere; the paginator's are "list pages"
+    // (final review R51).
+    const total = countOf(state.pages.length, 'saved page');
     selection.setMatches(
       matches.length === state.pages.length
         ? total
-        : `${matches.length} of ${total}`,
+        : `${matches.length.toLocaleString('en')} of ${total}`,
       matches.map(page => page.id),
       shown.map(page => page.id),
     );
 
     if (!shown.length) {
+      const offered = state.pages.length
+        ? []
+        : actions.filter(action => action.whenEmpty);
       state.content.replaceChildren(
         makeElement('p', {
           className: 'pfp-page-message',
@@ -338,6 +406,18 @@ export function createListView(user: User): ListView {
             ? 'No pages match the filter.'
             : emptyListMessage(),
         }),
+        // Something to do from here (final review R43).
+        ...(offered.length
+          ? [
+              makeElement(
+                'p',
+                {className: 'pfp-empty-actions'},
+                offered.map((action, i) =>
+                  actionButton(action, i === 0 ? 'button-primary' : ''),
+                ),
+              ),
+            ]
+          : []),
       );
       selection.sync();
       return;
@@ -835,5 +915,6 @@ export function createListView(user: User): ListView {
     focusFilter,
     showPageFromUrl,
     closeMenu: rowMenu.close,
+    showNotes,
   };
 }

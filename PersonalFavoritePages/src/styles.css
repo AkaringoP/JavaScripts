@@ -10,6 +10,15 @@
   --pfp-z-overlay: 10000;
 }
 
+/* Danbooru's muted grey is 3:1 on the light theme's white: too faint for
+   the small text it marks here (final review R48). A step towards the
+   text colour reads at 5.7:1 and still looks muted. Set on body, where
+   Danbooru sets its theme's colours, so it follows the theme. */
+body {
+  --pfp-muted-text-color: color-mix(
+    in srgb, var(--muted-text-color) 70%, var(--text-color));
+}
+
 /* Save dialog. Only ever on a Danbooru HTML page: no fallbacks. */
 .pfp-overlay {
   position: fixed;
@@ -29,6 +38,7 @@
 }
 
 .pfp-dialog {
+  --pfp-dialog-pad: 16px;
   display: flex;
   flex-direction: column;
   gap: var(--pfp-gap);
@@ -37,7 +47,7 @@
   max-height: calc(100vh - min(12vh, 96px) - 16px);
   max-height: calc(100dvh - min(12vh, 96px) - 16px);
   margin: 0;
-  padding: 16px;
+  padding: var(--pfp-dialog-pad);
   overflow-y: auto;
   border: 1px solid var(--default-border-color);
   border-radius: var(--pfp-radius);
@@ -69,7 +79,7 @@
 /* "12 / 100" under a field; digits keep their width while typing. */
 .pfp-count {
   align-self: flex-end;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.8em;
   font-variant-numeric: tabular-nums;
 }
@@ -108,7 +118,7 @@
 .pfp-url-text {
   flex: 1 1 0%;
   min-width: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   overflow-wrap: anywhere;
   user-select: text;
 }
@@ -127,7 +137,7 @@
 
 .pfp-field-note {
   margin: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
   overflow-wrap: anywhere;
 }
@@ -155,7 +165,7 @@
 }
 
 .pfp-check.pfp-disabled {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   cursor: default;
 }
 
@@ -175,7 +185,7 @@
 
 .pfp-choice-hint {
   display: block;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.9em;
 }
 
@@ -185,7 +195,7 @@
 
 .pfp-export-summary {
   margin: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.9em;
 }
 
@@ -225,7 +235,7 @@
 
 .pfp-help .pfp-help-more {
   margin: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 /* Help & Settings: two tabs over the dialog's body. */
@@ -313,13 +323,13 @@
 }
 
 .pfp-setting-note {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.9em;
 }
 
 .pfp-settings-footer {
   margin: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -366,8 +376,15 @@
 
 .pfp-popover .pfp-popover-notice {
   margin: 0;
+  font: inherit;
   font-size: 0.85em;
+  text-align: left;
   white-space: normal;
+  cursor: pointer;
+}
+
+.pfp-popover .pfp-popover-notice:hover {
+  border-color: var(--link-color);
 }
 
 .pfp-import-preview .pfp-sync-hint {
@@ -408,7 +425,7 @@
 }
 
 .pfp-sync .pfp-sync-note {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -474,7 +491,7 @@
   margin: 0;
   padding-top: var(--pfp-gap);
   border-top: 1px solid var(--default-border-color);
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -508,7 +525,7 @@
 
 .pfp-import-file {
   min-width: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.9em;
   overflow-wrap: anywhere;
 }
@@ -559,7 +576,7 @@
 
 .pfp-import-item-url {
   display: block;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.9em;
 }
 
@@ -597,6 +614,41 @@
 
 .pfp-dialog .pfp-dialog-buttons button {
   margin: 0;
+}
+
+/* A long dialog keeps its buttons in sight at the bottom, Close among
+   them (Help with every topic open on a phone; final review R49). */
+.pfp-dialog > .pfp-dialog-buttons {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0 0 calc(-1 * var(--pfp-dialog-pad));
+  padding: var(--pfp-gap) 0 var(--pfp-dialog-pad);
+  background: var(--card-background-color);
+}
+
+/* The window itself takes the focus after a click on its text (final
+   review R44); that is no place to draw a ring. */
+.pfp-dialog:focus {
+  outline: none;
+}
+
+/* A question (ui/confirm.ts), over the page or another window of ours:
+   later in the document, so on top. */
+.pfp-dialog.pfp-confirm {
+  width: min(400px, 100%);
+}
+
+.pfp-confirm-text {
+  margin: 0;
+  color: var(--header-color);
+  font-weight: bold;
+  overflow-wrap: anywhere;
+}
+
+.pfp-confirm-detail {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Danbooru already draws a global :focus-visible ring; this scoped copy
@@ -783,7 +835,7 @@
 .pfp-option-memo {
   display: block;
   overflow: hidden;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
   text-overflow: ellipsis;
   /* nowrap also collapses newlines in the memo to single spaces. */
@@ -793,7 +845,7 @@
 .pfp-popover .pfp-popover-message {
   margin: 0;
   padding: 0 var(--pfp-gap);
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -804,7 +856,7 @@
   gap: 4px var(--pfp-gap);
   padding-top: var(--pfp-gap);
   border-top: 1px solid var(--default-border-color);
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -817,6 +869,24 @@
 /* Stays at the right end, also when the key hints are hidden. */
 .pfp-popover .pfp-popover-manage {
   margin-left: auto;
+}
+
+/* The drawer's Close (final review R49): a tap away is not the only
+   way out. Looks like Manage beside it. */
+.pfp-popover .pfp-popover-close {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--link-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pfp-popover .pfp-popover-close:hover {
+  background: transparent;
+  color: var(--link-hover-color);
 }
 
 .pfp-popover-keys kbd {
@@ -962,7 +1032,7 @@
 }
 
 .pfp-nav-item .pfp-nav-save.pfp-blocked {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 .pfp-nav-item .pfp-nav-button:focus-visible {
@@ -1146,7 +1216,7 @@
 
 .pfp-page .pfp-page-owner {
   margin: 0 0 1em;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -1157,7 +1227,43 @@
 .pfp-page .pfp-page-message,
 .pfp-list .pfp-page-message {
   margin: var(--pfp-gap) 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
+}
+
+/* An empty list's New and Import (final review R43). */
+.pfp-page .pfp-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--pfp-gap);
+  margin: var(--pfp-gap) 0;
+}
+
+.pfp-page .pfp-empty-actions button {
+  margin: 0;
+}
+
+/* The subnav's actions, in the page: shown on a phone only, where
+   Danbooru folds its subnav into the menu (final review R43). */
+.pfp-page .pfp-page-actions {
+  display: none;
+}
+
+/* What the day's checks did, until dismissed (final review R42). */
+.pfp-page .pfp-list-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--pfp-gap);
+  margin: 0 0 var(--pfp-gap);
+  padding: 4px var(--pfp-gap);
+  border-left: 3px solid var(--link-color);
+  border-radius: var(--pfp-radius);
+  background: var(--table-row-hover-background);
+}
+
+.pfp-page .pfp-list-notice-text {
+  flex: 1 1 20em;
+  overflow-wrap: anywhere;
 }
 
 /* View settings in the manner of Danbooru's search forms (its
@@ -1203,7 +1309,7 @@
   gap: var(--pfp-gap);
   min-height: 2em;
   margin: 0 0 var(--pfp-gap);
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
 }
 
@@ -1305,7 +1411,7 @@
 .pfp-page .pfp-paginator .paginator-ellipsis {
   padding: 0;
   box-shadow: none;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 .pfp-page .pfp-paginator .paginator-ellipsis:hover {
@@ -1397,13 +1503,13 @@
 }
 
 .pfp-table .pfp-col-added {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 /* The internal link goes on its own line under the title. */
 .pfp-table .pfp-row-url {
   display: block;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 0.85em;
   overflow-wrap: anywhere;
 }
@@ -1429,7 +1535,7 @@
   border-radius: 0.25rem;
   background-color: var(--body-background-color);
   box-shadow: none;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-family: inherit;
   font-size: var(--text-xxs);
   font-weight: normal;
@@ -1501,17 +1607,21 @@
   outline-offset: 1px;
 }
 
-/* Gone, hidden or finished: faint, all but the chips that say why and
-   the controls. A tag no longer in use: its title struck through,
-   readable still. */
+/* Gone, hidden or finished: muted, all but the chips that say why and
+   the controls; readable still (final review R48: faded, they read at
+   2:1). A tag no longer in use: its title struck through. */
 .pfp-table .pfp-row-dim .pfp-col-title > a,
 .pfp-table .pfp-row-dim .pfp-row-url,
-.pfp-table .pfp-row-dim .pfp-col-type,
 .pfp-table .pfp-row-dim .pfp-col-memo,
 .pfp-table .pfp-row-dim .pfp-col-added,
-.pfp-popover .pfp-option-dim .pfp-option-head,
+.pfp-popover .pfp-option-dim .pfp-option-title,
 .pfp-popover .pfp-option-dim .pfp-option-memo {
-  opacity: 0.55;
+  color: var(--pfp-muted-text-color);
+}
+
+.pfp-table .pfp-row-dim .pfp-col-type .pfp-chip,
+.pfp-popover .pfp-option-dim .pfp-option-head .pfp-chip {
+  opacity: 0.7;
 }
 
 .pfp-table .pfp-row-strike .pfp-col-title > a,
@@ -1550,7 +1660,7 @@
 
 .pfp-stale-count,
 .pfp-new-count {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 /* Icons are drawn with currentColor, here and in the entry points on
@@ -1607,7 +1717,7 @@
 .pfp-page .pfp-handle {
   min-width: 44px;
   min-height: 44px;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   cursor: grab;
   touch-action: pan-y;
   -webkit-touch-callout: none;
@@ -1636,8 +1746,9 @@
 /* The pin (Resolved 52): filled when pinned, a faint outline offering
    it otherwise, outlined in colour while pointed at. */
 .pfp-page .pfp-icon-button.pfp-pin {
-  color: var(--muted-text-color);
-  opacity: 0.5;
+  color: var(--pfp-muted-text-color);
+  /* Faint, yet 3:1 on the light theme (final review R48). */
+  opacity: 0.75;
 }
 
 .pfp-page .pfp-icon-button.pfp-pin:hover,
@@ -1655,8 +1766,8 @@
    filled in the link colour while watched. One that only says why the
    page cannot be watched stays fainter; one waiting for Danbooru, too. */
 .pfp-page .pfp-icon-button.pfp-watch {
-  color: var(--muted-text-color);
-  opacity: 0.5;
+  color: var(--pfp-muted-text-color);
+  opacity: 0.75;
 }
 
 .pfp-page .pfp-icon-button.pfp-watch:hover,
@@ -1671,8 +1782,8 @@
 }
 
 .pfp-page .pfp-icon-button.pfp-watch[aria-disabled="true"] {
-  color: var(--muted-text-color);
-  opacity: 0.25;
+  color: var(--pfp-muted-text-color);
+  opacity: 0.45;
   cursor: help;
 }
 
@@ -1684,7 +1795,7 @@
 /* Muted like Danbooru's own popup menu buttons; link coloured while
    hovered or open. */
 .pfp-page .pfp-icon-button.pfp-row-menu-button {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 .pfp-page .pfp-icon-button.pfp-row-menu-button:hover,
@@ -1788,7 +1899,7 @@
 }
 
 .pfp-menu .pfp-menu-item:disabled {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   cursor: default;
 }
 
@@ -1822,6 +1933,20 @@
 
 /* Danbooru's mobile breakpoint. */
 @media (max-width: 660px) {
+  .pfp-page .pfp-page-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--pfp-gap);
+    margin: 0 0 1em;
+  }
+
+  .pfp-page .pfp-page-actions button,
+  .pfp-page .pfp-empty-actions button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    margin: 0;
+  }
+
   /* The sync row's buttons, as big as the dialog's own. */
   .pfp-settings .pfp-sync-buttons button {
     flex: 1 1 auto;
@@ -1835,8 +1960,8 @@
   }
 
   .pfp-dialog {
+    --pfp-dialog-pad: 12px;
     max-height: 100%;
-    padding: 12px;
   }
 
   .pfp-popover {
@@ -1861,7 +1986,8 @@
     min-height: 44px;
   }
 
-  .pfp-popover .pfp-popover-manage {
+  .pfp-popover .pfp-popover-manage,
+  .pfp-popover .pfp-popover-close {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -1901,14 +2027,17 @@
   }
 
   /* Laid out like a phone app's reorder list (Resolved 50): the round
-     mark on the left, ⋯ and then the drag bars on the right. */
+     mark on the left, ⋯ and then the drag bars on the right, beside the
+     title and its line. An unfolded memo goes under them all, as wide
+     as the card from the title's edge, and they do not move as it opens
+     (user request, 2026-12-04: it read as cut off between them). */
   .pfp-table .pfp-row {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
     grid-template-areas:
       "select title title title actions handle"
       "select pin type watch actions handle"
-      "select memo memo memo actions handle";
+      ". memo memo memo memo memo";
     align-items: start;
   }
 
@@ -2049,19 +2178,56 @@
   }
 
   .pfp-page .pfp-memo-toggle {
+    position: relative;
     display: inline-flex;
     margin: 0;
+    padding: 0.15em 0.7em;
+  }
+
+  /* A 44px tap area, overhanging the line rather than making it taller
+     (final review R50: the button was 20px). */
+  .pfp-page .pfp-memo-toggle::before {
+    content: "";
+    position: absolute;
+    inset: -10px -4px;
+  }
+
+  /* A long address in two lines; Edit shows it whole (final review
+     R51: four to seven lines a card). */
+  .pfp-table .pfp-row-url {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  /* R50: Remove selected and Clear, 44px tall and apart; the filter as
+     tall as the order picker under it. */
+  .pfp-page .pfp-bulk-actions button {
+    min-height: 44px;
+  }
+
+  .pfp-page .pfp-view-controls input.pfp-filter {
+    box-sizing: border-box;
+    min-height: 44px;
   }
 
   .pfp-table .pfp-row:not(.pfp-memo-open) .pfp-col-memo {
     display: none;
   }
 
-  /* Unfolded: the whole memo, newlines kept. */
+  /* Unfolded: the whole memo, newlines kept, in a box of the memo
+     band's colours (user request, 2026-12-04). */
   .pfp-table .pfp-memo-open .pfp-memo-text {
     display: block;
     -webkit-line-clamp: none;
     overflow: visible;
+    padding: 6px 8px;
+    border: 1px solid var(--notice-info-border-color);
+    border-radius: var(--pfp-radius);
+    background: var(--notice-info-background);
+    font-size: 0.9em;
+    line-height: 1.5;
   }
 
   /* The desktop column sizes (1%, 30%, 12em) mean nothing in a card. */
@@ -2099,9 +2265,12 @@
     margin-right: 6px;
   }
 
+  /* Clear of the Memo button's tap area above it; ends where the bars'
+     tap area does. */
   .pfp-table .pfp-col-memo {
     grid-area: memo;
-    padding-top: 0;
+    padding-top: 10px;
+    padding-right: 4px;
   }
 
   .pfp-table .pfp-col-actions {
@@ -2208,7 +2377,7 @@
   width: 16px;
   height: 16px;
   margin-bottom: 6px;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 .pfp-flag-strip {
@@ -2273,6 +2442,22 @@
   .pfp-tag-flags .pfp-flag {
     width: 26px;
     height: 64px;
+  }
+
+  /* The chips that do something (NEW opens the new items, ALIASED its
+     menu) get a 44px tall tap area (final review R50: 15px). Mostly
+     downwards, over the address: upwards it would take taps meant for
+     the title. */
+  .pfp-table a.pfp-status,
+  .pfp-table button.pfp-status {
+    position: relative;
+  }
+
+  .pfp-table a.pfp-status::before,
+  .pfp-table button.pfp-status::before {
+    content: "";
+    position: absolute;
+    inset: -4px -2px -25px;
   }
 }
 
@@ -2387,7 +2572,7 @@
 
 .pfp-flag-meta,
 .pfp-flag-hint {
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
   font-size: 11px;
 }
 
@@ -2492,7 +2677,7 @@
   width: 44px;
   height: 36px;
   padding: 0;
-  color: var(--muted-text-color);
+  color: var(--pfp-muted-text-color);
 }
 
 .pfp-flag-panel .pfp-flag-close .pfp-icon {

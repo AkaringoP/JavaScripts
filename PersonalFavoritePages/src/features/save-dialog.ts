@@ -29,12 +29,15 @@ import {
   describeError,
   ensureStyles,
   fitToVisualViewport,
+  holdKeys,
   isOverlayOpen,
   keepTouches,
   makeElement,
   trapFocus,
 } from '../ui/dom';
+import {askToConfirm} from '../ui/confirm';
 import {showToast} from '../ui/toast';
+import {confirmRemoval, removedText} from './remove-page';
 import {findArtistTwin, twinMessage} from './tag-memo/artist-twin';
 import type {ArtistTwin} from './tag-memo/artist-twin';
 import {tagFromSavedUrl} from './tag-memo/parse';
@@ -196,7 +199,11 @@ function renderSaveDialog(
     urlInput ||
     makeElement('span', {className: 'pfp-url-text', text: shownPath});
   const typeChip = makeElement('span', {className: 'pfp-chip'});
-  const urlError = makeElement('p', {className: 'pfp-field-error'});
+  // Said as it changes while typing (final review R51).
+  const urlError = makeElement('p', {
+    className: 'pfp-field-error',
+    'aria-live': 'polite',
+  });
   // An artist's other page saved already (A2): saving moves it here, or
   // nothing is saved, so no artist is saved twice (user request,
   // 2026-12-02).
@@ -275,6 +282,9 @@ function renderSaveDialog(
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'pfp-dialog-heading',
+      // A click on its text keeps the focus, and the keys, here (final
+      // review R44).
+      tabindex: -1,
       novalidate: true,
       onsubmit: onSubmit,
       onkeydown: onKeydown,
@@ -327,7 +337,7 @@ function renderSaveDialog(
           Date.now() - openedAt >= BACKDROP_GRACE_MS;
       },
       onclick: (event: MouseEvent) => {
-        if (pressedBackdrop && event.target === overlay) close();
+        if (pressedBackdrop && event.target === overlay) void closeAsked();
       },
     },
     [form],
@@ -529,11 +539,19 @@ function renderSaveDialog(
   async function onRemove() {
     if (busy) return;
     setBusy(true);
+    // Asked as every other single removal is (final review R41: this one
+    // removed at once).
+    const {remove, stoppedAsking} = await confirmRemoval(existing!.title);
+    if (!remove) {
+      setBusy(false);
+      removeButton?.focus();
+      return;
+    }
     try {
       // The Remove button exists only in edit mode, where `existing` is set.
       await deletePage(user.id, existing!.id);
       close();
-      showToast('Removed from Favorite Pages.');
+      showToast(removedText(stoppedAsking));
       notifyPagesChanged();
     } catch (err) {
       console.error(LOG_PREFIX, err);
@@ -550,7 +568,7 @@ function renderSaveDialog(
     if (event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
-      close();
+      void closeAsked();
     } else if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
       form.requestSubmit();
@@ -560,11 +578,50 @@ function renderSaveDialog(
   }
 
   let stopFitting = () => {};
+  let stopKeys = () => {};
+  // What the fields held once open; a memo the twin filled in is not
+  // the user's typing.
+  const opened = {
+    title: titleInput.value,
+    memo: memoInput.value,
+    url: urlInput?.value ?? '',
+  };
+  let asking = false;
+
+  /**
+   * Esc and the backdrop: what was typed is not dropped without asking
+   * (final review R49). Cancel is asked for, so it closes at once.
+   */
+  async function closeAsked() {
+    const typed =
+      titleInput.value !== opened.title ||
+      (memoInput.value !== opened.memo && memoInput.value !== prefilledMemo) ||
+      (urlInput !== null && urlInput.value !== opened.url);
+    if (!typed) {
+      close();
+      return;
+    }
+    if (asking) return;
+    asking = true;
+    const {confirmed} = await askToConfirm({
+      text: isEdit ? 'Discard your changes?' : 'Discard this page?',
+      detail: isEdit
+        ? 'What you changed here is not saved.'
+        : 'It is not saved, and what you typed here is lost.',
+      confirm: 'Discard',
+      cancel: 'Keep editing',
+      danger: true,
+    });
+    asking = false;
+    if (confirmed) close();
+  }
 
   function close() {
+    if (!overlay.isConnected) return;
     clearTimeout(checkTimer);
     checkSeq++;
     stopFitting();
+    stopKeys();
     overlay.remove();
     overlays.dialogClose = null;
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
@@ -593,6 +650,7 @@ function renderSaveDialog(
   keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
+  stopKeys = holdKeys(overlay, () => void closeAsked());
   titleInput.focus();
   titleInput.select();
 }

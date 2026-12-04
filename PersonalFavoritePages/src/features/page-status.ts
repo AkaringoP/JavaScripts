@@ -39,7 +39,6 @@ import {
   writeTagCache,
   type TagCacheUpdate,
 } from '../storage/tag-cache';
-import {showToast} from '../ui/toast';
 import {countOf} from '../ui/text';
 import {batches, getRows} from './danbooru-api';
 import {
@@ -534,17 +533,20 @@ async function newlyStale(
  * are asked about whatever the day, so a page saved, edited or moved
  * since its kind's check shows its state the next time the list opens.
  * A failed kind is tried again the next time the list opens; the others
- * keep their answers. Pages that went stale are named in the toast.
+ * keep their answers.
  * @param user
  * @param read The list as the caller read it just before, if it did.
- * @return The pages and states the checks started from, after any alias
- *     moves, for the watch checks that follow (their watches are as
- *     stored); null when the list could not be read.
+ * @return `read`: the pages and states the checks started from, after
+ *     any alias moves, for the watch checks that follow (their watches
+ *     are as stored), null when the list could not be read. `notes`:
+ *     what the run did on its own (pages moved to their new address) and
+ *     the pages that went stale, for the line above the list (final
+ *     review R42: a toast went before it was read).
  */
 export async function checkPageStates(
   user: User,
   read?: ListRead,
-): Promise<ListRead | null> {
+): Promise<{read: ListRead | null; notes: string[]}> {
   const outcomes: StepOutcome[] = [];
   let checked: ListRead | null = null;
   try {
@@ -578,7 +580,5 @@ export async function checkPageStates(
     console.warn(LOG_PREFIX, 'page checks unavailable', err);
   }
   if (outcomes.some(outcome => outcome.changed)) notifyPagesChanged();
-  const notes = outcomes.flatMap(outcome => outcome.notes);
-  if (notes.length) showToast(notes.join(' '), {long: true});
-  return checked;
+  return {read: checked, notes: outcomes.flatMap(outcome => outcome.notes)};
 }

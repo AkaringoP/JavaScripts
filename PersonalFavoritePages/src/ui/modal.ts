@@ -4,9 +4,11 @@ import {overlays} from '../registry';
 import {
   ensureStyles,
   fitToVisualViewport,
+  holdKeys,
   isOverlayOpen,
   keepTouches,
   makeElement,
+  tabbables,
   trapFocus,
 } from './dom';
 
@@ -19,7 +21,8 @@ import {
  *     (primary first); Cancel (or `closeText`) is added at the end.
  *     `onClose` runs however the modal closes; `onCancel` after it, only
  *     when the user closed it (Cancel, Esc, the backdrop), not the code
- *     (the returned function, a page leaving).
+ *     (the returned function, a page leaving). `focus` takes the focus
+ *     first instead of the first control.
  * @return Closes the modal; null when another overlay is open already.
  */
 export function openModal({
@@ -29,6 +32,7 @@ export function openModal({
   onClose,
   onCancel,
   closeText = 'Cancel',
+  focus,
 }: {
   heading: string;
   body: (Node | null)[];
@@ -36,6 +40,7 @@ export function openModal({
   onClose?: () => void;
   onCancel?: () => void;
   closeText?: string;
+  focus?: HTMLElement;
 }): (() => void) | null {
   if (isOverlayOpen()) return null;
   ensureStyles();
@@ -47,6 +52,9 @@ export function openModal({
       role: 'dialog',
       'aria-modal': 'true',
       'aria-labelledby': 'pfp-dialog-heading',
+      // A click on its text keeps the focus, and the keys, here (final
+      // review R44).
+      tabindex: -1,
       novalidate: true,
       onsubmit: (event: Event) => event.preventDefault(),
       onkeydown: (event: KeyboardEvent) => {
@@ -95,10 +103,12 @@ export function openModal({
     [form],
   );
   let stopFitting = () => {};
+  let stopKeys = () => {};
 
   function close(byUser = false) {
     if (!overlay.isConnected) return;
     stopFitting();
+    stopKeys();
     overlay.remove();
     overlays.dialogClose = null;
     if (onClose) onClose();
@@ -112,12 +122,8 @@ export function openModal({
   keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
+  stopKeys = holdKeys(overlay, () => close(true));
   // The first control that shows (a hidden file input cannot take it).
-  // Typed as buttons: only hidden, disabled and focus() are read.
-  const controls = form.querySelectorAll<HTMLButtonElement>(
-    'input, select, textarea, button',
-  );
-  const first = [...controls].find(node => !node.hidden && !node.disabled);
-  if (first) first.focus();
+  (focus ?? tabbables(form)[0] ?? form).focus();
   return () => close();
 }

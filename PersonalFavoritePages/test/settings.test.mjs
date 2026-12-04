@@ -52,6 +52,7 @@ test('the Settings tab lists every setting, as stored', async () => {
       .map((n) => n.textContent);
   assert.deepEqual(names, ['Memo at the top of saved pages',
     'Memo flags while tagging', 'Quick save', 'Latest page and date',
+    'NEW pages first in the panel', 'Ask before removing a page',
     'Rows on a list page', 'Sync through GitHub']);
   const box = (name) => panel.querySelector(`input[name=${name}]`);
   assert.equal(box('showMemoBand').checked, true);

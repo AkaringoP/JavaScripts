@@ -11,7 +11,13 @@ import {describeError, makeElement} from '../ui/dom';
 import {showToast} from '../ui/toast';
 import {makeSyncSection} from './sync/settings-section';
 
-type Switch = 'showMemoBand' | 'showTagFlags' | 'quickSave' | 'openLatest';
+type Switch =
+  | 'showMemoBand'
+  | 'showTagFlags'
+  | 'quickSave'
+  | 'openLatest'
+  | 'newFirst'
+  | 'confirmRemove';
 
 /** The switches, in the order shown, with what each one does. */
 const SWITCHES: ReadonlyArray<{key: Switch; name: string; note: string}> = [
@@ -41,6 +47,18 @@ const SWITCHES: ReadonlyArray<{key: Switch; name: string; note: string}> = [
     note:
       'Forum topics are saved to open at their newest page, and reports ' +
       "at their latest date. The save dialog's box can still change it.",
+  },
+  {
+    key: 'newFirst',
+    name: 'NEW pages first in the panel',
+    note:
+      'Pages marked NEW are listed again at the top of the quick panel, ' +
+      'under New. Off, they stay in their place with the label.',
+  },
+  {
+    key: 'confirmRemove',
+    name: 'Ask before removing a page',
+    note: 'Removing one saved page asks first. Removing several always asks.',
   },
 ];
 

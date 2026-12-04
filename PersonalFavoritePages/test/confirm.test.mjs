@@ -1,0 +1,209 @@
+/**
+ * The script's own question window (ui/confirm.ts; final review R41, R44,
+ * R45): one question before a single removal, with "Don't ask again" and
+ * a Settings switch that turns it back on; Esc, Cancel and the backdrop
+ * answer no; while it is open, keys aimed at the page behind it reach
+ * neither Danbooru nor the script.
+ */
+import {test, after} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
+  pageReady, plain, pointer, press, seededDatabase, settle, storedRecords,
+  waitFor,
+} from './harness.mjs';
+
+const opened = [];
+after(async () => {
+  await settle(20);
+  for (const pfp of opened) pfp.close();
+});
+
+async function openList(indexedDB) {
+  const pfp = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+    fetch: async () => jsonResponse([]),
+    indexedDB,
+    confirm: 'manual',
+  });
+  opened.push(pfp);
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('.pfp-row'));
+  return pfp;
+}
+
+const PAGES = [
+  {url: '/pools/1', title: 'Pool 1'},
+  {url: '/pools/2', title: 'Pool 2'},
+  {url: '/pools/3', title: 'Pool 3'},
+];
+
+const rowFor = (pfp, title) => pfp.$$('.pfp-row').find((row) =>
+  row.querySelector('.pfp-col-title > a').textContent === title);
+const question = (pfp) => pfp.$('.pfp-confirm');
+const buttonsOf = (form) =>
+  [...form.querySelectorAll('.pfp-dialog-buttons button')];
+const alive = async (pfp) =>
+  (await storedRecords(pfp)).filter((r) => r.deletedAt === null).length;
+
+/** Clicks a row's ✕ (as a mouse would: focused) and waits for the question. */
+async function askToRemove(pfp, title) {
+  const remove = rowFor(pfp, title).querySelector('.pfp-remove');
+  remove.focus();
+  remove.click();
+  await waitFor(() => question(pfp));
+  return question(pfp);
+}
+
+test('a single removal asks once; "Don\'t ask again" stops the question, ' +
+    'and Settings turns it back on', async () => {
+  const indexedDB = await seededDatabase(PAGES);
+  const pfp = await openList(indexedDB);
+  const form = await askToRemove(pfp, 'Pool 2');
+  assert.equal(form.getAttribute('role'), 'alertdialog');
+  assert.equal(form.querySelector('.pfp-confirm-text').textContent,
+      'Remove "Pool 2" from Favorite Pages?');
+  const [yes, cancel] = buttonsOf(form);
+  assert.equal(yes.textContent, 'Remove');
+  assert.ok(yes.classList.contains('button-danger'));
+  assert.equal(cancel.textContent, 'Cancel');
+  assert.equal(pfp.document.activeElement, yes, 'yes is focused');
+  const box = form.querySelector('input[name=dontAsk]');
+  assert.equal(box.closest('label').textContent, "Don't ask again");
+  assert.equal(box.checked, false);
+
+  box.click();
+  yes.click();
+  await waitFor(() => !rowFor(pfp, 'Pool 2'));
+  assert.equal(question(pfp), null);
+  assert.equal(pfp.$('#pfp-toast').textContent, 'Removed from Favorite ' +
+      'Pages. Help & Settings can turn the question back on.');
+  await waitFor(async () =>
+    (await pfp.probe('getSettings')()).confirmRemove === false);
+
+  // The next one goes at once.
+  rowFor(pfp, 'Pool 3').querySelector('.pfp-remove').click();
+  await waitFor(() => !rowFor(pfp, 'Pool 3'));
+  assert.equal(question(pfp), null);
+  assert.equal(pfp.$('#pfp-toast').textContent,
+      'Removed from Favorite Pages.');
+
+  // Settings shows the switch off; on again, the question is back.
+  pfp.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === 'Help & Settings').click();
+  await waitFor(() => pfp.$('#pfp-tab-settings'));
+  pfp.$('#pfp-tab-settings').click();
+  const toggle = pfp.$('.pfp-settings input[name=confirmRemove]');
+  assert.equal(toggle.checked, false);
+  toggle.click();
+  await waitFor(async () =>
+    (await pfp.probe('getSettings')()).confirmRemove === true);
+  press(pfp, 'Escape');
+  await waitFor(() => !pfp.$('.pfp-settings'));
+  await askToRemove(pfp, 'Pool 1');
+  assert.equal(await alive(pfp), 1);
+});
+
+test('Cancel, Esc and the backdrop answer no and remove nothing',
+    async () => {
+      const indexedDB = await seededDatabase(PAGES);
+      const pfp = await openList(indexedDB);
+      const remove = rowFor(pfp, 'Pool 1').querySelector('.pfp-remove');
+
+      let form = await askToRemove(pfp, 'Pool 1');
+      // A ticked box means nothing without the yes.
+      form.querySelector('input[name=dontAsk]').click();
+      buttonsOf(form)[1].click();
+      await waitFor(() => !question(pfp));
+      assert.equal(pfp.document.activeElement, remove,
+          'the focus goes back where it was');
+
+      form = await askToRemove(pfp, 'Pool 1');
+      press(pfp, 'Escape', {target: form.querySelector('.pfp-confirm-text')});
+      await waitFor(() => !question(pfp));
+
+      form = await askToRemove(pfp, 'Pool 1');
+      const overlay = form.parentElement;
+      assert.ok(overlay.classList.contains('pfp-overlay'));
+      // A press that starts in the window and ends on the backdrop (a
+      // text selection) keeps it.
+      pointer(pfp, 'pointerdown', form.querySelector('.pfp-confirm-text'));
+      overlay.click();
+      assert.equal(question(pfp), form);
+      pointer(pfp, 'pointerdown', overlay);
+      overlay.click();
+      await waitFor(() => !question(pfp));
+
+      await settle();
+      assert.equal(pfp.$$('.pfp-row').length, 3);
+      assert.equal(await alive(pfp), 3);
+      assert.equal((await pfp.probe('getSettings')()).confirmRemove, true);
+    });
+
+test('while it is open, keys aimed at the page behind it go nowhere; ' +
+    'Esc there answers no and Tab comes back in (R44)', async () => {
+  const indexedDB = await seededDatabase(PAGES);
+  const pfp = await openList(indexedDB);
+  const reached = [];
+  // Danbooru's shortcuts listen on the document.
+  pfp.document.addEventListener('keydown', (event) =>
+    reached.push(event.key));
+  const form = await askToRemove(pfp, 'Pool 1');
+  // A click on the page behind it took the focus away.
+  pfp.document.activeElement.blur();
+  assert.equal(pfp.document.activeElement, pfp.document.body);
+  press(pfp, 'KeyL', {shiftKey: true});
+  press(pfp, 'KeyD');
+  assert.deepEqual(reached, []);
+  assert.equal(pfp.$('.pfp-popover'), null, 'not our panel either');
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement,
+      form.querySelector('input[name=dontAsk]'), 'Tab: the first control');
+  pfp.document.activeElement.blur();
+  press(pfp, 'Tab', {shiftKey: true});
+  assert.equal(pfp.document.activeElement, buttonsOf(form)[1],
+      'Shift+Tab: the last');
+  // Inside, Tab goes round.
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement,
+      form.querySelector('input[name=dontAsk]'));
+  pfp.document.activeElement.blur();
+  press(pfp, 'Escape');
+  await waitFor(() => !question(pfp));
+  assert.deepEqual(reached, []);
+  assert.equal(await alive(pfp), 3);
+
+  // Once it is gone, the keys are the page's again.
+  press(pfp, 'KeyD');
+  assert.deepEqual(reached, ['d']);
+});
+
+test('the save dialog: its Remove asks over it, and a no keeps the page ' +
+    'and the dialog', async () => {
+  const url = `${SITE}/posts?tags=touhou`;
+  const indexedDB = await seededDatabase([{url, title: 'Touhou'}]);
+  const pfp = loadScript({url, title: 'touhou | Danbooru',
+    body: danbooruBody('<p>content</p>'), indexedDB, confirm: 'manual'});
+  opened.push(pfp);
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('#nav-favorite-pages-save.pfp-saved'));
+  press(pfp, 'KeyB', {shiftKey: true});
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  const remove = pfp.$$('#pfp-dialog button')
+      .find((button) => button.textContent === 'Remove');
+  remove.click();
+  await waitFor(() => question(pfp));
+  const overlays = pfp.$$('.pfp-overlay');
+  assert.equal(overlays.at(-1), question(pfp).parentElement, 'on top');
+  // Esc answers the question only; the dialog stays.
+  press(pfp, 'Escape');
+  await waitFor(() => !question(pfp));
+  await settle();
+  assert.ok(pfp.$('#pfp-dialog'));
+  assert.equal(pfp.document.activeElement, remove);
+  assert.equal(remove.disabled, false);
+  assert.ok(pfp.$('#nav-favorite-pages-save.pfp-saved'));
+  assert.equal(plain(await storedRecords(pfp))[0].deletedAt, null);
+});

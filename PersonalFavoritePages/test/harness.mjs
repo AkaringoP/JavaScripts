@@ -130,7 +130,9 @@ export function jsonResponse(data, status = 200) {
  *
  * Stubs, all recorded on the returned object: `fetch` (none by default:
  * every request fails), `confirm` and `prompt` (answers; messages go to
- * `dialogs`), the clipboard (`clipboard.text`; `clipboardFails` rejects
+ * `dialogs`; `confirm` also answers the script's own question window,
+ * `.pfp-confirm`, by its Remove or Cancel, unless it is 'manual'), the
+ * clipboard (`clipboard.text`; `clipboardFails` rejects
  * writes), `navigator.storage` (only when `storage` is given), blob URLs
  * (`blobs`), `window.open` (`opened`) and navigation (`navigations`).
  * The userscript manager's APIs the header grants (feature E):
@@ -144,7 +146,7 @@ export function jsonResponse(data, status = 200) {
  *     title?: string, body?: string, indexedDB?: !IDBFactory,
  *     phone?: boolean, reducedMotion?: boolean, contentType?: string,
  *     fetch?: function(string, !Object=): *,
- *     confirm?: (boolean|function(string): boolean),
+ *     confirm?: (boolean|string|function(string): boolean),
  *     prompt?: (?string|function(string): ?string),
  *     clipboardFails?: boolean,
  *     storage?: {persisted: boolean, grant?: (boolean|string)},
@@ -299,6 +301,22 @@ export function loadScript(options = {}) {
     loaded.dialogs.push({type: 'confirm', message: String(message)});
     return typeof confirm === 'function' ? confirm(message) : confirm;
   };
+  // The script's own question window (ui/confirm.ts) is answered the
+  // same way, as it opens.
+  if (confirm !== 'manual') {
+    new window.MutationObserver(() => {
+      for (const form of window.document.querySelectorAll(
+          '.pfp-confirm:not([data-answered])')) {
+        form.dataset.answered = '';
+        const message = form.querySelector('.pfp-confirm-text').textContent;
+        loaded.dialogs.push({type: 'confirm', message});
+        const yes = typeof confirm === 'function' ?
+          confirm(message) : confirm;
+        const buttons = form.querySelectorAll('.pfp-dialog-buttons button');
+        buttons[yes ? 0 : buttons.length - 1].click();
+      }
+    }).observe(window.document, {childList: true, subtree: true});
+  }
   window.prompt = (message) => {
     loaded.dialogs.push({type: 'prompt', message: String(message)});
     return typeof prompt === 'function' ? prompt(message) : prompt;

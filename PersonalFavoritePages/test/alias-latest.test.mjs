@@ -15,6 +15,12 @@ import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
 
 const at = (path) => SITE + path;
 const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
+/** The list page's line on what the day's checks did (R42). */
+const notice = (pfp) => {
+  const line = pfp.$('.pfp-list-notice');
+  return line && !line.hidden ?
+    line.querySelector('.pfp-list-notice-text').textContent : '';
+};
 
 /**
  * An old tag's wiki page after the tag was aliased: Danbooru shows "does
@@ -290,7 +296,8 @@ test('the list page checks saved wiki pages for aliases once a day',
         blue_sky: {to: 'sky', category: 1},
         scenery: {to: 'landscape', category: 0},
       }});
-      await waitFor(() => toast(pfp) !== '');
+      await waitFor(() => notice(pfp) !== '');
+      assert.equal(toast(pfp), '', 'a line that stays, not a toast');
       assert.equal(aliasRequests(pfp).length, 1);
       const params = new URL(aliasRequests(pfp)[0], SITE).searchParams;
       assert.equal(new URL(aliasRequests(pfp)[0], SITE).pathname,
@@ -301,7 +308,7 @@ test('the list page checks saved wiki pages for aliases once a day',
       assert.equal(params.get('search[status]'), 'active');
       assert.equal(params.get('only'),
           'antecedent_name,consequent_name,consequent_tag[category]');
-      assert.equal(toast(pfp), 'Moved 2 artist wiki pages to the tags they ' +
+      assert.equal(notice(pfp), 'Moved 2 artist wiki pages to the tags they ' +
           'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky. ' +
           '1 saved page needs a look: Page 4. "Stale only" lists them.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
@@ -341,7 +348,7 @@ test('a failed check is tried again the next time the list opens',
         indexedDB: failing.window.indexedDB,
         aliases: {eye_contact: {to: 'looking_at_viewer', category: 1}},
       });
-      await waitFor(() => toast(again) !== '');
+      await waitFor(() => notice(again) !== '');
       assert.equal(aliasRequests(again).length, 1);
       assert.equal((await storedRecords(again))[0].url,
           at('/wiki_pages/looking_at_viewer'));

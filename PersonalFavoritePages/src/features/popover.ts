@@ -29,6 +29,7 @@ import {
   describeError,
   ensureStyles,
   fitToVisualViewport,
+  holdKeys,
   isOverlayOpen,
   keepTouches,
   makeElement,
@@ -37,6 +38,7 @@ import {
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
 import {makeNewChip, makeStatusChips} from '../ui/status';
+import {openHelpDialog} from './help';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
 import {checkWatches} from './watch-check';
 import {tokenExpiryText} from './sync/messages';
@@ -192,12 +194,17 @@ function renderPopover(
       },
     },
     [
+      // A press takes it to the place it names (final review R51).
       ...(expiry
         ? [
-            makeElement('p', {
+            makeElement('button', {
+              type: 'button',
               className: 'pfp-popover-notice',
-              role: 'status',
               text: expiry,
+              onclick: () => {
+                close();
+                void openHelpDialog({tab: 'settings', toSync: true});
+              },
             }),
           ]
         : []),
@@ -215,6 +222,16 @@ function renderPopover(
           keyHint(['Shift', 'Enter'], 'new tab'),
           keyHint(['Esc'], 'close'),
         ]),
+        // The drawer has no Esc key, and a tap beside it is easy to miss
+        // (final review R49).
+        drawer
+          ? makeElement('button', {
+              type: 'button',
+              className: 'pfp-popover-close',
+              text: 'Close',
+              onclick: () => close(),
+            })
+          : null,
         manage,
       ]),
     ],
@@ -322,22 +339,25 @@ function renderPopover(
     const matches = filterPages(pages, filterInput.value);
     // Feature C: while nothing is typed, the pages that show NEW come
     // first again: watched pages open only their new items, unread forum
-    // topics open as saved (opening them reads them).
-    const fresh: Entry[] = typed
-      ? []
-      : pages.filter(hasNews).map(page => {
-          const href = newItemsHref(
-            page.url,
-            states.get(page.id)?.watch,
-            artistNames,
-          );
-          return {
-            page,
-            href: href ?? openableUrl(page.url),
-            fresh: true,
-            marks: href !== null,
-          };
-        });
+    // topics open as saved (opening them reads them). Settings can leave
+    // them in their place, with the label only (user request,
+    // 2026-12-04).
+    const fresh: Entry[] =
+      typed || !app.settings.newFirst
+        ? []
+        : pages.filter(hasNews).map(page => {
+            const href = newItemsHref(
+              page.url,
+              states.get(page.id)?.watch,
+              artistNames,
+            );
+            return {
+              page,
+              href: href ?? openableUrl(page.url),
+              fresh: true,
+              marks: href !== null,
+            };
+          });
     shown = [
       ...fresh,
       ...matches.slice(0, POPOVER_LIMIT).map(page => ({
@@ -666,6 +686,7 @@ function renderPopover(
   }
 
   let stopFitting = () => {};
+  let stopKeys = () => {};
 
   /**
    * @param options `leaveHistory` is true when the
@@ -675,6 +696,7 @@ function renderPopover(
     // A swipe closes once its slide ends; Back may have closed it first.
     if (!overlay.isConnected) return;
     stopFitting();
+    stopKeys();
     stateRefreshers.delete(refresh);
     window.removeEventListener('popstate', onPopState);
     overlay.remove();
@@ -700,6 +722,8 @@ function renderPopover(
   keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
+  // Its keys stay its own when the focus has left it (final review R44).
+  stopKeys = holdKeys(overlay, () => close());
   if (drawer) {
     // Still inside the tap that opened it: a history entry added without
     // a user gesture may be skipped by Back.

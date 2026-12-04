@@ -1,0 +1,170 @@
+/**
+ * Focus and keys in the script's windows (final review R44, R46, R49):
+ * keys aimed at the page behind an open window go nowhere, Tab stays in
+ * it, and the save dialog asks before Esc or the backdrop drop what was
+ * typed.
+ */
+import {test, after} from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
+  pageReady, pointer, press, seededDatabase, settle, storedRecords, waitFor,
+} from './harness.mjs';
+
+const opened = [];
+after(async () => {
+  await settle(20);
+  for (const pfp of opened) pfp.close();
+});
+
+async function openList() {
+  const pfp = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+    fetch: async () => jsonResponse([]),
+    indexedDB: await seededDatabase([{url: '/pools/1', title: 'Pool 1'}]),
+  });
+  opened.push(pfp);
+  await pageReady(pfp);
+  await waitFor(() => pfp.$('.pfp-row'));
+  return pfp;
+}
+
+async function openHelp(pfp) {
+  pfp.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === 'Help & Settings').click();
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  return pfp.$('#pfp-dialog form');
+}
+
+const buttonOf = (scope, text) => [...scope.querySelectorAll('button')]
+    .find((button) => button.textContent === text);
+
+test('a window whose focus went to the page behind still owns the keys ' +
+    '(R44)', async () => {
+  const pfp = await openList();
+  const reached = [];
+  pfp.document.addEventListener('keydown', (event) =>
+    reached.push(event.key));
+  const form = await openHelp(pfp);
+  assert.equal(form.getAttribute('tabindex'), '-1');
+  // A click on its text: the window takes the focus.
+  form.focus();
+  press(pfp, 'KeyL', {shiftKey: true});
+  assert.equal(pfp.$('.pfp-popover'), null);
+  // A click on the page behind it.
+  pfp.document.activeElement.blur();
+  press(pfp, 'KeyL', {shiftKey: true});
+  press(pfp, 'KeyB', {shiftKey: true});
+  assert.deepEqual(reached, []);
+  assert.equal(pfp.$('.pfp-popover'), null);
+  assert.equal(pfp.$$('.pfp-overlay').length, 1);
+  press(pfp, 'Tab');
+  assert.ok(form.contains(pfp.document.activeElement), 'Tab comes back in');
+  pfp.document.activeElement.blur();
+  press(pfp, 'Escape');
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  press(pfp, 'KeyD');
+  assert.deepEqual(reached, ['d'], 'closed, the keys are the page\'s');
+});
+
+test('Settings tab: Shift+Tab from the tab goes round to Close, not ' +
+    'out of the window (R46)', async () => {
+  const pfp = await openList();
+  const form = await openHelp(pfp);
+  pfp.$('#pfp-tab-settings').click();
+  pfp.$('#pfp-tab-settings').focus();
+  press(pfp, 'Tab', {shiftKey: true});
+  const close = form.querySelector('.pfp-dialog-buttons button:last-child');
+  assert.equal(close.textContent, 'Close');
+  assert.equal(pfp.document.activeElement, close);
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement, pfp.$('#pfp-tab-settings'));
+});
+
+/** A search page, saved or not, with its save dialog open. */
+async function saveDialog(saved) {
+  const url = `${SITE}/posts?tags=touhou`;
+  const pfp = loadScript({url, title: 'touhou | Danbooru',
+    body: danbooruBody('<p>content</p>'), confirm: 'manual',
+    indexedDB: await seededDatabase(saved ? [{url, title: 'Touhou'}] : [])});
+  opened.push(pfp);
+  await pageReady(pfp);
+  if (saved) await waitFor(() => pfp.$('#nav-favorite-pages-save.pfp-saved'));
+  press(pfp, 'KeyB', {shiftKey: true});
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  return pfp;
+}
+
+function type(pfp, field, value) {
+  field.value = value;
+  field.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
+}
+
+test('the save dialog: untouched, Esc closes it at once', async () => {
+  const pfp = await saveDialog(false);
+  press(pfp, 'Escape');
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-confirm'), null);
+});
+
+test('the save dialog: typed text is not dropped by Esc or the backdrop ' +
+    'without asking (R49)', async () => {
+  const pfp = await saveDialog(false);
+  const memo = pfp.$('textarea[name=memo]');
+  memo.focus();
+  type(pfp, memo, 'to read later');
+  press(pfp, 'Escape');
+  await waitFor(() => pfp.$('.pfp-confirm'));
+  const question = pfp.$('.pfp-confirm');
+  assert.equal(question.querySelector('.pfp-confirm-text').textContent,
+      'Discard this page?');
+  const [discard, keep] =
+    [...question.querySelectorAll('.pfp-dialog-buttons button')];
+  assert.equal(discard.textContent, 'Discard');
+  assert.equal(keep.textContent, 'Keep editing');
+  keep.click();
+  await waitFor(() => !pfp.$('.pfp-confirm'));
+  assert.ok(pfp.$('#pfp-dialog'));
+  assert.equal(memo.value, 'to read later');
+  assert.equal(pfp.document.activeElement, memo, 'back to the memo');
+
+  // The backdrop asks the same.
+  const overlay = pfp.$('#pfp-dialog');
+  await settle(600);
+  pointer(pfp, 'pointerdown', overlay);
+  overlay.click();
+  await waitFor(() => pfp.$('.pfp-confirm'));
+  buttonOf(pfp.$('.pfp-confirm'), 'Discard').click();
+  await waitFor(() => !pfp.$('#pfp-dialog'));
+  assert.equal(pfp.$('.pfp-confirm'), null);
+  assert.equal((await storedRecords(pfp)).length, 0);
+});
+
+test('the save dialog: a changed title asks as "Discard your changes?"; ' +
+    'typing it back as it was does not', async () => {
+  const pfp = await saveDialog(true);
+  const title = pfp.$('input[name=title]');
+  const before = title.value;
+  type(pfp, title, 'Renamed');
+  press(pfp, 'Escape');
+  await waitFor(() => pfp.$('.pfp-confirm'));
+  assert.equal(pfp.$('.pfp-confirm-text').textContent,
+      'Discard your changes?');
+  // Esc in the question answers it: keep editing.
+  press(pfp, 'Escape');
+  await waitFor(() => !pfp.$('.pfp-confirm'));
+  assert.ok(pfp.$('#pfp-dialog'));
+  type(pfp, title, before);
+  press(pfp, 'Escape');
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  // Cancel was asked for: it never asks.
+  press(pfp, 'KeyB', {shiftKey: true});
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  type(pfp, pfp.$('input[name=title]'), 'Renamed again');
+  buttonOf(pfp.$('#pfp-dialog'), 'Cancel').click();
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-confirm'), null);
+  assert.equal((await storedRecords(pfp))[0].title, before);
+});

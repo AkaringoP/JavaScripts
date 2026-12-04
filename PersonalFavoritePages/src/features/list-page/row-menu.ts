@@ -188,8 +188,9 @@ export function createRowMenu(): RowMenu {
 }
 
 /**
- * The ⋯ menu's moves for a row, as in Resolved 31; null entries are
- * separators.
+ * The ⋯ menu's moves for a row, as in Resolved 31, with one place up or
+ * down first (final review R47: without a drag there was no small
+ * step); null entries are separators.
  * @param state
  * @param id
  * @param send Runs a move: from, to and the toast text.
@@ -228,17 +229,20 @@ export function moveActions(
   // pinned pages for the rest.
   const part = isPinned(ordered[from]) ? 'pinned pages' : 'list';
   return [
+    action('Move up', from > start, from - 1, 'Moved up.'),
+    action('Move down', from < end, from + 1, 'Moved down.'),
+    null,
     action(
-      'Move to previous page',
+      'Move to previous list page',
       offset - 1 >= start,
       offset - 1,
-      `Moved to page ${state.pageNumber - 1}.`,
+      `Moved to list page ${state.pageNumber - 1}.`,
     ),
     action(
-      'Move to next page',
+      'Move to next list page',
       offset + pageSize() <= end,
       offset + pageSize(),
-      `Moved to page ${state.pageNumber + 1}.`,
+      `Moved to list page ${state.pageNumber + 1}.`,
     ),
     null,
     action(

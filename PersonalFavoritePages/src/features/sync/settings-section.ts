@@ -5,10 +5,12 @@
 // afresh (the key Gist deleted) or the stale device's choice.
 import {GITHUB_APPS_PAGE, LOG_PREFIX} from '../../config';
 import {isUserEvent} from '../../debug';
+import type {ActiveRecord} from '../../model/record';
 import type {User} from '../../model/user';
 import {overlays} from '../../registry';
 import {readSyncState} from '../../storage/settings';
 import {describeError, makeElement} from '../../ui/dom';
+import {askToConfirm} from '../../ui/confirm';
 import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
@@ -57,6 +59,27 @@ export function outcomeText(outcome: SyncOutcome): string | null {
  * lacks): it runs for the person's own click or key only, never for an
  * event a script on the page made up (final review R17).
  */
+/**
+ * Asks before "Follow the synced list" removes pages here (final review
+ * R45), naming how many and the first few.
+ * @param pages
+ * @return Whether to remove them.
+ */
+async function confirmDrop(pages: readonly ActiveRecord[]): Promise<boolean> {
+  const named = pages.slice(0, 3).map(page => `"${page.title}"`);
+  const more = pages.length - named.length;
+  const answer = await askToConfirm({
+    text: `Remove ${countOf(pages.length, 'saved page')} that the synced list lacks?`,
+    detail:
+      `${named.join(', ')}${more ? ` and ${more.toLocaleString('en')} more` : ''}. ` +
+      "They haven't changed here since this device last synced. Merge " +
+      'all keeps them instead.',
+    confirm: 'Remove them',
+    danger: true,
+  });
+  return answer.confirmed;
+}
+
 const byUser =
   (handler: () => unknown) =>
   (event: Event): void => {
@@ -116,7 +139,13 @@ export function makeSyncSection(
     }
   };
   const syncNow = (stale?: StaleChoice) =>
-    run(() => syncAccount(user, 'now', stale ? {stale} : {}));
+    run(() =>
+      syncAccount(
+        user,
+        'now',
+        stale === 'drop' ? {stale, confirmDrop} : stale ? {stale} : {},
+      ),
+    );
 
   async function draw(): Promise<void> {
     const on = Boolean(syncTokenFor(user.id));
@@ -189,10 +218,12 @@ export function makeSyncSection(
         );
         buttons.push(
           button('Merge all', syncNow('merge'), 'button-primary'),
+          // It removes pages: not the look of Merge all (final review
+          // R45), and it asks with how many first (confirmDrop).
           button(
             'Follow the synced list',
             byUser(syncNow('drop')),
-            'button-primary',
+            'button-outline-danger',
           ),
         );
       } else {
@@ -324,5 +355,8 @@ export function openTurnOffDialog(
     ],
     buttons: [turnOff],
     onCancel: back,
+    // Not the box: a Space there would ask for the Gists' deletion
+    // (final review R49).
+    focus: turnOff,
   });
 }

@@ -283,7 +283,7 @@ test('pages saved or moved after the day\'s check are asked about at once',
       await save(1, {url: at('/wiki_pages/blue_sky'), title: 'Blue sky'});
       await save(1, {url: at('/wiki_pages/eye_contact'), title: 'Eye'});
       const later = script(respond, indexedDB);
-      await later.probe('checkPageStates')(ME);
+      const {notes} = await later.probe('checkPageStates')(ME);
       // Each request's list, in no particular order.
       const asked = (path, param, by = ',') => later.requests
           .filter((r) => new URL(r, SITE).pathname === path)
@@ -307,7 +307,7 @@ test('pages saved or moved after the day\'s check are asked about at once',
           .find((r) => r.url.endsWith('/eye_contact'));
       assert.deepEqual(plain(states.get(eye.id).alias),
           {to: 'looking_at_viewer'});
-      assert.equal(later.$('#pfp-toast').textContent, '3 saved pages need ' +
+      assert.equal(notes.join(' '), '3 saved pages need ' +
           'a look: Eye, Blue sky, Busy topic. "Stale only" lists them.');
 
       const again = script(respond, indexedDB);
@@ -439,7 +439,7 @@ test('an artist merged into another moves on to that one', async () => {
     {url: '/artists/43'}, {url: '/artists/44'}, {url: '/artists/45'},
     {url: '/artists/46'}, {url: '/artists/50'},
   ]);
-  await pfp.probe('checkPageStates')(ME);
+  const {notes} = await pfp.probe('checkPageStates')(ME);
   const records = await storedRecords(pfp);
   assert.deepEqual(records.map((r) =>
     [r.id, r.url.slice(SITE.length), r.title, r.memo, r.pinned]), [
@@ -467,7 +467,7 @@ test('an artist merged into another moves on to that one', async () => {
       ['new_name', 'nobody', 'other', 'taken', 'twice']);
   assert.equal(lookup.get('search[is_deleted]'), 'false');
   assert.equal(lookup.get('only'), 'id,name');
-  assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 2 artist pages to ' +
+  assert.equal(notes.join(' '), 'Moved 2 artist pages to ' +
       'the artists they were merged into: user_old → new_name, ' +
       'second → other. 3 saved pages need a look: Page 2, Page 4, ' +
       'Page 5. "Stale only" lists them.');
@@ -496,7 +496,7 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
         {url: '/wiki_pages/eye_contact'},
         {url: '/artists/13'},
       ]);
-      await pfp.probe('checkPageStates')(ME);
+      const {notes} = await pfp.probe('checkPageStates')(ME);
       const states = await pfp.probe('listPageStates')(1);
       assert.deepEqual((await storedRecords(pfp)).map((r) =>
         [r.url.slice(SITE.length), r.title, plain(states.get(r.id) || null)]), [
@@ -508,11 +508,11 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
             empty: true}}],
         ['/artists/30', 'Page 2', null],
       ], 'the moved wiki is checked as its new tag the same day');
-      assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 1 artist wiki ' +
+      assert.equal(notes.join(' '), 'Moved 1 artist wiki ' +
           'page to the tag it was aliased to: old_artist → new_artist. ' +
           'Moved 1 artist page to the artist it was merged into: ' +
           'user_old → new_name. 1 saved page needs a look: Page 1. ' +
-          '"Stale only" lists them.', 'one toast');
+          '"Stale only" lists them.', 'one line');
     });
 
 test('pages that went stale are named once', async () => {
@@ -520,8 +520,8 @@ test('pages that went stale are named once', async () => {
   const first = script(danbooru(WORLD), indexedDB);
   await seed(first, [{url: '/posts/1', title: 'Gone post'},
     {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool', pinned: true}]);
-  await first.probe('checkPageStates')(ME);
-  assert.equal(first.$('#pfp-toast').textContent, '2 saved pages need a ' +
+  const firstRun = await first.probe('checkPageStates')(ME);
+  assert.equal(firstRun.notes.join(' '), '2 saved pages need a ' +
       'look: Gone pool, Gone post. "Stale only" lists them.',
   'as the list shows them, pinned first');
 
@@ -530,16 +530,16 @@ test('pages that went stale are named once', async () => {
   await restore(1, 'post', 0);
   await restore(1, 'pool', 0);
   const next = script(danbooru(WORLD), indexedDB);
-  await next.probe('checkPageStates')(ME);
+  const nextRun = await next.probe('checkPageStates')(ME);
   assert.deepEqual(paths(next), ['/posts.json', '/pools.json']);
-  assert.equal(next.$('#pfp-toast'), null);
+  assert.deepEqual(plain(nextRun.notes), []);
 
   // A day later another post is deleted: only that one is news.
   await restore(1, 'post', 0);
   const later = script(danbooru({...WORLD,
     posts: {...WORLD.posts, 4: {is_deleted: true}}}), indexedDB);
-  await later.probe('checkPageStates')(ME);
-  assert.equal(later.$('#pfp-toast').textContent, '1 saved page needs a ' +
+  const laterRun = await later.probe('checkPageStates')(ME);
+  assert.equal(laterRun.notes.join(' '), '1 saved page needs a ' +
       'look: Page 1. "Stale only" lists them.');
 });
 

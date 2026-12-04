@@ -331,26 +331,31 @@ test('settings: only known fields are kept, damage falls back',
   const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
   assert.deepEqual(defaults, {defaultSort: 'custom',
     defaultSortDir: 'desc', showMemoBand: true, showTagFlags: true,
-    quickSave: true, openLatest: true, pageSize: 20},
+    quickSave: true, openLatest: true, newFirst: true, confirmRemove: true,
+    pageSize: 20},
   'every switch on, 20 rows');
   for (const damaged of [null, [], 'x', {defaultSort: 'nope',
     defaultSortDir: 'up', showMemoBand: 'no', showTagFlags: 1,
-    quickSave: null, openLatest: 'yes', pageSize: 30,
-    hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
+    quickSave: null, openLatest: 'yes', newFirst: 0, confirmRemove: 'no',
+    pageSize: 30, hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
     assert.deepEqual(read(damaged), defaults);
   }
   assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
     showMemoBand: false, showTagFlags: false, quickSave: false,
-    openLatest: false, pageSize: 100}), {defaultSort: 'title',
+    openLatest: false, newFirst: false, confirmRemove: false,
+    pageSize: 100}), {defaultSort: 'title',
     defaultSortDir: 'desc', showMemoBand: false, showTagFlags: false,
-    quickSave: false, openLatest: false, pageSize: 100});
+    quickSave: false, openLatest: false, newFirst: false,
+    confirmRemove: false, pageSize: 100});
   await pfp.probe('saveSettings')({defaultSort: 'type'});
   await pfp.probe('saveSettings')({showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
   await pfp.probe('saveSettings')({pageSize: 50, quickSave: false});
+  await pfp.probe('saveSettings')({confirmRemove: false});
   const other = storage({indexedDB}).pfp;
   const expected = {...defaults, defaultSort: 'type', defaultSortDir: 'desc',
-    showMemoBand: false, pageSize: 50, quickSave: false};
+    showMemoBand: false, pageSize: 50, quickSave: false,
+    confirmRemove: false};
   assert.deepEqual(plain(await other.probe('getSettings')()), expected);
   const row = await pfp.probe('withStore')('settings', 'readonly',
       (store) => pfp.probe('requestToPromise')(store.get('global')));

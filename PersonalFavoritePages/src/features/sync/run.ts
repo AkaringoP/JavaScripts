@@ -33,7 +33,7 @@ import {
 import type {User} from '../../model/user';
 import {notifyPagesChanged} from '../../registry';
 import {pageWriteListeners} from '../../storage/db';
-import {isActive} from '../../model/record';
+import {isActive, type ActiveRecord} from '../../model/record';
 import {
   deletePages,
   listAllRecords,
@@ -84,6 +84,17 @@ export type SyncError = string;
  * since this device's last sync, were removed elsewhere and go here too.
  */
 export type StaleChoice = 'merge' | 'drop';
+
+/**
+ * The user's choice for a device away too long, and, for 'drop', the
+ * question before the pages go: it is given them, and the sync stops
+ * (still waiting for the choice) unless it answers yes (final review
+ * R45: they were removed without a word).
+ */
+export type StaleOptions = {
+  stale?: StaleChoice;
+  confirmDrop?: (pages: readonly ActiveRecord[]) => Promise<boolean>;
+};
 
 /** Errors that wait for the user (reconnect, choose) before trying again. */
 const WAITS_FOR_USER = new Set(['auth', 'permission', 'keyGone', 'stale']);
@@ -262,7 +273,7 @@ async function syncClaimed(
   access: GitHubAccess,
   key: SyncKey,
   last: SyncState,
-  stale: StaleChoice | undefined,
+  {stale, confirmDrop}: StaleOptions,
 ): Promise<
   {wrote: boolean; counts: Record<string, number>} & Pick<
     SyncState,
@@ -296,19 +307,33 @@ async function syncClaimed(
     if (away && away > SYNC_TOMBSTONE_TTL_MS && !stale) {
       throw new SyncStop('stale');
     }
-    counts = await applyImport(user, parsed, {
-      includeMemos: true,
-      skip: new Set(),
-    });
-    if (stale === 'drop') {
-      const inFile = new Set(parsed.pages.flatMap(page => [page.id, page.url]));
-      const gone = (await listAllRecords(user.id)).filter(
-        record =>
+    const inFile = new Set(parsed.pages.flatMap(page => [page.id, page.url]));
+    // Pages here the file has under neither id nor address, unchanged
+    // here since this device last synced.
+    const lacking = async () =>
+      (await listAllRecords(user.id)).filter(
+        (record): record is ActiveRecord =>
           isActive(record) &&
           record.updatedAt <= last.syncedAt &&
           !inFile.has(record.id) &&
           !inFile.has(record.url),
       );
+    // Asked before anything is merged, so a no leaves the list as it was.
+    let dropping = new Set<string>();
+    if (stale === 'drop') {
+      const gone = await lacking();
+      if (gone.length && confirmDrop && !(await confirmDrop(gone))) {
+        throw new SyncStop('stale');
+      }
+      dropping = new Set(gone.map(record => record.id));
+    }
+    counts = await applyImport(user, parsed, {
+      includeMemos: true,
+      skip: new Set(),
+    });
+    if (dropping.size) {
+      // Those still lacking after the merge (one changed meanwhile stays).
+      const gone = (await lacking()).filter(record => dropping.has(record.id));
       counts.removed =
         (counts.removed ?? 0) +
         (await deletePages(
@@ -371,12 +396,12 @@ function stopOf(err: unknown): SyncStop {
  * Syncs the account once, if sync is on for it and a sync is due.
  * @param user
  * @param reason
- * @param options `stale`: the user's choice for a device away too long.
+ * @param options The user's choice for a device away too long.
  */
 export async function syncAccount(
   user: User,
   reason: SyncReason,
-  options: {stale?: StaleChoice} = {},
+  options: StaleOptions = {},
 ): Promise<SyncOutcome> {
   const access = syncAccessFor(user.id);
   const key = readLocalKey();
@@ -412,7 +437,7 @@ export async function syncAccount(
       access,
       key,
       claimed,
-      options.stale,
+      options,
     );
     result = {...left, syncedAt: Date.now(), error: ''};
     outcome = {state: 'synced', wrote, counts};

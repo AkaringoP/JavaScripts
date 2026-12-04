@@ -96,6 +96,17 @@ export interface Settings {
   quickSave: boolean;
   /** Forum topics and reports save at their latest page and date. */
   openLatest: boolean;
+  /**
+   * The panel lists the pages that show NEW again at the top, under New;
+   * off, they keep their place with the label only (user request,
+   * 2026-12-04).
+   */
+  newFirst: boolean;
+  /**
+   * Removing one page asks first ("Don't ask again" turns it off; final
+   * review R41). Removing several always asks.
+   */
+  confirmRemove: boolean;
   /** Rows on a list page. */
   pageSize: PageSize;
 }
@@ -138,6 +149,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   showTagFlags: true,
   quickSave: true,
   openLatest: true,
+  newFirst: true,
+  confirmRemove: true,
   pageSize: 20,
 });
 
@@ -553,8 +566,14 @@ export const LONG_PRESS_MS = 1200;
 export const BACKDROP_GRACE_MS = 500;
 export const QUICK_SAVED_MS = 600;
 export const TOAST_ID = 'pfp-toast';
+// The least a toast stays: a notice, an error or a long notice. A longer
+// one stays as long as it takes to read, up to TOAST_MAX_MS (final
+// review R42).
 export const TOAST_MS = 1500;
 export const TOAST_ERROR_MS = 3000;
+export const TOAST_MAX_MS = 10000;
+/** Reading time per character, after a second to notice the toast. */
+export const TOAST_CHAR_MS = 65;
 /** Pause after typing before an edited URL is checked against the list. */
 export const URL_CHECK_DELAY_MS = 150;
 

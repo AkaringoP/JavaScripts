@@ -5,6 +5,7 @@ import {LOG_PREFIX} from '../../config';
 import type {ActiveRecord} from '../../model/record';
 import {notifyPagesChanged} from '../../registry';
 import {deletePages} from '../../storage/pages';
+import {askToConfirm} from '../../ui/confirm';
 import {describeError, makeElement} from '../../ui/dom';
 import {makeSelectBox} from '../../ui/icons';
 import {countOf} from '../../ui/text';
@@ -73,7 +74,8 @@ export function createSelection(state: ListState): Selection {
       updateSelection();
     },
   });
-  // Desktop: "6 items", then "2 items selected". Phone (Resolved 50):
+  // Desktop: "6 saved pages", then "2 saved pages selected". Phone
+  // (Resolved 50):
   // "Select all" by the box and the count at the line's end, "2 / 6"
   // while rows are ticked.
   const countWide = makeElement('span', {className: 'pfp-count-wide'});
@@ -101,8 +103,9 @@ export function createSelection(state: ListState): Selection {
       },
     }),
   ]);
-  // Under the count line: "All 20 on this page are selected. Select all
-  // 37 matching items", then "All 37 matching items are selected."
+  // Under the count line: "All 20 on this list page are selected. Select
+  // all 37 matching saved pages", then "All 37 matching saved pages are
+  // selected, on every list page."
   const selectEveryMatch = makeElement('button', {
     type: 'button',
     className: 'pfp-link-button',
@@ -124,7 +127,7 @@ export function createSelection(state: ListState): Selection {
     [bannerText, ' ', selectEveryMatch],
   );
   // Beside the select-all box, the count; with rows ticked it turns into
-  // "N items selected" and the bulk actions show.
+  // "N saved pages selected" and the bulk actions show.
   const summary = makeElement('div', {className: 'pfp-summary'}, [
     makeElement('span', {className: 'pfp-select-all-line'}, [
       makeSelectBox(selectAll),
@@ -215,14 +218,14 @@ export function createSelection(state: ListState): Selection {
     selectAll.indeterminate = onPage > 0 && onPage < rows.length;
     countWide.textContent = !count
       ? countText
-      : `${allMatching ? 'All ' : ''}${countOf(count, 'item')} selected`;
+      : `${allMatching ? 'All ' : ''}${countOf(count, 'saved page')} selected`;
     countNarrow.textContent = !count
       ? countText
       : `${count} / ${allMatching ? matchIds.length : rows.length}`;
     bulkActions.hidden = count === 0;
     summary.classList.toggle('pfp-has-selection', count > 0);
     // The line that offers, then confirms, every match (Resolved 54).
-    const what = state.query.trim() ? 'matching item' : 'item';
+    const what = state.query.trim() ? 'matching saved page' : 'saved page';
     const offering =
       !allMatching &&
       offerAll &&
@@ -234,10 +237,10 @@ export function createSelection(state: ListState): Selection {
     if (allMatching) {
       // prettier-ignore
       bannerText.textContent =
-          `All ${countOf(count, what)} are selected, on every page.`;
+          `All ${countOf(count, what)} are selected, on every list page.`;
     } else if (offering) {
       bannerText.textContent =
-        `All ${rows.length} on this page are ` + 'selected.';
+        `All ${rows.length} on this list page are ` + 'selected.';
       // prettier-ignore
       selectEveryMatch.textContent =
           `Select all ${countOf(matchIds.length, what)}`;
@@ -251,20 +254,21 @@ export function createSelection(state: ListState): Selection {
     const visible = new Set(tableRows(state).map(row => row.dataset.id));
     const elsewhere = ids.filter(id => !visible.has(id)).length;
     const more = !elsewhere
-      ? ''
-      : ` ${elsewhere} of them ${elsewhere === 1 ? 'is' : 'are'} on ` +
+      ? undefined
+      : `${elsewhere} of them ${elsewhere === 1 ? 'is' : 'are'} on ` +
         'other list pages.';
-    if (
-      !window.confirm(
-        `Remove ${countOf(ids.length, 'item')} from ` +
-          `Favorite Pages?${more}`,
-      )
-    ) {
-      return;
-    }
+    // Several at once always ask, whatever "Ask before removing a page"
+    // says (final review R41).
+    const {confirmed} = await askToConfirm({
+      text: `Remove ${countOf(ids.length, 'saved page')} from Favorite Pages?`,
+      detail: more,
+      confirm: 'Remove',
+      danger: true,
+    });
+    if (!confirmed) return;
     try {
       const count = await deletePages(state.user.id, ids);
-      showToast(`Removed ${countOf(count, 'item')}.`);
+      showToast(`Removed ${countOf(count, 'saved page')}.`);
     } catch (err) {
       console.error(LOG_PREFIX, err);
       showToast(describeError(err), {error: true});

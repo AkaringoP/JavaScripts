@@ -52,6 +52,8 @@ export function readSettings(stored: unknown): Settings {
     showTagFlags: flag(row.showTagFlags, DEFAULT_SETTINGS.showTagFlags),
     quickSave: flag(row.quickSave, DEFAULT_SETTINGS.quickSave),
     openLatest: flag(row.openLatest, DEFAULT_SETTINGS.openLatest),
+    newFirst: flag(row.newFirst, DEFAULT_SETTINGS.newFirst),
+    confirmRemove: flag(row.confirmRemove, DEFAULT_SETTINGS.confirmRemove),
     pageSize: PAGE_SIZES.includes(row.pageSize as PageSize)
       ? (row.pageSize as PageSize)
       : DEFAULT_SETTINGS.pageSize,
@@ -87,6 +89,8 @@ export function saveSettings(partial: Partial<Settings>): Promise<Settings> {
           showTagFlags: next.showTagFlags,
           quickSave: next.quickSave,
           openLatest: next.openLatest,
+          newFirst: next.newFirst,
+          confirmRemove: next.confirmRemove,
           pageSize: next.pageSize,
         },
       }),

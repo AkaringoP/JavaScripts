@@ -33,16 +33,16 @@ export function syncErrorText(
     }
     case 'missing':
     case 'invalid':
-      return 'GitHub refused a request. Try again; if it keeps failing, report it.';
+      return 'GitHub refused a request. Try again later; if it keeps failing, report it at github.com/AkaringoP/JavaScripts/issues.';
     case 'version':
       return 'Your synced list was written by a newer version of Favorite Pages. Update the script, then try again.';
     case 'key':
     case 'corrupt':
     case 'format':
     case 'unreadable':
-      return 'Your synced list could not be opened, so nothing was changed or overwritten. Your list here is as it was.';
+      return 'Your synced list could not be opened, so nothing was changed or overwritten. Your list here is as it was. If this keeps happening, turn sync off and on again. If that does not help, turn it off with "Also delete the two Gists", then on: the list here becomes the synced list.';
     case 'keyGone':
-      return 'The key Gist was deleted from your GitHub account.';
+      return 'The key Gist, which holds the key your synced list is encrypted with, was deleted from your GitHub account.';
     case 'stale':
       return 'This device last synced over a year ago.';
     case 'tooBig':

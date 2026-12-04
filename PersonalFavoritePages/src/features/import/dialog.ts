@@ -247,7 +247,7 @@ export function openImportDialog(user: User, file: File | null = null) {
     return [
       makeElement('p', {
         className,
-        text: `${heading} ${countOf(items.length, 'page')}:`,
+        text: `${heading} ${countOf(items.length, 'saved page')}:`,
       }),
       makeElement('ul', {className: 'pfp-import-changes'}, [
         ...shown.map(item => {
@@ -346,7 +346,7 @@ export function openImportDialog(user: User, file: File | null = null) {
         const already = saved.has(page.url);
         const tick = makeElement('input', {
           type: 'checkbox',
-          checked: !already,
+          checked: !already && !skip.has(page.url),
           disabled: already,
           onchange: () => {
             if (tick.checked) {
@@ -395,6 +395,38 @@ export function openImportDialog(user: User, file: File | null = null) {
         list.append(more);
       };
       drawMore();
+      // Every page at once, drawn or not (final review R52).
+      const addable = pages.filter(page => !saved.has(page.url));
+      const tickAll = (on: boolean) => {
+        for (const {url} of addable) {
+          if (on) {
+            skip.delete(url);
+          } else {
+            skip.add(url);
+          }
+        }
+        const boxes = list.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]:not(:disabled)',
+        );
+        for (const box of boxes) box.checked = on;
+        update();
+      };
+      const choice = (text: string, on: boolean) =>
+        makeElement('button', {
+          type: 'button',
+          className: 'pfp-link-button',
+          text,
+          onclick: () => tickAll(on),
+        });
+      if (addable.length > 1) {
+        nodes.push(
+          makeElement('p', {className: 'pfp-import-select'}, [
+            choice('Select all', true),
+            ' · ',
+            choice('Select none', false),
+          ]),
+        );
+      }
       nodes.push(list);
     }
     preview.replaceChildren(...nodes);
@@ -461,7 +493,7 @@ export function openImportDialog(user: User, file: File | null = null) {
         parsed.mode === 'sync'
           ? `Imported: ${counts.added} new, ${counts.updated} updated, ` +
               `${counts.removed} removed.`
-          : `Added ${countOf(counts.added, 'page')}.`,
+          : `Added ${countOf(counts.added, 'saved page')}.`,
         {long: true},
       );
       notifyPagesChanged();
