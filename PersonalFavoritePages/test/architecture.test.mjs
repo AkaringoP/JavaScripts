@@ -131,6 +131,8 @@ test('only main.ts runs code that touches the page at its top level', () => {
           !(ts.isPropertyAccessExpression(node.parent) &&
             node.parent.name === node) &&
           !ts.isPropertyAssignment(node.parent) &&
+          // A member of a type (`history?: unknown`) is no code.
+          !ts.isPropertySignature(node.parent) &&
           !ts.isTypeReferenceNode(node.parent)) {
         const {line} = source.getLineAndCharacterOfPosition(node.getStart());
         touches.push(`${file}:${line + 1} ${node.text}`);

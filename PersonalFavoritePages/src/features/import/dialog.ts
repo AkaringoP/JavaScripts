@@ -16,7 +16,7 @@ import {describeError, isOverlayOpen, makeElement} from '../../ui/dom';
 import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
-import {syncTokenFor} from '../sync/connection';
+import {isSyncAllowed, syncTokenFor} from '../sync/connection';
 import {openSyncDialog} from '../sync/onboarding';
 import {applyImport} from './apply';
 import {parseImport, readImportFile, ReadImport} from './parse';
@@ -152,6 +152,7 @@ export function openImportDialog(user: User, file: File | null = null) {
     syncHint.hidden =
       hintDismissed ||
       parsed?.mode !== 'sync' ||
+      !isSyncAllowed() ||
       Boolean(syncTokenFor(user.id));
   };
   isSyncHintDismissed(user.id).then(

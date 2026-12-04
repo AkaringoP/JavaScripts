@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
 import {LIST_URL, NOT_FOUND, SITE, danbooruBody, loadScript, pageReady, plain,
   seed, settle, storedRecords, waitFor} from './harness.mjs';
-import {FakeGitHub, TOKEN} from './fake-github.mjs';
+import {ACCESS, FakeGitHub, OWNER_ID, TOKEN} from './fake-github.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const USER = {id: 1, name: 'tester'};
@@ -22,9 +22,10 @@ function open(github, device, options = {}) {
 }
 
 async function connect(loaded) {
-  const {key} = await loaded.probe('setUpKey')(TOKEN);
+  const {key} = await loaded.probe('setUpKey')(ACCESS);
   loaded.probe('saveLocalKey')(key);
-  loaded.probe('saveConnection')({token: TOKEN, accounts: [1]});
+  loaded.probe('saveConnection')({token: TOKEN, accounts: [1],
+    gitHubId: OWNER_ID});
   return plain(key);
 }
 
@@ -53,7 +54,8 @@ const syncedAgo = (loaded, ms) =>
 test('a synced account keeps its tombstones a year', async () => {
   const {probe} = loadScript();
   assert.equal(probe('tombstoneTtl')(1), 30 * DAY);
-  probe('saveConnection')({token: TOKEN, accounts: [1]});
+  probe('saveConnection')({token: TOKEN, accounts: [1],
+    gitHubId: OWNER_ID});
   assert.equal(probe('tombstoneTtl')(1), 365 * DAY);
   assert.equal(probe('tombstoneTtl')(2), 30 * DAY);
 });
@@ -64,7 +66,8 @@ test('the list page purges at the account\'s age', async () => {
     const device = browser();
     const seeder = loadScript({url: `${SITE}/static/blank`, ...device});
     await seed(seeder, [{url: '/posts?tags=a'}, removed]);
-    if (on) seeder.probe('saveConnection')({token: TOKEN, accounts: [1]});
+    if (on) seeder.probe('saveConnection')({token: TOKEN, accounts: [1],
+    gitHubId: OWNER_ID});
     seeder.close();
     const list = loadScript({url: LIST_URL, ...device,
       body: danbooruBody(NOT_FOUND)});

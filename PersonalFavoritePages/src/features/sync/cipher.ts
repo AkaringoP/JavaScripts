@@ -78,10 +78,15 @@ export async function digest(text: string): Promise<string> {
   );
 }
 
+/** @return That many random bytes, hex. */
+export function randomHex(bytes: number): string {
+  return toHex(crypto.getRandomValues(new Uint8Array(bytes)));
+}
+
 /** @return A new key: 32 random bytes and a random 16-hex-digit number. */
 export function newSecret(): SyncSecret {
   return {
-    keyId: toHex(crypto.getRandomValues(new Uint8Array(8))),
+    keyId: randomHex(8),
     secret: toBase64(crypto.getRandomValues(new Uint8Array(SECRET_BYTES))),
   };
 }

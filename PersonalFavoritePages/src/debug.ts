@@ -7,6 +7,18 @@
  * @param names The names the tests may use. A value that changes is given
  *     as a getter, read again on every call.
  */
+/**
+ * @param event
+ * @return Whether the person caused the event (a click, a key), not a
+ *     script on the page: what deletes something asks for it (final
+ *     review R17). A test build takes every event, as jsdom's are never
+ *     trusted; the published build is tested for it by itself
+ *     (sync-settings.test.mjs).
+ */
+export function isUserEvent(event: Event): boolean {
+  return event.isTrusted || import.meta.env.MODE === 'test';
+}
+
 export function exposeForTests(names: Record<string, unknown>): void {
   const keys = Object.keys(names);
   (window as unknown as {pfpProbe: (expr: string) => unknown}).pfpProbe = (

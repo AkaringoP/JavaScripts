@@ -8,11 +8,12 @@ import {
   forgetConnection,
   readConnection,
   saveConnection,
-  syncTokenFor,
+  syncAccessFor,
 } from './connection';
 import {deleteGist} from './gist';
 import {
   checkKey,
+  deleteDataGists,
   forgetLocalKey,
   readLocalKey,
   saveLocalKey,
@@ -24,7 +25,12 @@ import {syncAccount, type SyncOutcome} from './run';
  * Turns sync off for the account on this browser. The list here stays.
  * With `deleteGists`, the two Gists go first (every device and account
  * then stops syncing), and the browser forgets its connection for every
- * account; a failed delete changes nothing here and throws.
+ * account; a failed delete changes nothing here and throws. The key Gist
+ * goes before the data Gist: a sync running meanwhile, here or on
+ * another device, that finds the data Gist gone then finds no key
+ * either, and makes no new data Gist (final review R9). Only the user's
+ * own secret Gists are deleted: the key Gist as `checkKey` takes it, the
+ * data Gist found by the key's tag.
  * @param user
  * @param deleteGists
  */
@@ -35,14 +41,15 @@ export async function turnOffSync(
   const connection = readConnection();
   const key = readLocalKey();
   if (deleteGists && connection && key) {
-    // The key Gist names the data Gist in use, which may be newer than
-    // this device's copy says.
-    const check = await checkKey(connection.token, {...key, etag: ''});
+    const access = {token: connection.token, owner: connection.gitHubId};
+    // The key Gist holds the tag of the data Gist in use, which may be
+    // newer than this device's copy says.
+    const check = await checkKey(access, {...key, etag: ''});
     const current = check.state === 'gone' ? key : check.key;
-    await deleteGist(connection.token, current.dataGistId);
     if (check.state !== 'gone') {
-      await deleteGist(connection.token, current.keyGistId);
+      await deleteGist(access.token, current.keyGistId);
     }
+    await deleteDataGists(access, current.tag);
   }
   const others = deleteGists
     ? []
@@ -59,18 +66,18 @@ export async function turnOffSync(
 /**
  * After the key Gist was deleted: a new key and data Gist from this
  * device's list, or the ones another device made meanwhile, then a sync.
- * When the key Gist is there after all, it only syncs: the data Gist it
- * names is never deleted.
+ * When the key Gist is there after all, it only syncs: its data Gist is
+ * never deleted.
  * @param user
  * @return The sync's outcome ('off' when sync is not on).
  */
 export async function startAfreshFor(user: User): Promise<SyncOutcome> {
-  const token = syncTokenFor(user.id);
+  const access = syncAccessFor(user.id);
   const old = readLocalKey();
-  if (!token || !old) return {state: 'off'};
-  const check = await checkKey(token, {...old, etag: ''});
+  if (!access || !old) return {state: 'off'};
+  const check = await checkKey(access, {...old, etag: ''});
   if (check.state === 'gone') {
-    const {key} = await startAfresh(token, old);
+    const {key} = await startAfresh(access, old);
     saveLocalKey(key);
   }
   return syncAccount(user, 'now');

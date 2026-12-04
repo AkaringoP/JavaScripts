@@ -80,7 +80,12 @@ import {
 } from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
-import {pageWriteListeners, requestToPromise, withStore} from './storage/db';
+import {
+  openDB,
+  pageWriteListeners,
+  requestToPromise,
+  withStore,
+} from './storage/db';
 import {checkPageStates} from './features/page-status';
 import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
@@ -122,6 +127,7 @@ import {
   getSettings,
   readSettings,
   readSyncState,
+  renewSyncClaim,
   isSyncHintDismissed,
   dismissSyncHint,
   restoreDailyCheckTime,
@@ -138,6 +144,7 @@ import {
 } from './features/sync/cipher';
 import {
   forgetConnection,
+  isSyncAllowed,
   isTokenShaped,
   readConnection,
   saveConnection,
@@ -160,7 +167,7 @@ import {
   findKey,
   forgetLocalKey,
   readLocalKey,
-  recreateDataGist,
+  locateDataGist,
   saveLocalKey,
   setUpKey,
   startAfresh,
@@ -170,6 +177,7 @@ import {
   deleteGist,
   findGistsWithFile,
   gistFileStore,
+  isOwnSecret,
   readGist,
   writeGistFiles,
 } from './features/sync/gist';
@@ -252,7 +260,7 @@ if (import.meta.env.MODE === 'test') {
     forgetLocalKey,
     unseal,
     readLocalKey,
-    recreateDataGist,
+    locateDataGist,
     saveLocalKey,
     seal,
     sealedKeyId,
@@ -300,6 +308,10 @@ if (import.meta.env.MODE === 'test') {
     claimSync,
     finishSync,
     readSyncState,
+    renewSyncClaim,
+    isSyncAllowed,
+    isOwnSecret,
+    openDB,
     pageWriteListeners,
     stateRefreshers,
     getPageByUrl,

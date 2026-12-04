@@ -15,7 +15,7 @@ import {
   LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
   pageReady, plain, press, seed, settle, storedRecords, waitFor,
 } from './harness.mjs';
-import {FakeGitHub, TOKEN} from './fake-github.mjs';
+import {FakeGitHub, STRANGER, TOKEN} from './fake-github.mjs';
 
 const opened = [];
 after(async () => {
@@ -448,4 +448,110 @@ test('a page moved onto an address after another device saved it there ' +
     assert.deepEqual((await storedRecords(device)).map((r) =>
       [r.id, r.url, r.title]), [[moved.id, `${SITE}/posts?tags=q`, 'P']]);
   }
+});
+
+// --------------------------------------------------------------------------
+// The final review's store and key cases (R7, R10, R11)
+
+test('a key file someone else wrote, forked into the account, is never ' +
+    'the key: a new device takes the real one and nothing is deleted',
+async () => {
+  const github = new FakeGitHub();
+  const theirs = {keyId: 'eeeeeeeeeeeeeeee',
+    secret: Buffer.alloc(32, 9).toString('base64')};
+  const planted = (tag, isPublic) => ({
+    description: 'Danbooru Personal Favorite Pages: sync key (keep private)',
+    files: {'pfp-sync-key.json': JSON.stringify({format: 'pfp-sync-key',
+      version: 1, ...theirs, tag})},
+    isPublic, forkOf: {id: 'theirs', owner: STRANGER}, authors: [STRANGER]});
+  // A secret Gist the user forked before sync was ever on: older than
+  // the real pair. Its tag names a Gist of the user's own.
+  const older = github.seed(planted('1111111111111111', false));
+  const own = github.seed({files: {
+    'pfp-sync-1111111111111111.md': 'the user\'s own notes'}});
+  const a = browser();
+  const one = open(github, a);
+  await seed(one, [{url: '/posts?tags=a', memo: 'private'}]);
+  await connect(one);
+  const real = JSON.parse(a.gmValues.get('syncKey'));
+  assert.notEqual(real.keyId, theirs.keyId);
+  assert.equal(github.gists.size, 4, 'the real pair was made beside them');
+  // And a public one forked later, naming the real data Gist's tag.
+  const newer = github.seed(planted(real.tag, true));
+  const before = [...github.gists.keys()];
+  const b = browser();
+  const two = open(github, b);
+  await connect(two);
+  const joined = JSON.parse(b.gmValues.get('syncKey'));
+  assert.equal(joined.keyId, real.keyId);
+  assert.equal(joined.keyGistId, real.keyGistId);
+  assert.equal(joined.dataGistId, real.dataGistId);
+  assert.deepEqual(await active(two), ['a']);
+  assert.deepEqual([...github.gists.keys()], before);
+  // The list is sealed with the real key: theirs opens nothing.
+  const sealed = await sealedFile(github, a, one.probe, 1);
+  assert.equal(JSON.parse(sealed).keyId, real.keyId);
+  await assert.rejects(two.probe('unseal')(theirs, 1, sealed));
+  // Later syncs leave them alone too, and deleting the Gists takes the
+  // real pair only.
+  await two.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  assert.equal((await sync(two)).wrote, true);
+  assert.equal((await sync(one)).counts.added, 1);
+  assert.deepEqual([...github.gists.keys()], before);
+  await two.probe('turnOffSync')(USER, {deleteGists: true});
+  assert.deepEqual([...github.gists.keys()], [older, own, newer]);
+});
+
+test('neither Gist says where the other is', async () => {
+  const github = new FakeGitHub();
+  const a = browser();
+  const one = open(github, a);
+  await seed(one, [{url: '/posts?tags=a'}]);
+  await connect(one);
+  const key = JSON.parse(a.gmValues.get('syncKey'));
+  const everything = (id) => JSON.stringify([id,
+    github.gists.get(id).description,
+    [...github.gists.get(id).files.entries()]]);
+  // The key Gist's link gives the key and a tag, not the data Gist's id;
+  // the data Gist's link gives sealed files, not the key Gist's id.
+  assert.doesNotMatch(everything(key.keyGistId),
+      new RegExp(key.dataGistId));
+  assert.ok(!everything(key.dataGistId).includes(key.keyGistId));
+  assert.ok(!everything(key.dataGistId).includes(key.secret));
+  const file = JSON.parse(github.gists.get(key.keyGistId).files
+      .get('pfp-sync-key.json'));
+  assert.deepEqual(Object.keys(file).sort(),
+      ['format', 'keyId', 'note', 'secret', 'tag', 'version']);
+  assert.match(file.tag, /^[0-9a-f]{16}$/);
+  assert.ok(github.gists.get(key.dataGistId).files
+      .has(`pfp-sync-${file.tag}.md`));
+});
+
+test('another account\'s large file in the data Gist is neither ' +
+    'downloaded nor in the way', async () => {
+  const github = new FakeGitHub();
+  let raws = 0;
+  const answer = (request) => {
+    if (request.url.startsWith('https://gist.githubusercontent.com/')) {
+      raws++;
+      return {status: 429, body: 'Too Many Requests'};
+    }
+    return github.handle(request);
+  };
+  const a = browser();
+  const one = open(answer, a);
+  await seed(one, [{url: '/posts?tags=a'}]);
+  await connect(one);
+  const key = JSON.parse(a.gmValues.get('syncKey'));
+  // Another Danbooru account's file, over 900 KiB.
+  const gist = github.gists.get(key.dataGistId);
+  gist.files.set(`pfp-${'0'.repeat(32)}.json`, 'x'.repeat(1_000_000));
+  gist.revision++;
+  await one.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  assert.equal((await sync(one)).wrote, true);
+  // A new device finds the data Gist by its tag without reading a file.
+  const two = open(answer, browser());
+  await connect(two);
+  assert.deepEqual(await active(two), ['a', 'b']);
+  assert.equal(raws, 0);
 });

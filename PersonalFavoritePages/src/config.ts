@@ -533,8 +533,19 @@ export const SYNC_KEY_GIST_DESCRIPTION =
   'Danbooru Personal Favorite Pages: sync key (keep private)';
 export const SYNC_DATA_GIST_DESCRIPTION =
   'Danbooru Personal Favorite Pages: synced list (encrypted)';
-/** The data Gist's first file (a Gist needs one), for whoever opens it. */
-export const SYNC_DATA_README = 'pfp-sync-readme.md';
+/**
+ * The data Gist's readme is named by the tag the key file holds,
+ * `pfp-sync-<tag>.md`: how a device finds the data Gist among the user's
+ * own (the key file does not say where it is, so the key Gist's link
+ * alone opens nothing; final review R11).
+ */
+export const SYNC_DATA_TAG_PREFIX = 'pfp-sync-';
+export const SYNC_DATA_TAG_SUFFIX = '.md';
+/**
+ * The sealed file at most, in characters. GitHub gives a file whole (its
+ * raw_url) up to 10 MB; a larger one could be read by no device.
+ */
+export const SYNC_FILE_MAX_CHARS = 9 * 1024 * 1024;
 /** The manager's storage key of this device's copy of the sync key. */
 export const SYNC_KEY_VALUE = 'syncKey';
 /** The manager's storage key of the GitHub connection (token, accounts). */

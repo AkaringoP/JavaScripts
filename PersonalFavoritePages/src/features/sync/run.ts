@@ -20,7 +20,9 @@ import {
   SYNC_BUSY_RETRIES,
   SYNC_BUSY_RETRY_MS,
   SYNC_DEBOUNCE_MS,
+  SYNC_FILE_MAX_CHARS,
   SYNC_INTERVAL_MS,
+  SYNC_LEASE_MS,
   SYNC_RETRY_MS,
 } from '../../config';
 import type {User} from '../../model/user';
@@ -35,20 +37,22 @@ import {
 import {
   claimSync,
   finishSync,
+  forgetSyncState,
   readSyncState,
+  renewSyncClaim,
   type SyncState,
 } from '../../storage/settings';
 import {exportData} from '../export';
 import {applyImport} from '../import/apply';
 import {parseImport, readImportedPage, type SyncEntry} from '../import/parse';
 import {SyncFileError, dataFileName, digest, seal, unseal} from './cipher';
-import {syncTokenFor} from './connection';
-import {GitHubError} from './github';
+import {syncAccessFor} from './connection';
+import {GitHubError, type GitHubAccess} from './github';
 import {gistFileStore, type SyncStore} from './gist';
 import {
   checkKey,
+  locateDataGist,
   readLocalKey,
-  recreateDataGist,
   saveLocalKey,
   type SyncKey,
 } from './key';
@@ -60,7 +64,8 @@ export type SyncReason = 'open' | 'change' | 'now';
  * Why a sync stopped, as kept in the state row: a GitHubError's failure,
  * a SyncFileError's problem, 'keyGone' (the key Gist was deleted: the
  * user chooses), 'unreadable' (the file is no Sync export of this
- * account), 'full' (merging would pass ENTRY_LIMIT), 'error' (anything
+ * account), 'full' (merging would pass ENTRY_LIMIT), 'tooBig' (the list
+ * here would make a file no device could read back), 'error' (anything
  * else), 'stale' (this device's last sync is older than the tombstones
  * are kept: the user chooses how to merge).
  */
@@ -79,7 +84,8 @@ const WAITS_FOR_USER = new Set(['auth', 'permission', 'keyGone', 'stale']);
 
 export type SyncOutcome =
   | {state: 'off'}
-  | {state: 'skipped'; why: 'busy' | 'not due'}
+  /** `retryAt`: GitHub's own wait holds up even a sync the user asked for. */
+  | {state: 'skipped'; why: 'busy' | 'not due'; retryAt?: number}
   | {state: 'synced'; wrote: boolean; counts: Record<string, number>}
   | {state: 'failed'; error: SyncError};
 
@@ -200,30 +206,49 @@ async function placeOf(
 }
 
 /** The key Gist read (with the copy's ETag): the key to use, or stops. */
-async function freshKey(token: string, key: SyncKey): Promise<SyncKey> {
-  const check = await checkKey(token, key);
+async function freshKey(access: GitHubAccess, key: SyncKey): Promise<SyncKey> {
+  const check = await checkKey(access, key);
   if (check.state === 'gone') throw new SyncStop('keyGone');
   return check.key;
 }
 
 /**
- * @return The file's text, or null when there is none yet; makes the data
- *     Gist again when it was deleted (moving `place` to it).
+ * Stops a sync that sync was turned off under (here, or in another tab):
+ * it makes no Gist and writes nothing from then on.
+ */
+function mustBeOn(user: User, access: GitHubAccess): void {
+  if (syncAccessFor(user.id)?.token !== access.token) throw new SyncStop('off');
+}
+
+/**
+ * @return The file's text, or null when there is none yet, from the data
+ *     Gist this device knows; when it knows none (a new device, a new tag
+ *     in the key file) or that Gist is gone, from the one found for the
+ *     key's tag, or made (locateDataGist).
  */
 async function readFile(
-  token: string,
-  place: Place,
+  access: GitHubAccess,
+  key: SyncKey,
   user: User,
 ): Promise<{place: Place; text: string | null}> {
-  try {
-    return {place, text: await place.store.read()};
-  } catch (err) {
-    if (!(err instanceof GitHubError && err.failure === 'missing')) throw err;
+  let current = key;
+  for (const last of [false, true]) {
+    if (current.dataGistId) {
+      const place = await placeOf(access.token, current, user);
+      try {
+        return {place, text: await place.store.read()};
+      } catch (err) {
+        const gone = err instanceof GitHubError && err.failure === 'missing';
+        if (!gone || last) throw err;
+      }
+    }
+    mustBeOn(user, access);
+    const located = await locateDataGist(access, current);
+    if (!located) throw new SyncStop('keyGone');
+    current = located;
   }
-  const result = await recreateDataGist(token, place.key);
-  if (result.state === 'gone') throw new SyncStop('keyGone');
-  const next = await placeOf(token, result.key, user);
-  return {place: next, text: await next.store.read()};
+  // The Gist just found has gone again: the next sync looks afresh.
+  throw new GitHubError('missing', 404, 'data Gist');
 }
 
 /**
@@ -233,18 +258,14 @@ async function readFile(
  */
 async function syncClaimed(
   user: User,
-  token: string,
+  access: GitHubAccess,
   key: SyncKey,
   last: SyncState,
   stale: StaleChoice | undefined,
 ): Promise<{wrote: boolean; counts: Record<string, number>; hash: string}> {
   // The key first: a file's name comes from the key, so with an old key
   // the device would look for another file.
-  const read = await readFile(
-    token,
-    await placeOf(token, await freshKey(token, key), user),
-    user,
-  );
+  const read = await readFile(access, await freshKey(access, key), user);
   const {place} = read;
   let counts: Record<string, number> = {};
   const now = Date.now();
@@ -294,7 +315,15 @@ async function syncClaimed(
   if (file && sameAsFile(local.pages, file, now)) {
     return {wrote: false, counts, hash: local.hash};
   }
-  await place.store.write(await seal(place.key, user.id, local.text));
+  // Never a file no device could read back (final review R8): what an
+  // import refuses (too long, too many entries), or more than GitHub
+  // gives whole.
+  const readable = parseImport(local.text, user, now);
+  if (!readable.ok || readable.mode !== 'sync') throw new SyncStop('tooBig');
+  const sealed = await seal(place.key, user.id, local.text);
+  if (sealed.length > SYNC_FILE_MAX_CHARS) throw new SyncStop('tooBig');
+  mustBeOn(user, access);
+  await place.store.write(sealed);
   return {wrote: true, counts, hash: local.hash};
 }
 
@@ -323,30 +352,60 @@ export async function syncAccount(
   reason: SyncReason,
   options: {stale?: StaleChoice} = {},
 ): Promise<SyncOutcome> {
-  const token = syncTokenFor(user.id);
+  const access = syncAccessFor(user.id);
   const key = readLocalKey();
-  if (!token || !key) return {state: 'off'};
+  if (!access || !key) return {state: 'off'};
   const {hash} = await localList(user);
-  const claimed = await claimSync(user.id, Date.now(), state =>
+  let claimedAt = Date.now();
+  const claimed = await claimSync(user.id, claimedAt, state =>
     isSyncDue(state, reason, hash, Date.now()),
   );
-  if (claimed === 'busy' || claimed === 'not due') {
-    return {state: 'skipped', why: claimed};
+  if (claimed === 'busy') return {state: 'skipped', why: claimed};
+  if (claimed === 'not due') {
+    // Only GitHub's own wait holds up a sync the user asked for.
+    const retryAt =
+      reason === 'now' ? (await readSyncState(user.id)).retryAt : 0;
+    return {state: 'skipped', why: claimed, ...(retryAt ? {retryAt} : {})};
   }
+  // The claim is kept alive while the sync runs: a slow one (a large
+  // list, a slow line) may take longer than the lease, and a tab that
+  // was closed mid-sync still frees the account within it.
+  const beat = window.setInterval(() => {
+    const at = Date.now();
+    void renewSyncClaim(user.id, claimedAt, at).then(
+      renewed => {
+        if (renewed) claimedAt = at;
+      },
+      () => {},
+    );
+  }, SYNC_LEASE_MS / 4);
+  let outcome: SyncOutcome;
+  let result: Parameters<typeof finishSync>[1];
   try {
-    const done = await syncClaimed(user, token, key, claimed, options.stale);
-    await finishSync(user.id, {
-      hash: done.hash,
-      syncedAt: Date.now(),
-      error: '',
-    });
-    return {state: 'synced', wrote: done.wrote, counts: done.counts};
+    const done = await syncClaimed(user, access, key, claimed, options.stale);
+    result = {hash: done.hash, syncedAt: Date.now(), error: ''};
+    outcome = {state: 'synced', wrote: done.wrote, counts: done.counts};
   } catch (err) {
     const stop = stopOf(err);
-    await finishSync(user.id, {error: stop.error, retryAt: stop.retryAt});
-    return {state: 'failed', error: stop.error};
+    result = {error: stop.error, retryAt: stop.retryAt};
+    outcome = {state: 'failed', error: stop.error};
+  } finally {
+    window.clearInterval(beat);
   }
+  // Turned off meanwhile (here, or in another tab): nothing is kept of
+  // this sync, whose state row went with the connection. Connected again
+  // with another token: the row is that connection's.
+  const still = syncAccessFor(user.id);
+  if (still?.token !== access.token) {
+    if (!still) await forgetSyncState(user.id);
+    return {state: 'off'};
+  }
+  await finishSync(user.id, result);
+  return outcome;
 }
+
+/** Stops the page's startSync, if one runs. */
+let stopSync: () => void = () => {};
 
 /**
  * Starts sync on a page: one sync as it opens, and again whenever the tab
@@ -355,11 +414,16 @@ export async function syncAccount(
  * after each change to the list, once it has been quiet SYNC_DEBOUNCE_MS.
  * A sync another tab is running is tried again a little later, and one
  * that failed once its wait is over (retryDelay, or GitHub's own).
+ * It follows the page whether sync is on or not (while it is off each
+ * run ends at once, with no request: syncAccount), so a tab that was
+ * open when sync was turned on in another starts syncing its changes
+ * too. Calling it again starts over.
  * @param user
  * @return Stops following the changes (for tests).
  */
 export function startSync(user: User): () => void {
-  if (!syncTokenFor(user.id)) return () => {};
+  // Once a page: turning sync off and on again must not follow twice.
+  stopSync();
   let timer = 0;
   let retry = 0;
   let running: Promise<unknown> = Promise.resolve();
@@ -412,11 +476,14 @@ export function startSync(user: User): () => void {
   document.addEventListener('visibilitychange', onShow);
   window.addEventListener('pageshow', onShow);
   run('open', 0);
-  return () => {
+  const stop = () => {
     pageWriteListeners.delete(onWrite);
     document.removeEventListener('visibilitychange', onShow);
     window.removeEventListener('pageshow', onShow);
     window.clearTimeout(timer);
     window.clearTimeout(retry);
+    if (stopSync === stop) stopSync = () => {};
   };
+  stopSync = stop;
+  return stop;
 }

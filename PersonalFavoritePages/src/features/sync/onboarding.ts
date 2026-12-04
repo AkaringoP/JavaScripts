@@ -13,8 +13,13 @@ import {makeElement} from '../../ui/dom';
 import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
-import {connectAccount} from './connect';
-import {isTokenShaped, readConnection, syncTokenFor} from './connection';
+import {connectAccount, type ConnectResult} from './connect';
+import {
+  isSyncAllowed,
+  isTokenShaped,
+  readConnection,
+  syncTokenFor,
+} from './connection';
 import {DeviceFlowError, requestDeviceCode, waitForToken} from './device-flow';
 import {GitHubError} from './github';
 import {syncErrorText} from './messages';
@@ -55,14 +60,21 @@ const linkButton = (text: string, onclick: () => void) =>
  *     the user cancels before the end (back to Help & Settings); Close at
  *     the end closes the window only.
  * @return Nothing; does nothing when sync is on already (unless
- *     `reconnect`) or another window is open.
+ *     `reconnect`), another window is open, or the page is not an https
+ *     one.
  */
 export function openSyncDialog(
   user: User,
   {reconnect = false, back}: {reconnect?: boolean; back?: () => void} = {},
 ): void {
+  if (!isSyncAllowed()) return;
   if (Boolean(syncTokenFor(user.id)) !== reconnect) return;
-  const connected = reconnect ? null : readConnection();
+  // The browser's connection, when another account has sync on: this
+  // account joins it with one press.
+  let connected = reconnect ? null : readConnection();
+  // Why that connection's token was refused, once it was: a new one is
+  // asked for, as on a first time.
+  let refused = '';
   const view = makeElement('div', {className: 'pfp-sync'});
   const actions = makeElement('span', {className: 'pfp-sync-actions'});
   let closed = false;
@@ -134,13 +146,24 @@ export function openSyncDialog(
               'your list stay as they are.',
           ),
         ]
-      : [
-          para(
-            'Keeps this list the same on your devices, through your own ' +
-              'GitHub account.',
-          ),
-          points(),
-        ];
+      : refused
+        ? [
+            para(refused),
+            para(
+              'That is the token this browser syncs with. Connect ' +
+                'GitHub again to turn sync on for ' +
+                `${user.name || 'this account'}; the same GitHub account ` +
+                "keeps this browser's other Danbooru accounts syncing.",
+              'pfp-sync-note',
+            ),
+          ]
+        : [
+            para(
+              'Keeps this list the same on your devices, through your own ' +
+                'GitHub account.',
+            ),
+            points(),
+          ];
     show(
       [...intro, linkButton('Use a token instead', () => pasteToken())],
       [
@@ -265,10 +288,13 @@ export function openSyncDialog(
 
   /** Step 2, the other way: a token made on GitHub's page. */
   function pasteToken(message = ''): void {
+    // A password field, so the token is not shown; `new-password` keeps
+    // a password manager from filling in the one it has for this site
+    // (final review R16).
     const input = makeElement('input', {
       type: 'password',
       name: 'token',
-      autocomplete: 'off',
+      autocomplete: 'new-password',
       autocapitalize: 'off',
       spellcheck: 'false',
       'aria-label': 'Token',
@@ -283,7 +309,8 @@ export function openSyncDialog(
     const submit = () => {
       const token = input.value.trim();
       if (!isTokenShaped(token)) {
-        error.textContent = 'This does not look like a GitHub token.';
+        error.textContent =
+          'This is not a GitHub token: one starts with github_pat_ or ghp_.';
         error.hidden = false;
         input.focus();
         return;
@@ -341,13 +368,29 @@ export function openSyncDialog(
         'pfp-sync-note',
       ),
     ]);
-    const result = await connectAccount(user, token, () => closed);
+    const result = await connectAccount(user, token, () => closed).catch(
+      (err): ConnectResult => {
+        console.warn(LOG_PREFIX, err);
+        return {ok: false, error: 'error'};
+      },
+    );
     if (mine !== step) return;
     if (!result.ok) {
+      const needsToken =
+        result.error === 'auth' || result.error === 'permission';
+      if (token === null && needsToken) {
+        // The browser's token no longer works, so this account cannot
+        // join through it (final review R9: Try again led back to the
+        // same press): the steps of a first connection, with a new one.
+        connected = null;
+        refused = syncErrorText(result.error, result);
+        explain();
+        return;
+      }
       const again = () =>
         token === null
           ? explain()
-          : result.error === 'auth' || result.error === 'permission'
+          : needsToken
             ? pasteToken(syncErrorText(result.error, result))
             : void finish(token);
       show(

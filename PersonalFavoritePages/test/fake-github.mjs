@@ -2,6 +2,10 @@
  * A stand-in for GitHub's Gist API, as the E.0 spike found it on the site
  * (TASK.md, E.0 conclusions), for loadScript's `github` option:
  * - secret Gists made, read, written and deleted with the token only;
+ * - a Gist says whose it is (`owner`), whether it is `public`, and, when
+ *   read by its id, what it is a fork of (`fork_of`) and who wrote each
+ *   version (`history`), as GitHub's REST description has them
+ *   (`base-gist` for the list, `gist-simple` for one Gist);
  * - a file's content in an answer stops at 900 KiB (921,600 characters,
  *   `truncated`), and its raw_url on gist.githubusercontent.com gives it
  *   whole without the token;
@@ -17,11 +21,30 @@
  */
 
 export const TOKEN = 'gho_testtoken';
+/** The data Gist's readme, named by the key's tag. */
+export const tagFile = (tag) => `pfp-sync-${tag}.md`;
+
+/**
+ * @param {!FakeGitHub} github
+ * @param {{tag: string}} key
+ * @return {!Object|undefined} The key's data Gist: the oldest holding
+ *     its tag's file.
+ */
+export function dataGistOf(github, key) {
+  return [...github.gists.values()].find(
+      (gist) => gist.files.has(tagFile(key.tag)));
+}
 export const TRUNCATE_AT = 921600;
 const API = 'https://api.github.com';
 const RAW = 'https://gist.githubusercontent.com';
 const SITE = 'https://github.com';
 export const OWNER = 'tester';
+/** The account's id, as GET /user and every Gist's `owner` give it. */
+export const OWNER_ID = 7;
+/** Another GitHub account, for Gists the user forked. */
+export const STRANGER = {login: 'stranger', id: 99};
+/** The token and the account it is, as the script's key functions take. */
+export const ACCESS = {token: TOKEN, owner: OWNER_ID};
 export const USER_CODE = 'WDJB-MJHT';
 const DEVICE_CODE = 'device-code-1';
 
@@ -58,14 +81,20 @@ export class FakeGitHub {
 
   /**
    * Adds a Gist as if made earlier (another device, another app).
-   * @param {{description?: string, files: !Object<string, string>}} spec
+   * @param {{description?: string, files: !Object<string, string>,
+   *     isPublic?: boolean, forkOf?: !Object, authors?: !Array<?Object>}}
+   *     spec `forkOf`: the Gist it was forked from (the user's fork of
+   *     it). `authors`: who wrote its versions (the user alone unless
+   *     given; a fork keeps its original's).
    * @return {string} Its id.
    */
-  seed({description = '', files}) {
+  seed({description = '', files, isPublic = false, forkOf = null,
+    authors = [{login: OWNER, id: OWNER_ID}]}) {
     const id = `g${this.next++}`;
     const time = this.tick();
-    this.gists.set(id, {id, description, public: false, created_at: time,
-      updated_at: time, revision: 1, files: new Map(Object.entries(files))});
+    this.gists.set(id, {id, description, public: isPublic, created_at: time,
+      updated_at: time, revision: 1, files: new Map(Object.entries(files)),
+      forkOf, authors});
     return id;
   }
 
@@ -93,7 +122,12 @@ export class FakeGitHub {
       };
     }
     return {id: gist.id, description: gist.description, public: gist.public,
-      created_at: gist.created_at, updated_at: gist.updated_at, files};
+      created_at: gist.created_at, updated_at: gist.updated_at, files,
+      owner: {login: OWNER, id: OWNER_ID},
+      // Only a Gist read by its id says these.
+      ...(withContent ? {fork_of: gist.forkOf,
+        history: gist.authors.map((user, i) => ({user, version: `v${i}`}))} :
+        {})};
   }
 
   /**
@@ -113,7 +147,7 @@ export class FakeGitHub {
     const body = request.data ? JSON.parse(request.data) : undefined;
     const path = url.pathname;
     if (path === '/user' && request.method === 'GET') {
-      return json(200, {login: OWNER, id: 7}, this.userHeaders);
+      return json(200, {login: OWNER, id: OWNER_ID}, this.userHeaders);
     }
     if (path === '/gists' && request.method === 'POST') {
       const id = this.seed({description: body.description,

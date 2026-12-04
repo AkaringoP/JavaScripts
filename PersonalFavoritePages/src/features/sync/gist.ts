@@ -5,6 +5,10 @@
 // - A file's content in an answer stops at 900 KiB (`truncated`); the
 //   whole file is read from its raw_url, which needs no token.
 // - A read with If-None-Match answers 304 when nothing changed.
+// - A Gist says whose it is, whether it is secret and whether it is a
+//   fork (GitHub's REST description, `base-gist` and `gist-simple`): the
+//   key and the data are taken only from the user's own secret Gists
+//   that are no fork (final review R10).
 import {GIST_LIST_PAGES, GIST_RAW_ORIGIN} from '../../config';
 import {GitHubError, callApi, jsonOf, request} from './github';
 
@@ -15,19 +19,48 @@ export type Gist = {
   /** ms since the epoch. */
   createdAt: number;
   updatedAt: number;
-  /** Each file's whole text. */
+  /** Each file's whole text (readGist's `whole` may leave large ones out). */
   files: Map<string, string>;
   /** For If-None-Match; '' when GitHub gave none. */
   etag: string;
+  /** The GitHub account it belongs to (its id); 0 when none was named. */
+  ownerId: number;
+  /** Listed nowhere: only its link opens it. */
+  secret: boolean;
+  /**
+   * A copy of another account's Gist: `fork_of` says so, or its history
+   * names another account (a fork whose original was deleted).
+   */
+  fork: boolean;
 };
 
-/** A Gist in the list: its files' names, not their text. */
+/**
+ * A Gist in the list: its files' names, not their text. The list does
+ * not say whether a Gist is a fork; a read of the Gist does.
+ */
 export type GistSummary = {
   id: string;
   description: string;
   createdAt: number;
   fileNames: string[];
+  ownerId: number;
+  secret: boolean;
 };
+
+/**
+ * @param gist A Gist read, or one in the list.
+ * @param ownerId The GitHub account of the token.
+ * @return Whether it is that account's own secret Gist and, when it was
+ *     read whole, no fork. Anything else may hold what someone else
+ *     wrote (a public Gist the user forked), and is never taken for the
+ *     key or the data, nor deleted (R10).
+ */
+export function isOwnSecret(
+  gist: Pick<Gist, 'ownerId' | 'secret'> & {fork?: boolean},
+  ownerId: number,
+): boolean {
+  return ownerId > 0 && gist.ownerId === ownerId && gist.secret && !gist.fork;
+}
 
 type RawFile = {
   content?: unknown;
@@ -41,7 +74,17 @@ type RawGist = {
   created_at?: unknown;
   updated_at?: unknown;
   files?: unknown;
+  public?: unknown;
+  owner?: unknown;
+  fork_of?: unknown;
+  history?: unknown;
 };
+
+/** @return A GitHub account's id out of a `simple-user`; 0 for none. */
+function accountId(user: unknown): number {
+  const id = (user as {id?: unknown} | null | undefined)?.id;
+  return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ? id : 0;
+}
 
 const timeOf = (value: unknown) =>
   typeof value === 'string' ? Date.parse(value) || 0 : 0;
@@ -53,12 +96,26 @@ function gistFields(body: unknown): {
   createdAt: number;
   updatedAt: number;
   files: Record<string, RawFile>;
+  ownerId: number;
+  secret: boolean;
+  fork: boolean;
 } {
   const raw = (body ?? {}) as RawGist;
   if (typeof raw.id !== 'string' || !raw.id) {
     throw new GitHubError('invalid', 200, 'no Gist id');
   }
+  const ownerId = accountId(raw.owner);
+  const history: unknown[] = Array.isArray(raw.history) ? raw.history : [];
   return {
+    ownerId,
+    // Only `false` is secret: a field left out proves nothing.
+    secret: raw.public === false,
+    fork:
+      Boolean(raw.fork_of) ||
+      history.some(version => {
+        const author = accountId((version as {user?: unknown} | null)?.user);
+        return author !== 0 && author !== ownerId;
+      }),
     id: raw.id,
     description: typeof raw.description === 'string' ? raw.description : '',
     createdAt: timeOf(raw.created_at),
@@ -72,7 +129,11 @@ function gistFields(body: unknown): {
 
 /**
  * A truncated file's whole text, from its raw_url. Only an https address
- * on GitHub's raw host is read, and without the token.
+ * on GitHub's raw host is read, and without the token. The Gist's own
+ * answer has just said the file is there, so no answer of the raw host
+ * means the Gist is gone (final review R7: a 429 or a passing 404 there
+ * was read as "deleted", and a new data Gist made beside the old one):
+ * it is that host's trouble, to try again later.
  */
 async function readRaw(rawUrl: unknown): Promise<string> {
   const url = typeof rawUrl === 'string' ? rawUrl : '';
@@ -80,14 +141,14 @@ async function readRaw(rawUrl: unknown): Promise<string> {
     throw new GitHubError('invalid', 200, 'unexpected raw_url');
   }
   const answer = await request('GET', url);
-  if (answer.status !== 200) {
-    throw new GitHubError(
-      answer.status >= 500 ? 'server' : 'missing',
-      answer.status,
-      'raw file',
-    );
+  if (answer.status === 200) return answer.text;
+  if (answer.status === 429) {
+    const wait = Number(answer.headers.get('retry-after'));
+    throw new GitHubError('rate', 429, 'raw file', {
+      retryAt: Date.now() + (wait > 0 ? wait : 60) * 1000,
+    });
   }
-  return answer.text;
+  throw new GitHubError('server', answer.status, 'raw file');
 }
 
 /**
@@ -113,11 +174,15 @@ export async function createGist(
 }
 
 /**
- * Reads a Gist with every file whole.
+ * Reads a Gist with its files whole.
  * @param token
  * @param id
  * @param etag The ETag of the copy in hand: an unchanged Gist answers
  *     null without its files.
+ * @param whole The files to fetch whole when the answer cut them short
+ *     (over 900 KiB); every such file when left out. One cut short and
+ *     not named is left out of `files`: an account's sync never downloads
+ *     another account's file, nor fails with it.
  * @return The Gist, or null when it has not changed since `etag`. Throws
  *     GitHubError 'missing' when it is not there.
  */
@@ -125,6 +190,7 @@ export async function readGist(
   token: string,
   id: string,
   etag = '',
+  whole?: readonly string[],
 ): Promise<Gist | null> {
   const answer = await callApi(
     token,
@@ -137,14 +203,12 @@ export async function readGist(
   const fields = gistFields(jsonOf(answer));
   const files = new Map<string, string>();
   for (const [name, file] of Object.entries(fields.files)) {
-    files.set(
-      name,
-      file.truncated === true
-        ? await readRaw(file.raw_url)
-        : typeof file.content === 'string'
-          ? file.content
-          : '',
-    );
+    if (file.truncated === true) {
+      if (whole && !whole.includes(name)) continue;
+      files.set(name, await readRaw(file.raw_url));
+    } else {
+      files.set(name, typeof file.content === 'string' ? file.content : '');
+    }
   }
   return {
     id: fields.id,
@@ -153,6 +217,9 @@ export async function readGist(
     updatedAt: fields.updatedAt,
     files,
     etag: answer.headers.get('etag') ?? '',
+    ownerId: fields.ownerId,
+    secret: fields.secret,
+    fork: fields.fork,
   };
 }
 
@@ -200,8 +267,9 @@ export async function deleteGist(token: string, id: string): Promise<void> {
 
 /**
  * The user's Gists that hold a file of this name, oldest first: how a
- * device finds the key Gist another made. Reads the list 100 at a time,
- * up to GIST_LIST_PAGES pages.
+ * device finds the key Gist another made, and the data Gist by its tag.
+ * Reads the list 100 at a time, up to GIST_LIST_PAGES pages. The list
+ * holds forks the user made too: callers take only `isOwnSecret` ones.
  * @param token
  * @param fileName
  */
@@ -229,6 +297,8 @@ export async function findGistsWithFile(
           description: fields.description,
           createdAt: fields.createdAt,
           fileNames,
+          ownerId: fields.ownerId,
+          secret: fields.secret,
         });
       }
     }
@@ -268,7 +338,7 @@ export function gistFileStore(
   let last: Gist | null = null;
   return {
     async read() {
-      last = (await readGist(token, gistId, last?.etag)) ?? last;
+      last = (await readGist(token, gistId, last?.etag, [fileName])) ?? last;
       return last?.files.get(fileName) ?? null;
     },
     async write(text) {

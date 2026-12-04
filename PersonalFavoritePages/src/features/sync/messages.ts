@@ -45,6 +45,8 @@ export function syncErrorText(
       return 'The key Gist was deleted from your GitHub account.';
     case 'stale':
       return 'This device last synced over a year ago.';
+    case 'tooBig':
+      return 'Your list is too large to sync as one file. Remove some pages or shorten some memos, then sync again.';
     case 'full':
       return `Merging would pass the ${ENTRY_LIMIT.toLocaleString('en')} pages Favorite Pages keeps. Remove some pages, then try again.`;
     case 'cancelled':

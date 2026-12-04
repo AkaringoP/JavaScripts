@@ -350,7 +350,10 @@ test('removing the selection asks first, then makes tombstones', async () => {
   assert.deepEqual(titlesOf(pfp), ['Page 00', 'Page 02']);
   const stored = await storedRecords(pfp);
   const removed = stored.filter((r) => r.deletedAt !== null);
-  assert.deepEqual(titleOrder(removed), ['Page 01', 'Page 03']);
+  // A removal keeps neither title nor memo: its address stands for it.
+  assert.deepEqual(titleOrder(removed),
+      ['/posts?tags=tag1', '/posts?tags=tag3']);
+  assert.ok(removed.every((r) => r.memo === ''));
   assert.equal(stored.length, 4);
   assert.equal(countLine(pfp), '2 items');
 });
@@ -379,7 +382,7 @@ test('a row remove button confirms by title and removes the page',
       await waitFor(() => rowsOf(yes).length === 2);
       assert.deepEqual(titlesOf(yes), ['Page 00', 'Page 02']);
       const gone = (await storedRecords(yes))
-          .find((r) => r.title === 'Page 01');
+          .find((r) => r.url.endsWith('/posts?tags=tag1'));
       assert.ok(gone.deletedAt > 0);
     });
 

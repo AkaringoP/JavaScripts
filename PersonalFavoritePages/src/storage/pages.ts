@@ -396,8 +396,19 @@ export function deletePages(userId: UserId, ids: string[]): Promise<number> {
         if (!record || record.userId !== userId || !isActive(record)) {
           continue;
         }
+        // A removal keeps neither title nor memo (final review R8):
+        // nothing reads them, and a synced account carries its removals
+        // a year, in every file it writes.
         await requestToPromise(
-          store.put(withWatch({...record, deletedAt: now, updatedAt: now})),
+          store.put(
+            withWatch({
+              ...record,
+              title: fallbackTitle(record.url),
+              memo: '',
+              deletedAt: now,
+              updatedAt: now,
+            }),
+          ),
         );
         if (isWatched(record)) await putWatchState(state, userId, id, null);
         count++;

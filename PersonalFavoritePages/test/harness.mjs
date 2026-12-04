@@ -263,6 +263,7 @@ export function loadScript(options = {}) {
       data: details.data,
       nocache: Boolean(details.nocache),
       anonymous: Boolean(details.anonymous),
+      redirect: details.redirect,
     };
     loaded.gmRequests.push(request);
     let aborted = false;
@@ -277,7 +278,8 @@ export function loadScript(options = {}) {
         responseText: typeof body === 'string' ? body : JSON.stringify(body),
         responseHeaders: Object.entries(answer.headers ?? {})
             .map(([name, value]) => `${name}: ${value}\r\n`).join(''),
-        finalUrl: request.url,
+        // Where a manager that followed a redirect ended up.
+        finalUrl: answer.finalUrl ?? request.url,
       });
     }, () => {
       if (!aborted) details.onerror?.({error: 'network'});

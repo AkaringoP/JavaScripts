@@ -4,6 +4,7 @@
 // for: connecting again (a token refused or about to expire), starting
 // afresh (the key Gist deleted) or the stale device's choice.
 import {GITHUB_APPS_PAGE, LOG_PREFIX} from '../../config';
+import {isUserEvent} from '../../debug';
 import type {User} from '../../model/user';
 import {overlays} from '../../registry';
 import {readSyncState} from '../../storage/settings';
@@ -12,7 +13,7 @@ import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
 import {startAfreshFor, turnOffSync} from './actions';
-import {readConnection, syncTokenFor} from './connection';
+import {isSyncAllowed, readConnection, syncTokenFor} from './connection';
 import {GitHubError} from './github';
 import {syncErrorText, tokenExpiryText} from './messages';
 import {openSyncDialog} from './onboarding';
@@ -31,7 +32,10 @@ export function outcomeText(outcome: SyncOutcome): string | null {
     case 'off':
       return 'Sync is off.';
     case 'skipped':
-      return 'Another tab is syncing this list: try again in a moment.';
+      // Not due: only GitHub's own wait holds up a sync asked for.
+      return outcome.why === 'busy'
+        ? 'Another tab is syncing this list: try again in a moment.'
+        : syncErrorText('rate', {retryAt: outcome.retryAt});
     case 'failed':
       return null;
     default: {
@@ -47,6 +51,17 @@ export function outcomeText(outcome: SyncOutcome): string | null {
     }
   }
 }
+
+/**
+ * A handler for what deletes something (the Gists, pages the synced list
+ * lacks): it runs for the person's own click or key only, never for an
+ * event a script on the page made up (final review R17).
+ */
+const byUser =
+  (handler: () => unknown) =>
+  (event: Event): void => {
+    if (isUserEvent(event)) void handler();
+  };
 
 /**
  * @param user
@@ -65,7 +80,7 @@ export function makeSyncSection(
   let busy = false;
   const button = (
     text: string,
-    onclick: () => void,
+    onclick: (event: Event) => void,
     className = '',
   ): HTMLButtonElement =>
     makeElement('button', {type: 'button', text, className, onclick});
@@ -111,7 +126,9 @@ export function makeSyncSection(
     const warn = (text: string) =>
       note(text, 'pfp-setting-note pfp-sync-warning');
     const buttons: HTMLButtonElement[] = [];
-    if (!on) {
+    if (!isSyncAllowed()) {
+      note('Sync runs on https pages only: open this page over https.');
+    } else if (!on) {
       note(
         'Keeps this list the same on your devices, through two secret ' +
           'Gists in your own GitHub account. While it is off, nothing ' +
@@ -158,7 +175,7 @@ export function makeSyncSection(
         buttons.push(
           button(
             'Start afresh',
-            run(() => startAfreshFor(user)),
+            byUser(run(() => startAfreshFor(user))),
             'button-primary',
           ),
         );
@@ -172,7 +189,11 @@ export function makeSyncSection(
         );
         buttons.push(
           button('Merge all', syncNow('merge'), 'button-primary'),
-          button('Follow the synced list', syncNow('drop'), 'button-primary'),
+          button(
+            'Follow the synced list',
+            byUser(syncNow('drop')),
+            'button-primary',
+          ),
         );
       } else {
         buttons.push(button('Sync now', syncNow()));
@@ -235,7 +256,7 @@ export function openTurnOffDialog(
     type: 'button',
     className: 'button-primary',
     text: 'Turn off',
-    onclick: async () => {
+    onclick: byUser(async () => {
       turnOff.disabled = true;
       box.disabled = true;
       error.hidden = true;
@@ -260,7 +281,7 @@ export function openTurnOffDialog(
           ? 'Sync is off, and the Gists were deleted.'
           : 'Sync is off.',
       );
-    },
+    }),
   });
   const para = (text: string, className = '') =>
     makeElement('p', {className, text});

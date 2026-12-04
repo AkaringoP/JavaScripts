@@ -246,6 +246,30 @@ export function claimSync(
 }
 
 /**
+ * Keeps a running sync's claim alive: a sync may take longer than
+ * SYNC_LEASE_MS, and a claim that lapsed would let another tab start one
+ * beside it.
+ * @param userId
+ * @param claimedAt The claim as this tab last set it.
+ * @param now
+ * @return Whether the claim was this tab's still, and is now `now`.
+ */
+export function renewSyncClaim(
+  userId: UserId,
+  claimedAt: number,
+  now: number,
+): Promise<boolean> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    if (!row || readSyncRow(row.value).claimedAt !== claimedAt) return false;
+    await requestToPromise(
+      store.put({key: syncKey(userId), value: {...row.value, claimedAt: now}}),
+    );
+    return true;
+  });
+}
+
+/**
  * Ends the claim with what the sync found.
  * @param userId
  * @param result A sync that went through gives `hash` and `syncedAt` and

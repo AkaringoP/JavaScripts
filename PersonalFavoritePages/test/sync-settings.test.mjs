@@ -7,6 +7,7 @@
  */
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {IDBFactory} from 'fake-indexeddb';
 import {
   LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
@@ -466,4 +467,93 @@ test('a sync window opened elsewhere, or closed by the page leaving, does ' +
   list.window.dispatchEvent(new list.window.Event('pagehide'));
   await settle(10);
   assert.equal(list.$('#pfp-dialog'), null);
+});
+
+// --------------------------------------------------------------------------
+// The final review's cases (R9, R17)
+
+test('the published script turns sync off or deletes the Gists only on a ' +
+    'real press', async () => {
+  const github = new FakeGitHub();
+  const {device} = await synced(github);
+  const before = connection(device);
+  const source = readFileSync(new URL(
+      '../dist/PersonalFavoritePages.user.js', import.meta.url), 'utf8');
+  const pfp = await settingsOf(github, device, {source});
+  assert.equal(pfp.probe, undefined, 'the published bundle, no test hook');
+  await turnOffWindow(pfp);
+  const box = pfp.$('#pfp-dialog input[name=deleteGists]');
+  box.checked = true;
+  box.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
+  const go = dialogButton(pfp, 'Turn off and delete');
+  // Clicks a script made up (isTrusted false), as every click here is.
+  go.click();
+  go.dispatchEvent(new pfp.window.MouseEvent('click',
+      {bubbles: true, cancelable: true}));
+  await settle(50);
+  assert.ok(pfp.$('#pfp-dialog'), 'the window is still open');
+  assert.equal(go.disabled, false);
+  assert.equal(github.gists.size, 2);
+  assert.equal(github.seen.filter((r) => r.method === 'DELETE').length, 0);
+  assert.deepEqual(connection(device), before);
+  assert.equal(device.gmValues.has('syncKey'), true);
+  // Without the Gists it is the same button: nothing either.
+  box.checked = false;
+  box.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
+  dialogButton(pfp, 'Turn off').click();
+  await settle(50);
+  assert.deepEqual(connection(device), before);
+});
+
+test('Sync now while GitHub asks to wait says until when, not that ' +
+    'another tab is syncing', async () => {
+  const github = new FakeGitHub();
+  const {device, setup} = await synced(github);
+  const retryAt = Date.now() + 10 * 60 * 1000;
+  await setup.probe('finishSync')(1, {error: 'rate', retryAt});
+  const pfp = await settingsOf(github, device);
+  const sent = github.seen.length;
+  rowButton(pfp, 'Sync now').click();
+  await waitFor(() => toast(pfp) !== '');
+  assert.match(toast(pfp), /GitHub asks to wait until .+ before more requests/);
+  assert.doesNotMatch(toast(pfp), /Another tab/);
+  assert.equal(github.seen.length, sent, 'nothing was sent meanwhile');
+  const say = (outcome) => pfp.probe('outcomeText')(outcome);
+  assert.match(say({state: 'skipped', why: 'not due', retryAt}),
+      /GitHub asks to wait until/);
+  assert.match(say({state: 'skipped', why: 'busy'}), /Another tab/);
+});
+
+test('deleting the Gists takes the key Gist first; a data Gist GitHub ' +
+    'would not delete goes at the next press', async () => {
+  const github = new FakeGitHub();
+  const {device} = await synced(github);
+  const key = JSON.parse(device.gmValues.get('syncKey'));
+  const pfp = await settingsOf(github, device);
+  await turnOffWindow(pfp);
+  const box = pfp.$('#pfp-dialog input[name=deleteGists]');
+  box.checked = true;
+  box.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));
+  const deletes = () => github.seen.filter((r) => r.method === 'DELETE')
+      .map((r) => r.url.split('/').pop());
+  // The second delete fails.
+  const handle = github.handle;
+  github.handle = (request) => request.method === 'DELETE' &&
+      deletes().length === 1 ? (github.seen.push(request),
+    {status: 502, body: {}}) : handle(request);
+  dialogButton(pfp, 'Turn off and delete').click();
+  const error = () => pfp.$('#pfp-dialog .pfp-field-error');
+  await waitFor(() => error() && !error().hidden);
+  assert.match(error().textContent, /Sync is still on\./);
+  // The key Gist went first: no device can make a data Gist for it now.
+  assert.deepEqual(deletes(), [key.keyGistId, key.dataGistId]);
+  assert.deepEqual([...github.gists.keys()], [key.dataGistId]);
+  assert.ok(connection(device), 'still connected');
+  // Pressed again: the key is gone already, the data Gist goes.
+  github.handle = handle;
+  dialogButton(pfp, 'Turn off and delete').click();
+  await waitFor(() => pfp.$('#pfp-dialog') === null);
+  assert.equal(github.gists.size, 0);
+  assert.equal(connection(device), null);
+  assert.equal(device.gmValues.has('syncKey'), false);
 });

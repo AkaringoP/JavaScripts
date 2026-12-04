@@ -45,6 +45,12 @@ export class GitHubError extends Error {
   }
 }
 
+/**
+ * The token and the GitHub account it is (its id, which a renamed login
+ * keeps): whose Gists the key and the data may be taken from.
+ */
+export type GitHubAccess = {token: string; owner: number};
+
 /** An answer from GitHub. */
 export type GitHubAnswer = {
   status: number;
@@ -68,11 +74,24 @@ function parseHeaders(block: string): Map<string, string> {
   return headers;
 }
 
+/** @return Whether two addresses are on one origin. */
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One request through the manager. Never with the browser's cookies for
  * GitHub (`anonymous`), and reads never from the browser's cache: GitHub
  * lets an answer be kept 60 s, and Firefox for Android gave a read right
- * after a write from before it (E.0).
+ * after a write from before it (E.0). Never along a redirect: none of
+ * these addresses redirects, and one that did would take the token's
+ * header with it (final review R17). A manager that follows one anyway
+ * gives the address it ended at, and an answer from another host counts
+ * as none.
  * @param method
  * @param url
  * @param headers
@@ -94,13 +113,19 @@ export function request(
       data: body,
       anonymous: true,
       nocache: true,
+      redirect: 'error',
       timeout: GITHUB_TIMEOUT_MS,
-      onload: response =>
+      onload: response => {
+        if (response.finalUrl && !sameOrigin(response.finalUrl, url)) {
+          reject(new GitHubError('network', 0, 'redirected'));
+          return;
+        }
         resolve({
           status: response.status,
           text: response.responseText ?? '',
           headers: parseHeaders(response.responseHeaders ?? ''),
-        }),
+        });
+      },
       onerror: () => reject(new GitHubError('network', 0)),
       ontimeout: () => reject(new GitHubError('network', 0, 'timed out')),
       onabort: () => reject(new GitHubError('network', 0, 'aborted')),

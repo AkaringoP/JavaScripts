@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
 import {SITE, loadScript, plain, seed, storedRecords, waitFor} from
   './harness.mjs';
-import {FakeGitHub, TOKEN} from './fake-github.mjs';
+import {ACCESS, FakeGitHub, OWNER_ID, TOKEN} from './fake-github.mjs';
 
 /** A browser: its database and manager storage. */
 function browser() {
@@ -23,9 +23,10 @@ function open(github, device, options = {}) {
 
 /** Connects the device as E.6 will: the key, then the token for `ids`. */
 async function connect(loaded, ids = [1]) {
-  const {key} = await loaded.probe('setUpKey')(TOKEN);
+  const {key} = await loaded.probe('setUpKey')(ACCESS);
   loaded.probe('saveLocalKey')(key);
-  loaded.probe('saveConnection')({token: TOKEN, accounts: ids});
+  loaded.probe('saveConnection')({token: TOKEN, accounts: ids,
+    gitHubId: OWNER_ID});
   return plain(key);
 }
 
@@ -65,7 +66,7 @@ test('the first sync uploads the list, removals and all', async () => {
   // The file's name is the account's HMAC, nothing else is in the Gist.
   const names = [...github.gists.get(key.dataGistId).files.keys()];
   assert.equal(names.length, 2);
-  assert.ok(names.every((n) => n === 'pfp-sync-readme.md' ||
+  assert.ok(names.every((n) => n === `pfp-sync-${key.tag}.md` ||
     /^pfp-[0-9a-f]{32}\.json$/.test(n)));
   const state = plain(await device.probe('readSyncState')(1));
   assert.equal(state.error, '');
@@ -307,8 +308,15 @@ test('a rate limit waits until GitHub says', async () => {
   assert.deepEqual(await sync(device), {state: 'failed', error: 'rate'});
   assert.equal(plain(await device.probe('readSyncState')(1)).retryAt,
       reset * 1000);
+  // Even the user's own sync waits, and is told until when.
   assert.deepEqual(await sync(device, 'now'),
+      {state: 'skipped', why: 'not due', retryAt: reset * 1000});
+  assert.match(device.probe('outcomeText')(await sync(device, 'now')),
+      /^GitHub asks to wait until .+ before more requests\.$/);
+  assert.deepEqual(await sync(device, 'open'),
       {state: 'skipped', why: 'not due'});
+  assert.match(device.probe('outcomeText')({state: 'skipped', why: 'busy'}),
+      /^Another tab is syncing/);
 });
 
 test('a failed sync is tried again later, a little longer each time',
@@ -627,4 +635,322 @@ test('a tab coming back into view, or out of the back-forward cache, syncs ' +
   const before = reads();
   shown();
   assert.equal(await settled(), before);
+});
+
+// --------------------------------------------------------------------------
+// The final review's store and key cases (R7 to R11)
+
+/** Text that gzip cannot shrink much: `length` characters from a seed. */
+function noise(seed, length) {
+  let x = ((seed + 1) * 2654435761) >>> 0;
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    x ^= x << 13;
+    x >>>= 0;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    x >>>= 0;
+    out += (x % 36).toString(36);
+  }
+  return out;
+}
+
+test('the raw host failing makes no new data Gist', async () => {
+  const github = new FakeGitHub();
+  let raw = null;
+  const handle = (request) =>
+    raw && request.url.startsWith('https://gist.githubusercontent.com/') ?
+      raw : github.handle(request);
+  const a = open({handle}, browser());
+  // A list whose sealed file is over 900 KiB: read through its raw_url.
+  await seed(a, Array.from({length: 6000}, (unused, i) => ({
+    url: `/posts?tags=t${i}`, title: `T${i} ${noise(i, 180)}`,
+    memo: noise(i + 9999, 180)})));
+  const key = await connect(a);
+  assert.equal((await sync(a)).state, 'synced');
+  const name = await a.probe('dataFileName')(key, 1);
+  const sealed = github.gists.get(key.dataGistId).files.get(name);
+  assert.ok(sealed.length > 921600, `${sealed.length} characters`);
+  const gists = [...github.gists.keys()];
+  const b = open({handle}, browser());
+  assert.equal((await connect(b)).dataGistId, '');
+  for (const [answer, error] of [
+    [{status: 429, body: 'Too Many Requests'}, 'rate'],
+    [{status: 404, body: '404: Not Found'}, 'server'],
+    [{status: 502, body: ''}, 'server'],
+  ]) {
+    raw = answer;
+    assert.deepEqual(await sync(b), {state: 'failed', error}, error);
+    assert.deepEqual([...github.gists.keys()], gists, error);
+    assert.equal(github.gists.get(key.dataGistId).files.get(name), sealed);
+    assert.equal(plain(b.probe('readLocalKey')()).dataGistId,
+        key.dataGistId);
+    // The wait GitHub's raw host asked for is kept, as the API's is.
+    await b.probe('finishSync')(1, {error: '', fails: 0});
+  }
+  raw = null;
+  const outcome = await sync(b);
+  assert.equal(outcome.state, 'synced');
+  assert.equal(outcome.counts.added, 6000);
+  assert.deepEqual([...github.gists.keys()], gists);
+});
+
+test('a device new to the key finds the data Gist by the key\'s tag, ' +
+    'then keeps where it is', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  await seed(a, [{url: '/posts?tags=a'}]);
+  const key = await connect(a);
+  await sync(a);
+  const b = open(github, browser());
+  const found = await connect(b);
+  assert.equal(found.dataGistId, '');
+  assert.equal(found.tag, key.tag);
+  const lists = () => b.gmRequests.filter((r) => /\/gists\?/.test(r.url))
+      .length;
+  const before = lists();
+  assert.equal((await sync(b)).counts.added, 1);
+  assert.equal(lists(), before + 1, 'one look at the list');
+  assert.equal(plain(b.probe('readLocalKey')()).dataGistId, key.dataGistId);
+  // From then on, by the id it kept.
+  await b.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  await sync(b);
+  assert.equal(lists(), before + 1);
+  assert.equal(github.gists.size, 2);
+});
+
+test('a new tag in the key file sends every device to the new data Gist',
+    async () => {
+      const github = new FakeGitHub();
+      const a = open(github, browser());
+      const b = open(github, browser());
+      await seed(a, [{url: '/posts?tags=a'}]);
+      const key = await connect(a);
+      await sync(a);
+      await connect(b);
+      await sync(b);
+      // The data Gist is deleted; A is the first to find out.
+      github.gists.delete(key.dataGistId);
+      await a.probe('savePage')(1, {url: `${SITE}/posts?tags=late`,
+        title: 'L'});
+      assert.equal((await sync(a)).wrote, true);
+      const moved = plain(a.probe('readLocalKey')());
+      assert.notEqual(moved.tag, key.tag);
+      assert.notEqual(moved.dataGistId, key.dataGistId);
+      // B still has the old tag and the old Gist's id: the key file tells
+      // it, and it makes nothing.
+      const before = github.gists.size;
+      const outcome = await sync(b);
+      assert.equal(outcome.state, 'synced');
+      assert.equal(outcome.counts.added, 1);
+      assert.equal(github.gists.size, before);
+      assert.deepEqual(plain(b.probe('readLocalKey')()).dataGistId,
+          moved.dataGistId);
+      assert.deepEqual(await urls(b), await urls(a));
+    });
+
+test('a list no device could read back is not written', async () => {
+  const github = new FakeGitHub();
+  const device = open(github, browser());
+  await seed(device, [{url: '/posts?tags=a'}]);
+  const key = await connect(device);
+  await sync(device);
+  const name = await device.probe('dataFileName')(key, 1);
+  const gist = github.gists.get(key.dataGistId);
+  const before = gist.files.get(name);
+  // Records kept from who knows where: three memos of seven million
+  // characters make an export longer than an import takes.
+  const big = await seed(device, [1, 2, 3].map((n) => ({id: `big-000${n}`,
+    url: `/posts?tags=big${n}`, memo: 'm'.repeat(7_000_000)})));
+  const writes = () => github.seen.filter((r) => r.method === 'PATCH').length;
+  const sent = writes();
+  assert.deepEqual(await sync(device), {state: 'failed', error: 'tooBig'});
+  assert.equal(writes(), sent, 'nothing was written');
+  assert.equal(gist.files.get(name), before);
+  assert.equal((await storedRecords(device)).length, 4, 'the list stays');
+  assert.match(device.probe('syncErrorText')('tooBig'),
+      /too large to sync.+Remove some pages or shorten some memos/);
+  // With them gone it syncs again.
+  await device.probe('deletePages')(1, big.map((record) => record.id));
+  const outcome = await sync(device);
+  assert.equal(outcome.state, 'synced');
+  assert.equal(outcome.wrote, true);
+});
+
+test('a full list of long memos that will not shrink is over what GitHub ' +
+    'gives whole: not written either', async () => {
+  const github = new FakeGitHub();
+  const device = open(github, browser());
+  // The most an account can hold: 10,000 pages, each title and memo at
+  // its limit, of text gzip cannot shrink much.
+  await seed(device, Array.from({length: 10000}, (unused, i) => ({
+    id: `full-${String(i).padStart(5, '0')}`, url: `/posts?tags=t${i}`,
+    title: noise(i, 300), memo: noise(i + 50000, 1000)})));
+  const key = await connect(device);
+  assert.deepEqual(await sync(device), {state: 'failed', error: 'tooBig'});
+  assert.equal(github.seen.filter((r) => r.method === 'PATCH').length, 0);
+  assert.equal(await fileOf(github, device.probe, key), null);
+  // The list itself is one an import takes: it is the sealed file that
+  // is too long.
+  const text = JSON.stringify(device.probe('exportData')(USER,
+      await device.probe('listAllRecords')(1),
+      {kind: 'sync', includeMemos: true}));
+  assert.ok(text.length < 20 * 1024 * 1024, `${text.length} characters`);
+  const sealed = await device.probe('seal')(key, 1, text);
+  assert.ok(sealed.length > 9 * 1024 * 1024, `${sealed.length} characters`);
+});
+
+test('a removal keeps neither its title nor its memo, here or in the file',
+    async () => {
+      const github = new FakeGitHub();
+      const a = open(github, browser());
+      const b = open(github, browser());
+      const [page] = await seed(a, [{url: '/posts?tags=secret',
+        title: 'A title', memo: 'a memo not for keeping'}]);
+      const key = await connect(a);
+      await sync(a);
+      await connect(b);
+      await sync(b);
+      await a.probe('deletePages')(1, [page.id]);
+      const [removed] = await storedRecords(a);
+      assert.ok(removed.deletedAt > 0);
+      assert.equal(removed.memo, '');
+      assert.equal(removed.title, '/posts?tags=secret');
+      assert.equal(removed.url, page.url);
+      await sync(a);
+      const file = await fileOf(github, a.probe, key);
+      assert.equal(file.pages.length, 1);
+      assert.equal(file.pages[0].memo, '');
+      assert.equal(file.pages[0].title, '/posts?tags=secret');
+      // The other device takes the removal as it is, and neither writes
+      // again.
+      assert.equal((await sync(b)).counts.removed, 1);
+      assert.deepEqual(plain(await storedRecords(b)).map((r) => [r.title,
+        r.memo]), [['/posts?tags=secret', '']]);
+      assert.equal((await sync(a)).wrote, false);
+      assert.equal((await sync(b)).wrote, false);
+    });
+
+test('a running sync keeps its claim alive, and gives it up at the end',
+    async () => {
+      const github = new FakeGitHub();
+      let hold = null;
+      const handle = async (request) => {
+        if (hold && request.method === 'PATCH') await hold;
+        return github.handle(request);
+      };
+      const device = browser();
+      const beats = [];
+      const cleared = [];
+      const page = open({handle}, device, {before(window) {
+        const setInterval = window.setInterval.bind(window);
+        const clearInterval = window.clearInterval.bind(window);
+        window.setInterval = (fn, ms, ...rest) => {
+          const id = setInterval(fn, ms, ...rest);
+          beats.push({fn, ms, id});
+          return id;
+        };
+        window.clearInterval = (id) => {
+          cleared.push(id);
+          clearInterval(id);
+        };
+      }});
+      await seed(page, [{url: '/posts?tags=a'}]);
+      await connect(page);
+      const state = async () => plain(await page.probe('readSyncState')(1));
+      let release;
+      hold = new Promise((resolve) => {
+        release = resolve;
+      });
+      const running = sync(page);
+      await waitFor(async () => beats.length === 1 &&
+        (await state()).claimedAt > 0);
+      // A quarter of the lease (two minutes), so a claim never lapses
+      // under a sync that is still going.
+      assert.equal(beats[0].ms, 30_000);
+      const claimed = (await state()).claimedAt;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      beats[0].fn();
+      await waitFor(async () => (await state()).claimedAt > claimed);
+      // Another tab still finds it busy.
+      const tab = open({handle}, device);
+      assert.deepEqual(await sync(tab), {state: 'skipped', why: 'busy'});
+      release();
+      assert.equal((await running).state, 'synced');
+      assert.deepEqual(cleared, [beats[0].id]);
+      assert.equal((await state()).claimedAt, 0);
+      // The claim renewed is the tab's own, no one else's.
+      const renew = page.probe('renewSyncClaim');
+      assert.equal(await renew(1, claimed, Date.now()), false);
+      const mine = Date.now();
+      await page.probe('claimSync')(1, mine, () => true);
+      assert.equal(await renew(1, mine - 1, mine + 5), false);
+      assert.equal(await renew(1, mine, mine + 5), true);
+      assert.equal((await state()).claimedAt, mine + 5);
+      assert.equal(await renew(2, mine, mine + 9), false);
+    });
+
+test('a page follows its list from the start, so sync turned on in ' +
+    'another tab reaches it; started twice, it follows once', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  // Open before sync is on: nothing is sent.
+  const early = quickPage(github, device);
+  await seed(early, [{url: '/posts?tags=a'}]);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(early.gmRequests.length, 0);
+  // Turned on in another tab of the browser.
+  const other = open(github, device);
+  const key = await connect(other);
+  await sync(other);
+  // The early tab's next change syncs.
+  await early.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  await waitFor(async () => (await fileOf(github, early.probe, key))
+      ?.pages.length === 2);
+  // Started again (sync turned off and on in this page): one follower.
+  early.probe('startSync')(USER);
+  early.probe('startSync')(USER);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const writes = () => github.seen.filter((r) => r.method === 'PATCH').length;
+  const keyReads = () => early.gmRequests.filter((r) => r.method === 'GET' &&
+    r.url.endsWith(`/${key.keyGistId}`)).length;
+  const [sent, read] = [writes(), keyReads()];
+  await early.probe('savePage')(1, {url: `${SITE}/posts?tags=c`, title: 'C'});
+  await waitFor(async () => (await fileOf(github, early.probe, key))
+      ?.pages.length === 3);
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(writes(), sent + 1);
+  assert.equal(keyReads(), read + 1, 'one sync for one change');
+});
+
+test('sync turned off under a running sync: it writes nothing more and ' +
+    'leaves no state', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  // Turned off (in another tab, say) while the sync reads the file.
+  let watch = null;
+  let off = null;
+  const handle = (request) => {
+    if (watch && !off && request.method === 'GET' &&
+        request.url.endsWith(`/${watch}`)) {
+      off = page.probe('turnOffSync')(USER);
+    }
+    return github.handle(request);
+  };
+  const page = open({handle}, device);
+  await seed(page, [{url: '/posts?tags=a'}]);
+  const key = await connect(page);
+  await sync(page);
+  await page.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  const name = await page.probe('dataFileName')(key, 1);
+  const before = github.gists.get(key.dataGistId).files.get(name);
+  watch = key.dataGistId;
+  const outcome = await sync(page);
+  await off;
+  assert.deepEqual(outcome, {state: 'off'});
+  assert.equal(github.gists.get(key.dataGistId).files.get(name), before);
+  assert.equal(page.gmValues.has('syncConnection'), false);
+  const state = plain(await page.probe('readSyncState')(1));
+  assert.deepEqual([state.claimedAt, state.syncedAt, state.hash],
+      [0, 0, '']);
 });

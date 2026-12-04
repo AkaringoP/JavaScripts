@@ -1,45 +1,70 @@
 // The sync key and the two Gists (feature E, E.3). The key lives in its
-// own secret Gist (SYNC_KEY_FILE), apart from the data Gist: a Gist's
-// address shows all its files, so one shared link never gives both. Each
-// device reads the key once when it connects and keeps a copy in the
-// manager's storage (readLocalKey), with the key Gist's ETag, so a check
-// that nothing moved costs no download.
+// own secret Gist (SYNC_KEY_FILE), apart from the data Gist, and does not
+// say where the data Gist is: the key file holds a random tag, the data
+// Gist a file named by that tag, and a device finds it among the user's
+// own Gists. So neither Gist's link gives both (final review R11). Each
+// device keeps a copy of the key in the manager's storage (readLocalKey),
+// with the key Gist's ETag and where it found the data Gist, so a check
+// that nothing moved costs one request and no download.
+// - Only the user's own secret Gists that are no fork count as either
+//   (`isOwnSecret`), and nothing else is ever deleted (final review R10:
+//   a key file in a Gist the user forked was taken for the key).
 // - Two devices setting up at once: the oldest key Gist wins, and a later
 //   pair is deleted by whoever finds it (`findKey`). Every device keeps
 //   its whole list, so nothing is lost: the next sync merges it in.
 // - The key Gist deleted: `checkKey` says 'gone'; another may already be
 //   there (`setUpKey` finds it), or the user is asked to start afresh.
-// - The data Gist deleted: `recreateDataGist`.
+// - The data Gist deleted: `locateDataGist` makes one under a new tag and
+//   writes the tag into the key file, which tells the other devices.
 import {GM_deleteValue, GM_getValue, GM_setValue} from '$';
 import {
   SYNC_DATA_GIST_DESCRIPTION,
-  SYNC_DATA_README,
+  SYNC_DATA_TAG_PREFIX,
+  SYNC_DATA_TAG_SUFFIX,
   SYNC_KEY_FILE,
   SYNC_KEY_GIST_DESCRIPTION,
   SYNC_KEY_VALUE,
 } from '../../config';
-import {SyncFileError, isSecret, newSecret, type SyncSecret} from './cipher';
-import {GitHubError} from './github';
+import {
+  SyncFileError,
+  isSecret,
+  newSecret,
+  randomHex,
+  type SyncSecret,
+} from './cipher';
+import {GitHubError, type GitHubAccess} from './github';
 import {
   createGist,
   deleteGist,
   findGistsWithFile,
+  isOwnSecret,
   readGist,
   writeGistFiles,
 } from './gist';
 
 /** The key and where its Gists are, as a device keeps it. */
 export type SyncKey = SyncSecret & {
+  /** Names the data Gist: the file `pfp-sync-<tag>.md` is in it. */
+  tag: string;
   keyGistId: string;
+  /** The data Gist as this device found it; '' when it has to look. */
   dataGistId: string;
   /** The key Gist's ETag when it was last read; '' for none. */
   etag: string;
 };
 
+/** The key as its Gist holds it. */
+type KeyGist = Omit<SyncKey, 'dataGistId'>;
+
 /** The key file's `format`, and the one `version` this script writes. */
 const KEY_FORMAT = 'pfp-sync-key';
 const KEY_VERSION = 1;
 const GIST_ID_PATTERN = /^[0-9A-Za-z]{1,64}$/;
+const TAG_PATTERN = /^[0-9a-f]{16}$/;
+const TAG_BYTES = 8;
+/** @return The file in the data Gist that carries the key's tag. */
+const tagFile = (tag: string) =>
+  `${SYNC_DATA_TAG_PREFIX}${tag}${SYNC_DATA_TAG_SUFFIX}`;
 
 const KEY_NOTE =
   "Danbooru Personal Favorite Pages' sync key. With it, the synced list " +
@@ -51,20 +76,21 @@ This secret Gist holds the Personal Favorite Pages userscript's synced
 lists, one encrypted file for each Danbooru account. The key that opens
 them is in another secret Gist of yours (${SYNC_KEY_FILE}).
 
-The script reads and writes these files: do not edit them, and do not
-share this Gist or its link. Sync is turned off in the script's Help &
-Settings.
+The script reads and writes these files: do not edit, rename or remove
+them (this one included: the script finds this Gist by its name), and do
+not share this Gist or its link. Sync is turned off in the script's Help
+& Settings.
 `;
 
 /** @return The key file's text. */
-function keyFileText(secret: SyncSecret, dataGistId: string): string {
+function keyFileText(secret: SyncSecret, tag: string): string {
   return `${JSON.stringify(
     {
       format: KEY_FORMAT,
       version: KEY_VERSION,
       keyId: secret.keyId,
       secret: secret.secret,
-      dataGistId,
+      tag,
       note: KEY_NOTE,
     },
     null,
@@ -74,10 +100,10 @@ function keyFileText(secret: SyncSecret, dataGistId: string): string {
 
 /**
  * @param text A key file's text.
- * @return The key and the data Gist's id; SyncFileError 'version' for a
+ * @return The key and the data Gist's tag; SyncFileError 'version' for a
  *     key file from a newer script, 'format' for anything else unusable.
  */
-function parseKeyFile(text: string): SyncSecret & {dataGistId: string} {
+function parseKeyFile(text: string): SyncSecret & {tag: string} {
   let file: Record<string, unknown>;
   try {
     file = JSON.parse(text) ?? {};
@@ -91,46 +117,42 @@ function parseKeyFile(text: string): SyncSecret & {dataGistId: string} {
   if (
     file.version !== KEY_VERSION ||
     !isSecret(file) ||
-    typeof file.dataGistId !== 'string' ||
-    !GIST_ID_PATTERN.test(file.dataGistId)
+    typeof file.tag !== 'string' ||
+    !TAG_PATTERN.test(file.tag)
   ) {
     throw new SyncFileError('format');
   }
   return {
     keyId: file.keyId as string,
     secret: file.secret as string,
-    dataGistId: file.dataGistId,
+    tag: file.tag,
   };
 }
 
-const sameKey = (a: SyncKey, b: SyncKey) =>
-  a.keyId === b.keyId &&
-  a.secret === b.secret &&
-  a.dataGistId === b.dataGistId &&
-  a.keyGistId === b.keyGistId;
-
 /**
- * @param token
+ * @param access
  * @param keyGistId
  * @param etag
  * @return The key the Gist holds now; null when the Gist or its key file
- *     is gone; 'unchanged' when it has not changed since `etag`.
+ *     is gone, or the Gist is not the user's own secret one (a fork, one
+ *     made public: no key is taken from it); 'unchanged' when it has not
+ *     changed since `etag`.
  */
 async function readKeyGist(
-  token: string,
+  access: GitHubAccess,
   keyGistId: string,
   etag = '',
-): Promise<SyncKey | null | 'unchanged'> {
+): Promise<KeyGist | null | 'unchanged'> {
   let gist;
   try {
-    gist = await readGist(token, keyGistId, etag);
+    gist = await readGist(access.token, keyGistId, etag, [SYNC_KEY_FILE]);
   } catch (err) {
     if (err instanceof GitHubError && err.failure === 'missing') return null;
     throw err;
   }
   if (!gist) return 'unchanged';
   const text = gist.files.get(SYNC_KEY_FILE);
-  if (text === undefined) return null;
+  if (text === undefined || !isOwnSecret(gist, access.owner)) return null;
   return {...parseKeyFile(text), keyGistId: gist.id, etag: gist.etag};
 }
 
@@ -138,7 +160,7 @@ async function readKeyGist(
 export type KeyCheck =
   /** As the copy has it (its ETag may be newer). */
   | {state: 'same'; key: SyncKey}
-  /** Another key, or another data Gist: use this one from now on. */
+  /** Another key, or another data Gist's tag: use this one from now on. */
   | {state: 'changed'; key: SyncKey}
   /** The key Gist or its file was deleted. */
   | {state: 'gone'};
@@ -146,31 +168,76 @@ export type KeyCheck =
 /**
  * Reads the key Gist with the copy's ETag: one request, no download when
  * nothing changed.
- * @param token
+ * @param access
  * @param key This device's copy.
- * @return What changed. Throws GitHubError when GitHub does not answer
- *     it, SyncFileError when the key file is not one this script can use.
+ * @return What changed; a key under another tag has no data Gist yet
+ *     (`dataGistId` ''): `locateDataGist` finds it. Throws GitHubError
+ *     when GitHub does not answer it, SyncFileError when the key file is
+ *     not one this script can use.
  */
-export async function checkKey(token: string, key: SyncKey): Promise<KeyCheck> {
-  const now = await readKeyGist(token, key.keyGistId, key.etag);
+export async function checkKey(
+  access: GitHubAccess,
+  key: SyncKey,
+): Promise<KeyCheck> {
+  const now = await readKeyGist(access, key.keyGistId, key.etag);
   if (now === 'unchanged') return {state: 'same', key};
   if (!now) return {state: 'gone'};
-  return {state: sameKey(now, key) ? 'same' : 'changed', key: now};
+  const sameTag = now.tag === key.tag;
+  return {
+    state:
+      sameTag && now.keyId === key.keyId && now.secret === key.secret
+        ? 'same'
+        : 'changed',
+    key: {...now, dataGistId: sameTag ? key.dataGistId : ''},
+  };
 }
 
 /**
- * Finds the key another device made: the oldest Gist holding a key file.
- * A later one is the loser of two devices setting up at once; it and its
- * data Gist are deleted.
- * @param token
+ * @param access
+ * @param tag
+ * @return The user's own secret Gists, forks left out, that hold the
+ *     tag's file, oldest first: the data Gist of the key with that tag.
+ */
+async function findDataGists(
+  access: GitHubAccess,
+  tag: string,
+): Promise<string[]> {
+  const found: string[] = [];
+  const fileName = tagFile(tag);
+  for (const summary of await findGistsWithFile(access.token, fileName)) {
+    if (!isOwnSecret(summary, access.owner)) continue;
+    // The list does not say what is a fork; the Gist itself does. The
+    // accounts' files in it are not fetched for that.
+    const gist = await readGist(access.token, summary.id, '', [fileName]).catch(
+      err => {
+        if (err instanceof GitHubError && err.failure === 'missing') {
+          return null;
+        }
+        throw err;
+      },
+    );
+    if (gist && isOwnSecret(gist, access.owner) && gist.files.has(fileName)) {
+      found.push(gist.id);
+    }
+  }
+  return found;
+}
+
+/**
+ * Finds the key another device made: the oldest of the user's own secret
+ * Gists holding a key file. A later one is the loser of two devices
+ * setting up at once; it and its data Gist are deleted.
+ * @param access
  * @return The key, or null when the user has none.
  */
-export async function findKey(token: string): Promise<SyncKey | null> {
-  let found: SyncKey | null = null;
-  for (const summary of await findGistsWithFile(token, SYNC_KEY_FILE)) {
+export async function findKey(access: GitHubAccess): Promise<SyncKey | null> {
+  let found: KeyGist | null = null;
+  const summaries = await findGistsWithFile(access.token, SYNC_KEY_FILE);
+  for (const summary of summaries) {
+    if (!isOwnSecret(summary, access.owner)) continue;
     let key;
     try {
-      key = await readKeyGist(token, summary.id);
+      key = await readKeyGist(access, summary.id);
     } catch (err) {
       // The user's own file of that name, or one edited by hand: left be.
       if (err instanceof SyncFileError && err.problem === 'format') continue;
@@ -180,114 +247,166 @@ export async function findKey(token: string): Promise<SyncKey | null> {
     if (!found) {
       found = key;
     } else {
-      if (key.dataGistId !== found.dataGistId) {
-        await deleteGist(token, key.dataGistId);
+      if (key.tag !== found.tag) {
+        for (const id of await findDataGists(access, key.tag)) {
+          await deleteGist(access.token, id);
+        }
       }
-      await deleteGist(token, key.keyGistId);
+      await deleteGist(access.token, key.keyGistId);
     }
   }
-  return found;
+  return found ? {...found, dataGistId: ''} : null;
+}
+
+/** @return A new data Gist for the tag: its id. */
+async function createDataGist(
+  access: GitHubAccess,
+  tag: string,
+): Promise<string> {
+  const data = await createGist(access.token, SYNC_DATA_GIST_DESCRIPTION, {
+    [tagFile(tag)]: DATA_README,
+  });
+  return data.id;
 }
 
 /**
  * Makes a new key, the data Gist and the key Gist, then looks again: of
- * two devices doing this at once, the oldest key Gist wins.
- * @param token
+ * two devices doing this at once, the oldest key Gist wins, and the
+ * other deletes the pair it has just made.
+ * @param access
  * @return The key to use, and whether it is the new one (not an older
  *     one found).
  */
 async function createKey(
-  token: string,
+  access: GitHubAccess,
 ): Promise<{key: SyncKey; made: boolean}> {
   const secret = newSecret();
-  const data = await createGist(token, SYNC_DATA_GIST_DESCRIPTION, {
-    [SYNC_DATA_README]: DATA_README,
-  });
+  const tag = randomHex(TAG_BYTES);
+  const dataGistId = await createDataGist(access, tag);
+  const dropOwn = async (ids: string[]) => {
+    for (const id of ids) await deleteGist(access.token, id).catch(() => {});
+  };
   let keyGist;
   try {
-    keyGist = await createGist(token, SYNC_KEY_GIST_DESCRIPTION, {
-      [SYNC_KEY_FILE]: keyFileText(secret, data.id),
+    keyGist = await createGist(access.token, SYNC_KEY_GIST_DESCRIPTION, {
+      [SYNC_KEY_FILE]: keyFileText(secret, tag),
     });
   } catch (err) {
-    await deleteGist(token, data.id).catch(() => {});
+    await dropOwn([dataGistId]);
     throw err;
   }
-  // GitHub's list may not show a Gist made a moment ago: then it is ours.
-  const key = (await findKey(token)) ?? {
-    ...secret,
-    keyGistId: keyGist.id,
-    dataGistId: data.id,
-    etag: '',
+  const found = await findKey(access);
+  if (found && found.keyGistId !== keyGist.id) {
+    // GitHub's list may not have shown this pair to findKey: it goes
+    // either way.
+    await dropOwn([keyGist.id, dataGistId]);
+    return {key: found, made: false};
+  }
+  // Not in the list yet (a Gist made a moment ago may not be): ours.
+  return {
+    key: {
+      ...secret,
+      tag,
+      keyGistId: keyGist.id,
+      etag: '',
+      ...found,
+      dataGistId,
+    },
+    made: true,
   };
-  return {key, made: key.keyGistId === keyGist.id};
 }
 
 /**
  * The first step of connecting a device: the user's key if there is one
  * (another device made it), else a new one.
- * @param token
+ * @param access
  * @return The key, and whether this device made it (nothing is synced
  *     yet: the first sync uploads this device's list).
  */
 export async function setUpKey(
-  token: string,
+  access: GitHubAccess,
 ): Promise<{key: SyncKey; made: boolean}> {
-  const found = await findKey(token);
-  return found ? {key: found, made: false} : createKey(token);
+  const found = await findKey(access);
+  return found ? {key: found, made: false} : createKey(access);
 }
 
 /**
  * After the key Gist was deleted and the user chose to start afresh from
  * this device's list: the old data Gist cannot be opened by anyone, so it
- * goes too (as far as GitHub lets it), then a key is set up as on a first
- * connection (another device may have started afresh already).
- * @param token
+ * goes too (as far as GitHub lets it; found by the old key's tag among
+ * the user's own Gists, never by an id kept somewhere), then a key is set
+ * up as on a first connection (another device may have started afresh
+ * already).
+ * @param access
  * @param old This device's copy of the deleted key.
  */
 export async function startAfresh(
-  token: string,
+  access: GitHubAccess,
   old: SyncKey,
 ): Promise<{key: SyncKey; made: boolean}> {
-  await deleteGist(token, old.dataGistId).catch(() => {});
-  return setUpKey(token);
+  await deleteDataGists(access, old.tag).catch(() => {});
+  return setUpKey(access);
 }
 
 /**
- * After the data Gist was deleted: makes a new one and writes its id into
- * the key file, reading the key Gist just before and after (writes cannot
- * be conditional), so that of two devices doing this at once, both end
- * up with the one the key file names.
- * @param token
- * @param key This device's copy, naming the deleted data Gist.
- * @return The key Gist's answer: 'changed' with the new data Gist (or
- *     another key), or 'gone'.
+ * Deletes the data Gist of the key with this tag (every one, should two
+ * devices have made one each).
+ * @param access
+ * @param tag
  */
-export async function recreateDataGist(
-  token: string,
+export async function deleteDataGists(
+  access: GitHubAccess,
+  tag: string,
+): Promise<void> {
+  for (const id of await findDataGists(access, tag)) {
+    await deleteGist(access.token, id);
+  }
+}
+
+/**
+ * Where the key's data Gist is, for a device that does not know (a new
+ * device, a new tag in the key file) or whose Gist is gone: the oldest
+ * of the user's own Gists that holds the tag's file. When there is none
+ * it was deleted: a new one is made under a new tag, and the tag written
+ * into the key file, reading the key Gist just before and after (writes
+ * cannot be conditional), so that of two devices doing this at once both
+ * end with the tag the key file holds, and the other deletes the Gist it
+ * has just made.
+ * @param access
+ * @param key This device's copy.
+ * @return The key as its Gist has it now, with its data Gist; null when
+ *     the key Gist is gone. Throws GitHubError 'missing' when another
+ *     device's new data Gist is not in the list yet: the next sync finds
+ *     it.
+ */
+export async function locateDataGist(
+  access: GitHubAccess,
   key: SyncKey,
-): Promise<KeyCheck> {
-  const before = await checkKey(token, {...key, etag: ''});
-  if (before.state !== 'same') return before;
-  const data = await createGist(token, SYNC_DATA_GIST_DESCRIPTION, {
-    [SYNC_DATA_README]: DATA_README,
-  });
+): Promise<SyncKey | null> {
+  const before = await checkKey(access, {...key, etag: ''});
+  if (before.state === 'gone') return null;
+  const [found] = await findDataGists(access, before.key.tag);
+  if (found) return {...before.key, dataGistId: found};
+  const tag = randomHex(TAG_BYTES);
+  const made = await createDataGist(access, tag);
   let after: KeyCheck;
   try {
-    await writeGistFiles(token, key.keyGistId, {
-      [SYNC_KEY_FILE]: keyFileText(before.key, data.id),
+    await writeGistFiles(access.token, key.keyGistId, {
+      [SYNC_KEY_FILE]: keyFileText(before.key, tag),
     });
-    after = await checkKey(token, {...key, etag: ''});
+    after = await checkKey(access, {...before.key, tag, etag: ''});
   } catch (err) {
-    await deleteGist(token, data.id).catch(() => {});
-    if (err instanceof GitHubError && err.failure === 'missing') {
-      return {state: 'gone'};
-    }
+    await deleteGist(access.token, made).catch(() => {});
+    if (err instanceof GitHubError && err.failure === 'missing') return null;
     throw err;
   }
-  if (after.state === 'gone' || after.key.dataGistId !== data.id) {
-    await deleteGist(token, data.id).catch(() => {});
-  }
-  return after;
+  if (after.state === 'same') return {...after.key, dataGistId: made};
+  await deleteGist(access.token, made).catch(() => {});
+  if (after.state === 'gone') return null;
+  // Another device wrote its tag after this one's: its data Gist.
+  const [theirs] = await findDataGists(access, after.key.tag);
+  if (!theirs) throw new GitHubError('missing', 404, 'data Gist');
+  return {...after.key, dataGistId: theirs};
 }
 
 /** @return This device's copy of the key; null when there is none. */
@@ -295,11 +414,14 @@ export function readLocalKey(): SyncKey | null {
   const value: unknown = GM_getValue(SYNC_KEY_VALUE, null);
   if (!value || typeof value !== 'object') return null;
   const copy = value as Record<string, unknown>;
+  const isId = (id: unknown) =>
+    typeof id === 'string' && GIST_ID_PATTERN.test(id);
   if (
     !isSecret(copy) ||
-    [copy.keyGistId, copy.dataGistId].some(
-      id => typeof id !== 'string' || !GIST_ID_PATTERN.test(id),
-    ) ||
+    typeof copy.tag !== 'string' ||
+    !TAG_PATTERN.test(copy.tag) ||
+    !isId(copy.keyGistId) ||
+    !(copy.dataGistId === '' || isId(copy.dataGistId)) ||
     typeof copy.etag !== 'string'
   ) {
     return null;
@@ -307,6 +429,7 @@ export function readLocalKey(): SyncKey | null {
   return {
     keyId: copy.keyId as string,
     secret: copy.secret as string,
+    tag: copy.tag,
     keyGistId: copy.keyGistId as string,
     dataGistId: copy.dataGistId as string,
     etag: copy.etag,
@@ -318,6 +441,7 @@ export function saveLocalKey(key: SyncKey): void {
   GM_setValue(SYNC_KEY_VALUE, {
     keyId: key.keyId,
     secret: key.secret,
+    tag: key.tag,
     keyGistId: key.keyGistId,
     dataGistId: key.dataGistId,
     etag: key.etag,

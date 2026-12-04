@@ -13,7 +13,8 @@ import {
   LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
   pageReady, plain, press, seed, settle, waitFor,
 } from './harness.mjs';
-import {FakeGitHub, OWNER, TOKEN, USER_CODE} from './fake-github.mjs';
+import {FakeGitHub, OWNER, OWNER_ID, TOKEN, USER_CODE} from
+  './fake-github.mjs';
 
 const opened = [];
 after(async () => {
@@ -168,11 +169,12 @@ test('a token is checked on GitHub: its login, its expiry, and a classic ' +
   // A fine-grained token: no scopes header, an expiry.
   github.userHeaders = {
     'GitHub-Authentication-Token-Expiration': '2026-12-10 15:51:32 UTC'};
-  assert.deepEqual(await read(),
-      {login: OWNER, expiresAt: Date.parse('2026-12-10T15:51:32Z')});
+  assert.deepEqual(await read(), {login: OWNER, gitHubId: OWNER_ID,
+    expiresAt: Date.parse('2026-12-10T15:51:32Z')});
   // A classic token with the scope among others, never expiring.
   github.userHeaders = {'X-OAuth-Scopes': 'repo, gist'};
-  assert.deepEqual(await read(), {login: OWNER, expiresAt: 0});
+  assert.deepEqual(await read(),
+      {login: OWNER, gitHubId: OWNER_ID, expiresAt: 0});
   // A classic token without it.
   github.userHeaders = {'X-OAuth-Scopes': 'repo, read:user'};
   assert.deepEqual(await read(), {failure: 'permission', permission: 'gist'});
@@ -180,6 +182,11 @@ test('a token is checked on GitHub: its login, its expiry, and a classic ' +
   assert.equal((await read()).failure, 'permission');
   // A revoked one.
   assert.equal((await read('ghp_revoked')).failure, 'auth');
+  // An answer that does not say which account: its Gists could not be
+  // told from anyone's.
+  github.userHeaders = {};
+  github.failNext(200, {}, {login: OWNER});
+  assert.equal((await read()).failure, 'invalid');
 });
 
 test('only text shaped like a token is taken', async () => {
@@ -233,7 +240,7 @@ test('Connect with GitHub: the code, then the first sync and what it did',
       assert.ok(button(pfp, 'Close'), 'Cancel becomes Close');
       const saved = connection(device);
       assert.deepEqual(saved, {token: TOKEN, accounts: [1], login: OWNER,
-        expiresAt: 0});
+        gitHubId: OWNER_ID, expiresAt: 0});
       assert.equal(github.gists.size, 2);
       const state = plain(await pfp.probe('readSyncState')(1));
       assert.ok(state.syncedAt > 0);
@@ -477,9 +484,15 @@ test('connecting again through the same GitHub account keeps the other ' +
       () => false));
   assert.equal(again.ok, true);
   assert.deepEqual(connection(device).accounts, [2, 1]);
-  pfp.probe('saveConnection')({...connection(device), login: 'someone'});
+  // The account renamed on GitHub is the same account still.
+  pfp.probe('saveConnection')({...connection(device), login: 'renamed'});
+  await pfp.probe('connectAccount')(USER, TOKEN, () => false);
+  assert.deepEqual(connection(device).accounts, [2, 1]);
+  assert.equal(connection(device).login, OWNER);
+  pfp.probe('saveConnection')({...connection(device), gitHubId: 8});
   await pfp.probe('connectAccount')(USER, TOKEN, () => false);
   assert.deepEqual(connection(device).accounts, [1]);
+  assert.equal(connection(device).gitHubId, OWNER_ID);
   // The window's reconnect mode, while sync is on.
   pfp.probe('openSyncDialog')(USER, {reconnect: true});
   await shows(pfp, /Connect GitHub again to keep syncing/);
@@ -675,4 +688,136 @@ test('the hint is not shown for an Add file or with sync on, and Turn on ' +
   await pfp.probe('connectAccount')(USER, TOKEN, () => false);
   await importText(pfp, backup());
   assert.equal(pfp.$('.pfp-sync-hint').hidden, true);
+});
+
+// --------------------------------------------------------------------------
+// The final review's cases (R9, R16, R17)
+
+test('a password a manager filled in, or an old 40-digit token, is not ' +
+    'sent to GitHub', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  const pfp = await open(github, device);
+  const shaped = pfp.probe('isTokenShaped');
+  for (const each of ['Danbooru_passw0rd_123', 'hunter2hunter2',
+    '0123456789abcdef0123456789abcdef01234567', 'gh_abcdefgh',
+    'ghx_abcdefgh', 'ghp_', 'ghp_abc', `ghp_${'a'.repeat(245)}`,
+    ' ghp_abcdefgh', 'ghp_abcd-efgh']) {
+    assert.equal(shaped(each), false, each);
+  }
+  for (const each of ['gho_abcd', 'ghu_abcd', 'ghp_abcd', 'github_pat_abcd',
+    `ghp_${'a'.repeat(244)}`]) {
+    assert.equal(shaped(each), true, each);
+  }
+  pfp.probe('openSyncDialog')(USER);
+  await click(pfp, 'Use a token instead');
+  await waitFor(() => dialog(pfp).querySelector('input[name=token]'));
+  const input = dialog(pfp).querySelector('input[name=token]');
+  // Not a box a password manager fills with the site's password.
+  assert.equal(input.getAttribute('autocomplete'), 'new-password');
+  pasteToken(pfp, 'Danbooru_passw0rd_123');
+  const error = dialog(pfp).querySelector('.pfp-field-error');
+  assert.equal(error.hidden, false);
+  assert.match(error.textContent,
+      /not a GitHub token: one starts with github_pat_ or ghp_/);
+  await settle();
+  assert.equal(pfp.gmRequests.length, 0);
+  assert.equal(github.seen.length, 0);
+  leftNothing(github, device);
+});
+
+test('the browser\'s token refused: another account is turned on through ' +
+    'a new connection, which keeps the first account on', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  const one = await open(github, device);
+  await seed(one, [{url: '/posts?tags=a'}]);
+  await one.probe('connectAccount')(USER, TOKEN, () => false);
+  // Revoked on GitHub since.
+  one.probe('saveConnection')({...connection(device),
+    token: 'gho_revokedtoken'});
+  const two = await open(github, device, {userId: 2, userName: 'other'});
+  await seed(two, [{url: '/posts?tags=b', userId: 2, id: 'other-0001'}]);
+  two.probe('openSyncDialog')({id: 2, name: 'other'});
+  await click(two, 'Turn on');
+  await shows(two, /GitHub did not accept the token/);
+  assert.match(text(two), /That is the token this browser syncs with\. /);
+  assert.match(text(two), /Connect GitHub again to turn sync on for other/);
+  // Nothing changed yet, and it is not the same press again.
+  assert.deepEqual(connection(device).accounts, [1]);
+  assert.equal(connection(device).token, 'gho_revokedtoken');
+  assert.equal(plain(await two.probe('readSyncState')(2)).error, '');
+  assert.equal(button(two, 'Turn on'), undefined);
+  await click(two, 'Connect with GitHub');
+  await shows(two, /Sync is on/);
+  assert.deepEqual(connection(device).accounts, [1, 2]);
+  assert.equal(connection(device).token, TOKEN);
+  assert.equal(github.gists.size, 2, 'the same Gists');
+});
+
+test('the database failing while connecting ends in a message, not in a ' +
+    'window left at Connecting', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  const pfp = await open(github, device);
+  const db = await pfp.probe('openDB')();
+  db.transaction = () => {
+    throw new pfp.window.Error('The database is broken');
+  };
+  const result = plain(await pfp.probe('connectAccount')(USER, TOKEN,
+      () => false));
+  assert.deepEqual(result, {ok: false, error: 'error'});
+  leftNothing(github, device);
+  pfp.probe('openSyncDialog')(USER);
+  await click(pfp, 'Use a token instead');
+  await waitFor(() => dialog(pfp).querySelector('input[name=token]'));
+  pasteToken(pfp, TOKEN);
+  await shows(pfp, /Something went wrong\. Nothing was changed; try again\./);
+  assert.ok(button(pfp, 'Try again'));
+  assert.doesNotMatch(text(pfp), /Connecting/);
+  leftNothing(github, device);
+});
+
+test('on an http page sync is off: nothing is sent, the row says why, and ' +
+    'removals are still kept the year', async () => {
+  const github = new FakeGitHub();
+  const device = browser();
+  const setup = await open(github, device);
+  await seed(setup, [{url: '/posts?tags=a'}]);
+  await setup.probe('connectAccount')(USER, TOKEN, () => false);
+  await settle(20);
+  const sent = github.seen.length;
+  // The manager's storage is the script's on both; the database is each
+  // origin's own.
+  const http = {gmValues: device.gmValues, indexedDB: new IDBFactory()};
+  const site = SITE.replace('https:', 'http:');
+  const pfp = await open(github, http, {url: `${site}/favorite_pages`,
+    title: 'Page not found | Danbooru', body: danbooruBody(NOT_FOUND)});
+  await waitFor(() => pfp.$('.pfp-list'));
+  assert.equal(pfp.probe('isSyncAllowed')(), false);
+  assert.equal(pfp.probe('readConnection')(), null);
+  assert.deepEqual(plain(await pfp.probe('syncAccount')(USER, 'now')),
+      {state: 'off'});
+  assert.equal(pfp.probe('tokenExpiryText')(1), null);
+  // The account is synced all the same: its removals wait a year here
+  // too.
+  assert.equal(pfp.probe('tombstoneTtl')(1), setup.probe('tombstoneTtl')(1));
+  assert.ok(pfp.probe('tombstoneTtl')(1) > pfp.probe('tombstoneTtl')(2));
+  pfp.probe('openSyncDialog')(USER);
+  await settle();
+  assert.equal(dialog(pfp), null);
+  pfp.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === 'Help & Settings').click();
+  await waitFor(() => pfp.$('#pfp-tab-settings'));
+  pfp.$('#pfp-tab-settings').click();
+  await waitFor(() => pfp.$('.pfp-sync-setting .pfp-setting-note'));
+  const row = pfp.$('.pfp-sync-setting');
+  assert.equal(row.querySelector('.pfp-setting-note').textContent,
+      'Sync runs on https pages only: open this page over https.');
+  assert.equal(row.querySelectorAll('button').length, 0);
+  await settle(50);
+  assert.equal(pfp.gmRequests.length, 0);
+  assert.equal(github.seen.length, sent);
+  // The connection is as the https pages left it.
+  assert.deepEqual(connection(device).accounts, [1]);
 });
