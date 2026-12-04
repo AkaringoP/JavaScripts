@@ -151,3 +151,100 @@ test('Help does not open twice', async () => {
   assert.equal(loaded.$$('.pfp-help').length, 1);
   assert.equal(loaded.$$('.pfp-overlay').length, 1);
 });
+
+/**
+ * Lets the test run the Help topics' folds: jsdom has no animations,
+ * so a topic would otherwise fold at once.
+ * @param {!Object} loaded
+ * @return {!Array<!Object>} The folds, in the order they started:
+ *     `keyframes`, `options`, `canceled`, and `finish()`.
+ */
+function holdFolds(loaded) {
+  const folds = [];
+  loaded.window.Element.prototype.animate = function(keyframes, options) {
+    const fold = {
+      keyframes, options, canceled: false, onfinish: null,
+      cancel() {
+        this.canceled = true;
+      },
+      finish() {
+        this.onfinish?.();
+      },
+    };
+    folds.push(fold);
+    return fold;
+  };
+  return folds;
+}
+
+test('a Help topic unfolds and folds smoothly, as our windows come and ' +
+    'go (user request, 2026-12-04)', async () => {
+  const loaded = await listPage();
+  const folds = holdFolds(loaded);
+  const dialog = await openHelp(loaded);
+  const topic = dialog.querySelector('details.pfp-help-section');
+  const body = topic.querySelector('ul');
+  topic.querySelector('summary').click();
+  assert.equal(topic.open, true, 'open at once, to grow');
+  assert.equal(folds.length, 1);
+  assert.deepEqual(
+      [folds[0].keyframes[0].height, folds[0].keyframes[0].opacity],
+      ['0px', 0]);
+  assert.equal(folds[0].options.duration, 200);
+  assert.equal(folds[0].options.easing, 'ease-out');
+  assert.equal(body.style.overflow, 'hidden');
+  folds[0].finish();
+  assert.equal(topic.open, true);
+  assert.equal(body.style.overflow, '');
+  topic.querySelector('summary').click();
+  assert.equal(topic.open, true, 'still open while it shrinks');
+  assert.deepEqual(
+      [folds[1].keyframes[1].height, folds[1].keyframes[1].opacity],
+      ['0px', 0]);
+  assert.equal(folds[1].options.duration, 140);
+  folds[1].finish();
+  assert.equal(topic.open, false);
+});
+
+test('a click while a Help topic folds turns it back', async () => {
+  const loaded = await listPage();
+  const folds = holdFolds(loaded);
+  const dialog = await openHelp(loaded);
+  const topic = dialog.querySelector('details.pfp-help-section');
+  const summary = topic.querySelector('summary');
+  summary.click();
+  folds[0].finish();
+  summary.click();
+  summary.click();
+  assert.equal(folds[1].canceled, true);
+  assert.equal(folds[2].options.duration, 200, 'growing again');
+  folds[2].finish();
+  assert.equal(topic.open, true);
+  // And the other way: a click while it grows folds it.
+  summary.click();
+  summary.click();
+  summary.click();
+  assert.equal(folds[4].canceled, true);
+  assert.equal(folds[5].options.duration, 140);
+  folds[5].finish();
+  assert.equal(topic.open, false);
+});
+
+test('under reduced motion a Help topic folds at once', async () => {
+  const loaded = loadScript({
+    url: LIST_URL,
+    title: 'Page not found | Danbooru',
+    body: danbooruBody(NOT_FOUND),
+    reducedMotion: true,
+  });
+  await pageReady(loaded);
+  await waitFor(() => loaded.$('.pfp-list') !== null);
+  const folds = holdFolds(loaded);
+  const dialog = await openHelp(loaded);
+  const topic = dialog.querySelector('details.pfp-help-section');
+  topic.querySelector('summary').click();
+  assert.equal(topic.open, true);
+  topic.querySelector('summary').click();
+  assert.equal(topic.open, false);
+  assert.equal(folds.length, 0);
+});

@@ -10,13 +10,72 @@ import {
   SAVE_HOTKEY,
 } from '../config';
 import {app} from '../registry';
-import {isOverlayOpen, makeElement} from '../ui/dom';
+import {isOverlayOpen, makeElement, prefersReducedMotion} from '../ui/dom';
 import {hotkeyKeys} from '../ui/keys';
 import {openModal} from '../ui/modal';
 import {makeSettingsPanel} from './settings-panel';
 
 /** The two tabs of Help & Settings. */
 export type HelpTab = 'help' | 'settings';
+
+/** A Help topic's body folded away: what `foldSmoothly` grows it from. */
+const FOLDED: Keyframe = {height: '0px', marginBottom: '0px', opacity: 0};
+
+/**
+ * @param body
+ * @return What a topic's body shows now, mid-fold too.
+ */
+function foldState(body: HTMLElement): Keyframe {
+  const style = getComputedStyle(body);
+  return {
+    height: `${body.getBoundingClientRect().height}px`,
+    marginBottom: style.marginBottom,
+    opacity: style.opacity,
+  };
+}
+
+/**
+ * A Help topic unfolds and folds smoothly (user request, 2026-12-04), as
+ * our windows come and go: its body grows and fades in over 200ms,
+ * slowing to a stop, and shrinks and fades out over 140ms, speeding up;
+ * a click on the way turns it back from where it is. The `<details>`
+ * stays open until the body has shrunk away. Under reduced motion, or
+ * without animations (jsdom), it folds at once, as the browser does.
+ * @param details
+ * @param summary
+ * @param body
+ */
+function foldSmoothly(
+  details: HTMLDetailsElement,
+  summary: HTMLElement,
+  body: HTMLElement,
+): void {
+  let fold: Animation | null = null;
+  let closing = false;
+  summary.addEventListener('click', event => {
+    if (prefersReducedMotion() || typeof body.animate !== 'function') return;
+    event.preventDefault();
+    const from = details.open ? foldState(body) : FOLDED;
+    fold?.cancel();
+    closing = details.open && !closing;
+    details.open = true;
+    const to = closing ? FOLDED : foldState(body);
+    body.style.overflow = 'hidden';
+    const running = body.animate([from, to], {
+      duration: closing ? 140 : 200,
+      easing: closing ? 'ease-in' : 'ease-out',
+      fill: 'forwards',
+    });
+    fold = running;
+    running.onfinish = () => {
+      if (closing) details.open = false;
+      closing = false;
+      fold = null;
+      running.cancel();
+      body.style.removeProperty('overflow');
+    };
+  });
+}
 
 /**
  * The list page's Help & Settings (user request, 2026-12-03), two tabs:
@@ -35,11 +94,16 @@ export async function openHelpDialog({
   if (isOverlayOpen()) return;
   await app.settingsReady;
   const item = (...parts: (Node | string)[]) => makeElement('li', {}, parts);
-  const section = (title: string, items: HTMLElement[]) =>
-    makeElement('details', {className: 'pfp-help-section'}, [
-      makeElement('summary', {text: title}),
-      makeElement('ul', {}, items),
+  const section = (title: string, items: HTMLElement[]) => {
+    const summary = makeElement('summary', {text: title});
+    const body = makeElement('ul', {}, items);
+    const details = makeElement('details', {className: 'pfp-help-section'}, [
+      summary,
+      body,
     ]);
+    foldSmoothly(details, summary, body);
+    return details;
+  };
   const limit = ENTRY_LIMIT.toLocaleString('en');
   const helpPanel = makeElement('div', {className: 'pfp-help'}, [
     makeElement('div', {className: 'pfp-help-topics'}, [
