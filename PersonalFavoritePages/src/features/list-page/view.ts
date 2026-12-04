@@ -87,12 +87,6 @@ export interface PageAction {
   run: () => void;
   /** Offered by an empty list too. */
   whenEmpty?: boolean;
-  /**
-   * The page's main action ("New"): a phone shows it beside the filter,
-   * where Danbooru's subnav is folded into its menu (final review R43).
-   * The others are a tap away in that menu (user request, 2026-12-04).
-   */
-  primary?: boolean;
 }
 
 /**
@@ -114,8 +108,8 @@ function actionButton(action: PageAction, className = ''): HTMLElement {
  * Builds the list page: view settings, selection bar, table, paginator
  * and the drag-to-reorder logic.
  * @param user
- * @param actions The subnav's actions: a phone shows the primary one in
- *     the page too, and an empty list offers some of them.
+ * @param actions The subnav's actions: an empty list offers some of
+ *     them.
  */
 export function createListView(
   user: User,
@@ -230,7 +224,6 @@ export function createListView(
         count,
       ]),
     ]);
-  const primaryAction = actions.find(action => action.primary);
   let filterTimer: ReturnType<typeof setTimeout> | undefined;
   /**
    * The pages in the order shown, kept until the list or the order
@@ -286,28 +279,15 @@ export function createListView(
       className: 'pfp-page-owner',
       text: `Saved by ${user.name}`,
     }),
-    // View settings (user request, 2026-12-04): the filter, with New
-    // beside it on a phone; the order and its direction as chips; then
-    // New and Stale as filter chips. Page actions are in the subnav
-    // (Resolved 32).
+    // View settings (user request, 2026-12-04): the filter; the order
+    // and its direction as chips; then New items and Stale as filter
+    // chips. Page actions are in the subnav (Resolved 32), which a phone
+    // folds into Danbooru's menu: New is not repeated beside the filter
+    // there (user request, 2026-12-04).
     makeElement('div', {className: 'pfp-view-controls'}, [
-      makeElement('div', {className: 'pfp-filter-row'}, [
-        makeElement('span', {className: 'pfp-search'}, [
-          makeIcon('search'),
-          filterInput,
-        ]),
-        primaryAction
-          ? makeElement(
-              'button',
-              {
-                type: 'button',
-                className: 'button-primary pfp-page-new',
-                title: primaryAction.title,
-                onclick: primaryAction.run,
-              },
-              [makeIcon('plus'), primaryAction.text],
-            )
-          : null,
+      makeElement('span', {className: 'pfp-search'}, [
+        makeIcon('search'),
+        filterInput,
       ]),
       makeElement('div', {className: 'pfp-sort-row'}, [
         makeElement('span', {className: 'pfp-sort-chip'}, [

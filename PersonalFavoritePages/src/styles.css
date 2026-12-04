@@ -1363,12 +1363,6 @@ body {
   margin: 0;
 }
 
-/* New beside the filter: shown on a phone only, where Danbooru folds
-   its subnav into the menu (final review R43). */
-.pfp-page .pfp-page-new {
-  display: none;
-}
-
 /* What the day's checks did, until dismissed (final review R42). */
 .pfp-page .pfp-list-notice {
   display: flex;
@@ -1389,8 +1383,8 @@ body {
 
 /* View settings (user request, 2026-12-04): the filter in Danbooru's
    own square box with a magnifier, then chips for the order, its
-   direction and the New and Stale filters, all in one line where the
-   window has room. The chips are Material's filter chips: outlined,
+   direction and the New items and Stale filters, all in one line where
+   the window has room. The chips are Material's filter chips: outlined,
    tinted with a tick when on. */
 .pfp-view-controls {
   display: flex;
@@ -1400,18 +1394,15 @@ body {
   margin: 0 0 1em;
 }
 
-.pfp-filter-row {
-  display: flex;
-  flex: 0 1 30em;
-  gap: var(--pfp-gap);
-  min-width: 0;
-}
-
 :is(.pfp-page, .pfp-popover) .pfp-search {
   position: relative;
   display: block;
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.pfp-page .pfp-view-controls > .pfp-search {
+  flex: 0 1 30em;
 }
 
 :is(.pfp-page, .pfp-popover) .pfp-search .pfp-icon {
@@ -2284,7 +2275,7 @@ body {
     margin: 0 0 12px;
   }
 
-  .pfp-filter-row {
+  .pfp-page .pfp-view-controls > .pfp-search {
     flex: none;
   }
 
@@ -2301,26 +2292,6 @@ body {
 
   .pfp-popover input.pfp-popover-filter {
     min-height: 44px;
-  }
-
-  /* Danbooru's solid blue button, as a pill without its shadow. */
-  .pfp-page .pfp-page-new.button-primary,
-  .pfp-page .pfp-page-new.button-primary:hover {
-    display: inline-flex;
-    flex: none;
-    gap: 6px;
-    min-height: 44px;
-    margin: 0;
-    padding: 0 16px;
-    border-radius: 22px;
-    box-shadow: none;
-    font-weight: bold;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  .pfp-page .pfp-page-new .pfp-icon {
-    width: 18px;
-    height: 18px;
   }
 
   :is(.pfp-page, .pfp-popover) .pfp-view-chip {
@@ -2585,8 +2556,8 @@ body {
     overflow: hidden;
   }
 
-  /* R50: Remove selected and Clear, 44px tall and apart; the filter as
-     tall as New beside it. */
+  /* R50: Remove selected and Clear, 44px tall and apart; the filter
+     44px tall too, as the panel's is. */
   .pfp-page .pfp-bulk-actions button {
     min-height: 44px;
   }

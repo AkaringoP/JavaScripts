@@ -81,7 +81,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 - The bookmark, the list button and the **Favorite Pages** link sit together in Danbooru's menu.
 - The list button slides the panel in from the right. Swipe it back to the right, or press **Back**, to close it.
 - The list page turns into cards: a round tick on the left, `⋯` (with Edit and Remove) and the `≡` handle on the right, and a **Memo** button that unfolds the memo in a box under the card. The watch bell sits just before `⋯`. A long address shows in two lines; **Edit** shows it whole.
-- **New** sits beside the filter. **Export**, **Import** and **Help & Settings** are in Danbooru's menu (`☰`), with New, under **Favorite Pages**. An empty list offers **New** and **Import**.
+- **New**, **Export**, **Import** and **Help & Settings** are in Danbooru's menu (`☰`), under **Favorite Pages**. An empty list offers **New** and **Import**.
 
 ## Other devices and backups
 

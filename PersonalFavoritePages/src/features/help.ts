@@ -219,7 +219,7 @@ export async function openHelpDialog({
             'file, drop it on this page, or paste the text. A preview ' +
             'shows what would change before you Apply.',
         ),
-        item("On a phone, Export and Import are in Danbooru's menu (☰)."),
+        item("On a phone, New, Export and Import are in Danbooru's menu (☰)."),
         item(
           'Your own Backup merges (the newer change wins), watches ' +
             'included; any other file only adds pages.',

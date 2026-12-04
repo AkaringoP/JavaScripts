@@ -123,22 +123,18 @@ test('the subnav gets the list actions and Help & Settings opens',
   await waitFor(() => pfp.$('#pfp-dialog'));
 });
 
-test('New sits beside the filter; the other actions stay in the subnav',
-    async () => {
-      // User request, 2026-12-04: Export, Import and Help & Settings
-      // are in Danbooru's menu on a phone anyway.
-      const pfp = await openList(many(1));
-      const actions = ['New', 'Export', 'Import', 'Help & Settings'];
-      const inPage = pfp.$$('.pfp-page button')
-          .filter((button) => actions.includes(button.textContent));
-      assert.deepEqual(inPage.map((button) => button.textContent), ['New']);
-      const row = pfp.$('.pfp-filter-row');
-      assert.ok(row.contains(pfp.$('#pfp-filter')));
-      assert.ok(row.contains(inPage[0]));
-      assert.equal(pfp.$('#pfp-dialog'), null);
-      inPage[0].click();
-      await waitFor(() => pfp.$('#pfp-dialog'));
-    });
+test('a list with pages leaves every action to the subnav', async () => {
+  // User requests, 2026-12-04: Export, Import and Help & Settings are
+  // in Danbooru's menu on a phone anyway, and so is New, which no longer
+  // sits beside the filter there.
+  const pfp = await openList(many(1));
+  const actions = ['New', 'Export', 'Import', 'Help & Settings'];
+  assert.deepEqual(pfp.$$('.pfp-page button')
+      .filter((button) => actions.includes(button.textContent)), []);
+  assert.deepEqual(
+      pfp.$$('#subnav-menu .pfp-subnav-action').map((a) => a.textContent),
+      actions);
+});
 
 test('the view settings name their controls and show the order as a chip',
     async () => {
