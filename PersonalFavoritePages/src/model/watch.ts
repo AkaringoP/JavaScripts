@@ -91,19 +91,25 @@ function metatagsOf(query: string): {name: string; value: string}[] {
 /**
  * @param query A post search.
  * @return What its order metatags make of it, or null when it stays
- *     newest first.
+ *     newest first. The order says which terms to leave out to watch the
+ *     search (user request, 2026-12-04): without them Danbooru lists it
+ *     newest first (PostQueryBuilder#posts, danbooru/danbooru bbd9f40).
  */
 function postOrderProblem(query: string): string | null {
+  const orders: string[] = [];
   for (const {name, value} of metatagsOf(query)) {
     if (name === 'random') return WATCH_PROBLEMS.random;
     if (
       POST_ORDER_METATAGS.includes(name) &&
       (name !== 'order' || value.toLowerCase() !== 'id_desc')
     ) {
-      return WATCH_PROBLEMS.order;
+      orders.push(`${name}:${value}`);
     }
   }
-  return null;
+  return orders.length
+    ? `${WATCH_PROBLEMS.order} To watch its new posts, save this search ` +
+        `without ${orders.join(' and ')}.`
+    : null;
 }
 
 /**
@@ -122,7 +128,8 @@ function watchedTagOf(url: string): string {
  * search or a list in WATCHABLE_LISTS, newest first, or a tag's wiki or
  * artist page.
  * @param url A stored address.
- * @return Null when it can be watched; otherwise one of WATCH_PROBLEMS.
+ * @return Null when it can be watched; otherwise one of WATCH_PROBLEMS,
+ *     the order's with what to leave out to watch the page.
  */
 export function watchProblem(url: string): string | null {
   const type = classify(url);
@@ -140,7 +147,12 @@ export function watchProblem(url: string): string | null {
   const orders = WATCHABLE_LISTS.get(path);
   if (!orders) return WATCH_PROBLEMS.notById;
   const order = params.get('search[order]');
-  if (order && !orders.includes(order)) return WATCH_PROBLEMS.order;
+  if (order && !orders.includes(order)) {
+    return (
+      `${WATCH_PROBLEMS.order} To watch its new items, save this list ` +
+      'without its order.'
+    );
+  }
   if (path === '/comments') {
     // Danbooru's HTML lists comments by post unless asked for them by
     // comment or searched; its JSON always lists them by comment.

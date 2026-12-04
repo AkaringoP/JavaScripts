@@ -153,7 +153,8 @@ test('rows that can be watched get a bell; others say why or have none',
       assert.deepEqual(look('Wiki'), ['false', null, 'Watch for new posts']);
       assert.deepEqual(look('Artist'), ['false', null, 'Watch for new posts']);
       assert.deepEqual(look('By score'), [null, 'true',
-        'Cannot be watched: Only the newest-first order can be watched.']);
+        'Cannot be watched: Only the newest-first order can be watched. ' +
+        'To watch its new posts, save this search without order:score.']);
       assert.deepEqual(look('Help wiki'), [null, 'true',
         'Cannot be watched: This wiki page is not about a tag.']);
       assert.deepEqual(look('Topic list'), [null, 'true',
@@ -176,7 +177,13 @@ test('a bell that says why shows the reason and changes nothing',
       ]);
       const pfp = await openList(indexedDB);
       bellOf(pfp, 'By score').click();
-      assert.equal(toast(pfp), 'Only the newest-first order can be watched.');
+      assert.equal(toast(pfp), 'Only the newest-first order can be ' +
+          'watched. To watch its new posts, save this search without ' +
+          'order:score.');
+      assert.equal(bellOf(pfp, 'By score').getAttribute('aria-label'),
+          'Cannot watch "By score": Only the newest-first order can be ' +
+          'watched. To watch its new posts, save this search without ' +
+          'order:score.');
       await settle();
       assert.deepEqual(pfp.requests, []);
       assert.equal((await recordOf(pfp, 'seed-0000')).watch, undefined);
@@ -658,7 +665,8 @@ test('the edit dialog says when an edit stops a watch', async () => {
   assert.deepEqual(note(), []);
   type(pfp, url, '/posts?tags=a+order:score');
   assert.deepEqual(note(), ['Updating stops watching it for new posts: ' +
-      'Only the newest-first order can be watched.']);
+      'Only the newest-first order can be watched. To watch its new posts, ' +
+      'save this search without order:score.']);
   type(pfp, url, '/posts?tags=a+b');
   assert.deepEqual(note(), [], 'still watchable');
   type(pfp, url, '/posts?tags=a+random:5');

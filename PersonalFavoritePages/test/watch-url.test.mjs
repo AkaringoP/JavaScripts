@@ -13,6 +13,14 @@ const PROBLEMS = pfp.probe('WATCH_PROBLEMS');
 const at = (path) => SITE + path;
 after(() => pfp.close());
 
+/** Why a list cannot be watched, as `watchProblem` says it. */
+function listReason(why) {
+  return why === 'order' ?
+    `${PROBLEMS.order} To watch its new items, save this list without its ` +
+      'order.' :
+    PROBLEMS[why];
+}
+
 /** The stored form of an address, as saving makes it. */
 function stored(path) {
   const checked = pfp.probe('sanitizeUrl')(at(path));
@@ -55,8 +63,33 @@ test('post searches can be watched unless their order changes', () => {
     ['/posts?tags=touhou&random=yes', 'random'],
     ['/posts?md5=0123456789abcdef0123456789abcdef', 'single'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.ok(problem(stored(path)).startsWith(PROBLEMS[why]), path);
   }
+});
+
+test('an order says what to leave out to watch the search (user request, ' +
+    '2026-12-04)', () => {
+  for (const [path, without] of [
+    ['/posts?tags=user:AkaringoP+order:change+-status:banned',
+      'order:change'],
+    ['/posts?tags=user:AkaringoP+order:score+age:<1w', 'order:score'],
+    ['/posts?tags=Ordpool:5', 'ordpool:5'],
+    ['/posts?tags=ordfav:someone+order:score',
+      'ordfav:someone and order:score'],
+    ['/posts?tags=user:"a+b"order:score', 'order:score'],
+  ]) {
+    assert.equal(problem(stored(path)),
+        'Only the newest-first order can be watched. To watch its new ' +
+        `posts, save this search without ${without}.`, path);
+  }
+  assert.equal(problem(stored('/posts?tags=a+order:score+random:5')),
+      PROBLEMS.random, 'leaving the order out would not do');
+  assert.equal(
+      problem(stored('/bulk_update_requests?search[order]=id_asc')),
+      'Only the newest-first order can be watched. To watch its new ' +
+      'items, save this list without its order.');
+  assert.equal(problem(stored('/posts?tags=a+order:id_desc')), null,
+      'newest first already');
 });
 
 test('lists Danbooru orders by id can be watched, with their orders', () => {
@@ -107,7 +140,7 @@ test('lists Danbooru orders by id can be watched, with their orders', () => {
     ['/users?name=albert', 'single'],
     ['/users?search[current_user_first]=true', 'selfFirst'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.equal(problem(stored(path)), listReason(why), path);
   }
 });
 
@@ -127,7 +160,7 @@ test('comments only when Danbooru lists them by comment', () => {
     ['/comments?search[post_tags_match]=touhou&group_by=post', 'byPost'],
     ['/comments?group_by=comment&search[order]=score_desc', 'order'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.equal(problem(stored(path)), listReason(why), path);
   }
 });
 
