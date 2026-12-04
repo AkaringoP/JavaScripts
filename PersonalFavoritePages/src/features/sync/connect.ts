@@ -155,10 +155,14 @@ export async function connectAccount(
     else forgetLocalKey();
     await forgetSyncState(user.id).catch(() => {});
     if (beforeState.syncedAt) {
-      const {syncedAt, hash, error, retryAt} = beforeState;
-      await finishSync(user.id, {syncedAt, hash, error, retryAt}).catch(
-        () => {},
-      );
+      const {syncedAt, hash, error, fails, retryAt} = beforeState;
+      await finishSync(user.id, {
+        syncedAt,
+        hash,
+        error,
+        fails,
+        retryAt,
+      }).catch(() => {});
     }
     if (made) {
       await deleteGist(connection.token, made.dataGistId).catch(() => {});

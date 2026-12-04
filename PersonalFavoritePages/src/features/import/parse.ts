@@ -15,13 +15,14 @@ import {
   IMPORT_MAX_URL,
   IMPORT_MAX_VALUES,
   IMPORT_NAME_MAX,
-  IMPORT_TEXT_FACTOR,
-  MEMO_MAX,
-  TITLE_MAX,
-  UNSAFE_TEXT,
 } from '../../config';
 import {isPlainObject} from '../../model/json';
-import {clampMemo, clampText, fallbackTitle} from '../../model/title';
+import {
+  cleanMemo,
+  cleanText,
+  cleanTitle,
+  fallbackTitle,
+} from '../../model/title';
 import {SanitizedUrl, sanitizeUrl} from '../../model/url';
 import type {User} from '../../model/user';
 
@@ -64,28 +65,6 @@ export type ParsedImport =
 
 /** A file that was read: what the preview and Apply work from. */
 export type ReadImport = Extract<ParsedImport, {ok: true}>;
-
-/**
- * Imported text, made safe to keep and show: no hidden or direction-
- * changing characters, single-line where it must be, within its limit.
- * @param value
- * @param max
- * @param multiline Keeps newlines and tabs (memos).
- */
-export function cleanImportedText(
-  value: string,
-  max: number,
-  multiline: boolean,
-): string {
-  // Only as much as could ever be kept is read (IMPORT_TEXT_FACTOR).
-  const text = value
-    .slice(0, max * IMPORT_TEXT_FACTOR)
-    .replace(UNSAFE_TEXT, '');
-  // A memo keeps its lines and one space at its end, as saving does.
-  return multiline
-    ? clampMemo(text.replace(/\r\n?/g, '\n'), max)
-    : clampText(text.replace(/\s+/g, ' '), max);
-}
 
 /**
  * Counts the values in JSON text without parsing it: each value after
@@ -156,19 +135,12 @@ export function readImportedPage(
   const checked = sanitizeUrl(raw.url);
   if (!checked.ok) return {ok: false, reason: checked.reason};
   // The checks above leave only a string or nothing in title and memo.
+  // Cleaned as saving cleans them (cleanText), so a record reads the same
+  // from a file as it is kept.
   const page = {
     url: checked.url,
-    title:
-      cleanImportedText(
-        (raw.title as string | undefined) || '',
-        TITLE_MAX,
-        false,
-      ) || fallbackTitle(checked.url),
-    memo: cleanImportedText(
-      (raw.memo as string | undefined) || '',
-      MEMO_MAX,
-      true,
-    ),
+    title: cleanTitle(raw.title) || fallbackTitle(checked.url),
+    memo: cleanMemo(raw.memo),
   };
   if (mode === 'add') {
     // Removals in another account's file mean nothing here.
@@ -217,8 +189,13 @@ export function readImportedPage(
  * export) can only add pages, so it can never change or remove one.
  * @param text
  * @param user
+ * @param now No time in the file is read as later than this.
  */
-export function parseImport(text: string, user: User): ParsedImport {
+export function parseImport(
+  text: string,
+  user: User,
+  now = Date.now(),
+): ParsedImport {
   const fail = (error: string): ParsedImport => ({ok: false, error});
   if (typeof text !== 'string' || !text.trim()) {
     return fail('Nothing to import.');
@@ -261,7 +238,6 @@ export function parseImport(text: string, user: User): ParsedImport {
   }
   const mode =
     data.kind === 'sync' && data.user_id === user.id ? 'sync' : 'add';
-  const now = Date.now();
   const pages = [];
   const invalid: Record<string, number> = {};
   const seen = new Set();
@@ -286,7 +262,7 @@ export function parseImport(text: string, user: User): ParsedImport {
   }
   const userName =
     typeof data.user_name === 'string'
-      ? cleanImportedText(data.user_name, IMPORT_NAME_MAX, false)
+      ? cleanText(data.user_name, IMPORT_NAME_MAX, false)
       : '';
   // The entries are the ones `mode` asked readImportedPage for.
   return {ok: true, mode, userName, pages, invalid} as ParsedImport;

@@ -6,7 +6,8 @@
 //   list changes (pageWriteListeners). One tab at a time per account
 //   (claimSync); a tab that finds another syncing tries again shortly.
 // - Read, merge here, then write only when the list here differs from the
-//   file. Gist writes cannot be conditional (E.0), so two devices writing
+//   file, both read as an import reads them (sameAsFile). Gist writes
+//   cannot be conditional (E.0), so two devices writing
 //   at once can lose one's write from the file; the device keeps its
 //   list, finds the file without its change at its next sync, and writes
 //   again. Nothing is lost, only late.
@@ -15,6 +16,7 @@
 //   the sync stops with the reason.
 import {FULL_ERROR, LOG_PREFIX, SYNC_TOMBSTONE_TTL_MS} from '../../config';
 import {
+  SYNC_BACKOFF_MAX_MS,
   SYNC_BUSY_RETRIES,
   SYNC_BUSY_RETRY_MS,
   SYNC_DEBOUNCE_MS,
@@ -30,10 +32,15 @@ import {
   listAllRecords,
   purgeTombstones,
 } from '../../storage/pages';
-import {claimSync, finishSync, type SyncState} from '../../storage/settings';
+import {
+  claimSync,
+  finishSync,
+  readSyncState,
+  type SyncState,
+} from '../../storage/settings';
 import {exportData} from '../export';
 import {applyImport} from '../import/apply';
-import {parseImport} from '../import/parse';
+import {parseImport, readImportedPage, type SyncEntry} from '../import/parse';
 import {SyncFileError, dataFileName, digest, seal, unseal} from './cipher';
 import {syncTokenFor} from './connection';
 import {GitHubError} from './github';
@@ -86,16 +93,56 @@ class SyncStop extends Error {
   }
 }
 
-/** @return The account's list as its export, and the hash of its pages. */
-async function localList(user: User): Promise<{text: string; hash: string}> {
+/**
+ * @return The account's list as its export: the text, its pages, and
+ *     their hash.
+ */
+async function localList(
+  user: User,
+): Promise<{text: string; pages: unknown[]; hash: string}> {
   const data = exportData(user, await listAllRecords(user.id), {
     kind: 'sync',
     includeMemos: true,
   });
   return {
     text: JSON.stringify(data),
+    pages: data.pages,
     hash: await digest(JSON.stringify(data.pages)),
   };
+}
+
+/**
+ * Whether the list here and the file hold the same records, both as an
+ * import reads them. Comparing the texts would not do: what a file gives
+ * is cleaned on the way in (text, times, addresses, by rules that change
+ * between versions), so a record kept from before a rule would differ
+ * from its own copy in the file for ever, and every device would write
+ * its own form in turn. Read the same way, two forms of one record are
+ * equal, and what this version cannot read is left in the file alone.
+ * @param pages The list here, as its export's pages.
+ * @param file The file's entries, as parseImport gave them.
+ * @param now The time the file was read with.
+ */
+function sameAsFile(pages: unknown[], file: SyncEntry[], now: number): boolean {
+  const text = (entries: SyncEntry[]) =>
+    JSON.stringify(
+      [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    );
+  const here = pages.flatMap(raw => {
+    const read = readImportedPage(raw, 'sync', now);
+    // Sync mode gives whole entries.
+    return read.ok && read.page ? [read.page as SyncEntry] : [];
+  });
+  return text(here) === text(file);
+}
+
+/**
+ * @param fails Syncs that failed in a row, one at least.
+ * @return How long the next waits: SYNC_RETRY_MS, twice as long after
+ *     each further failure, up to SYNC_BACKOFF_MAX_MS.
+ */
+function retryDelay(fails: number): number {
+  return Math.min(SYNC_RETRY_MS * 2 ** (fails - 1), SYNC_BACKOFF_MAX_MS);
 }
 
 /**
@@ -114,9 +161,15 @@ export function isSyncDue(
   if (reason === 'now') return true;
   if (WAITS_FOR_USER.has(state.error)) return false;
   const changed = hash !== state.hash;
-  if (reason === 'change') return changed;
   // A time ahead of now (a clock set back) holds nothing up.
   const since = state.triedAt <= now ? now - state.triedAt : Infinity;
+  // After a failure every sync but the user's own waits, longer each
+  // time: one that keeps failing must not keep trying (a change to the
+  // list, its own merge among them, would call the next at once).
+  if (state.fails > 0) {
+    return (reason === 'open' || changed) && since >= retryDelay(state.fails);
+  }
+  if (reason === 'change') return changed;
   return since >= SYNC_INTERVAL_MS || (changed && since >= SYNC_RETRY_MS);
 }
 
@@ -194,13 +247,15 @@ async function syncClaimed(
   );
   const {place} = read;
   let counts: Record<string, number> = {};
-  let fileHash = '';
+  const now = Date.now();
+  let file: SyncEntry[] | null = null;
   if (read.text !== null) {
     const text = await unseal(place.key, user.id, read.text);
-    const parsed = parseImport(text, user);
+    const parsed = parseImport(text, user, now);
     if (!parsed.ok || parsed.mode !== 'sync') {
       throw new SyncStop('unreadable');
     }
+    file = parsed.pages;
     // Away longer than removals are kept: the file may lack pages removed
     // elsewhere whose tombstones are gone, and merging would bring them
     // back. The user chooses.
@@ -231,15 +286,14 @@ async function syncClaimed(
     if ((counts.added ?? 0) + (counts.updated ?? 0) + (counts.removed ?? 0)) {
       notifyPagesChanged();
     }
-    fileHash = await digest(
-      JSON.stringify((JSON.parse(text) as {pages: unknown}).pages),
-    );
   }
   // Every synced device purges at the same age before it writes, so none
   // writes back what another purged.
   await purgeTombstones(user.id, SYNC_TOMBSTONE_TTL_MS);
   const local = await localList(user);
-  if (local.hash === fileHash) return {wrote: false, counts, hash: local.hash};
+  if (file && sameAsFile(local.pages, file, now)) {
+    return {wrote: false, counts, hash: local.hash};
+  }
   await place.store.write(await seal(place.key, user.id, local.text));
   return {wrote: true, counts, hash: local.hash};
 }
@@ -299,7 +353,8 @@ export async function syncAccount(
  * comes back into view or out of the back-forward cache (a phone keeps
  * tabs for days; isSyncDue keeps both to the same schedule), then one
  * after each change to the list, once it has been quiet SYNC_DEBOUNCE_MS.
- * A sync another tab is running is tried again a little later.
+ * A sync another tab is running is tried again a little later, and one
+ * that failed once its wait is over (retryDelay, or GitHub's own).
  * @param user
  * @return Stops following the changes (for tests).
  */
@@ -323,6 +378,18 @@ export function startSync(user: User): () => void {
         retry = window.setTimeout(
           () => run(reason, tries + 1),
           SYNC_BUSY_RETRY_MS,
+        );
+      }
+      if (outcome?.state === 'failed' && !WAITS_FOR_USER.has(outcome.error)) {
+        const state = await readSyncState(user.id);
+        const at = Math.max(
+          state.retryAt,
+          state.triedAt + retryDelay(Math.max(1, state.fails)),
+        );
+        window.clearTimeout(retry);
+        retry = window.setTimeout(
+          () => run('open', 0),
+          Math.min(Math.max(0, at - Date.now()), SYNC_BACKOFF_MAX_MS),
         );
       }
     });

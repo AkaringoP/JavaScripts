@@ -311,13 +311,17 @@ test('Sync: a file without the field keeps this device\'s switch',
 
 test('Sync: the same page saved on two devices keeps the newer switch',
     async () => {
-      const {record, records} = await syncOver({watch: true},
+      // Different ids, same URL: the record changed last stays.
+      const {record, records, state} = await syncOver({watch: true},
           [entry({id: 'page-0002', createdAt: BASE_TIME + 1,
             updatedAt: BASE_TIME + 5, memo: 'from the file'})]);
       assert.equal(records.length, 1);
-      assert.equal(record.id, 'page-0001');
+      assert.equal(record.id, 'page-0002');
       assert.equal(record.memo, 'from the file');
       assert.equal(record.watch, true, 'the file has no field: kept');
+      assert.deepEqual(state, {id: 'page-0002', userId: 1,
+        check: {checkedAt: 1}, watch: {seenId: 7}},
+      'this device\'s starting point goes with the page to its new id');
     });
 
 test('Sync: a removal, or an address that cannot be watched, is never ' +
@@ -494,8 +498,9 @@ test('the v1.x release and this one read each other\'s files', async () => {
   assert.match(await pasteImport(other, share), /Added 3 pages\./);
   assert.deepEqual((await oldRecords(shared)).map((r) => [r.title, r.memo]),
       [['Help', ''], ['Touhou', 'weekly'], ['Pool', '']]);
-  // Its own Sync file, with no switch, back here: newer, so it updates
-  // the pages, and the watch and its starting point stay.
+  // Its own Sync file, with no switch, back here: newer, so its records
+  // take the place of the ones here (under their own ids), and the watch
+  // and its starting point stay with the page.
   const back = await copyExport(other, 'sync');
   assert.equal('watch' in JSON.parse(back).pages[0], false);
   other.close();
@@ -503,9 +508,11 @@ test('the v1.x release and this one read each other\'s files', async () => {
       /Imported: 0 new, 3 updated, 0 removed\./);
   const after = await storedRecords(pfp);
   assert.equal(after.length, 3);
-  assert.deepEqual(after.filter((record) => record.watch)
-      .map((record) => [record.id, record.url]), [[watched.id, SEARCH]]);
-  assert.deepEqual((await stateOf(pfp, watched.id)).watch,
+  const stillWatched = after.filter((record) => record.watch);
+  assert.deepEqual(stillWatched.map((record) => record.url), [SEARCH]);
+  assert.notEqual(stillWatched[0].id, watched.id);
+  assert.deepEqual((await stateOf(pfp, stillWatched[0].id)).watch,
       {seenId: 7, topId: 9, checkedAt: now});
+  assert.equal(await stateOf(pfp, watched.id), null);
   pfp.close();
 });

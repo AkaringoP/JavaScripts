@@ -275,3 +275,177 @@ test('a v2.3.0 Backup is read as this account\'s, and this build writes ' +
   assert.deepEqual(mine.pages, V23.pages);
   assert.equal(mine.schema_version, V23.schema_version);
 });
+
+/** Syncs the devices in turn, a few rounds. @return Whether any wrote. */
+async function rounds(devices, count = 3) {
+  const wrote = [];
+  for (let i = 0; i < count; i++) {
+    for (const device of devices) wrote.push((await sync(device)).wrote);
+  }
+  return wrote.some(Boolean);
+}
+
+/** A record's fields changed in place, as an older version stored them. */
+async function rewrite(pfp, id, change) {
+  await pfp.probe('withStore')('pages', 'readwrite', async (store) => {
+    const record = await pfp.probe('requestToPromise')(store.get(id));
+    await pfp.probe('requestToPromise')(store.put({...record, ...change}));
+  });
+}
+
+test('an edit that changes nothing is no change: nothing is sent', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  const b = open(github, browser());
+  const [page] = await seed(a, [{url: '/posts?tags=x', title: 'X'}]);
+  await connect(a);
+  await sync(a);
+  await connect(b);
+  assert.equal(await rounds([b, a], 1), false);
+  // Update pressed with nothing changed.
+  const stored = await a.probe('updatePage')(1, page.id,
+      {url: page.url, title: page.title, memo: page.memo});
+  assert.equal(stored.updatedAt, page.updatedAt);
+  assert.equal(await rounds([a, b]), false);
+});
+
+test('a record stamped without a change settles in one round', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  const b = open(github, browser());
+  const [page] = await seed(a, [{url: '/posts?tags=x', title: 'X'}]);
+  await connect(a);
+  await sync(a);
+  await connect(b);
+  await sync(b);
+  // What an edit that changed nothing left behind before v2.4: a newer
+  // time on one device, the same content on both.
+  await rewrite(a, page.id, {updatedAt: page.updatedAt + 5});
+  assert.equal((await sync(a)).wrote, true);
+  assert.equal((await sync(b)).wrote, false, 'it takes the time');
+  assert.equal((await storedRecords(b))[0].updatedAt, page.updatedAt + 5);
+  assert.equal(await rounds([a, b]), false);
+});
+
+test('text kept from before it was cleaned settles without a rewrite',
+    async () => {
+      const github = new FakeGitHub();
+      const a = open(github, browser());
+      const b = open(github, browser());
+      // As v2.3 stored them: a full-width space, a run of spaces and a
+      // control character in the title, old Mac line ends in the memo.
+      const untidy = 'Touhou　Project  \u0007x';
+      await seed(a, [{url: '/posts?tags=y', title: untidy,
+        memo: 'one\rtwo  '}]);
+      await connect(a);
+      await sync(a);
+      await connect(b);
+      assert.equal(await rounds([b, a]), false,
+          'the same record to both: neither writes its own form');
+      assert.deepEqual((await storedRecords(a)).map((r) => [r.title, r.memo]),
+          [[untidy, 'one\rtwo  ']], 'kept as it was');
+      assert.deepEqual((await storedRecords(b)).map((r) => [r.title, r.memo]),
+          [['Touhou Project x', 'one\ntwo ']]);
+    });
+
+test('saving cleans text as an import does', async () => {
+  const pfp = open(new FakeGitHub(), browser());
+  const saved = await pfp.probe('savePage')(1, {
+    url: `${SITE}/posts?tags=y`, title: ' Touhou　Project  ‮x\n',
+    memo: '  one\r\ntwo  \u0000'});
+  assert.deepEqual([saved.title, saved.memo],
+      ['Touhou Project x', 'one\ntwo ']);
+  const edited = await pfp.probe('updatePage')(1, saved.id,
+      {title: 'a \t b', memo: 'm‮'});
+  assert.deepEqual([edited.title, edited.memo], ['a b', 'm']);
+  // Cut text ends clean too: what was cleaned once comes out the same.
+  const clean = pfp.probe('cleanText');
+  const cut = clean(`${'x'.repeat(299)} y`, 300, false);
+  assert.equal(cut, 'x'.repeat(299));
+  assert.equal(clean(cut, 300, false), cut);
+  const exported = JSON.stringify(pfp.probe('exportData')(USER,
+      await pfp.probe('listAllRecords')(1), {kind: 'sync'}));
+  const [entry] = pfp.probe('parseImport')(exported, USER).pages;
+  assert.deepEqual([entry.title, entry.memo], [edited.title, edited.memo]);
+});
+
+test('a removal a device never had the page of is kept and passed on',
+    async () => {
+      const github = new FakeGitHub();
+      const a = open(github, browser());
+      const b = open(github, browser());
+      const c = open(github, browser());
+      const page = {id: 'page-on-two-devices', url: '/posts?tags=gone',
+        title: 'Gone'};
+      await seed(a, [{url: '/posts?tags=kept'}, page]);
+      await seed(c, [page]);
+      await connect(a);
+      await sync(a);
+      // A removes it; B, new, takes the list in and is the next to write.
+      await a.probe('deletePage')(1, page.id);
+      await sync(a);
+      await connect(b);
+      await sync(b);
+      assert.equal((await storedRecords(b)).length, 2,
+          'the removal is here too');
+      assert.equal(await rounds([b, a]), false);
+      await b.probe('savePage')(1, {url: `${SITE}/posts?tags=new`,
+        title: 'New'});
+      assert.equal((await sync(b)).wrote, true);
+      // C still has the page: B's file removes it there.
+      await connect(c);
+      await sync(c);
+      assert.deepEqual(await active(c), ['kept', 'new']);
+      assert.equal(await rounds([a, b, c]), false);
+      assert.deepEqual(await active(a), ['kept', 'new']);
+    });
+
+test('a page moved onto an address that another device saved later goes ' +
+    'back to its own', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  const b = open(github, browser());
+  const [moved] = await seed(a, [{url: '/posts?tags=p', title: 'P'}]);
+  await connect(a);
+  await sync(a);
+  await connect(b);
+  await sync(b);
+  await a.probe('updatePage')(1, moved.id, {url: `${SITE}/posts?tags=q`});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await b.probe('savePage')(1, {url: `${SITE}/posts?tags=q`, title: 'Q'});
+  await sync(a);
+  await sync(b);
+  // Neither device used to take the other's record: each wrote its own
+  // list at every sync, for good.
+  assert.equal(await rounds([a, b]), false);
+  // The address is the page's that was saved last; the moved page is
+  // not lost for it, it is where the other device still had it.
+  const pages = async (pfp) => (await storedRecords(pfp)).map((r) =>
+    [r.url.replace(`${SITE}/posts?tags=`, ''), r.title]).sort();
+  assert.deepEqual(await pages(a), [['p', 'P'], ['q', 'Q']]);
+  assert.deepEqual(await pages(b), [['p', 'P'], ['q', 'Q']]);
+  assert.deepEqual((await storedRecords(a)).map((r) => r.id).sort(),
+      (await storedRecords(b)).map((r) => r.id).sort());
+});
+
+test('a page moved onto an address after another device saved it there ' +
+    'takes the address', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  const b = open(github, browser());
+  const [moved] = await seed(a, [{url: '/posts?tags=p', title: 'P'}]);
+  await connect(a);
+  await sync(a);
+  await connect(b);
+  await sync(b);
+  await b.probe('savePage')(1, {url: `${SITE}/posts?tags=q`, title: 'Q'});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await a.probe('updatePage')(1, moved.id, {url: `${SITE}/posts?tags=q`});
+  await sync(a);
+  await sync(b);
+  assert.equal(await rounds([a, b]), false);
+  for (const device of [a, b]) {
+    assert.deepEqual((await storedRecords(device)).map((r) =>
+      [r.id, r.url, r.title]), [[moved.id, `${SITE}/posts?tags=q`, 'P']]);
+  }
+});

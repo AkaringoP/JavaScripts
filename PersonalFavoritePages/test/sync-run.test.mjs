@@ -311,29 +311,57 @@ test('a rate limit waits until GitHub says', async () => {
       {state: 'skipped', why: 'not due'});
 });
 
-test('a network failure is tried again later', async () => {
-  const github = new FakeGitHub();
-  const device = open(github, browser(), {github: () => {
-    throw new Error('offline');
-  }});
-  await seed(device, [{url: '/posts?tags=a'}]);
-  device.probe('saveLocalKey')({keyId: 'aaaaaaaaaaaaaaaa',
-    secret: Buffer.alloc(32, 1).toString('base64'), keyGistId: 'g1',
-    dataGistId: 'g2', etag: ''});
-  device.probe('saveConnection')({token: TOKEN, accounts: [1]});
-  assert.deepEqual(await sync(device), {state: 'failed', error: 'network'});
-  const state = plain(await device.probe('readSyncState')(1));
-  assert.equal(state.claimedAt, 0);
-  assert.equal(state.hash, '');
-  // The list changed since the last sync: a change tries again.
-  assert.equal((await sync(device, 'change')).error, 'network');
-});
+test('a failed sync is tried again later, a little longer each time',
+    async () => {
+      const github = new FakeGitHub();
+      let offline = false;
+      const device = open({handle: (request) => {
+        if (offline) throw new Error('offline');
+        return github.handle(request);
+      }}, browser());
+      await seed(device, [{url: '/posts?tags=a'}]);
+      await connect(device);
+      await sync(device);
+      const state = async () => plain(await device.probe('readSyncState')(1));
+      const synced = (await state()).hash;
+      offline = true;
+      await device.probe('savePage')(1, {url: `${SITE}/posts?tags=b`,
+        title: 'B'});
+      assert.deepEqual(await sync(device), {state: 'failed', error: 'network'});
+      assert.deepEqual([(await state()).claimedAt, (await state()).fails,
+        (await state()).hash], [0, 1, synced]);
+      // The list changed, but the last try failed a moment ago: it waits.
+      const notDue = {state: 'skipped', why: 'not due'};
+      assert.deepEqual(await sync(device, 'change'), notDue);
+      assert.deepEqual(await sync(device, 'open'), notDue);
+      // The user's own try goes at once.
+      assert.equal((await sync(device, 'now')).error, 'network');
+      assert.equal((await state()).fails, 2);
+      // After two failures the wait is two minutes, not one.
+      const failedAt = Date.now();
+      const later = (ms) => {
+        device.window.Date.now = () => failedAt + ms;
+      };
+      later(61_000);
+      assert.deepEqual(await sync(device, 'open'), notDue);
+      later(121_000);
+      assert.equal((await sync(device, 'open')).error, 'network');
+      assert.equal((await state()).fails, 3);
+      // Back on line, its wait over: the change goes, and the count starts
+      // again.
+      offline = false;
+      later(121_000 + 239_000);
+      assert.deepEqual(await sync(device, 'change'), notDue);
+      later(121_000 + 241_000);
+      assert.equal((await sync(device, 'change')).wrote, true);
+      assert.equal((await state()).fails, 0);
+    });
 
 test('when a sync is due', async () => {
   const {probe} = open(new FakeGitHub(), browser());
   const due = (state, reason, hash = 'h', now = 10_000_000) =>
     probe('isSyncDue')({claimedAt: 0, triedAt: 0, syncedAt: 0, hash: 'h',
-      error: '', retryAt: 0, ...state}, reason, hash, now);
+      error: '', fails: 0, retryAt: 0, ...state}, reason, hash, now);
   const now = 10_000_000;
   // Opening a page: every five minutes, or a minute after a change.
   assert.equal(due({triedAt: now - 299_000}, 'open'), false);
@@ -351,7 +379,20 @@ test('when a sync is due', async () => {
     assert.equal(due({error}, 'change', 'new'), false, error);
     assert.equal(due({error}, 'now'), true, error);
   }
-  assert.equal(due({error: 'network'}, 'change', 'new'), true);
+  // After a failure every sync but the user's own waits: a minute, then
+  // twice as long each time, an hour at most.
+  const failed = (fails, ago) =>
+    ({error: 'network', fails, triedAt: now - ago});
+  assert.equal(due(failed(1, 59_000), 'change', 'new'), false);
+  assert.equal(due(failed(1, 60_000), 'change', 'new'), true);
+  assert.equal(due(failed(1, 60_000), 'change', 'h'), false,
+      'nothing here to send');
+  assert.equal(due(failed(1, 60_000), 'open'), true);
+  assert.equal(due(failed(3, 239_000), 'open', 'new'), false);
+  assert.equal(due(failed(3, 240_000), 'open', 'new'), true);
+  assert.equal(due(failed(40, 3_599_000), 'open'), false);
+  assert.equal(due(failed(40, 3_600_000), 'open'), true);
+  assert.equal(due(failed(40, 0), 'now'), true);
 });
 
 test('of two tabs, one syncs', async () => {
@@ -426,6 +467,103 @@ test('a page syncs as it opens, and again after the list changes',
       const sent = page.gmRequests.length;
       await new Promise((resolve) => setTimeout(resolve, 300));
       assert.equal(page.gmRequests.length, sent);
+    });
+
+/** A page whose timers all fire within 50 ms (the five-second quiet too). */
+function quickPage(github, device) {
+  return open(github, device, {before(window) {
+    const setTimeout = window.setTimeout.bind(window);
+    window.setTimeout = (fn, ms, ...rest) =>
+      setTimeout(fn, Math.min(ms, 50), ...rest);
+  }});
+}
+
+test('an upload that keeps failing is tried once, then waits', async () => {
+  const github = new FakeGitHub();
+  let failing = false;
+  const handle = (request) => {
+    if (failing && request.method === 'PATCH') {
+      github.seen.push(request);
+      return {status: 500, body: {message: 'Server Error'}, headers: {}};
+    }
+    return github.handle(request);
+  };
+  const device = browser();
+  const setup = open({handle}, device);
+  await seed(setup, [{url: '/posts?tags=a'}]);
+  const key = await connect(setup);
+  const page = quickPage({handle}, device);
+  await waitFor(async () => (await fileOf(github, page.probe, key)) !== null);
+  failing = true;
+  await page.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  const fails = async () =>
+    plain(await page.probe('readSyncState')(1)).fails;
+  await waitFor(async () => (await fails()) === 1);
+  // A failed sync used to start the next by itself, every few seconds for
+  // as long as GitHub kept failing: its own merge and purge wrote to the
+  // list, and a write is what a sync waits for.
+  const sent = page.gmRequests.length;
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(page.gmRequests.length, sent, 'nothing more while it waits');
+  assert.equal(await fails(), 1);
+});
+
+test('a failed upload is tried again by the page once its wait is over',
+    async () => {
+      const github = new FakeGitHub();
+      const device = browser();
+      let page = null;
+      let failing = false;
+      const handle = (request) => {
+        if (failing && request.method === 'PATCH') {
+          // One failure, and the minute's wait gone by the time the page
+          // has heard of it.
+          failing = false;
+          const now = Date.now();
+          page.window.Date.now = () => now + 61_000;
+          return {status: 500, body: {message: 'Server Error'}, headers: {}};
+        }
+        return github.handle(request);
+      };
+      const setup = open({handle}, device);
+      await seed(setup, [{url: '/posts?tags=a'}]);
+      const key = await connect(setup);
+      page = quickPage({handle}, device);
+      await waitFor(async () =>
+        (await fileOf(github, page.probe, key)) !== null);
+      failing = true;
+      await page.probe('savePage')(1, {url: `${SITE}/posts?tags=b`,
+        title: 'B'});
+      await waitFor(async () => (await fileOf(github, page.probe, key))
+          ?.pages.length === 2);
+      assert.equal(plain(await page.probe('readSyncState')(1)).fails, 0);
+    });
+
+test('a sync that finds nothing new here tells nobody the list changed',
+    async () => {
+      const github = new FakeGitHub();
+      const one = open(github, browser());
+      const two = open(github, browser());
+      await seed(one, [{url: '/posts?tags=a'},
+        {url: '/posts?tags=gone', deletedAt: Date.now() - 1000}]);
+      await connect(one);
+      await sync(one);
+      await connect(two);
+      await sync(two);
+      let calls = 0;
+      one.probe('pageWriteListeners').add(() => calls++);
+      // Another device wrote the file again (so it is downloaded and
+      // merged), with nothing this device lacks.
+      await two.probe('savePage')(1, {url: `${SITE}/posts?tags=b`,
+        title: 'B'});
+      await sync(two);
+      await sync(one);
+      assert.equal(calls, 1, 'the page it took in');
+      // The file as new again (another ETag), with nothing in it this
+      // device lacks: downloaded and merged, and nothing written here.
+      for (const gist of github.gists.values()) gist.revision++;
+      assert.equal((await sync(one)).wrote, false);
+      assert.equal(calls, 1, 'merging and purging wrote nothing');
     });
 
 test('writes to the pages store, and only those, call the listeners',

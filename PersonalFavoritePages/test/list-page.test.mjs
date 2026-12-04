@@ -560,18 +560,22 @@ test('tombstones older than 30 days are purged when the list opens',
       assert.equal(titlesOf(pfp).length, 1);
     });
 
-test('sortOrderBetween picks a midpoint, an end step, or asks to renumber',
-    () => {
-      const {probe} = loadScript({url: `${SITE}/static/blank`});
-      const between = probe('sortOrderBetween');
-      const step = probe('SORT_STEP');
-      assert.equal(between(null, null), 0);
-      assert.equal(between({sortOrder: 4000}, null), 4000 + step);
-      assert.equal(between(null, {sortOrder: 4000}), 4000 - step);
-      assert.equal(between({sortOrder: 1000}, {sortOrder: 2000}), 1500);
-      assert.equal(between({sortOrder: 1000}, {sortOrder: 1000.5}), null);
-      assert.equal(between({sortOrder: 7}, {sortOrder: 7}), null);
-    });
+test('sortOrderBetween picks a midpoint or an end step; none when two ' +
+    'pages share a place', () => {
+  const {probe} = loadScript({url: `${SITE}/static/blank`});
+  const between = probe('sortOrderBetween');
+  const step = probe('SORT_STEP');
+  assert.equal(between(null, null), 0);
+  assert.equal(between({sortOrder: 4000}, null), 4000 + step);
+  assert.equal(between(null, {sortOrder: 4000}), 4000 - step);
+  assert.equal(between({sortOrder: 1000}, {sortOrder: 2000}), 1500);
+  // Any number strictly between the two will do: a gap is halved until
+  // the numbers themselves run out, far past any list a hand arranges.
+  assert.equal(between({sortOrder: 1000}, {sortOrder: 1000.5}), 1000.25);
+  assert.equal(between({sortOrder: 7}, {sortOrder: 7}), null);
+  assert.equal(between({sortOrder: 1}, {sortOrder: 1 + Number.EPSILON}),
+      null);
+});
 
 test('movePage puts a page where it was dropped', async () => {
   const pfp = loadScript({url: `${SITE}/static/blank`});
@@ -586,14 +590,64 @@ test('movePage puts a page where it was dropped', async () => {
       ['Page 03', 'Page 01', 'Page 02', 'Page 00']);
 });
 
-test('a drop with no room left renumbers the list first', async () => {
-  const pfp = loadScript({url: `${SITE}/static/blank`});
-  await seed(pfp, many(3, (i) => ({sortOrder: i / 2})));
-  await pfp.probe('movePage')(1, await storedRecords(pfp), 2, 1);
-  const stored = await storedRecords(pfp);
-  assert.deepEqual(titleOrder(stored), ['Page 00', 'Page 02', 'Page 01']);
-  assert.deepEqual(stored.map((r) => r.sortOrder), [0, 500, 1000]);
+test('planMove gives the moved page the middle of its gap', () => {
+  const {probe} = loadScript({url: `${SITE}/static/blank`});
+  const group = [0, 1000, 2000, 3000].map((sortOrder, i) =>
+    ({id: `p${i}`, sortOrder}));
+  const plan = (from, to) => plain(probe('planMove')(group, from, to));
+  assert.deepEqual(plan(3, 1), [['p3', 500]]);
+  assert.deepEqual(plan(0, 3), [['p0', 4000]]);
+  assert.deepEqual(plan(2, 0), [['p2', -1000]]);
 });
+
+test('planMove with no room spaces out the pages around the drop only',
+    () => {
+      const {probe} = loadScript({url: `${SITE}/static/blank`});
+      // Three pages share a place: each device saved one at the top
+      // before they synced.
+      const group = [0, 1000, 1000, 1000, 2000, 3000].map((sortOrder, i) =>
+        ({id: `p${i}`, sortOrder}));
+      const plan = (from, to) => plain(probe('planMove')(group, from, to));
+      // p5 between p1 and p2: p1 moves down a little to make room.
+      const tight = plan(5, 2);
+      assert.deepEqual(tight.map(([id]) => id), ['p1', 'p5']);
+      const [first, second] = tight.map(([, sortOrder]) => sortOrder);
+      assert.ok(0 < first && first < second && second < 1000,
+          JSON.stringify(tight));
+      // As many neighbours as it takes to leave each at least one apart.
+      const packed = [-5000, 0, 0.5, 0.5, 0.5, 1, 5000, 9000].map(
+          (sortOrder, i) => ({id: `q${i}`, sortOrder}));
+      const wide = plain(probe('planMove')(packed, 7, 3));
+      assert.deepEqual(wide.map(([id]) => id), ['q1', 'q2', 'q7', 'q3']);
+      const places = [-5000, ...wide.map(([, sortOrder]) => sortOrder), 0.5];
+      assert.ok(places.every((n, i) => i === 0 || n - places[i - 1] >= 1),
+          JSON.stringify(places));
+      // At an end of the list there is room without limit.
+      const top = plain(probe('planMove')(
+          [{id: 'a', sortOrder: 5}, {id: 'b', sortOrder: 5},
+            {id: 'c', sortOrder: 9}], 2, 1));
+      assert.deepEqual(top, [['a', 5 - 2000], ['c', 5 - 1000]]);
+    });
+
+test('a drop with no room left moves the pages around it, not the list',
+    async () => {
+      const pfp = loadScript({url: `${SITE}/static/blank`});
+      await seed(pfp, many(5, (i) =>
+        ({sortOrder: [0, 1000, 1000, 2000, 3000][i], updatedAt: 1})));
+      // In the list's order: of two pages at one place, the one saved
+      // later comes first.
+      const shown = async () => plain(pfp.probe('sortPages')(
+          await storedRecords(pfp), 'custom', 'asc'));
+      assert.deepEqual(titleOrder(await shown()),
+          ['Page 00', 'Page 02', 'Page 01', 'Page 03', 'Page 04']);
+      await pfp.probe('movePage')(1, await shown(), 4, 2);
+      const stored = await shown();
+      assert.deepEqual(titleOrder(stored),
+          ['Page 00', 'Page 02', 'Page 04', 'Page 01', 'Page 03']);
+      assert.deepEqual(stored.filter((r) => r.updatedAt !== 1)
+          .map((r) => r.title), ['Page 02', 'Page 04'],
+      'only the pages given a new place are stamped (and synced)');
+    });
 
 test('page number helpers read and write ?page=', () => {
   const read = (search) => loadScript({url: `${LIST_URL}${search}`})

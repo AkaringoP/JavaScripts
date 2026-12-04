@@ -254,33 +254,27 @@ test('a pin goes to the end of the pinned pages, an unpin to the top of ' +
   assert.deepEqual(await records(), before, 'pinning a pinned page: no-op');
 });
 
-test('renumbering spaces the order out, pinned pages first', async () => {
-  const {pfp, records} = storage();
-  await seed(pfp, [
-    {url: '/pools/1', sortOrder: 5},
-    {url: '/pools/2', sortOrder: 6, pinned: true},
-    {url: '/pools/3', sortOrder: 5.5},
-    {url: '/pools/4', sortOrder: 1, deletedAt: 1},
-  ]);
-  pfp.window.Date.now = () => 1234;
-  await pfp.probe('renumberAll')(1);
-  const stored = await records();
-  assert.deepEqual(stored.map((r) => [r.url.slice(SITE.length), r.sortOrder]),
-      [['/pools/2', 0], ['/pools/4', 1], ['/pools/1', 1000],
-        ['/pools/3', 2000]], 'the removal keeps its place');
-  assert.ok(stored.filter((r) => r.deletedAt === null)
-      .every((r) => r.updatedAt === 1234), 'moves win a later Sync');
-});
-
-test('a move stores the new place', async () => {
-  const {pfp, records} = storage();
-  await seed(pfp, [{url: '/pools/1'}, {url: '/pools/2'}]);
-  const moved = await pfp.probe('reorderPage')(1, 'seed-0000', 1500);
-  assert.equal(moved.sortOrder, 1500);
-  assert.deepEqual(urls(await records()), ['/pools/2', '/pools/1']);
-  await assert.rejects(pfp.probe('reorderPage')(2, 'seed-0000', 0),
-      /page not found/);
-});
+test('new places are stored together, and only for pages that move',
+    async () => {
+      const {pfp, records} = storage();
+      await seed(pfp, [{url: '/pools/1'}, {url: '/pools/2'},
+        {url: '/pools/3', updatedAt: 1}]);
+      pfp.window.Date.now = () => 1234;
+      const [, , third] = await records();
+      await pfp.probe('reorderPages')(1,
+          [['seed-0000', 1500], ['seed-0002', third.sortOrder]]);
+      const stored = await records();
+      assert.deepEqual(urls(stored), ['/pools/2', '/pools/1', '/pools/3']);
+      assert.deepEqual(stored.map((r) => r.updatedAt === 1234),
+          [false, true, false], 'a page left in its place is not stamped');
+      // All or none: one page that is not the account's stops the rest.
+      await assert.rejects(pfp.probe('reorderPages')(1,
+          [['seed-0001', 9000], ['no-such-page', 0]]), /page not found/);
+      await assert.rejects(pfp.probe('reorderPages')(2, [['seed-0000', 0]]),
+          /page not found/);
+      assert.deepEqual(urls(await records()),
+          ['/pools/2', '/pools/1', '/pools/3']);
+    });
 
 test('a failing transaction leaves nothing behind', async () => {
   const {pfp, records} = storage();

@@ -35,7 +35,7 @@ import {countJsonValues, parseImport} from './features/import/parse';
 import {planAdd, planSync} from './features/import/plan';
 import {initListPage} from './features/list-page';
 import {listPageHref, pageNumberFromUrl} from './features/list-page/address';
-import {movePage, sortOrderBetween} from './features/list-page/move';
+import {movePage, planMove, sortOrderBetween} from './features/list-page/move';
 import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
@@ -69,7 +69,7 @@ import {
   withLatest,
 } from './model/latest';
 import {filterPages, sortPages, typeOfUrl} from './model/order';
-import {clampMemo, suggestTitle} from './model/title';
+import {clampMemo, cleanText, suggestTitle} from './model/title';
 import {classify, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {
@@ -108,8 +108,7 @@ import {
   listPagesAt,
   listPages,
   purgeTombstones,
-  renumberAll,
-  reorderPage,
+  reorderPages,
   savePage,
   setPagePinned,
   unwatchPage,
@@ -282,6 +281,7 @@ if (import.meta.env.MODE === 'test') {
     claimTopicCheck,
     claimWatchCheck,
     clampMemo,
+    cleanText,
     classify,
     countJsonValues,
     countPages,
@@ -324,6 +324,7 @@ if (import.meta.env.MODE === 'test') {
     markWatchSeen,
     matchMemos,
     movePage,
+    planMove,
     newItemsUrl,
     notifyPagesChanged,
     openableUrl,
@@ -341,8 +342,7 @@ if (import.meta.env.MODE === 'test') {
     recordUnreadTopics,
     recordWatchCheck,
     recordWatchVisit,
-    renumberAll,
-    reorderPage,
+    reorderPages,
     requestToPromise,
     restoreDailyCheckTime,
     sanitizeUrl,

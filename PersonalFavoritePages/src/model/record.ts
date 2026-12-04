@@ -96,3 +96,23 @@ export function withWatch<T extends PageRecord>(
 export function isPinned(page: {pinned?: unknown}): boolean {
   return page.pinned === true;
 }
+
+/**
+ * @param a
+ * @param b
+ * @return Whether the two hold the same content: everything a record
+ *     keeps but its id, its account and when it last changed.
+ */
+export function sameContent(a: PageRecord, b: PageRecord): boolean {
+  return (
+    a.url === b.url &&
+    a.title === b.title &&
+    a.memo === b.memo &&
+    a.sortOrder === b.sortOrder &&
+    isPinned(a) === isPinned(b) &&
+    a.deletedAt === b.deletedAt &&
+    a.createdAt === b.createdAt &&
+    isTagMemoOn(a) === isTagMemoOn(b) &&
+    isWatched(a) === isWatched(b)
+  );
+}

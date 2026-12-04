@@ -420,12 +420,12 @@ export const IMPORT_MAX_ENTRIES = 50000;
 export const IMPORT_MAX_VALUES = 20 * IMPORT_MAX_ENTRIES;
 export const IMPORT_MAX_URL = 8192;
 /**
- * How much of an imported text field is read, as a multiple of its limit
- * in characters: room for characters two code units long and for what
- * cleaning drops, while a field millions of characters long is never
- * split into characters whole (Resolved 60).
+ * How much of a text field is read before cleaning, as a multiple of its
+ * limit in characters: room for characters two code units long and for
+ * what cleaning drops, while a field millions of characters long (from a
+ * file) is never split into characters whole (Resolved 60).
  */
-export const IMPORT_TEXT_FACTOR = 4;
+export const TEXT_READ_FACTOR = 4;
 /** The owner's name a file gives, as shown in the preview. */
 export const IMPORT_NAME_MAX = 64;
 /** Record ids as newId() makes them (UUIDs, or the fallback form). */
@@ -547,6 +547,11 @@ export const SYNC_CONNECTION_VALUE = 'syncConnection';
  */
 export const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 export const SYNC_RETRY_MS = 60 * 1000;
+/**
+ * After a sync that failed, the next waits SYNC_RETRY_MS, then twice as
+ * long after each further failure, up to this.
+ */
+export const SYNC_BACKOFF_MAX_MS = 60 * 60 * 1000;
 export const SYNC_DEBOUNCE_MS = 5 * 1000;
 /** A tab's claim on an account's sync; longer than a sync takes. */
 export const SYNC_LEASE_MS = 2 * 60 * 1000;

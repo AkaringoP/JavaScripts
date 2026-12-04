@@ -239,12 +239,12 @@ test('Sync: a file without the field keeps this device\'s switch',
 
 test('Sync: the same page saved on two devices keeps the newer switch',
     async () => {
-      // Different ids, same URL: merged under the id saved first.
+      // Different ids, same URL: the record changed last stays.
       const {record, records} = await syncOver({tagMemo: false},
           [entry({id: 'page-0002', createdAt: BASE_TIME + 1,
             updatedAt: BASE_TIME + 5, memo: 'from the file'})]);
       assert.equal(records.length, 1);
-      assert.equal(record.id, 'page-0001');
+      assert.equal(record.id, 'page-0002');
       assert.equal(record.memo, 'from the file');
       assert.equal(record.tagMemo, false, 'the file has no field: kept');
     });

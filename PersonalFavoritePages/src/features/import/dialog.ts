@@ -349,7 +349,6 @@ export function openImportDialog(user: User, file: File | null = null) {
             [counts.updated, 'updated'],
             [counts.removed, 'removed'],
             [counts.unchanged, 'unchanged'],
-            [counts.conflicts, 'left out: URL saved under another page'],
           ]
         : [
             [counts.added, 'to add'],

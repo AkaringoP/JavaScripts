@@ -158,6 +158,8 @@ export type SyncState = {
   hash: string;
   /** Why the last sync failed ('' when it went through). */
   error: string;
+  /** How many syncs in a row failed; the wait grows with it. */
+  fails: number;
   /** No sync before this (GitHub's rate limit). */
   retryAt: number;
 };
@@ -168,6 +170,7 @@ const NO_SYNC: SyncState = {
   syncedAt: 0,
   hash: '',
   error: '',
+  fails: 0,
   retryAt: 0,
 };
 
@@ -186,6 +189,7 @@ function readSyncRow(value: unknown): SyncState {
     syncedAt: number('syncedAt'),
     hash: text('hash'),
     error: text('error'),
+    fails: number('fails'),
     retryAt: number('retryAt'),
   };
 }
@@ -246,6 +250,8 @@ export function claimSync(
  * @param userId
  * @param result A sync that went through gives `hash` and `syncedAt` and
  *     clears `error`; a failed one gives `error` (and `retryAt`).
+ *     `fails` is counted from them (one more after an error, none after
+ *     a sync that went through) unless given, to put a state back.
  */
 export function finishSync(
   userId: UserId,
@@ -257,7 +263,13 @@ export function finishSync(
     await requestToPromise(
       store.put({
         key: syncKey(userId),
-        value: {...state, retryAt: 0, ...result, claimedAt: 0},
+        value: {
+          ...state,
+          retryAt: 0,
+          fails: result.error ? state.fails + 1 : 0,
+          ...result,
+          claimedAt: 0,
+        },
       }),
     );
   });
