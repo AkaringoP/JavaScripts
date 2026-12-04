@@ -36,5 +36,3 @@ checklist.md
 XSearchAndUpload/test/out/
 XSearchAndUpload/test/*.user.js
 
-# PersonalFavoritePages: the test build of the bundle (vite build --mode test)
-PersonalFavoritePages/test/.out/
