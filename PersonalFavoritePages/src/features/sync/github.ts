@@ -176,7 +176,10 @@ export function failureOf(answer: GitHubAnswer, now = Date.now()): GitHubError {
         retryAt: reset > 0 ? reset * 1000 : now + 60_000,
       });
     }
-    if (status === 429) {
+    // A secondary rate limit may come as a 403 that says so in its
+    // message alone; GitHub asks for a minute's wait then (its REST
+    // documentation, "Rate limits"; pre-release check P16).
+    if (status === 429 || /rate limit/i.test(detail)) {
       return new GitHubError('rate', status, detail, {retryAt: now + 60_000});
     }
     const permission = headers.get('x-accepted-github-permissions');

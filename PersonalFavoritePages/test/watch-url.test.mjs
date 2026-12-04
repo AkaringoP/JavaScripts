@@ -67,20 +67,29 @@ test('post searches can be watched unless their order changes', () => {
   }
 });
 
-test('an order says what to leave out to watch the search (user request, ' +
-    '2026-12-04)', () => {
-  for (const [path, without] of [
+test('an order says what to change to watch the search, as typed (user ' +
+    'request, 2026-12-04; P3)', () => {
+  for (const [path, change] of [
     ['/posts?tags=user:AkaringoP+order:change+-status:banned',
-      'order:change'],
-    ['/posts?tags=user:AkaringoP+order:score+age:<1w', 'order:score'],
-    ['/posts?tags=Ordpool:5', 'ordpool:5'],
+      'without order:change'],
+    ['/posts?tags=user:AkaringoP+order:score+age:<1w', 'without order:score'],
+    ['/posts?tags=user:"a+b"order:score', 'without order:score'],
+    ['/posts?tags=a+-order:Score+(order:score)+order:score',
+      'without -order:Score and order:score'],
+    ['/posts?tags=order:"score"', 'without order:"score"'],
+    // These filter as well: what picks the same posts newest first.
+    ['/posts?tags=Ordpool:5', 'with pool:5 in place of Ordpool:5'],
+    ['/posts?tags=ordfavgroup:"my+group"',
+      'with favgroup:"my group" in place of ordfavgroup:"my group"'],
+    ['/posts?tags=ordvote:someone', 'with upvote:someone in place of ' +
+      'ordvote:someone'],
     ['/posts?tags=ordfav:someone+order:score',
-      'ordfav:someone and order:score'],
-    ['/posts?tags=user:"a+b"order:score', 'order:score'],
+      'without order:score, and with fav:someone in place of ' +
+      'ordfav:someone'],
   ]) {
     assert.equal(problem(stored(path)),
         'Only the newest-first order can be watched. To watch its new ' +
-        `posts, save this search without ${without}.`, path);
+        `posts, save this search ${change}.`, path);
   }
   assert.equal(problem(stored('/posts?tags=a+order:score+random:5')),
       PROBLEMS.random, 'leaving the order out would not do');

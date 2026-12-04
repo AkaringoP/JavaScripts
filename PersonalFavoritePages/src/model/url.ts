@@ -93,7 +93,9 @@ export function routedPath(pathname: string): string {
   const path = pathname
     .replace(/\/{2,}/g, '/')
     .replace(/\/+$/, '')
-    .replace(/\.[A-Za-z0-9]+$/, '');
+    // Rails reads any last `.x` as the format, `-` and all (pre-release
+    // check P11: `/logout.x-y` got past `[A-Za-z0-9]`).
+    .replace(/\.[^/.]+$/, '');
   return path || '/';
 }
 

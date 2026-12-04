@@ -455,6 +455,26 @@ test('opening the list page or the panel runs a round', async () => {
   page.close();
 });
 
+test('the panel checks the watches beside the pages never checked, not ' +
+    'after them (P4)', async () => {
+  const answer = danbooru({'/posts.json?tags=touhou': [5]});
+  const page = loadScript({
+    body: danbooruBody('<p>content</p>'),
+    indexedDB: await seededDatabase([
+      {url: '/posts?tags=touhou', watch: true},
+      {url: '/pools/7'},
+    ]),
+    // The never-checked pool's answer never comes.
+    fetch: (href) => new URL(href, SITE).pathname === '/pools.json' ?
+      new Promise(() => {}) : answer(href),
+  });
+  await pageReady(page);
+  press(page, 'KeyL', {shiftKey: true});
+  await waitFor(async () => (await watchOf(page, 'seed-0000'))?.topId === 5);
+  assert.ok(page.requests.some((r) => r.startsWith('/pools.json')));
+  page.close();
+});
+
 test('a check takes the newest post the search shows', async () => {
   // Danbooru's JSON lists deleted and banned posts; its gallery hides them
   // unless the account shows deleted posts or the search names a status,

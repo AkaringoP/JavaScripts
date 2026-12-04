@@ -90,11 +90,16 @@ function postQueryOf(params: URLSearchParams): string {
  * @param query
  * @return Each metatag's name, lower case, and value.
  */
-function metatagsOf(query: string): {name: string; value: string}[] {
-  const metatags: {name: string; value: string}[] = [];
+function metatagsOf(
+  query: string,
+): {name: string; value: string; text: string}[] {
+  const metatags: {name: string; value: string; text: string}[] = [];
   let rest = query;
   for (;;) {
-    rest = rest.replace(/^[\s()~-]+/, '');
+    const lead = /^[\s()~-]*/.exec(rest)![0];
+    // A `-` or `~` right before the term, kept for `text`.
+    const sign = /[~-]*$/.exec(lead)![0];
+    rest = rest.slice(lead.length);
     if (!rest) return metatags;
     const metatag =
       /^([A-Za-z0-9_]+):(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\S*))/.exec(
@@ -102,9 +107,11 @@ function metatagsOf(query: string): {name: string; value: string}[] {
       );
     if (metatag) {
       const [whole, name, double, single, bare] = metatag;
+      const closing = bare === undefined ? '' : /\)*$/.exec(bare)![0];
       metatags.push({
         name: name.toLowerCase(),
-        value: double ?? single ?? bare.replace(/\)+$/, ''),
+        value: double ?? single ?? bare.slice(0, bare.length - closing.length),
+        text: sign + whole.slice(0, whole.length - closing.length),
       });
       rest = rest.slice(whole.length);
     } else {
@@ -114,26 +121,51 @@ function metatagsOf(query: string): {name: string; value: string}[] {
 }
 
 /**
+ * The search terms that pick the same posts as an order metatag, newest
+ * first: `ordfav:` and the rest are filters too (Post's `ordfav_matches`
+ * joins the user's favorites; danbooru/danbooru 03c4210, pre-release
+ * check P3). `ordvote:` takes downvotes as well; `upvote:` is the usual
+ * meaning.
+ */
+const ORDER_FILTERS: Readonly<Record<string, string>> = Object.freeze({
+  ordfav: 'fav',
+  ordfavgroup: 'favgroup',
+  ordpool: 'pool',
+  ordvote: 'upvote',
+});
+
+/**
  * @param query A post search.
  * @return What its order metatags make of it, or null when it stays
- *     newest first. The order says which terms to leave out to watch the
- *     search (user request, 2026-12-04): without them Danbooru lists it
- *     newest first (PostQueryBuilder#posts, danbooru/danbooru bbd9f40).
+ *     newest first. The order says what to change to watch the search
+ *     (user request, 2026-12-04): which `order:` terms to leave out and
+ *     what to put for an order that filters too, each named as typed;
+ *     then Danbooru lists it newest first (PostQueryBuilder#posts,
+ *     danbooru/danbooru bbd9f40).
  */
 function postOrderProblem(query: string): string | null {
-  const orders: string[] = [];
-  for (const {name, value} of metatagsOf(query)) {
+  const leave = new Set<string>();
+  const swaps = new Map<string, string>();
+  for (const {name, value, text} of metatagsOf(query)) {
     if (name === 'random') return WATCH_PROBLEMS.random;
-    if (
-      POST_ORDER_METATAGS.includes(name) &&
-      (name !== 'order' || value.toLowerCase() !== 'id_desc')
-    ) {
-      orders.push(`${name}:${value}`);
+    if (name === 'order') {
+      if (value.toLowerCase() !== 'id_desc') leave.add(text);
+    } else if (POST_ORDER_METATAGS.includes(name)) {
+      swaps.set(text, text.replace(/[A-Za-z0-9_]+/, ORDER_FILTERS[name]));
     }
   }
-  return orders.length
+  const changes = [
+    leave.size ? `without ${[...leave].join(' and ')}` : '',
+    swaps.size
+      ? 'with ' +
+        [...swaps]
+          .map(([from, to]) => `${to} in place of ${from}`)
+          .join(' and ')
+      : '',
+  ].filter(Boolean);
+  return changes.length
     ? `${WATCH_PROBLEMS.order} To watch its new posts, save this search ` +
-        `without ${orders.join(' and ')}.`
+        `${changes.join(', and ')}.`
     : null;
 }
 

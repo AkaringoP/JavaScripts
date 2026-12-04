@@ -329,6 +329,13 @@ test('what each failure means', async () => {
   github.failNext(429, {});
   assert.equal((await read()).failure, 'rate');
 
+  // A secondary rate limit says so in its message only (P16).
+  github.failNext(403, {}, {message: 'You have exceeded a secondary rate ' +
+    'limit. Please wait a few minutes before you try again.'});
+  err = await read();
+  assert.equal(err.failure, 'rate');
+  assert.ok(err.extra.retryAt >= before + 60000);
+
   github.failNext(403, {'X-Accepted-GitHub-Permissions': 'gists=write'},
       {message: 'Resource not accessible by personal access token'});
   err = await read();

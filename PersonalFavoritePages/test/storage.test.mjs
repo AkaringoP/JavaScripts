@@ -689,6 +689,21 @@ test('only a write to the pages store says the list changed', async () => {
   pfp.probe('pageWriteListeners').delete(listener);
 });
 
+test('a store object that drops what is defined on it counts every ' +
+    'transaction on the pages as a write (P14)', async () => {
+  const {pfp, save} = storage({before: (window) => {
+    const define = window.Object.defineProperty;
+    // As a sandbox might: no error, nothing kept.
+    window.Object.defineProperty = (target, name, descriptor) =>
+      typeof target.openCursor === 'function' && name === 'put' ?
+        target : define(target, name, descriptor);
+  }});
+  let told = 0;
+  pfp.probe('pageWriteListeners').add(() => told++);
+  await save({url: at('/pools/1'), title: 'Pool'});
+  assert.equal(told, 1);
+});
+
 test('a removal of many pages takes each, once', async () => {
   const {pfp, remove, records} = storage();
   const seeded = await seed(pfp, [

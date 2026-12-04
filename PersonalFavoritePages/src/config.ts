@@ -61,6 +61,13 @@ export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  * merging (`stale`).
  */
 export const SYNC_TOMBSTONE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+/**
+ * Removals this close to SYNC_TOMBSTONE_TTL_MS are left out when a sync
+ * compares the list with the file: devices whose clocks differ purge them
+ * at different moments, and each would write its own list in turn until
+ * both had (pre-release check P15).
+ */
+export const SYNC_PURGE_MARGIN_MS = 24 * 60 * 60 * 1000;
 
 /** A fixed hotkey: the physical key and whether Shift is held. */
 export interface Hotkey {
@@ -210,16 +217,22 @@ export interface DenyRule {
 }
 // Matched against the path as Rails routes it (routedPath: no doubled or
 // trailing slash, no format extension), so /login.html, /settings/ and the
-// .json form of a denied page are denied too.
+// .json form of a denied page are denied too. A user is any segment, not
+// digits only: Rails' find reads `/users/1abc` as user 1 (pre-release
+// check P11), and the pages that redirect to a denied one are denied
+// with it (routes.rb at 03c4210).
 export const DENY_RULES: readonly DenyRule[] = Object.freeze([
   {reason: 'token', pattern: /^\/password_reset(?:\/|$)/},
   {reason: 'auth', pattern: /^\/(?:login|logout|session)(?:\/|$)/},
   {
     reason: 'account',
-    pattern: new RegExp(`^/users/\\d+/(?:${ACCOUNT_SUBPAGES})(?:/|$)`),
+    pattern: new RegExp(`^/users/[^/]+/(?:${ACCOUNT_SUBPAGES})(?:/|$)`),
   },
   {reason: 'account', pattern: /^\/(?:api_keys|password)(?:\/|$)/},
-  {reason: 'account', pattern: /^\/users\/(?:\d+\/)?deactivate$/},
+  {reason: 'account', pattern: /^\/users\/(?:[^/]+\/)?deactivate$/},
+  // Redirects to /password/edit and /users/deactivate.
+  {reason: 'account', pattern: /^\/\.well-known\/change-password$/},
+  {reason: 'account', pattern: /^\/maintenance\/user\/deletion$/},
   // Writing and editing forms: Rails' new / edit routes plus the personal
   // settings page (Resolved 17), except the two that work as tools.
   {reason: 'form', pattern: /\/(?:new|edit)$/, except: SAVABLE_FORM_PATTERN},

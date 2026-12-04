@@ -314,15 +314,16 @@ function renderPopover(
       states = stored;
       artistNames = names;
       // Once the list shows, with what it read: started together, the
-      // two reads of 10,000 pages took 650 ms (final review R40). First
-      // the pages never checked here, such as those a sync brought in,
-      // as the list page would (user request, 2026-12-04); the day's
-      // round stays the list page's.
+      // two reads of 10,000 pages took 650 ms (final review R40). The
+      // pages never checked here, such as those a sync brought in, as
+      // the list page would (user request, 2026-12-04; the day's round
+      // stays the list page's), and the watches beside them, not after:
+      // a long check held NEW back (pre-release check P4). A watch whose
+      // page moves meanwhile is not recorded (recordWatchCheck).
       if (!again) {
         const read = {pages: saved, states};
-        void checkPageStates(user, read, 'unchecked').then(checked =>
-          checkWatches(user, undefined, checked.read ?? read),
-        );
+        void checkPageStates(user, read, 'unchecked');
+        void checkWatches(user, undefined, read);
       }
     } catch (err) {
       console.error(LOG_PREFIX, err);

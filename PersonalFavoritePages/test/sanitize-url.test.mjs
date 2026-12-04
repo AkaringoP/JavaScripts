@@ -80,6 +80,16 @@ test('a denied page is denied however Rails would still route to it', () => {
     ['/forum_topics/new/', 'form'],
     ['/password_reset.html', 'token'],
     ['/favorite_pages.html', 'self'],
+    // Pre-release check P11: Rails reads `1abc` as the id 1 and `x-y` as
+    // the format, and these two redirect to denied pages.
+    ['/users/1abc/api_keys', 'account'],
+    ['/users/me/password/edit', 'account'],
+    ['/users/1abc/deactivate', 'account'],
+    ['/logout.x-y', 'auth'],
+    ['/password_reset.x-y', 'token'],
+    ['/password_reset.x_y', 'token'],
+    ['/.well-known/change-password', 'account'],
+    ['/maintenance/user/deletion', 'account'],
   ];
   for (const [input, reason] of cases) {
     assert.deepEqual(sanitize(input), {ok: false, reason}, input);

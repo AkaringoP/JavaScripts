@@ -461,6 +461,9 @@ test('the row menu moves a page one place up or down (R47)', async () => {
   assert.deepEqual(titleOrder(await storedRecords(pfp)),
       ['Page 00', 'Page 02', 'Page 01', 'Page 03']);
   assert.equal(pfp.$('#pfp-toast').textContent, 'Moved down.');
+  // The keyboard stays on the moved row: a second press goes on (P13).
+  assert.equal(pfp.document.activeElement,
+      rowFor(pfp, 'Page 01').querySelector('.pfp-row-menu-button'));
   openMenu(pfp, 'Page 03');
   assert.ok(menuItem(pfp, 'Move down').disabled, 'the last');
   menuItem(pfp, 'Move up').click();
@@ -479,6 +482,9 @@ test('the row menu moves a page to the next list page', async () => {
   menuItem(pfp, 'Move to next list page').click();
   await waitFor(() => !titlesOf(pfp).includes('Page 03'));
   assert.equal(rowsOf(pfp).length, 20);
+  // Gone from this page: the row in its place.
+  assert.equal(pfp.document.activeElement,
+      rowFor(pfp, 'Page 04').querySelector('.pfp-row-menu-button'));
   const stored = titleOrder(await storedRecords(pfp));
   assert.equal(stored.indexOf('Page 03'), 20);
   assert.equal(pfp.window.location.search, '');

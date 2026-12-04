@@ -125,12 +125,14 @@ export async function withStores<T>(
           const write = pages[name].bind(pages) as (
             ...args: unknown[]
           ) => unknown;
-          Object.defineProperty(pages, name, {
-            value: (...args: unknown[]) => {
-              pagesWritten = true;
-              return write(...args);
-            },
-          });
+          const noted = (...args: unknown[]) => {
+            pagesWritten = true;
+            return write(...args);
+          };
+          Object.defineProperty(pages, name, {value: noted});
+          // A sandbox may drop the property without a word (pre-release
+          // check P14: never seen, not ruled out on Firefox).
+          if (pages[name] !== noted) throw new Error('write not noted');
         }
       } catch {
         // A store object that takes no properties (a manager's sandbox):

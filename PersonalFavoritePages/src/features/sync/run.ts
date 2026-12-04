@@ -19,7 +19,12 @@
 // - The key Gist is read first (with its ETag), as an account's file name
 //   comes from the key. A file that does not open is never overwritten:
 //   the sync stops with the reason.
-import {FULL_ERROR, LOG_PREFIX, SYNC_TOMBSTONE_TTL_MS} from '../../config';
+import {
+  FULL_ERROR,
+  LOG_PREFIX,
+  SYNC_PURGE_MARGIN_MS,
+  SYNC_TOMBSTONE_TTL_MS,
+} from '../../config';
 import {
   SYNC_BACKOFF_MAX_MS,
   SYNC_BUSY_RETRIES,
@@ -50,7 +55,8 @@ import {
 } from '../../storage/settings';
 import {exportData} from '../export';
 import {applyImport} from '../import/apply';
-import {parseImport, readImportedPage, type SyncEntry} from '../import/parse';
+import {canHoldWatch} from '../../model/watch';
+import {parseImport, type ParsedImport, type SyncEntry} from '../import/parse';
 import {SyncFileError, dataFileName, digest, seal, unseal} from './cipher';
 import {syncAccessFor} from './connection';
 import {GitHubError, type GitHubAccess} from './github';
@@ -120,16 +126,13 @@ class SyncStop extends Error {
  * @return The account's list as its export: the text, its pages, and
  *     their hash.
  */
-async function localList(
-  user: User,
-): Promise<{text: string; pages: unknown[]; hash: string}> {
+async function localList(user: User): Promise<{text: string; hash: string}> {
   const data = exportData(user, await listAllRecords(user.id), {
     kind: 'sync',
     includeMemos: true,
   });
   return {
     text: JSON.stringify(data),
-    pages: data.pages,
     hash: await digest(JSON.stringify(data.pages)),
   };
 }
@@ -142,21 +145,36 @@ async function localList(
  * from its own copy in the file for ever, and every device would write
  * its own form in turn. Read the same way, two forms of one record are
  * equal, and what this version cannot read is left in the file alone.
- * @param pages The list here, as its export's pages.
+ * The same way is the whole of it (pre-release check P8, P9, P15): the
+ * list here goes through parseImport as the file did (two records whose
+ * addresses now read the same are one), a watch stands only where the
+ * merge would keep it (`withWatch`), and removals about to be purged
+ * are left out on both sides.
+ * @param here The list here, as parseImport read its export.
  * @param file The file's entries, as parseImport gave them.
  * @param now The time the file was read with.
  */
-function sameAsFile(pages: unknown[], file: SyncEntry[], now: number): boolean {
+function sameAsFile(
+  here: ParsedImport,
+  file: SyncEntry[],
+  now: number,
+): boolean {
+  if (!here.ok || here.mode !== 'sync') return false;
+  const purgedFrom = now - SYNC_TOMBSTONE_TTL_MS + SYNC_PURGE_MARGIN_MS;
   const text = (entries: SyncEntry[]) =>
     JSON.stringify(
-      [...entries].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+      entries
+        .filter(
+          entry => entry.deletedAt === null || entry.deletedAt > purgedFrom,
+        )
+        .map(entry =>
+          entry.watch && (entry.deletedAt !== null || !canHoldWatch(entry.url))
+            ? {...entry, watch: false}
+            : entry,
+        )
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     );
-  const here = pages.flatMap(raw => {
-    const read = readImportedPage(raw, 'sync', now);
-    // Sync mode gives whole entries.
-    return read.ok && read.page ? [read.page as SyncEntry] : [];
-  });
-  return text(here) === text(file);
+  return text(here.pages) === text(file);
 }
 
 /**
@@ -354,13 +372,16 @@ async function syncClaimed(
   const {changes} = await readSyncState(user.id);
   const local = await localList(user);
   const left = {hash: local.hash, syncedChanges: changes};
+  // Read as the file was: to compare, and to see it can be read back.
+  let readable: ParsedImport | null = null;
+  const readBack = () => (readable ??= parseImport(local.text, user, now));
   // A file unchanged since the last sync, which left the list here the
   // same as the file: merging it again would add nothing, and the list is
   // written only when it changed since.
   const same =
     got === 'unchanged'
       ? local.hash === last.hash
-      : file !== null && sameAsFile(local.pages, file, now);
+      : file !== null && sameAsFile(readBack(), file, now);
   if (same) {
     const fileVersion = got === 'unchanged' ? last.fileVersion : got.version;
     return {wrote: false, counts, ...left, fileVersion};
@@ -368,8 +389,8 @@ async function syncClaimed(
   // Never a file no device could read back (final review R8): what an
   // import refuses (too long, too many entries), or more than GitHub
   // gives whole.
-  const readable = parseImport(local.text, user, now);
-  if (!readable.ok || readable.mode !== 'sync') throw new SyncStop('tooBig');
+  const back = readBack();
+  if (!back.ok || back.mode !== 'sync') throw new SyncStop('tooBig');
   const sealed = await seal(place.key, user.id, local.text);
   if (sealed.length > SYNC_FILE_MAX_CHARS) throw new SyncStop('tooBig');
   mustBeOn(user, access);

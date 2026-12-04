@@ -348,6 +348,67 @@ test('text kept from before it was cleaned settles without a rewrite',
           [['Touhou Project x', 'one\ntwo ']]);
     });
 
+test('a watch kept at an address that can no longer be watched settles ' +
+    '(P8)', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  const b = open(github, browser());
+  // v2.3.0 let a post search through `post[tags]` be watched; its order
+  // is read there since (final review R30).
+  const [page] = await seed(a, [{url: '/posts?post[tags]=order:score'}]);
+  await rewrite(a, page.id, {watch: true});
+  await connect(a);
+  await sync(a);
+  await connect(b);
+  assert.equal(await rounds([b, a]), false,
+      'neither writes its own reading of the watch');
+});
+
+test('two records whose addresses now read the same settle (P9)',
+    async () => {
+      const github = new FakeGitHub();
+      const a = open(github, browser());
+      const b = open(github, browser());
+      const [secret] = await seed(a, [
+        {url: '/dmails/6', title: 'With its key'},
+        {url: '/dmails/5', title: 'Plain'},
+      ]);
+      // Saved before `key` was stripped (final review R13).
+      await rewrite(a, secret.id, {url: `${SITE}/dmails/5?key=abcdef`});
+      await connect(a);
+      await sync(a);
+      assert.equal(await rounds([a]), false, 'alone');
+      await connect(b);
+      assert.equal(await rounds([b, a]), false, 'with another device');
+    });
+
+test('two devices whose clocks differ by an hour settle around a ' +
+    'removal\'s year (P15)', async () => {
+  const github = new FakeGitHub();
+  const a = open(github, browser());
+  // An hour behind.
+  const b = open(github, browser(), {before: (window) => {
+    const real = window.Date.now.bind(window.Date);
+    window.Date.now = () => real() - 60 * 60 * 1000;
+  }});
+  const now = Date.now();
+  const year = 365 * DAY;
+  // Removed a year and half an hour ago: past A's purge age, not B's.
+  const fields = [
+    {url: '/posts?tags=gone', updatedAt: now - year - 30 * 60 * 1000,
+      deletedAt: now - year - 30 * 60 * 1000, createdAt: now - 2 * year},
+    {url: '/posts?tags=kept', updatedAt: now - 2 * year,
+      createdAt: now - 2 * year},
+  ];
+  await seed(a, fields);
+  await seed(b, fields);
+  await connect(b);
+  await connect(a);
+  await sync(b);
+  await sync(a);
+  assert.equal(await rounds([b, a]), false);
+});
+
 test('saving cleans text as an import does', async () => {
   const pfp = open(new FakeGitHub(), browser());
   const saved = await pfp.probe('savePage')(1, {

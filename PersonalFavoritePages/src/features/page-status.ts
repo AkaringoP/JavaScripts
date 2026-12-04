@@ -390,14 +390,33 @@ async function followMergedArtists(
     const from = answer.artists?.get(page.target.key as number);
     return to && from ? [{page, from, to}] : [];
   });
-  const moved = await moveMergedArtists(userId, merged);
+  return moveMergedArtists(userId, merged);
+}
+
+/**
+ * @param moved What followMergedArtists moved.
+ * @return The note on them, if any.
+ */
+function mergedNotes(moved: readonly string[]): string[] {
   return moved.length
     ? [
         `Moved ${countOf(moved.length, 'artist page')} to ` +
           `${moved.length === 1 ? 'the artist it was' : 'the artists they were'} ` +
-          `merged into: ${listSome(moved)}.`,
+          `merged into: ${listSome([...moved])}.`,
       ]
     : [];
+}
+
+/**
+ * The most targets a kind's check asks about before it stores what it
+ * found: about one request's worth (its batch), so a page left while a
+ * long check runs keeps what was answered, and the next run asks about
+ * the rest only (pre-release check P4: 1,000 pages a panel opened checked
+ * nothing to the end, visit after visit).
+ */
+function recordChunk(kind: TargetKind): number {
+  if (kind === 'post') return POST_QUERY_LIMIT;
+  return kind === 'tag' ? SEARCH_LIST_MAX : QUERY_LIMIT;
 }
 
 /**
@@ -455,41 +474,50 @@ async function checkKind(
   // stays one tab's.
   const asked = last === null ? pages.filter(page => page.unchecked) : pages;
   if (!asked.length) return none;
-  let answer: Answer;
-  let notes: string[] = [];
-  let changed: string[];
-  const now = Date.now();
-  try {
-    answer = await CHECKS[kind]([...new Set(asked.map(p => p.target.key))]);
-    // Before the findings are stored: a page that moved keeps none of its
-    // old target's (recordChecks skips a changed address).
-    if (kind === 'artist') {
-      notes = await followMergedArtists(userId, asked, answer);
+  const keys = [...new Set(asked.map(page => page.target.key))];
+  const size = recordChunk(kind);
+  const moved: string[] = [];
+  let changed = false;
+  for (let start = 0; start < keys.length; start += size) {
+    const part = new Set(keys.slice(start, start + size));
+    const partPages = asked.filter(page => part.has(page.target.key));
+    const now = Date.now();
+    let answer: Answer;
+    try {
+      answer = await CHECKS[kind]([...part]);
+      // Before the findings are stored: a page that moved keeps none of
+      // its old target's (recordChecks skips a changed address).
+      if (kind === 'artist') {
+        moved.push(...(await followMergedArtists(userId, partPages, answer)));
+      }
+      const recorded = await recordChecks(
+        userId,
+        partPages.map(({id, url, target}) => ({
+          id,
+          url,
+          check: {
+            checkedAt: now,
+            ...(answer.findings.get(target.key) ||
+              (kind === 'tag' ? {} : {missing: true})),
+          },
+        })),
+      );
+      changed ||= recorded.length > 0;
+    } catch (err) {
+      console.warn(LOG_PREFIX, `${kind} check failed`, err);
+      // The day's check is tried again the next time the list opens;
+      // the parts stored so far stay.
+      if (last !== null) {
+        restoreDailyCheckTime(userId, kind, last).catch(() => {});
+      }
+      break;
     }
-    changed = await recordChecks(
-      userId,
-      asked.map(({id, url, target}) => ({
-        id,
-        url,
-        check: {
-          checkedAt: now,
-          ...(answer.findings.get(target.key) ||
-            (kind === 'tag' ? {} : {missing: true})),
-        },
-      })),
+    await refreshTagCache(userId, answer, now).catch(err =>
+      console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
     );
-  } catch (err) {
-    console.warn(LOG_PREFIX, `${kind} check failed`, err);
-    // Nothing was stored: try again the next time the list opens.
-    if (last !== null) {
-      restoreDailyCheckTime(userId, kind, last).catch(() => {});
-    }
-    return none;
   }
-  await refreshTagCache(userId, answer, now).catch(err =>
-    console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
-  );
-  return {changed: changed.length > 0 || notes.length > 0, notes};
+  const notes = mergedNotes(moved);
+  return {changed: changed || notes.length > 0, notes};
 }
 
 /** Characters of a title a toast quotes. */

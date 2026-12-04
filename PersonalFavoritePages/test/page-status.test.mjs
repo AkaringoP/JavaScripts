@@ -247,6 +247,29 @@ test('tag names go 500 a request, a list search\'s most', async () => {
   assert.equal(new Set(lists.flat()).size, 501);
 });
 
+test('a long check stores each request\'s answer as it comes: what was ' +
+    'answered stays when a later one fails (P4)', async () => {
+  let failing = true;
+  const pfp = script(danbooru({}, (url) => failing &&
+    url.pathname === '/posts.json' &&
+    url.searchParams.get('tags').includes('id:201,')));
+  await seed(pfp, Array.from({length: 250}, (_, i) =>
+    ({url: `/posts/${i + 1}`})));
+  await pfp.probe('checkPageStates')(ME, undefined, 'unchecked');
+  const found = await findingsByPath(pfp);
+  assert.deepEqual(found['/posts/200'], {missing: true});
+  assert.equal(found['/posts/201'], null);
+  assert.equal(Object.values(found).filter(Boolean).length, 200);
+  // The next run asks about the rest only.
+  failing = false;
+  const before = pfp.requests.length;
+  await pfp.probe('checkPageStates')(ME, undefined, 'unchecked');
+  const asked = pfp.requests.slice(before).map((r) =>
+    new URL(r, SITE).searchParams.get('tags').slice(3).split(','));
+  assert.deepEqual(asked.map((ids) => ids.length), [50]);
+  assert.ok(Object.values(await findingsByPath(pfp)).every(Boolean));
+});
+
 test('a kind is asked about once a day, by one of two tabs', async () => {
   const indexedDB = new IDBFactory();
   const respond = danbooru(WORLD);

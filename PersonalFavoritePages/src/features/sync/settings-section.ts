@@ -112,40 +112,59 @@ export function makeSyncSection(
     overlays.dialogClose?.();
     open();
   };
-  /** Runs a sync the user asked for, then says what it did. */
-  const run = (work: () => Promise<SyncOutcome>) => async () => {
-    if (busy) return;
-    busy = true;
-    for (const each of section.querySelectorAll('button')) {
-      each.disabled = true;
-    }
-    void draw();
-    try {
-      const outcome = await work();
-      const said = outcomeText(outcome);
-      if (said) showToast(said);
-      else showToast('Sync failed: see Settings.', {error: true});
-    } catch (err) {
-      console.warn(LOG_PREFIX, err);
-      showToast(
-        err instanceof GitHubError
-          ? syncErrorText(err.failure, err.extra)
-          : describeError(err),
-        {error: true},
-      );
-    } finally {
-      busy = false;
+  /**
+   * Runs a sync the user asked for, then says what it did.
+   * @param work
+   * @param declined Whether the user said no to it on the way: then
+   *     nothing failed, and nothing is said (pre-release check P12).
+   */
+  const run =
+    (work: () => Promise<SyncOutcome>, declined = () => false) =>
+    async () => {
+      if (busy) return;
+      busy = true;
+      for (const each of section.querySelectorAll('button')) {
+        each.disabled = true;
+      }
       void draw();
-    }
-  };
-  const syncNow = (stale?: StaleChoice) =>
-    run(() =>
-      syncAccount(
-        user,
-        'now',
-        stale === 'drop' ? {stale, confirmDrop} : stale ? {stale} : {},
-      ),
+      try {
+        const outcome = await work();
+        if (declined()) return;
+        const said = outcomeText(outcome);
+        if (said) showToast(said);
+        else showToast('Sync failed: see Settings.', {error: true});
+      } catch (err) {
+        console.warn(LOG_PREFIX, err);
+        showToast(
+          err instanceof GitHubError
+            ? syncErrorText(err.failure, err.extra)
+            : describeError(err),
+          {error: true},
+        );
+      } finally {
+        busy = false;
+        void draw();
+      }
+    };
+  const syncNow = (stale?: StaleChoice) => {
+    // A no to Follow's question stops the sync before anything is merged.
+    let declined = false;
+    const ask = async (pages: readonly ActiveRecord[]) => {
+      declined = !(await confirmDrop(pages));
+      return !declined;
+    };
+    return run(
+      () => {
+        declined = false;
+        return syncAccount(
+          user,
+          'now',
+          stale === 'drop' ? {stale, confirmDrop: ask} : stale ? {stale} : {},
+        );
+      },
+      () => declined,
     );
+  };
 
   async function draw(): Promise<void> {
     const on = Boolean(syncTokenFor(user.id));

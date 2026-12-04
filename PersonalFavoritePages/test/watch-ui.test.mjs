@@ -126,6 +126,29 @@ function type(pfp, field, value) {
   field.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
 }
 
+test('a watch kept at an address that cannot be watched now can be ' +
+    'turned off from its bell (P10)', async () => {
+  const {indexedDB} = await database([
+    {url: '/posts?post[tags]=order:score', title: 'Sorted', watch: true},
+    {url: '/forum_topics', title: 'Forum', watch: true},
+  ]);
+  const pfp = await openList(indexedDB);
+  for (const title of ['Sorted', 'Forum']) {
+    const bell = bellOf(pfp, title);
+    assert.ok(bell, title);
+    assert.equal(bell.getAttribute('aria-pressed'), 'true');
+    assert.equal(bell.getAttribute('aria-disabled'), null);
+    assert.match(bell.title, /^Watched, but never checked: .* Click to stop watching it\.$/);
+    bell.click();
+    await waitFor(async () => !(await storedRecords(pfp))
+        .find((record) => record.title === title).watch);
+  }
+  // Off, the one that could be watched elsewhere has a faint bell; the
+  // other none.
+  await waitFor(() => bellOf(pfp, 'Forum') === null);
+  assert.equal(bellOf(pfp, 'Sorted').getAttribute('aria-disabled'), 'true');
+});
+
 test('rows that can be watched get a bell; others say what to change or ' +
     'have none', async () => {
       const now = Date.now();

@@ -763,31 +763,39 @@ export function createListView(
    */
   function makeWatchButton(page: ActiveRecord): HTMLElement | null {
     const problem = watchProblem(page.url);
-    if (problem !== null && isLastingProblem(problem)) return null;
-    const noun = watchedNoun(page.url);
     const on = isWatched(page);
+    // A watch kept from before a rule, or brought by another device's
+    // version, at an address that cannot be watched now: never checked,
+    // it still takes one of the WATCH_LIMIT places, so its bell turns it
+    // off (pre-release check P10).
+    const blocked = problem !== null && !on;
+    if (blocked && isLastingProblem(problem)) return null;
+    const noun = watchedNoun(page.url);
     const busy = watchBusy.has(page.id);
     return makeElement(
       'button',
       {
         type: 'button',
         className: 'pfp-icon-button pfp-watch',
-        title: problem
+        title: blocked
           ? `Cannot be watched: ${problem}`
-          : on
-            ? state.unchecked.has(page.id)
-              ? `Watched for new ${noun}, but not checked: more than ` +
-                `${WATCH_LIMIT} pages are watched`
-              : `Watching for new ${noun}`
-            : `Watch for new ${noun}`,
-        'aria-label': problem
+          : problem
+            ? `Watched, but never checked: ${problem} Click to stop ` +
+              'watching it.'
+            : on
+              ? state.unchecked.has(page.id)
+                ? `Watched for new ${noun}, but not checked: more than ` +
+                  `${WATCH_LIMIT} pages are watched`
+                : `Watching for new ${noun}`
+              : `Watch for new ${noun}`,
+        'aria-label': blocked
           ? `Cannot watch "${page.title}": ${problem}`
           : `Watch "${page.title}" for new ${noun}`,
-        'aria-pressed': problem ? null : String(on),
-        'aria-disabled': problem ? 'true' : null,
+        'aria-pressed': blocked ? null : String(on),
+        'aria-disabled': blocked ? 'true' : null,
         'aria-busy': busy ? 'true' : null,
         onclick: () => {
-          if (problem) {
+          if (blocked) {
             showToast(problem);
           } else {
             void toggleRowWatch(page);
@@ -947,8 +955,10 @@ export function createListView(
   }
 
   /**
-   * Runs a menu move, then hands the keyboard to the row that took the
-   * moved row's place on this page.
+   * Runs a menu move, then hands the keyboard back to the moved row, so a
+   * second Move up goes on up (pre-release check P13: it went to the row
+   * that took its place, and a second press undid the first); to the row
+   * in its place when it left this page.
    * @param request
    * @param from The row's position in the whole custom order.
    * @param done Toast text.
@@ -959,7 +969,9 @@ export function createListView(
     if (drag.isMoving() || state.committing) return;
     if (await commitMove(request)) showToast(done);
     const rows = tableRows(state);
-    const row = rows[Math.min(place, rows.length - 1)];
+    const row =
+      rows.find(each => each.dataset.id === request.id) ??
+      rows[Math.min(place, rows.length - 1)];
     const next = row && row.querySelector<HTMLElement>('.pfp-row-menu-button');
     if (next) next.focus({preventScroll: true});
   }

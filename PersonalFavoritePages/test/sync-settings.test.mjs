@@ -354,6 +354,7 @@ test('a stale device: the row explains both choices, and Follow the ' +
   assert.equal(plain(await pfp.probe('readSyncState')(1)).error, 'stale');
   assert.equal((await storedRecords(pfp)).filter((r) => !r.deletedAt).length,
       2, 'a no changes nothing');
+  assert.equal(pfp.$('#pfp-toast'), null, 'and is no failure (P12)');
   const [yes] = await question();
   assert.equal(yes.textContent, 'Remove them');
   yes.click();
