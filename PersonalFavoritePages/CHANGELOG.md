@@ -4,7 +4,50 @@ All notable changes to **Danbooru Personal Favorite Pages** are documented in th
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Dates are UTC, the day the release reached `main`.
 
-## [2.3.0] - 2026-12-03
+## [2.4.0] - 2026-12-04
+
+Written against Danbooru's code at danbooru/danbooru `03c4210` (2026-12-03; the styles checked later at `bbd9f40` are the same there), and GitHub's device flow and Gist API as they answered on 2026-12-03.
+
+### Changed: permissions
+- **The script now asks your userscript manager for more than before** (`@grant none` until v2.3.x): `GM_xmlhttpRequest`, `GM_getValue`, `GM_setValue` and `GM_deleteValue`, with requests to `github.com`, `api.github.com` and `gist.githubusercontent.com` (`@connect`). They are for sync through GitHub only, which is off until you turn it on; with it off, nothing is sent to GitHub. **Your manager may show the new permissions when it updates the script, or ask the first time sync reaches GitHub**: allow them to use sync.
+
+### Added
+- **Sync through GitHub.** Turn it on in **Help & Settings → Settings**, connect with GitHub's code (or a token you make), and the list stays the same on your devices: when a page opens, when you come back to the tab, every 5 minutes, and a few seconds after a change. It goes through two secret Gists in your own GitHub account, one with the list encrypted (AES-GCM) and one with its key; neither names the other, nor your Danbooru account. Each device connects once and merges its own list in; the newer change wins. Another Danbooru account in the same browser turns it on with one press.
+- The Settings row shows the GitHub account and the last sync, says why a sync failed and what to do, and has **Sync now** and **Turn off…** (which can also delete the two Gists). **Connect again…** shows when GitHub refuses the token, or 7 days before a token from GitHub's page expires (the quick panel says so too).
+- While sync is on, removed pages are kept as removal records for a year, so every device hears of them. A device away for longer asks first: **Merge all** or **Follow the synced list**.
+- Importing your own Backup offers to turn sync on, until you dismiss the hint.
+- **Undo** on the message after removing pages, from anywhere they are removed. A page saved again or changed by a sync meanwhile is left as it is.
+- **Don't ask again** on the question before removing a page, and **Ask before removing a page** in Settings to turn it back on.
+- **Move up** and **Move down** in a page's `⋯` menu (custom order).
+- **NEW pages first in the panel** in Settings: off, the pages marked NEW keep their place with the label.
+- **Select all** and **Select none** in the preview of an import that adds pages.
+- After a daily check, a line above the list names the pages that newly need a look, until you dismiss it.
+
+### Changed
+- The Export choice **Sync / Backup** is now **Backup**. **Share** files carry the saved pages' addresses and titles only, with memos only if you tick **Include memos**: no pins, dates, watches or account id.
+- Questions open in a window of the script's own instead of the browser's, and the page behind any of its windows stays still: keys, Tab and the browser's find in page stay in the window. A single ticked page is removed as from its row.
+- The list page's view settings are a filter box with a magnifier and chips: the order, its direction, **New items** (was **New only**) and **Stale** (was **Stale only**), each with a count. The quick panel has the same top, and shows a page's memo in italics under its address; on a PC, pointing at a memo shows it whole.
+- On a phone: the memo unfolds in a box under the card; ticking fills the round mark with waves; a card lifted by `≡` shows a ring until it is let go; no **New** pill beside the filter.
+- A forum post's or comment's memo holds the message's own words up to a memo's 1,000 characters.
+- Windows fade in and out; the phone's panel slides with a fade; Help's topics fold smoothly, and the browser's find opens the topic it finds the words in.
+- A faint bell says what to leave out of a sorted search to watch it; pages that can never be watched have no bell.
+- Messages stay longer; colours meet contrast guidelines in both themes; buttons on touch screens are at least 44px.
+- On the upload page `Shift+B` and `Shift+L` are Danbooru's (they dock its window); use the navbar buttons there. The script's keys also wait while one of Danbooru's own windows, such as `?`, is open.
+- Titles and memos are cleaned the same way whether saved, edited or imported.
+
+### Fixed
+- The save rules read an address the way Danbooru routes it, so `/login.html`, `/settings/` and the like are refused as their plain forms are.
+- An upload or message-writing page (`/uploads/new`, `/uploads/batch`, `/dmails/new`) that Add imports from another file comes without what follows its `?`, so opening it never starts an upload or fills in a message.
+- A deleted or banned post makes a search NEW only when the search shows it to you. Clicking NEW on a search with `or` opens only the new items.
+- A wiki page whose tag is a number opens and is checked as Danbooru reads it, and order metatags such as `ordfav:` are found wherever they stand in a search.
+- A forum topic's latest page is found with at most 200 posts to a page, as Danbooru allows.
+- Typing in the tag box no longer stalls on many bracketed tags, and a memo edited while its flag's panel is open shows at once.
+- Moving a page while the list changes in another tab moves the page you meant; a slow double click on the bookmark no longer closes the save dialog; closing Danbooru's edit window no longer leaves an empty flag row.
+- A swipe in the phone's panel no longer turns the page, and a tap in the phone menu or a drag in a window no longer pulls to refresh.
+- The list page, the filter, the quick panel and the NEW dot are much faster with thousands of pages.
+- Keys reach the topmost window when windows are stacked, and the focus comes back where it was.
+- The phone's list keeps its row stripes, and the daily checks are saved after each batch.
+
 
 Written against Danbooru's code at danbooru/danbooru `03c4210` (2026-12-02; the forum's read state at `bbd9f40`) and tested against the answers danbooru.donmai.us gave on 2026-12-03 without an account. The forum's read state was checked there logged in.
 
