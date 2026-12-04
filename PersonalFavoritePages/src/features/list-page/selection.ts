@@ -10,6 +10,7 @@ import {describeError, makeElement} from '../../ui/dom';
 import {makeSelectBox} from '../../ui/icons';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
+import {removeSavedPage} from '../remove-page';
 import {tableRows} from './state';
 import type {ListState} from './state';
 
@@ -247,9 +248,22 @@ export function createSelection(state: ListState): Selection {
     }
   }
 
+  function clearSelection(): void {
+    selected.clear();
+    allMatching = false;
+    offerAll = false;
+  }
+
   async function removeSelected() {
     const ids = [...selected];
     if (!ids.length) return;
+    // One ticked is one removal: its title, "Don't ask again" and the
+    // Settings switch, as from its row (user decision, 2026-12-04).
+    const only = ids.length === 1 && state.pages.find(p => p.id === ids[0]);
+    if (only) {
+      if (await removeSavedPage(state.user.id, only)) clearSelection();
+      return;
+    }
     // Say how many are out of sight (Resolved 54).
     const visible = new Set(tableRows(state).map(row => row.dataset.id));
     const elsewhere = ids.filter(id => !visible.has(id)).length;
@@ -273,9 +287,7 @@ export function createSelection(state: ListState): Selection {
       console.error(LOG_PREFIX, err);
       showToast(describeError(err), {error: true});
     }
-    selected.clear();
-    allMatching = false;
-    offerAll = false;
+    clearSelection();
     notifyPagesChanged();
   }
 

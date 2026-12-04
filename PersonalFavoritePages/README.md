@@ -69,7 +69,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 - **Pin** (the pin icon next to a title) keeps a page at the top in every order. New pages go right under the pinned ones.
 - **Custom order**: drag the `≡` handle with the mouse (or a finger on a phone). The `⋯` menu moves a page one place up or down, to the previous or next list page, or to the top or bottom. Pinned pages and the rest each keep to their own part.
 - **Removing a page asks first.** Tick **Don't ask again** to remove single pages at once from then on; **Ask before removing a page** in Settings turns the question back on.
-- **Remove several at once**: tick them and press **Remove selected**; that always asks. After ticking a whole list page, **Select all N** takes every match on every page; the question says how many are on other list pages.
+- **Remove several at once**: tick them and press **Remove selected**; two or more always ask (one ticked is removed as from its row). After ticking a whole list page, **Select all N** takes every match on every page; the question says how many are on other list pages.
 - 20 pages per list page (50 or 100 in Settings); the `…` in the page numbers asks for a page to jump to.
 
 ## The quick panel

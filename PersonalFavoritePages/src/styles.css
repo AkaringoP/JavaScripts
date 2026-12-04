@@ -617,14 +617,23 @@ body {
 }
 
 /* A long dialog keeps its buttons in sight at the bottom, Close among
-   them (Help with every topic open on a phone; final review R49). */
+   them (Help with every topic open on a phone; final review R49). The
+   row ends every dialog and carries the dialog's bottom padding, so it
+   covers what scrolls under it. Pulled into that padding by a negative
+   margin instead, it was held a padding's height up, over the line
+   above it: browsers keep a sticky box inside the scroller's padding
+   (the question's text cut off on a phone, 2026-12-04). */
 .pfp-dialog > .pfp-dialog-buttons {
   position: sticky;
   bottom: 0;
   z-index: 1;
-  margin: 0 0 calc(-1 * var(--pfp-dialog-pad));
+  margin: 0;
   padding: var(--pfp-gap) 0 var(--pfp-dialog-pad);
   background: var(--card-background-color);
+}
+
+.pfp-dialog:has(> .pfp-dialog-buttons:last-child) {
+  padding-bottom: 0;
 }
 
 /* The window itself takes the focus after a click on its text (final
@@ -634,21 +643,50 @@ body {
 }
 
 /* A question (ui/confirm.ts), over the page or another window of ours:
-   later in the document, so on top. */
+   later in the document, so on top. Centred, as Danbooru's own dialogs
+   and a phone's alerts are, with its buttons at the right, as wide as
+   their words (user feedback, 2026-12-04: two half-width blocks). */
+.pfp-overlay.pfp-confirm-overlay {
+  align-items: center;
+  padding-top: 16px;
+}
+
 .pfp-dialog.pfp-confirm {
-  width: min(400px, 100%);
+  --pfp-dialog-pad: 20px;
+  width: min(380px, 100%);
+  gap: 12px;
 }
 
 .pfp-confirm-text {
   margin: 0;
   color: var(--header-color);
+  font-size: 1.1em;
   font-weight: bold;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .pfp-confirm-detail {
   margin: 0;
+  color: var(--pfp-muted-text-color);
+  line-height: 1.45;
   overflow-wrap: anywhere;
+}
+
+.pfp-confirm .pfp-check {
+  min-height: 28px;
+}
+
+.pfp-confirm > .pfp-dialog-buttons {
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.pfp-dialog.pfp-confirm .pfp-dialog-buttons button {
+  flex: 0 0 auto;
+  min-width: 88px;
+  min-height: 36px;
+  padding: 0 16px;
 }
 
 /* Danbooru already draws a global :focus-visible ring; this scoped copy
@@ -1971,6 +2009,12 @@ body {
   .pfp-dialog .pfp-dialog-buttons button {
     flex: 1 1 auto;
     box-sizing: border-box;
+    min-height: 44px;
+  }
+
+  .pfp-dialog.pfp-confirm .pfp-dialog-buttons button {
+    flex: 0 0 auto;
+    min-width: 96px;
     min-height: 44px;
   }
 

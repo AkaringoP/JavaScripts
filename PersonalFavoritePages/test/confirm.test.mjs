@@ -207,3 +207,45 @@ test('the save dialog: its Remove asks over it, and a no keeps the page ' +
   assert.ok(pfp.$('#nav-favorite-pages-save.pfp-saved'));
   assert.equal(plain(await storedRecords(pfp))[0].deletedAt, null);
 });
+
+test('one ticked page is one removal: asked by its title, with "Don\'t ' +
+    'ask again", and not asked once that is off; two still ask', async () => {
+  const indexedDB = await seededDatabase(
+      [...PAGES, {url: '/pools/4', title: 'Pool 4'}]);
+  const pfp = await openList(indexedDB);
+  const tick = (title) => rowFor(pfp, title).querySelector('.pfp-select');
+  const toast = () => pfp.$('.pfp-toast').textContent;
+  tick('Pool 1').click();
+  pfp.$('.pfp-remove-selected').click();
+  await waitFor(() => question(pfp));
+  const form = question(pfp);
+  assert.equal(form.querySelector('.pfp-confirm-text').textContent,
+      'Remove "Pool 1" from Favorite Pages?');
+  form.querySelector('input[name=dontAsk]').click();
+  buttonsOf(form)[0].click();
+  await waitFor(() => !rowFor(pfp, 'Pool 1'));
+  assert.equal(toast(), 'Removed from Favorite Pages. Help & Settings can ' +
+      'turn the question back on.');
+  assert.equal(pfp.$('.pfp-count-wide').textContent, '3 saved pages',
+      'the selection is cleared');
+
+  // Asking is off: one ticked goes at once.
+  tick('Pool 2').click();
+  pfp.$('.pfp-remove-selected').click();
+  await waitFor(() => !rowFor(pfp, 'Pool 2'));
+  assert.equal(question(pfp), null);
+  assert.equal(toast(), 'Removed from Favorite Pages.');
+
+  // Two always ask, by count, with no "Don't ask again".
+  tick('Pool 3').click();
+  tick('Pool 4').click();
+  pfp.$('.pfp-remove-selected').click();
+  await waitFor(() => question(pfp));
+  assert.equal(question(pfp).querySelector('.pfp-confirm-text').textContent,
+      'Remove 2 saved pages from Favorite Pages?');
+  assert.equal(question(pfp).querySelector('input[name=dontAsk]'), null);
+  buttonsOf(question(pfp))[1].click();
+  await settle();
+  assert.equal(await alive(pfp), 2);
+  assert.equal(pfp.$('.pfp-count-wide').textContent, '2 saved pages selected');
+});
