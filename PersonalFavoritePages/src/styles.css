@@ -1229,20 +1229,30 @@ body {
     }
   }
 
-  /* Phones: ticking a row fills its round mark from the bottom like
-     water rising, then the tick pops in; unticking drains it (user
-     request, 2026-12-04). The card's tint fades with it. */
+  /* Phones: ticking a row fills its round mark with water: the level
+     rises while its waves travel across, the paler back wave a little
+     ahead and the other way, then the tick pops in; unticking drains it
+     (user requests, 2026-12-04). The card's tint fades with it. */
   .pfp-page .pfp-select-mark {
     transition: box-shadow 120ms ease;
   }
 
-  .pfp-page .pfp-select-mark::before {
-    transition: transform 260ms cubic-bezier(0.4, 0, 0.6, 1);
+  .pfp-page .pfp-select-mark::before,
+  .pfp-page .pfp-select-mark::after {
+    transition: transform 340ms cubic-bezier(0.45, 0.05, 0.55, 0.95),
+      mask-position 340ms linear;
+  }
+
+  .pfp-page input:checked + .pfp-select-mark::after,
+  .pfp-page input:indeterminate + .pfp-select-mark::after {
+    transition: transform 760ms cubic-bezier(0.3, 0.1, 0.5, 1),
+      mask-position 760ms linear;
   }
 
   .pfp-page input:checked + .pfp-select-mark::before,
   .pfp-page input:indeterminate + .pfp-select-mark::before {
-    transition: transform 420ms cubic-bezier(0.35, 0.1, 0.25, 1);
+    transition: transform 660ms cubic-bezier(0.3, 0.1, 0.5, 1),
+      mask-position 760ms linear;
   }
 
   .pfp-page .pfp-select-mark .pfp-icon {
@@ -1251,8 +1261,8 @@ body {
 
   .pfp-page input:checked + .pfp-select-mark .pfp-icon-check,
   .pfp-page input:indeterminate + .pfp-select-mark .pfp-icon-dash {
-    transition: opacity 120ms ease 300ms,
-      transform 260ms cubic-bezier(0.3, 1.6, 0.5, 1) 300ms;
+    transition: opacity 120ms ease 460ms,
+      transform 260ms cubic-bezier(0.3, 1.6, 0.5, 1) 460ms;
   }
 
   /* Ahead of the row-move rules below, which replace it while a row
@@ -2214,9 +2224,10 @@ body {
   }
 
   /* As big as the ⋯ and bar icons beside it; the tick or dash inside
-     is an icon centred in it (Resolved 50). */
+     is an icon centred in it (Resolved 50), over the water below. */
   .pfp-page .pfp-select-mark {
     position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2234,30 +2245,50 @@ body {
     box-shadow: inset 0 0 0 2px var(--button-primary-background-color);
   }
 
-  /* The water: a wide rounded square that rises over the ring and
-     turns, so its top sways as it fills (the motion is above, under
-     prefers-reduced-motion). The ring is a shadow, not a border, so
-     the water meets only the mark's own edge and no hairline shows
-     between them. */
-  .pfp-page .pfp-select-mark::before {
+  /* The water, as liquid-fill gauges draw it: a row of waves on a
+     body, masked out of a block of the colour, that rises from under
+     the mark to above it; behind it a paler one (the motion is above,
+     under prefers-reduced-motion). The ring is a shadow, not a border,
+     so the water meets only the mark's own edge and no hairline shows
+     between them. A data: image, which Danbooru's CSP allows (its own
+     CSS has some). A browser without CSS masks gets a plain rising
+     block. */
+  .pfp-page .pfp-select-mark::before,
+  .pfp-page .pfp-select-mark::after {
     content: '';
     position: absolute;
-    top: -50%;
-    left: -50%;
-    width: 200%;
-    height: 200%;
-    border-radius: 42%;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 24px;
     background: var(--button-primary-background-color);
-    transform: translateY(75%);
+    mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 5' preserveAspectRatio='none'%3E%3Cpath d='M0 2.5Q3-.5 6 2.5T12 2.5V5H0z'/%3E%3C/svg%3E"), linear-gradient(black, black);
+    mask-repeat: repeat-x, no-repeat;
+    mask-size: 12px 5px, 100% 100%;
+    mask-position: 0 0, 0 4.5px;
+    transform: translateY(17px);
+  }
+
+  .pfp-page .pfp-select-mark::before {
+    opacity: 0.45;
+    mask-position: 6px 0, 0 4.5px;
+  }
+
+  .pfp-page input:checked + .pfp-select-mark::after,
+  .pfp-page input:indeterminate + .pfp-select-mark::after {
+    mask-position: -24px 0, 0 4.5px;
+    transform: translateY(-4.5px);
   }
 
   .pfp-page input:checked + .pfp-select-mark::before,
   .pfp-page input:indeterminate + .pfp-select-mark::before {
-    transform: translateY(20%) rotate(180deg);
+    mask-position: 24px 0, 0 4.5px;
+    transform: translateY(-4.5px);
   }
 
   .pfp-page .pfp-select-mark .pfp-icon {
     position: absolute;
+    z-index: 1;
     width: 12px;
     height: 12px;
     opacity: 0;
