@@ -7,7 +7,7 @@ import {sortPages} from '../../model/order';
 import {isTagMemoOn} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import type {UserId} from '../../model/user';
-import {listPages} from '../../storage/pages';
+import {listPagesAt} from '../../storage/pages';
 import {readTagCache, writeTagCache} from '../../storage/tag-cache';
 import {fetchArtistNames, fetchTagCategories} from './lookup';
 import {tagFromSavedUrl} from './parse';
@@ -17,6 +17,24 @@ export interface TagMemo {
   page: ActiveRecord;
   /** Where it was saved: the tag's wiki page, or the artist's page. */
   source: 'wiki' | 'artist';
+}
+
+/**
+ * The account's saved pages that can be about a tag (tagFromSavedUrl):
+ * read through the address index, so the rest of the list is not (final
+ * review R33: every post page read and sorted the whole list).
+ * @param userId
+ * @param kinds
+ */
+export async function listTagPages(
+  userId: UserId,
+  kinds: ReadonlyArray<'wiki' | 'artist'> = ['wiki', 'artist'],
+): Promise<ActiveRecord[]> {
+  const paths = {wiki: '/wiki_pages/', artist: '/artists/'};
+  const lists = await Promise.all(
+    kinds.map(kind => listPagesAt(userId, paths[kind])),
+  );
+  return lists.flat();
 }
 
 /**
@@ -31,7 +49,7 @@ export async function buildMemoIndex(
   userId: UserId,
   now: number,
 ): Promise<Map<string, TagMemo[]>> {
-  const pages = sortPages(await listPages(userId), 'custom', 'asc').filter(
+  const pages = sortPages(await listTagPages(userId), 'custom', 'asc').filter(
     page => page.memo.trim() !== '' && isTagMemoOn(page),
   );
   const about = pages.flatMap(page => {
@@ -56,20 +74,22 @@ export async function buildMemoIndex(
  * @param ids
  * @param now
  * @return Name by id: cached ones, then the rest in one lookup (cached
- *     for next time). A failed lookup leaves those artists unnamed.
+ *     for next time, with the ids Danbooru gave no name for). A failed
+ *     lookup leaves those artists unnamed.
  */
 export async function artistNames(
   userId: UserId,
   ids: number[],
   now: number,
 ): Promise<Map<number, string>> {
-  const {artists} = await readTagCache(userId, now);
-  const missing = ids.filter(id => !artists.has(id));
+  const {artists, unnamedArtists} = await readTagCache(userId, now);
+  const missing = ids.filter(id => !artists.has(id) && !unnamedArtists.has(id));
   if (!missing.length) return artists;
   try {
     const found = await fetchArtistNames(missing);
     for (const [id, name] of found) artists.set(id, name);
-    if (found.size) await writeTagCache(userId, {artists: found}, now);
+    const unnamed = missing.filter(id => !found.has(id));
+    await writeTagCache(userId, {artists: found, unnamedArtists: unnamed}, now);
   } catch (err) {
     console.warn(LOG_PREFIX, 'artist names unavailable', err);
   }

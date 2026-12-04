@@ -5,7 +5,12 @@
 // follows its page: it goes when the record is deleted for good and when
 // the page's address changes, since it described the old address. This
 // device's own: never exported.
-import {STORE_PAGE_STATE, STORE_PAGES, STORE_SETTINGS} from '../config';
+import {
+  LOG_PREFIX,
+  STORE_PAGE_STATE,
+  STORE_PAGES,
+  STORE_SETTINGS,
+} from '../config';
 import {isPlainObject} from '../model/json';
 import {
   hasNewItems,
@@ -77,40 +82,189 @@ export async function listPageStates(
 }
 
 /**
+ * The settings row naming the account's pages whose state may show NEW
+ * (`showsNew` for a watched page), so the navbar's dot, on every page,
+ * reads those few rows rather than every page's state (final review R34:
+ * 8,000 states took 220 ms on each page). Every page whose state shows
+ * NEW is in it: what writes such a state notes it in the same
+ * transaction (noteNewItems). It may hold more (a page removed since, a
+ * watch turned off), which the dot passes over and drops.
+ * @param userId
+ */
+function newItemsKey(userId: UserId): string {
+  return `newItemIds:${userId}`;
+}
+
+/**
+ * @param value The row's value.
+ * @return Its ids, or null when it is not one (none yet: it is made the
+ *     first time the dot is drawn).
+ */
+function readIds(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every(id => typeof id === 'string')
+    ? value
+    : null;
+}
+
+/** @return Whether a page's state shows NEW once the page is watched. */
+function mayShowNew(state: PageState | null): boolean {
+  return state !== null && showsNew({watch: true}, state);
+}
+
+/**
+ * Keeps the account's list of pages that may show NEW in step with
+ * states being written, inside the caller's transaction (the store must
+ * come from it, opened 'readwrite'). Nothing while there is no list yet:
+ * the dot makes it whole from every state.
+ * @param settings The settings store.
+ * @param userId
+ * @param states The states just written, by page id.
+ */
+export async function noteNewItems(
+  settings: IDBObjectStore,
+  userId: UserId,
+  states: ReadonlyMap<string, PageState>,
+): Promise<void> {
+  if (!states.size) return;
+  const key = newItemsKey(userId);
+  const row = await requestToPromise(settings.get(key));
+  const before = readIds(row?.value);
+  if (!before) return;
+  const ids = new Set(before);
+  for (const [id, state] of states) {
+    if (mayShowNew(state)) ids.add(id);
+    else ids.delete(id);
+  }
+  if (ids.size === before.length && before.every(id => ids.has(id))) return;
+  await requestToPromise(settings.put({key, value: [...ids]}));
+}
+
+/**
  * The account's saved pages that show NEW (feature C, showsNew): what the
- * navbar's dot shows, from what is stored alone. Only the few rows that
- * may show it are looked up in the pages store.
+ * navbar's dot shows, from what is stored alone. Only the pages the list
+ * of those that may (newItemsKey) names are read; the first time, every
+ * state is, and the list is made. Names that no longer may are dropped.
  * @param userId
  * @return Their ids.
  */
-export function listNewItemPages(userId: UserId): Promise<string[]> {
-  return withStores(
-    [STORE_PAGES, STORE_PAGE_STATE],
+export async function listNewItemPages(userId: UserId): Promise<string[]> {
+  const read = await withStores(
+    [STORE_PAGES, STORE_PAGE_STATE, STORE_SETTINGS],
     'readonly',
-    async (pages, states) => {
+    async (pages, states, settings) => {
+      const row = await requestToPromise(settings.get(newItemsKey(userId)));
+      const ids = readIds(row?.value);
+      return ids && (await newItemsAmong(pages, states, userId, ids));
+    },
+  );
+  if (!read) return makeNewItemList(userId);
+  if (read.dropped.length) {
+    void dropNewItems(userId, read.dropped).catch(err =>
+      console.warn(LOG_PREFIX, 'new items list not tidied', err),
+    );
+  }
+  return read.fresh;
+}
+
+/**
+ * @param pages The pages store, from the caller's transaction.
+ * @param states The page_state store, from the same transaction.
+ * @param userId
+ * @param ids Pages that may show NEW.
+ * @return Those that show NEW, and those whose state no longer may.
+ */
+async function newItemsAmong(
+  pages: IDBObjectStore,
+  states: IDBObjectStore,
+  userId: UserId,
+  ids: readonly string[],
+): Promise<{fresh: string[]; dropped: string[]}> {
+  const found = await Promise.all(
+    ids.map(async id => {
+      const state = readPageState(
+        await requestToPromise(states.get(id)),
+        userId,
+      );
+      if (!mayShowNew(state)) return {id, fresh: false, dropped: true};
+      const record: PageRecord | undefined = await requestToPromise(
+        pages.get(id),
+      );
+      const fresh =
+        record !== undefined &&
+        record.userId === userId &&
+        isActive(record) &&
+        showsNew(record, state!);
+      return {id, fresh, dropped: false};
+    }),
+  );
+  return {
+    fresh: found.filter(item => item.fresh).map(item => item.id),
+    dropped: found.filter(item => item.dropped).map(item => item.id),
+  };
+}
+
+/**
+ * Makes the account's list of pages that may show NEW from every state,
+ * in one transaction with the states, so a state written meanwhile is
+ * not missed.
+ * @param userId
+ * @return The pages that show NEW.
+ */
+function makeNewItemList(userId: UserId): Promise<string[]> {
+  return withStores(
+    [STORE_PAGES, STORE_PAGE_STATE, STORE_SETTINGS],
+    'readwrite',
+    async (pages, states, settings) => {
+      const key = newItemsKey(userId);
+      const made = readIds((await requestToPromise(settings.get(key)))?.value);
       const rows: unknown[] = await requestToPromise(
         states.index('by_user').getAll(userId),
       );
-      const fresh = rows
-        .map(row => readPageState(row, userId))
-        .filter(
-          (state): state is PageState =>
-            state !== null && showsNew({watch: true}, state),
-        );
-      const records: Array<PageRecord | undefined> = await Promise.all(
-        fresh.map(({id}) => requestToPromise(pages.get(id))),
+      const ids =
+        made ??
+        rows
+          .map(row => readPageState(row, userId))
+          .filter(mayShowNew)
+          .map(state => state!.id);
+      if (!made) await requestToPromise(settings.put({key, value: ids}));
+      return (await newItemsAmong(pages, states, userId, ids)).fresh;
+    },
+  );
+}
+
+/**
+ * Drops pages from the account's list of those that may show NEW, each
+ * only if its state still may not.
+ * @param userId
+ * @param ids
+ */
+async function dropNewItems(
+  userId: UserId,
+  ids: readonly string[],
+): Promise<void> {
+  await withStores(
+    [STORE_PAGE_STATE, STORE_SETTINGS],
+    'readwrite',
+    async (states, settings) => {
+      const key = newItemsKey(userId);
+      const before = readIds(
+        (await requestToPromise(settings.get(key)))?.value,
       );
-      return fresh
-        .filter((state, i) => {
-          const record = records[i];
-          return (
-            record !== undefined &&
-            record.userId === userId &&
-            isActive(record) &&
-            showsNew(record, state)
+      if (!before) return;
+      const gone = new Set<string>();
+      await Promise.all(
+        ids.map(async id => {
+          const state = readPageState(
+            await requestToPromise(states.get(id)),
+            userId,
           );
-        })
-        .map(({id}) => id);
+          if (!mayShowNew(state)) gone.add(id);
+        }),
+      );
+      if (!gone.size) return;
+      await requestToPromise(
+        settings.put({key, value: before.filter(id => !gone.has(id))}),
+      );
     },
   );
 }
@@ -153,9 +307,10 @@ function changeStates<T extends Located>(
   ) => {after: PageState; changed: boolean} | null,
 ): Promise<string[]> {
   return withStores(
-    [STORE_PAGES, STORE_PAGE_STATE],
+    [STORE_PAGES, STORE_PAGE_STATE, STORE_SETTINGS],
     'readwrite',
-    async (pages, states) => {
+    async (pages, states, settings) => {
+      const written = new Map<string, PageState>();
       const changed = await Promise.all(
         items.map(async item => {
           const record: PageRecord | undefined = await requestToPromise(
@@ -176,9 +331,11 @@ function changeStates<T extends Located>(
           const next = change(before, item, record);
           if (!next) return false;
           await requestToPromise(states.put(next.after));
+          written.set(item.id, next.after);
           return next.changed;
         }),
       );
+      await noteNewItems(settings, userId, written);
       return items.filter((_, i) => changed[i]).map(item => item.id);
     },
   );
@@ -255,6 +412,30 @@ export async function forgetPageState(
   await Promise.all(
     [...new Set(ids)].map(id => requestToPromise(store.delete(id))),
   );
+}
+
+/**
+ * Hands a page's state on to the record that takes its place at the same
+ * address under another id, inside the caller's transaction (the store
+ * must come from it, opened 'readwrite').
+ * @param store The page_state store.
+ * @param userId
+ * @param from The id the state is under.
+ * @param to The id it goes under.
+ * @return The state handed on, for noteNewItems; null when there was
+ *     none.
+ */
+export async function handOnPageState(
+  store: IDBObjectStore,
+  userId: UserId,
+  from: string,
+  to: string,
+): Promise<PageState | null> {
+  const state = readPageState(await requestToPromise(store.get(from)), userId);
+  if (!state) return null;
+  const handed = {...state, id: to};
+  await requestToPromise(store.put(handed));
+  return handed;
 }
 
 /**

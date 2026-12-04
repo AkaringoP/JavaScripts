@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {SITE, loadScript, pageStateIds, plain, putPageState, seed,
+import {SITE, loadScript, pageStateIds, plain, putPageState, seed, settle,
   storedRecords} from './harness.mjs';
 
 const DB_NAME = 'PersonalFavoritePagesDB';
@@ -654,4 +654,98 @@ test('page states are read per account, damage left out', async () => {
   assert.deepEqual(states.get('a').check, {checkedAt: 1, banned: true});
   assert.equal(states.get('c').check, undefined, 'a check with no time');
   assert.deepEqual(states.get('d').check, {checkedAt: 3});
+});
+
+test('only a write to the pages store says the list changed', async () => {
+  // Final review R40: a state recorded in a transaction that only reads
+  // the pages, or a save that changes nothing, cost a sync's look at the
+  // whole list.
+  const {pfp, save, update, remove} = storage();
+  const [page] = await seed(pfp, [{url: '/posts?tags=a', watch: true}]);
+  let told = 0;
+  const listener = () => told++;
+  pfp.probe('pageWriteListeners').add(listener);
+  const now = Date.now();
+  await pfp.probe('recordChecks')(1,
+      [{id: page.id, url: page.url, check: {checkedAt: now}}]);
+  await pfp.probe('claimWatchCheck')(1, [page], now, 0);
+  await pfp.probe('recordWatchCheck')(1, page, 5);
+  await update(page.id, {title: page.title});
+  await save({url: page.url, title: page.title});
+  assert.equal(told, 0, 'nothing in the list changed');
+  await update(page.id, {title: 'Changed'});
+  assert.equal(told, 1);
+  await save({url: at('/pools/1'), title: 'Pool'});
+  assert.equal(told, 2);
+  await remove([page.id]);
+  assert.equal(told, 3);
+  await remove([page.id]);
+  assert.equal(told, 3, 'removed already');
+  pfp.probe('pageWriteListeners').delete(listener);
+});
+
+test('a removal of many pages takes each, once', async () => {
+  const {pfp, remove, records} = storage();
+  const seeded = await seed(pfp, [
+    ...Array.from({length: 300}, (_, i) =>
+      ({url: `/posts/${i + 1}`, watch: i < 3})),
+    {url: '/pools/1', userId: 2},
+  ]);
+  await pfp.probe('watchPage')(1, seeded[3], 7);
+  const ids = seeded.map((page) => page.id);
+  assert.equal(await remove([...ids, ...ids, 'no-such-id']), 300);
+  const stored = await records();
+  assert.equal(stored.filter((record) => record.deletedAt).length, 300);
+  assert.ok(stored.every((record) => record.memo === '' && !record.watch));
+  assert.deepEqual(await pageStateIds(pfp), []);
+  assert.equal((await storedRecords(pfp, 2))[0].deletedAt, null);
+});
+
+test('the NEW dot reads only the pages that may show NEW', async () => {
+  // Final review R34: the dot read every page's state on every page.
+  const {pfp, remove} = storage();
+  const [search, topic, plainPage, other] = await seed(pfp, [
+    {url: '/posts?tags=a', watch: true},
+    {url: '/forum_topics/7'},
+    {url: '/pools/1'},
+    {url: '/posts?tags=b', watch: true},
+  ]);
+  // States from before the list existed: the first read makes it.
+  await putPageState(pfp, [search.id], {watch: {seenId: 5, topId: 9}});
+  await putPageState(pfp, [plainPage.id], {check: {checkedAt: 1}});
+  const news = async () => plain(await pfp.probe('listNewItemPages')(1));
+  const list = async () => plain((await pfp.probe('withStore')('settings',
+      'readonly', (store) => pfp.probe('requestToPromise')(
+          store.get('newItemIds:1'))))?.value);
+  assert.deepEqual(await news(), [search.id]);
+  assert.deepEqual(await list(), [search.id]);
+
+  // A check, an unread topic: noted as they are written.
+  await pfp.probe('recordWatchCheck')(1, other, 3);
+  await pfp.probe('recordWatchCheck')(1, other, 4);
+  await pfp.probe('recordUnreadTopics')(1, [{...topic, topic: 7}],
+      new Set([7]));
+  assert.deepEqual((await news()).sort(), [search.id, other.id, topic.id]
+      .sort());
+  // Seen: no longer listed.
+  await pfp.probe('markWatchSeen')(1, search);
+  assert.deepEqual((await news()).sort(), [other.id, topic.id].sort());
+  assert.deepEqual((await list()).sort(), [other.id, topic.id].sort());
+  // A page removed with its state: passed over, then dropped.
+  await remove([other.id]);
+  assert.deepEqual(await news(), [topic.id]);
+  await settle(20);
+  assert.deepEqual(await list(), [topic.id]);
+  // The same page saved under another id by a Sync takes its state on.
+  const file = JSON.stringify({schema_version: 1, exported_at: 1,
+    user_id: 1, user_name: 'tester', kind: 'sync', pages: [{
+      id: 'from-another-device', url: topic.url, title: 'Topic', memo: '',
+      sortOrder: 0, pinned: false, createdAt: 1, updatedAt: Date.now() + 1000,
+      deletedAt: null, watch: false, tagMemo: true,
+    }]});
+  const parsed = pfp.probe('parseImport')(file, {id: 1, name: 'tester'},
+      Date.now());
+  await pfp.probe('applyImport')({id: 1, name: 'tester'}, parsed,
+      {includeMemos: true, skip: new Set()});
+  assert.deepEqual(await news(), ['from-another-device']);
 });

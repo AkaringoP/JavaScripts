@@ -1,6 +1,7 @@
 // Import: the dialog and the drop zone (phase 2, T2.4 #7; PLAN D10).
 import {
   ENTRY_LIMIT,
+  IMPORT_ADD_CHUNK,
   IMPORT_LIST_MAX,
   IMPORT_PASTE_DELAY_MS,
   IMPORT_REASONS,
@@ -340,42 +341,61 @@ export function openImportDialog(user: User, file: File | null = null) {
           ]),
         );
       }
-      nodes.push(
-        makeElement(
-          'ul',
-          {className: 'pfp-import-list'},
-          parsed.pages.map(page => {
-            const already = saved.has(page.url);
-            const tick = makeElement('input', {
-              type: 'checkbox',
-              checked: !already,
-              disabled: already,
-              onchange: () => {
-                if (tick.checked) {
-                  skip.delete(page.url);
-                } else {
-                  skip.add(page.url);
-                }
-                update();
-              },
-            });
-            return makeElement('li', {}, [
-              makeElement('label', {className: 'pfp-check pfp-import-item'}, [
-                tick,
-                makeElement('span', {}, [
-                  makeElement('span', {text: page.title}),
-                  makeElement('span', {
-                    className: 'pfp-import-item-url',
-                    text: already
-                      ? `${toSitePath(page.url)} · saved`
-                      : toSitePath(page.url),
-                  }),
-                ]),
-              ]),
-            ]);
-          }),
-        ),
-      );
+      const pages = parsed.pages;
+      const tickOf = (page: (typeof pages)[number]) => {
+        const already = saved.has(page.url);
+        const tick = makeElement('input', {
+          type: 'checkbox',
+          checked: !already,
+          disabled: already,
+          onchange: () => {
+            if (tick.checked) {
+              skip.delete(page.url);
+            } else {
+              skip.add(page.url);
+            }
+            update();
+          },
+        });
+        return makeElement('li', {}, [
+          makeElement('label', {className: 'pfp-check pfp-import-item'}, [
+            tick,
+            makeElement('span', {}, [
+              makeElement('span', {text: page.title}),
+              makeElement('span', {
+                className: 'pfp-import-item-url',
+                text: already
+                  ? `${toSitePath(page.url)} · saved`
+                  : toSitePath(page.url),
+              }),
+            ]),
+          ]),
+        ]);
+      };
+      // The ticks a chunk at a time; a page not drawn yet stays ticked.
+      const list = makeElement('ul', {className: 'pfp-import-list'});
+      const moreButton = makeElement('button', {
+        type: 'button',
+        className: 'pfp-link-button',
+        onclick: () => drawMore(),
+      });
+      const more = makeElement('li', {className: 'pfp-import-more'}, [
+        moreButton,
+      ]);
+      const drawMore = () => {
+        const drawn = list.childElementCount - (more.isConnected ? 1 : 0);
+        const next = pages.slice(drawn, drawn + IMPORT_ADD_CHUNK);
+        more.remove();
+        list.append(...next.map(tickOf));
+        const left = pages.length - drawn - next.length;
+        if (!left) return;
+        moreButton.textContent =
+          `Show ${Math.min(left, IMPORT_ADD_CHUNK).toLocaleString('en')} ` +
+          `more (${left.toLocaleString('en')} not shown)`;
+        list.append(more);
+      };
+      drawMore();
+      nodes.push(list);
     }
     preview.replaceChildren(...nodes);
     showHint();

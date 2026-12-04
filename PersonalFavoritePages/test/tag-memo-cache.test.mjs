@@ -20,6 +20,8 @@ function script(indexedDB = new IDBFactory()) {
       return {
         artists: Object.fromEntries([...cache.artists]),
         categories: Object.fromEntries([...cache.categories]),
+        ...(cache.unnamedArtists.size ?
+          {unnamed: [...cache.unnamedArtists]} : {}),
       };
     },
     write: (userId, update, now) =>
@@ -72,6 +74,34 @@ test('an answer is fresh for a week; a newer one replaces it', async () => {
   s.pfp.close();
 });
 
+test('artists: as many as a list has artist pages; tags: 2000', async () => {
+  // Final review R38: past 2000 artists with memos, every page with a tag
+  // box asked for names again.
+  const s = script();
+  const artists = (from, count) => new Map(Array.from({length: count},
+      (_, i) => [from + i, `artist_${from + i}`]));
+  await s.write(1, {artists: artists(1, 6000)}, BASE_TIME);
+  await s.write(1, {artists: artists(6001, 4001)}, BASE_TIME + 1);
+  const read = (await s.read(1, BASE_TIME + 2)).artists;
+  assert.equal(Object.keys(read).length, 10000);
+  assert.ok(!(1 in read) && 2 in read && 10001 in read, 'the oldest went');
+  s.pfp.close();
+});
+
+test('an artist Danbooru gave no name for waits a day', async () => {
+  const s = script();
+  await s.write(1, {artists: new Map([[10, 'bkub']]), unnamedArtists: [12]},
+      BASE_TIME);
+  assert.deepEqual(await s.read(1, BASE_TIME + DAY - 1),
+      {artists: {10: 'bkub'}, categories: {}, unnamed: [12]});
+  assert.deepEqual(await s.read(1, BASE_TIME + DAY),
+      {artists: {10: 'bkub'}, categories: {}}, 'a day on: asked again');
+  await s.write(1, {artists: new Map([[12, 'zun']])}, BASE_TIME + 2);
+  assert.deepEqual(await s.read(1, BASE_TIME + 3),
+      {artists: {10: 'bkub', 12: 'zun'}, categories: {}}, 'named since');
+  s.pfp.close();
+});
+
 test('each list keeps its 2000 most recent answers', async () => {
   const s = script();
   const many = (from, count) => new Map(Array.from({length: count},
@@ -93,7 +123,7 @@ test('a damaged row reads as what is still well formed', async () => {
       {artists: {}, categories: {}});
   await s.putRow('tagCache:1', {
     artists: [[10, 'bkub', BASE_TIME], [0, 'zero', BASE_TIME],
-      ['11', 'string id', BASE_TIME], [12, '', BASE_TIME], [13, 'x'],
+      ['11', 'string id', BASE_TIME], [12, 5, BASE_TIME], [13, 'x'],
       [14, 'no time', 'soon'], 'junk'],
     categories: [['touhou', 3, BASE_TIME], ['bad', 2, BASE_TIME],
       ['', 0, BASE_TIME], [5, 0, BASE_TIME]],

@@ -4,8 +4,18 @@
 // page that no other device needs.
 import {BUR_STATUSES, WATCH_CHECK_INTERVAL_MS, type BurStatus} from '../config';
 import {isPlainObject} from './json';
-import {isWatched} from './record';
+import {isWatched, type ActiveRecord} from './record';
 import type {UserId} from './user';
+
+/**
+ * The account's saved pages and their states as one view read them,
+ * handed to the checks that follow so they do not read the list again
+ * (final review R35, R40).
+ */
+export interface ListRead {
+  pages: readonly ActiveRecord[];
+  states: ReadonlyMap<string, PageState>;
+}
 
 /** What the last daily check said about a page's target. */
 export interface TargetState {

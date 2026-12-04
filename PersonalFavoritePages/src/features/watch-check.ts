@@ -24,7 +24,7 @@ import {
   WATCH_START_SAMPLE,
 } from '../config';
 import {splitWatched} from '../model/order';
-import {isWatchDue} from '../model/page-state';
+import {isWatchDue, type ListRead} from '../model/page-state';
 import {isWatched} from '../model/record';
 import {targetOf} from '../model/target';
 import {classify, queryLength, type SanitizedUrl} from '../model/url';
@@ -100,11 +100,12 @@ async function artistNamesOf(
   ids: readonly number[],
   now: number,
 ): Promise<{names: Map<number, string>; asked: boolean}> {
-  const {artists} = await readTagCache(userId, now);
-  const missing = ids.filter(id => !artists.has(id));
+  const {artists, unnamedArtists} = await readTagCache(userId, now);
+  const missing = ids.filter(id => !artists.has(id) && !unnamedArtists.has(id));
   if (!missing.length) return {names: artists, asked: false};
   const found = await fetchArtistNames(missing);
-  if (found.size) await writeTagCache(userId, {artists: found}, now);
+  const unnamed = missing.filter(id => !found.has(id));
+  await writeTagCache(userId, {artists: found, unnamedArtists: unnamed}, now);
   return {names: new Map([...artists, ...found]), asked: true};
 }
 
@@ -170,14 +171,20 @@ function newestShown(
  * cannot name is asked about once a check interval, not on every round.
  * @param userId
  * @param gapMs Waited after a lookup, before the first check.
+ * @param read The list as the caller read it just before, if it did.
  */
-async function watchedPages(userId: UserId, gapMs: number): Promise<Watched[]> {
-  const watched = splitWatched(await listPages(userId)).checked;
+async function watchedPages(
+  userId: UserId,
+  gapMs: number,
+  read?: ListRead,
+): Promise<Watched[]> {
+  const pages = read ? read.pages : await listPages(userId);
+  const watched = splitWatched(pages).checked;
   let names = new Map<number, string>();
   const artists = watched.filter(page => artistIdOf(page.url) !== null);
   if (artists.length) {
     const now = Date.now();
-    const states = await listPageStates(userId);
+    const states = read ? read.states : await listPageStates(userId);
     const due = artists
       .filter(page => isWatchDue(states.get(page.id)?.watch, now))
       .map(page => artistIdOf(page.url)!);
@@ -270,9 +277,13 @@ async function checkTopics(userId: UserId, gapMs: number): Promise<void> {
  * One round: the forum topics, then the watched pages: claim, ask,
  * record, until no page is due; each page once at most.
  */
-async function runChecks(user: User, gapMs: number): Promise<void> {
+async function runChecks(
+  user: User,
+  gapMs: number,
+  read?: ListRead,
+): Promise<void> {
   await checkTopics(user.id, gapMs);
-  const pages = await watchedPages(user.id, gapMs);
+  const pages = await watchedPages(user.id, gapMs, read);
   if (!pages.length) return;
   const claimed = new Set<string>();
   for (;;) {
@@ -308,12 +319,15 @@ async function runChecks(user: User, gapMs: number): Promise<void> {
  * tab joins it.
  * @param user
  * @param gapMs The least time between two requests.
+ * @param read The list as the caller read it just before (the list page,
+ *     the panel), so the round does not read it again.
  */
 export function checkWatches(
   user: User,
   gapMs = WATCH_REQUEST_GAP_MS,
+  read?: ListRead,
 ): Promise<void> {
-  running ??= runChecks(user, gapMs)
+  running ??= runChecks(user, gapMs, read)
     .catch(err => console.warn(LOG_PREFIX, 'watch checks unavailable', err))
     .finally(() => {
       running = null;

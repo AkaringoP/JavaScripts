@@ -561,7 +561,29 @@ test('tombstones older than 30 days are purged when the list opens',
       const stored = await storedRecords(pfp);
       assert.deepEqual(titleOrder(stored), ['Page 00', 'Page 02', 'Page 03']);
       assert.equal(titlesOf(pfp).length, 1);
+      // Once a day, after the list shows (final review R35).
+      await seed(pfp, [{id: 'old-removal', url: '/pools/1',
+        title: 'Old removal',
+        deletedAt: Date.now() - 40 * DAY}]);
+      const again = await openList([], {indexedDB: pfp.indexedDB});
+      await settle(50);
+      assert.equal((await storedRecords(again)).length, 4,
+          'purged today already');
+      again.close();
+      pfp.close();
     });
+
+test('the filter waits for typing to pause on a long list', async () => {
+  // Final review R36: 10,000 pages took up to 100 ms a key.
+  const pfp = await openList(many(1001));
+  const filter = pfp.$('#pfp-filter');
+  type(pfp, filter, 'Page 1000');
+  assert.equal(countLine(pfp), '1001 items', 'not yet');
+  type(pfp, filter, 'Page 999');
+  await waitFor(() => countLine(pfp) === '1 of 1001 items');
+  assert.deepEqual(titlesOf(pfp), ['Page 999']);
+  pfp.close();
+});
 
 test('sortOrderBetween picks a midpoint or an end step; none when two ' +
     'pages share a place', () => {

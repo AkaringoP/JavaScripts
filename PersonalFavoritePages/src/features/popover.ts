@@ -81,7 +81,6 @@ export function openPopover({
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   renderPopover(user, {drawer, focusFilter});
-  void checkWatches(user);
   return true;
 }
 
@@ -276,6 +275,9 @@ function renderPopover(
       currentId = current ? current.id : null;
       states = stored;
       artistNames = names;
+      // Once the list shows, with what it read: started together, the
+      // two reads of 10,000 pages took 650 ms (final review R40).
+      if (!again) void checkWatches(user, undefined, {pages: saved, states});
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));

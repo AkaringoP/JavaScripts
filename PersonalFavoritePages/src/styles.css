@@ -2505,3 +2505,8 @@
   outline: 2px solid var(--focus-ring-color);
   outline-offset: 1px;
 }
+
+/* An Add preview's "Show more", at the end of its list (final review R40). */
+.pfp-import-more {
+  padding: 4px 0;
+}

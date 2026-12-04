@@ -1,14 +1,20 @@
 // The list page's view: filter, sort and the table of rows (phase 2,
 // T2.4 #10; PLAN D5, D8). The selection, paginator, row menu and pointer
 // drag are modules of their own around a shared state object (task L).
-import {LOG_PREFIX, SORT_MODES, WATCH_LIMIT} from '../../config';
+import {
+  FILTER_DELAY_FROM,
+  FILTER_DELAY_MS,
+  LOG_PREFIX,
+  SORT_MODES,
+  WATCH_LIMIT,
+} from '../../config';
 import type {SortMode} from '../../config';
 import {openableUrl} from '../../model/latest';
 import {filterPages, sortPages, splitWatched} from '../../model/order';
 import {isPinned, isWatched} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
-import type {PageState} from '../../model/page-state';
+import type {ListRead, PageState} from '../../model/page-state';
 import {describeStatus} from '../../model/status';
 import type {User} from '../../model/user';
 import {WATCH_PROBLEMS, watchedNoun, watchProblem} from '../../model/watch';
@@ -64,6 +70,8 @@ function makeDate(ms: number): HTMLElement {
 export interface ListView {
   element: HTMLElement;
   reload: () => Promise<void>;
+  /** What the last reload read. */
+  read: () => ListRead;
   focusFilter: () => void;
   showPageFromUrl: () => void;
   closeMenu: (options?: {restoreFocus?: boolean}) => void;
@@ -115,8 +123,13 @@ export function createListView(user: User): ListView {
     // Danbooru's wording for its own shortcut tooltips.
     title: 'Shortcut is q',
     oninput: () => {
-      state.query = filterInput.value;
-      resetPage();
+      clearTimeout(filterTimer);
+      const apply = () => {
+        state.query = filterInput.value;
+        resetPage();
+      };
+      if (state.pages.length <= FILTER_DELAY_FROM) apply();
+      else filterTimer = setTimeout(apply, FILTER_DELAY_MS);
     },
   });
   // Feature B: only what the daily checks marked (dimmed, struck
@@ -140,6 +153,25 @@ export function createListView(user: User): ListView {
     },
   });
   const newCount = makeElement('span', {className: 'pfp-new-count'});
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The pages in the order shown, kept until the list or the order
+   * changes: sorting 10,000 pages on every key of the filter was most of
+   * its cost (final review R36).
+   */
+  let sorted: {
+    pages: readonly ActiveRecord[];
+    mode: string;
+    dir: string;
+    list: ActiveRecord[];
+  } | null = null;
+  const sortedPages = (): ActiveRecord[] => {
+    const {pages, mode, dir} = state;
+    if (sorted?.pages !== pages || sorted.mode !== mode || sorted.dir !== dir) {
+      sorted = {pages, mode, dir, list: sortPages(pages, mode, dir)};
+    }
+    return sorted.list;
+  };
   /** Pages whose watch is being turned on or off. */
   const watchBusy = new Set<string>();
   /** The last reload, for what waits on the list being redrawn. */
@@ -261,10 +293,7 @@ export function createListView(user: User): ListView {
     rowMenu.close();
     const draggable = canMoveRows(state);
     const isStale = (page: ActiveRecord) => statusOf(state, page.id).stale;
-    const filtered = filterPages(
-      sortPages(state.pages, state.mode, state.dir),
-      state.query,
-    );
+    const filtered = filterPages(sortedPages(), state.query);
     const isNew = (page: ActiveRecord) => hasNews(state, page);
     const matches = filtered.filter(
       page =>
@@ -802,6 +831,7 @@ export function createListView(user: User): ListView {
   return {
     element,
     reload,
+    read: () => ({pages: state.pages, states: state.pageStates}),
     focusFilter,
     showPageFromUrl,
     closeMenu: rowMenu.close,

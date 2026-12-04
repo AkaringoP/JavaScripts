@@ -26,8 +26,8 @@ import type {TargetState} from '../model/page-state';
 import {targetOf, type Target} from '../model/target';
 import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
-import type {PageState} from '../model/page-state';
-import type {PageRecord} from '../model/record';
+import type {ListRead, PageState} from '../model/page-state';
+import type {ActiveRecord, PageRecord} from '../model/record';
 import {sortPages} from '../model/order';
 import {describeStatus} from '../model/status';
 import {notifyPagesChanged} from '../registry';
@@ -412,7 +412,9 @@ async function refreshTagCache(
   if (!answer.artists?.size && !answer.categories?.size) return;
   const cache = await readTagCache(userId, now);
   const artists = new Map(
-    [...(answer.artists || [])].filter(([id]) => cache.artists.has(id)),
+    [...(answer.artists || [])].filter(
+      ([id]) => cache.artists.has(id) || cache.unnamedArtists.has(id),
+    ),
   );
   const categories = new Map(
     [...(answer.categories || [])].filter(([tag]) => cache.categories.has(tag)),
@@ -493,16 +495,15 @@ const TITLE_IN_TOAST = 40;
  * Danbooru or checked for the first time: once, as the next run finds
  * them stale already.
  * @param userId
+ * @param saved The pages checked (the checks change states only).
  * @param before The states before the run.
  */
 async function newlyStale(
   userId: UserId,
+  saved: readonly ActiveRecord[],
   before: ReadonlyMap<string, PageState>,
 ): Promise<StepOutcome> {
-  const [saved, after] = await Promise.all([
-    listPages(userId),
-    listPageStates(userId),
-  ]);
+  const after = await listPageStates(userId);
   // As the list shows them: pinned first, then the custom order.
   const stale = sortPages(saved, 'custom', 'asc').filter(
     ({id}) =>
@@ -535,12 +536,20 @@ async function newlyStale(
  * A failed kind is tried again the next time the list opens; the others
  * keep their answers. Pages that went stale are named in the toast.
  * @param user
+ * @param read The list as the caller read it just before, if it did.
+ * @return The pages and states the checks started from, after any alias
+ *     moves, for the watch checks that follow (their watches are as
+ *     stored); null when the list could not be read.
  */
-export async function checkPageStates(user: User): Promise<void> {
+export async function checkPageStates(
+  user: User,
+  read?: ListRead,
+): Promise<ListRead | null> {
   const outcomes: StepOutcome[] = [];
+  let checked: ListRead | null = null;
   try {
-    const before = await listPageStates(user.id);
-    let saved = await listPages(user.id);
+    const before = read ? read.states : await listPageStates(user.id);
+    let saved = read ? read.pages : await listPages(user.id);
     const aliases = await checkWikiAliases(user.id, saved, before);
     outcomes.push(aliases);
     // A wiki page moved on has lost its state: it is checked as new.
@@ -549,6 +558,7 @@ export async function checkPageStates(user: User): Promise<void> {
       saved = await listPages(user.id);
       states = await listPageStates(user.id);
     }
+    checked = {pages: saved, states};
     const byKind = new Map<TargetKind, Checked[]>();
     for (const {id, url, title} of saved) {
       const target = targetOf(url);
@@ -562,7 +572,7 @@ export async function checkPageStates(user: User): Promise<void> {
       if (pages) outcomes.push(await checkKind(user.id, kind, pages));
     }
     if (outcomes.some(outcome => outcome.changed)) {
-      outcomes.push(await newlyStale(user.id, before));
+      outcomes.push(await newlyStale(user.id, saved, before));
     }
   } catch (err) {
     console.warn(LOG_PREFIX, 'page checks unavailable', err);
@@ -570,4 +580,5 @@ export async function checkPageStates(user: User): Promise<void> {
   if (outcomes.some(outcome => outcome.changed)) notifyPagesChanged();
   const notes = outcomes.flatMap(outcome => outcome.notes);
   if (notes.length) showToast(notes.join(' '), {long: true});
+  return checked;
 }

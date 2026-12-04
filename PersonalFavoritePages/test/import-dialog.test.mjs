@@ -218,6 +218,33 @@ test('another account\'s export is Add mode: tick boxes, saved pages ' +
   assert.match(pfp.$('#pfp-toast').textContent, /^Added 1 page\./);
 });
 
+test('a long Add preview draws its ticks 200 at a time', async () => {
+  // Final review R40: 10,000 ticks at once took 0.8 s, 4 s on a phone.
+  const pfp = await openImport();
+  const pages = Array.from({length: 450}, (_, i) =>
+    ({url: '/posts?tags=t' + i, title: 'Page ' + i}));
+  await paste(pfp, exportText(pages, {user_id: 2, user_name: 'noa'}),
+      previewed(pfp));
+  const ticks = () => pfp.$$('.pfp-import-list input[type="checkbox"]');
+  const more = () => pfp.$('.pfp-import-more button');
+  assert.equal(ticks().length, 200);
+  assert.equal(more().textContent, 'Show 200 more (250 not shown)');
+  assert.match(counts(pfp), /450 to add/);
+  more().click();
+  assert.equal(ticks().length, 400);
+  assert.equal(more().textContent, 'Show 50 more (50 not shown)');
+  ticks()[399].click();
+  more().click();
+  assert.equal(ticks().length, 450);
+  assert.equal(more(), null);
+  assert.match(counts(pfp), /449 to add/);
+  apply(pfp).click();
+  await waitFor(() => pfp.$('#pfp-dialog') === null);
+  const titles = (await storedRecords(pfp)).map((record) => record.title);
+  assert.equal(titles.length, 2 + 449);
+  assert.ok(!titles.includes('Page 399') && titles.includes('Page 449'));
+});
+
 test('a Share export of the same account is Add mode too', async () => {
   const pfp = await openImport();
   const text = exportText([{url: '/posts?tags=dog', title: 'Dogs'}],

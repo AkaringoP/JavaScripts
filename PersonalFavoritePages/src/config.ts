@@ -75,6 +75,13 @@ export type SortDir = 'asc' | 'desc';
 
 /** Rows on a list page, as Settings offers them. */
 export const PAGE_SIZES = Object.freeze([20, 50, 100] as const);
+/**
+ * The list page's filter follows each key at once up to this many saved
+ * pages; past it, once typing has paused FILTER_DELAY_MS (final review
+ * R36: 10,000 pages took up to 100 ms a key, 510 ms on a slow phone).
+ */
+export const FILTER_DELAY_FROM = 1000;
+export const FILTER_DELAY_MS = 100;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
 /** The settings in effect (the order last picked, and Settings' tab). */
@@ -353,7 +360,7 @@ export const ALIAS_NOTICE = 'This tag has been aliased to';
 // kind's last time is a settings row of its own, `<kind>CheckedAt:<userId>`,
 // so it never mixes with the settings or travels in an export ('alias'
 // keeps the row v2.1 and older wrote).
-export type DailyCheckKind = 'alias' | TargetKind;
+export type DailyCheckKind = 'alias' | 'purge' | TargetKind;
 
 // Feature B: what a saved single-record page points at (model/target.ts),
 // checked once a day per kind. A wiki page is checked by its tag.
@@ -420,9 +427,14 @@ export const TAG_CATEGORY = Object.freeze({
 // Tag memo flags (A2.3): artist names and tag categories Danbooru gave,
 // kept per account in a row of the settings store. An entry older than a
 // week is asked for again (an artist renamed, a tag recategorised); each
-// list keeps its most recent entries only.
+// list keeps its most recent entries only: as many artists as a list can
+// have saved artist pages, and TAG_CACHE_MAX tags. An artist Danbooru
+// gave no name for is asked about again a day later, not on every page
+// (final review R38: past 2,000 artists, or with one Danbooru does not
+// answer, every page with a tag box asked again).
 export const TAG_CACHE_KEY = 'tagCache';
 export const TAG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const TAG_CACHE_MISS_TTL_MS = 24 * 60 * 60 * 1000;
 export const TAG_CACHE_MAX = 2000;
 
 /** The README, the Help window's "More" (Resolved 58). */
@@ -466,6 +478,12 @@ export const UNSAFE_TEXT = new RegExp(
 );
 /** Pages listed under each heading of a Sync preview before "…and N more". */
 export const IMPORT_LIST_MAX = 20;
+/**
+ * An Add preview's ticks drawn at first, and on each "Show more": 10,000
+ * at once made 60,000 nodes and took 0.8 s, 4 s on a slow phone (final
+ * review R40).
+ */
+export const IMPORT_ADD_CHUNK = 200;
 /** Pause after typing or pasting before the text is read. */
 export const IMPORT_PASTE_DELAY_MS = 250;
 /** Why an imported entry was left out, as the preview says it. */

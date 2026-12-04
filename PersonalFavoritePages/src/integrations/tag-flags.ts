@@ -56,6 +56,20 @@ function categoriesOnPage(root: ParentNode): Map<string, number> {
 }
 
 /**
+ * @param element
+ * @return Whether it is shown: neither it nor anything around it is
+ *     hidden. A post's edit form is in every post page, hidden until the
+ *     Edit tab or Shift+E (posts/show.html.erb `#edit`, posts.js).
+ */
+function isShown(element: Element): boolean {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if ((node as HTMLElement).hidden) return false;
+    if (getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
+}
+
+/**
  * Puts the row where it belongs: just before the related tags; in the
  * edit dialog, between the "Tags" line and the tag box, as the dialog's
  * top part is what stays in view.
@@ -137,9 +151,23 @@ export async function initTagFlags(user: User): Promise<void> {
     }
     refresh(true);
   };
-  // A memo saved, edited or removed (here or in another tab) redraws.
-  stateRefreshers.add(reload);
-  void reload();
+  // The memos are read once the tag box shows: a post page holds its
+  // edit form hidden, and most post pages are only looked at (final
+  // review R33). Then a memo saved, edited or removed (here or in
+  // another tab) redraws.
+  let started = false;
+  const start = () => {
+    if (started || !isShown(field)) return;
+    started = true;
+    shown.disconnect();
+    stateRefreshers.add(reload);
+    void reload();
+  };
+  const shown = new MutationObserver(start);
+  for (let node = field.parentElement; node; node = node.parentElement) {
+    shown.observe(node, {attributeFilter: ['style', 'class', 'hidden']});
+  }
+  start();
 
   // Typing (a native input event), and everything else that changes the
   // box through Danbooru's own code: the related tags and autocomplete
@@ -164,7 +192,10 @@ export async function initTagFlags(user: User): Promise<void> {
   // The edit dialog: opening adds jQuery UI's wrapper to <body>; closing
   // hands the form back to its place. Either way the row moves with it.
   const home = field.form?.parentElement;
-  const onMove = () => placeRow(row.element, field);
+  const onMove = () => {
+    placeRow(row.element, field);
+    start();
+  };
   new MutationObserver(onMove).observe(document.body, {childList: true});
   if (home) new MutationObserver(onMove).observe(home, {childList: true});
 }

@@ -403,9 +403,9 @@ test('a wiki or artist page is checked through the posts with its tag',
       }
       await pfp.probe('checkWatches')(ME, 0);
       assert.deepEqual(pfp.requests, [
-        '/artists.json?search%5Bid%5D=13&only=id%2Cname&limit=1000',
         checkUrl('/posts.json?tags=ningen_mame'),
-      ], 'a name from the cache; only the unnamed one asked for again');
+      ], 'a name from the cache; one Danbooru did not name waits a day ' +
+        '(final review R38)');
       assert.deepEqual(watchWarnings(pfp), []);
       pfp.close();
     });

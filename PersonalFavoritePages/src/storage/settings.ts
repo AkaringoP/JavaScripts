@@ -156,6 +156,22 @@ export type SyncState = {
   syncedAt: number;
   /** The SHA-256 of the list as the last sync left it ('' for none). */
   hash: string;
+  /**
+   * Writes to the list this browser noted (pageWriteListeners), and how
+   * many there were when the last sync that went through read the list:
+   * the list changed since when they differ. The schedule reads them, not
+   * the list (final review R32: hashing it on every page took 0.4 s at
+   * 10,000 pages).
+   */
+  changes: number;
+  syncedChanges: number;
+  /**
+   * The data file as the last sync that went through found it, when that
+   * sync wrote nothing (the store's version; '' after a write): while the
+   * file is still that, it holds nothing the list here lacks, and is not
+   * downloaded again (final review R39).
+   */
+  fileVersion: string;
   /** Why the last sync failed ('' when it went through). */
   error: string;
   /** How many syncs in a row failed; the wait grows with it. */
@@ -169,6 +185,9 @@ const NO_SYNC: SyncState = {
   triedAt: 0,
   syncedAt: 0,
   hash: '',
+  changes: 0,
+  syncedChanges: 0,
+  fileVersion: '',
   error: '',
   fails: 0,
   retryAt: 0,
@@ -188,6 +207,9 @@ function readSyncRow(value: unknown): SyncState {
     triedAt: number('triedAt'),
     syncedAt: number('syncedAt'),
     hash: text('hash'),
+    changes: number('changes'),
+    syncedChanges: number('syncedChanges'),
+    fileVersion: text('fileVersion'),
     error: text('error'),
     fails: number('fails'),
     retryAt: number('retryAt'),
@@ -272,8 +294,9 @@ export function renewSyncClaim(
 /**
  * Ends the claim with what the sync found.
  * @param userId
- * @param result A sync that went through gives `hash` and `syncedAt` and
- *     clears `error`; a failed one gives `error` (and `retryAt`).
+ * @param result A sync that went through gives `hash`, `syncedAt`,
+ *     `syncedChanges` and `fileVersion` and clears `error`; a failed one
+ *     gives `error` (and `retryAt`).
  *     `fails` is counted from them (one more after an error, none after
  *     a sync that went through) unless given, to put a state back.
  */
@@ -294,6 +317,23 @@ export function finishSync(
           ...result,
           claimedAt: 0,
         },
+      }),
+    );
+  });
+}
+
+/**
+ * Counts a write to the account's list, for the sync schedule.
+ * @param userId
+ */
+export function noteListChange(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {...state, changes: state.changes + 1},
       }),
     );
   });

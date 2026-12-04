@@ -202,9 +202,17 @@ export async function savePage(
       if (sameContent(existing, record)) return existing;
     } else {
       // A new page (or one back from removal) needs room (Resolved 53);
-      // editing a saved one does not.
-      const all = await getAllForUser(store, userId);
-      if (all.filter(isActive).length >= ENTRY_LIMIT) {
+      // editing a saved one does not. The records are counted first, so
+      // the list is read only when removals may be what fills it (final
+      // review R40).
+      const records = await requestToPromise(
+        store.index('by_user').count(IDBKeyRange.only(userId)),
+      );
+      if (
+        records >= ENTRY_LIMIT &&
+        (await getAllForUser(store, userId)).filter(isActive).length >=
+          ENTRY_LIMIT
+      ) {
         throw new Error(FULL_ERROR);
       }
       // Unpinned, so it lands just under the pinned pages, which are
@@ -388,32 +396,38 @@ export function deletePages(userId: UserId, ids: string[]): Promise<number> {
     'readwrite',
     async (store, state) => {
       const now = Date.now();
-      let count = 0;
-      for (const id of new Set(ids)) {
-        const record: PageRecord | undefined = await requestToPromise(
-          store.get(id),
-        );
-        if (!record || record.userId !== userId || !isActive(record)) {
-          continue;
-        }
+      // Asked all at once, not one after another: each wait is a turn of
+      // the event loop, and 10,000 of them took seconds (final review
+      // R37). A transaction answers its requests in the order made.
+      const records: Array<PageRecord | undefined> = await Promise.all(
+        [...new Set(ids)].map(id => requestToPromise(store.get(id))),
+      );
+      const removed = records.filter(
+        (record): record is PageRecord =>
+          record !== undefined && record.userId === userId && isActive(record),
+      );
+      await Promise.all([
         // A removal keeps neither title nor memo (final review R8):
         // nothing reads them, and a synced account carries its removals
         // a year, in every file it writes.
-        await requestToPromise(
-          store.put(
-            withWatch({
-              ...record,
-              title: fallbackTitle(record.url),
-              memo: '',
-              deletedAt: now,
-              updatedAt: now,
-            }),
+        ...removed.map(record =>
+          requestToPromise(
+            store.put(
+              withWatch({
+                ...record,
+                title: fallbackTitle(record.url),
+                memo: '',
+                deletedAt: now,
+                updatedAt: now,
+              }),
+            ),
           ),
-        );
-        if (isWatched(record)) await putWatchState(state, userId, id, null);
-        count++;
-      }
-      return count;
+        ),
+        ...removed
+          .filter(isWatched)
+          .map(record => putWatchState(state, userId, record.id, null)),
+      ]);
+      return removed.length;
     },
   );
 }

@@ -313,12 +313,21 @@ export async function findGistsWithFile(
 }
 
 /**
+ * A store's file as read: its text (null when there is no such file) and
+ * its version, or 'unchanged' when it is still the version asked about.
+ */
+export type StoredFile = {text: string | null; version: string} | 'unchanged';
+
+/**
  * One file of one Gist, as sync's store: read and write, nothing else, so
  * another store (Cloudflare, later) can take its place.
  */
 export type SyncStore = {
-  /** The file's text; null when the Gist has no such file. */
-  read(): Promise<string | null>;
+  /**
+   * @param since A version this file's store gave ('' or any other
+   *     version: read it whole).
+   */
+  read(since?: string): Promise<StoredFile>;
   /** Writes the file whole. */
   write(text: string): Promise<void>;
 };
@@ -327,24 +336,31 @@ export type SyncStore = {
  * @param token
  * @param gistId
  * @param fileName
- * @return The file as a SyncStore. A read sends the ETag of the last one,
- *     so an unchanged Gist costs no download.
+ * @return The file as a SyncStore. Its version is the file's name and the
+ *     Gist's ETag (GitHub's hash of the answer, which holds the Gist's
+ *     id), so a read since a version sends that ETag, and an unchanged
+ *     Gist costs no download, whatever page read it last (final review
+ *     R39). The Gist's id stays out of it: the version is kept in the
+ *     site's own storage.
  */
 export function gistFileStore(
   token: string,
   gistId: string,
   fileName: string,
 ): SyncStore {
-  let last: Gist | null = null;
+  const name = `${fileName} `;
   return {
-    async read() {
-      last = (await readGist(token, gistId, last?.etag, [fileName])) ?? last;
-      return last?.files.get(fileName) ?? null;
+    async read(since = '') {
+      const etag = since.startsWith(name) ? since.slice(name.length) : '';
+      const gist = await readGist(token, gistId, etag, [fileName]);
+      if (!gist) return 'unchanged';
+      return {
+        text: gist.files.get(fileName) ?? null,
+        version: gist.etag ? name + gist.etag : '',
+      };
     },
     async write(text) {
       await writeGistFiles(token, gistId, {[fileName]: text});
-      // The next read asks again: the ETag in hand is from before this.
-      last = null;
     },
   };
 }

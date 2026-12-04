@@ -51,7 +51,7 @@ type SortableRecord = Pick<
  * @return A new array.
  */
 export function sortPages<T extends SortableRecord>(
-  pages: T[],
+  pages: readonly T[],
   mode: string,
   dir: string,
 ): T[] {
@@ -101,7 +101,7 @@ export function filterPages<
  */
 export function splitWatched<
   T extends SortableRecord & Pick<PageRecord, 'watch'>,
->(pages: T[]): {checked: T[]; over: T[]} {
+>(pages: readonly T[]): {checked: T[]; over: T[]} {
   const watched = sortPages(pages, 'custom', 'asc').filter(isWatched);
   return {
     checked: watched.slice(0, WATCH_LIMIT),

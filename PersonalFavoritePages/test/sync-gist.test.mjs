@@ -199,17 +199,32 @@ test('a raw_url anywhere else is not followed', async () => {
     !sent.url.startsWith('https://example.com')));
 });
 
-test('an unchanged Gist answers 304 and the store keeps its copy',
+test('a read since an unchanged version answers 304, "unchanged"',
     async () => {
+      // Final review R39: the version is the caller's to keep, so it
+      // outlives the page.
       const {github, loaded, probe} = setup();
       const id = github.seed({files: {'a.json': 'one'}});
       const store = probe('gistFileStore')(TOKEN, id, 'a.json');
-      assert.equal(await store.read(), 'one');
-      assert.equal(await store.read(), 'one');
+      const first = plain(await store.read());
+      assert.deepEqual(first, {text: 'one', version: `a.json W/"${id}-1"`});
+      assert.equal(
+          await probe('gistFileStore')(TOKEN, id, 'a.json').read(
+              first.version),
+          'unchanged');
+      // Another file's version says nothing of this one.
+      assert.deepEqual(
+          plain(await probe('gistFileStore')(TOKEN, id, 'b.json').read(
+              first.version)),
+          {text: null, version: `b.json W/"${id}-1"`});
       const reads = loaded.gmRequests.filter((sent) => sent.method === 'GET');
-      assert.equal(reads[0].headers['If-None-Match'], undefined);
-      assert.equal(reads[1].headers['If-None-Match'], `W/"${id}-1"`);
+      assert.deepEqual(reads.map((sent) => sent.headers['If-None-Match']),
+          [undefined, `W/"${id}-1"`, undefined]);
       assert.equal(await probe('readGist')(TOKEN, id, `W/"${id}-1"`), null);
+      // Changed since: read whole, with its new version.
+      await store.write('two');
+      assert.deepEqual(plain(await store.read(first.version)),
+          {text: 'two', version: `a.json W/"${id}-2"`});
     });
 
 test('the store writes its file, keeps the others, reads the new text',
@@ -217,7 +232,7 @@ test('the store writes its file, keeps the others, reads the new text',
       const {github, loaded, probe} = setup();
       const id = github.seed({files: {'a.json': 'one', 'b.json': 'other'}});
       const store = probe('gistFileStore')(TOKEN, id, 'a.json');
-      assert.equal(await store.read(), 'one');
+      assert.equal((await store.read()).text, 'one');
       await store.write('two');
       assert.equal(github.gists.get(id).files.get('a.json'), 'two');
       assert.equal(github.gists.get(id).files.get('b.json'), 'other');
@@ -226,17 +241,18 @@ test('the store writes its file, keeps the others, reads the new text',
           {files: {'a.json': {content: 'two'}}});
       assert.equal(patch.headers['If-Match'], undefined,
           'GitHub refuses If-Match on Gists (E.0)');
-      assert.equal(await store.read(), 'two');
+      assert.equal((await store.read()).text, 'two');
       const lastRead = loaded.gmRequests.at(-1);
       assert.equal(lastRead.headers['If-None-Match'], undefined,
-          'after a write the next read asks afresh');
+          'a read since no version asks afresh');
     });
 
 test('a file the Gist lacks reads as null; a gone Gist is "missing"',
     async () => {
       const {github, probe} = setup();
       const id = github.seed({files: {'a.json': 'one'}});
-      assert.equal(await probe('gistFileStore')(TOKEN, id, 'b.json').read(),
+      assert.equal(
+          (await probe('gistFileStore')(TOKEN, id, 'b.json').read()).text,
           null);
       github.gists.delete(id);
       const err = await failure(
@@ -368,7 +384,7 @@ test('a read that names its files fetches only those whole: one account ' +
   github.handle = (request) => request.url.endsWith('/theirs.json') ?
     {status: 429, body: 'Too Many Requests'} : handle(request);
   const store = probe('gistFileStore')(TOKEN, id, 'mine.json');
-  assert.equal(await store.read(), big('m'));
+  assert.equal((await store.read()).text, big('m'));
   assert.deepEqual(raws(), ['mine.json', 'mine.json']);
   // With no names, every file whole, as before.
   github.handle = handle;

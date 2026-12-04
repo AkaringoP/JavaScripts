@@ -7,7 +7,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {SITE, loadScript, plain, seed, storedRecords, waitFor} from
+import {SITE, loadScript, plain, seed, settle, storedRecords, waitFor} from
   './harness.mjs';
 import {ACCESS, FakeGitHub, OWNER_ID, TOKEN} from './fake-github.mjs';
 
@@ -120,6 +120,101 @@ test('an unchanged list writes nothing and downloads nothing', async () => {
   // The key Gist and the data Gist both answered 304.
   assert.ok(sent.every((r) => r.headers['If-None-Match']));
 });
+
+test('a sync that is not due reads nothing of the list', async () => {
+  // Final review R32: every page of a synced account read, exported and
+  // hashed the whole list to tell whether a sync was due.
+  const github = new FakeGitHub();
+  const device = browser();
+  const one = open(github, device);
+  await seed(one, [{url: '/posts?tags=a'}]);
+  await connect(one);
+  await sync(one);
+  const two = open(github, device);
+  await settle(50);
+  const db = await two.probe('withStore')('settings', 'readonly',
+      (store) => store.transaction.db);
+  const proto = Object.getPrototypeOf(db);
+  const transaction = proto.transaction;
+  const opened = [];
+  proto.transaction = function(names, ...rest) {
+    opened.push([names].flat().join());
+    return transaction.call(this, names, ...rest);
+  };
+  const notDue = {state: 'skipped', why: 'not due'};
+  try {
+    assert.deepEqual(await sync(two, 'open'), notDue);
+    assert.deepEqual(await sync(two, 'change'), notDue);
+  } finally {
+    proto.transaction = transaction;
+  }
+  assert.ok(opened.includes('settings'));
+  assert.deepEqual(opened.filter((names) => names.includes('pages')), []);
+  // A write in one tab is a change for the next sync of any tab, once.
+  await one.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
+  assert.equal((await sync(two, 'change')).wrote, true);
+  assert.deepEqual(await sync(two, 'change'), notDue);
+  assert.deepEqual(await sync(one, 'change'), notDue);
+  // A sync's own merge calls for no other.
+  const other = open(github, browser());
+  await connect(other);
+  await other.probe('savePage')(1, {url: `${SITE}/posts?tags=c`, title: 'C'});
+  await sync(other);
+  assert.equal((await sync(one)).counts.added, 1);
+  assert.deepEqual(await sync(one, 'change'), notDue);
+});
+
+test('an unchanged file is not downloaded again on the next page',
+    async () => {
+      // Final review R39: the file's ETag was kept in the page only, so
+      // every page's first sync downloaded, opened and merged the whole
+      // file.
+      const github = new FakeGitHub();
+      const device = browser();
+      const one = open(github, device);
+      await seed(one, [{url: '/posts?tags=a'}]);
+      const key = await connect(one);
+      await sync(one);
+      assert.equal((await sync(one)).wrote, false, 'read whole after a write');
+      const data = (request) => request.url.includes(key.dataGistId);
+      // The next page: the key and the file answer 304.
+      const two = open(github, device);
+      let before = two.gmRequests.length;
+      assert.deepEqual(await sync(two),
+          {state: 'synced', wrote: false, counts: {}});
+      let sent = two.gmRequests.slice(before);
+      assert.deepEqual(sent.map((r) => r.method), ['GET', 'GET']);
+      assert.ok(sent.every((r) => r.headers['If-None-Match']));
+      // Changed here since: written without downloading the file.
+      await two.probe('savePage')(1, {url: `${SITE}/posts?tags=b`,
+        title: 'B'});
+      before = two.gmRequests.length;
+      assert.equal((await sync(two, 'change')).wrote, true);
+      sent = two.gmRequests.slice(before).filter(data);
+      assert.deepEqual(sent.map((r) => r.method), ['GET', 'PATCH']);
+      assert.ok(sent[0].headers['If-None-Match']);
+      assert.deepEqual((await fileOf(github, two.probe, key)).pages
+          .map((p) => p.url).sort(),
+      [`${SITE}/posts?tags=a`, `${SITE}/posts?tags=b`]);
+      // After its own write the file is read whole, once.
+      const three = open(github, device);
+      before = three.gmRequests.length;
+      assert.equal((await sync(three)).wrote, false);
+      assert.equal((await sync(three)).wrote, false);
+      sent = three.gmRequests.slice(before).filter(data);
+      const {revision} = github.gists.get(key.dataGistId);
+      assert.deepEqual(sent.map((r) => r.headers['If-None-Match'] ?? ''),
+          ['', `W/"${key.dataGistId}-${revision}"`]);
+      // Another device's write: read whole and merged.
+      const other = open(github, browser());
+      await connect(other);
+      await other.probe('savePage')(1, {url: `${SITE}/posts?tags=c`,
+        title: 'C'});
+      await sync(other);
+      assert.equal((await sync(three)).counts.added, 1);
+      assert.deepEqual(await urls(three), [`${SITE}/posts?tags=a`,
+        `${SITE}/posts?tags=b`, `${SITE}/posts?tags=c`]);
+    });
 
 test('a write another device overwrote is written again', async () => {
   const github = new FakeGitHub();
@@ -367,37 +462,39 @@ test('a failed sync is tried again later, a little longer each time',
 
 test('when a sync is due', async () => {
   const {probe} = open(new FakeGitHub(), browser());
-  const due = (state, reason, hash = 'h', now = 10_000_000) =>
-    probe('isSyncDue')({claimedAt: 0, triedAt: 0, syncedAt: 0, hash: 'h',
-      error: '', fails: 0, retryAt: 0, ...state}, reason, hash, now);
   const now = 10_000_000;
+  // `changed`: the list was written since the last sync read it.
+  const due = (state, reason, changed = false) =>
+    probe('isSyncDue')({claimedAt: 0, triedAt: 0, syncedAt: 0, hash: 'h',
+      changes: changed ? 8 : 7, syncedChanges: 7, fileVersion: '',
+      error: '', fails: 0, retryAt: 0, ...state}, reason, now);
   // Opening a page: every five minutes, or a minute after a change.
   assert.equal(due({triedAt: now - 299_000}, 'open'), false);
   assert.equal(due({triedAt: now - 300_000}, 'open'), true);
-  assert.equal(due({triedAt: now - 59_000}, 'open', 'new'), false);
-  assert.equal(due({triedAt: now - 60_000}, 'open', 'new'), true);
+  assert.equal(due({triedAt: now - 59_000}, 'open', true), false);
+  assert.equal(due({triedAt: now - 60_000}, 'open', true), true);
   // A clock set back holds nothing up.
   assert.equal(due({triedAt: now + 5000}, 'open'), true);
-  // A change: only when the list differs from the last sync's.
-  assert.equal(due({triedAt: now}, 'change', 'h'), false);
-  assert.equal(due({triedAt: now}, 'change', 'new'), true);
+  // A change: only when the list was written since the last sync.
+  assert.equal(due({triedAt: now}, 'change', false), false);
+  assert.equal(due({triedAt: now}, 'change', true), true);
   // Waiting for the user, except when the user asks.
   for (const error of ['auth', 'permission', 'keyGone']) {
-    assert.equal(due({error}, 'open', 'new'), false, error);
-    assert.equal(due({error}, 'change', 'new'), false, error);
+    assert.equal(due({error}, 'open', true), false, error);
+    assert.equal(due({error}, 'change', true), false, error);
     assert.equal(due({error}, 'now'), true, error);
   }
   // After a failure every sync but the user's own waits: a minute, then
   // twice as long each time, an hour at most.
   const failed = (fails, ago) =>
     ({error: 'network', fails, triedAt: now - ago});
-  assert.equal(due(failed(1, 59_000), 'change', 'new'), false);
-  assert.equal(due(failed(1, 60_000), 'change', 'new'), true);
-  assert.equal(due(failed(1, 60_000), 'change', 'h'), false,
+  assert.equal(due(failed(1, 59_000), 'change', true), false);
+  assert.equal(due(failed(1, 60_000), 'change', true), true);
+  assert.equal(due(failed(1, 60_000), 'change', false), false,
       'nothing here to send');
   assert.equal(due(failed(1, 60_000), 'open'), true);
-  assert.equal(due(failed(3, 239_000), 'open', 'new'), false);
-  assert.equal(due(failed(3, 240_000), 'open', 'new'), true);
+  assert.equal(due(failed(3, 239_000), 'open', true), false);
+  assert.equal(due(failed(3, 240_000), 'open', true), true);
   assert.equal(due(failed(40, 3_599_000), 'open'), false);
   assert.equal(due(failed(40, 3_600_000), 'open'), true);
   assert.equal(due(failed(40, 0), 'now'), true);

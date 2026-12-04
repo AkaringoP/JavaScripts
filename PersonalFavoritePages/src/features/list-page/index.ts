@@ -10,9 +10,11 @@ import {
   SUBNAV_NEW_ID,
 } from '../../config';
 import type {Hotkey} from '../../config';
+import type {ListRead} from '../../model/page-state';
 import type {User} from '../../model/user';
 import {app, overlayClosers, stateRefreshers} from '../../registry';
 import {purgeTombstones} from '../../storage/pages';
+import {claimDailyCheck} from '../../storage/settings';
 import {tombstoneTtl} from '../sync/connection';
 import {makeElement} from '../../ui/dom';
 import {isHotkeyEvent, matchesHotkey} from '../../ui/keys';
@@ -77,13 +79,11 @@ export async function initListPage(user: User | null): Promise<void> {
     });
     // Back / Forward between list pages (see goToPage).
     window.addEventListener('popstate', view.showPageFromUrl);
-    purgeTombstones(user.id, tombstoneTtl(user.id)).catch(err =>
-      console.warn(LOG_PREFIX, 'tombstone purge failed', err),
-    );
-    // The day's checks first, so a wiki page moved on to a new tag is
-    // watched at its new address.
-    void checkPageStates(user).then(() => checkWatches(user));
+    // The list first; what follows reads what it read (final review R35:
+    // the first rows of 10,000 waited 1.35 s behind eight reads of the
+    // list and the purge).
     await view.reload();
+    void afterDrawn(user, view.read());
   } catch (err) {
     // A list that could not be drawn says so, instead of a blank page
     // or a half-drawn one that reads as empty (Resolved 60).
@@ -100,6 +100,26 @@ export async function initListPage(user: User | null): Promise<void> {
     // Lifts LIST_CLOAK_CSS once the list (or a message) is in place.
     root.classList.add('pfp-ready');
   }
+}
+
+/**
+ * What the list page does once the list shows: removals past their time
+ * purged, once a day, then the day's checks, then the watches (a wiki
+ * page moved on to a new tag is watched at its new address).
+ * @param user
+ * @param read What the list read.
+ */
+async function afterDrawn(user: User, read: ListRead): Promise<void> {
+  try {
+    // The time of the last purge (0 for none), or null when not due.
+    if ((await claimDailyCheck(user.id, 'purge', Date.now())) !== null) {
+      await purgeTombstones(user.id, tombstoneTtl(user.id));
+    }
+  } catch (err) {
+    console.warn(LOG_PREFIX, 'tombstone purge failed', err);
+  }
+  const checked = await checkPageStates(user, read);
+  await checkWatches(user, undefined, checked ?? undefined);
 }
 
 /**

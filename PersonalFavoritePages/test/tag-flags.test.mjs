@@ -13,9 +13,13 @@ import {
   settle, waitFor,
 } from './harness.mjs';
 
-/** The post page's edit section, tags as given. */
-function editForm(tags, related = '') {
-  return `<section id="edit"><form id="form" class="simple_form"
+/**
+ * The post page's edit section, tags as given; hidden as a post page has
+ * it until the Edit tab (posts/show.html.erb, danbooru/danbooru 03c4210).
+ */
+function editForm(tags, related = '', hidden = false) {
+  const style = hidden ? ' style="display: none;"' : '';
+  return `<section id="edit"${style}><form id="form" class="simple_form"
  action="/posts/1" method="post">
 <div class="input fixed-width-container">
  <div class="flex justify-between">
@@ -54,12 +58,12 @@ after(async () => {
  * A post page with the edit form; Danbooru answers artist 10 is "zun"
  * and categories for the tags it is asked about.
  */
-async function postPage(tags,
-    {related = '', saved = SAVED, fetch, reducedMotion = false} = {}) {
+async function postPage(tags, {related = '', saved = SAVED, fetch,
+  reducedMotion = false, hidden = false} = {}) {
   const indexedDB = await seededDatabase(saved);
   const pfp = loadScript({
     url: `${SITE}/posts/1`, indexedDB, reducedMotion,
-    body: danbooruBody(editForm(tags, related)),
+    body: danbooruBody(editForm(tags, related, hidden)),
     fetch: fetch ?? (async (url) => url.startsWith('/artists.json') ?
       jsonResponse([{id: 10, name: 'zun'}]) :
       jsonResponse([{name: 'touhou', category: 3}, {name: 'smile', category: 0},
@@ -158,6 +162,22 @@ test('no tags with memos: the row is hidden', async () => {
   await settle(50);
   assert.equal(pfp.$('#pfp-tag-flags').hidden, true);
   assert.equal(pfp.$$('#pfp-tag-flags .pfp-flag').length, 0);
+});
+
+test('a post page reads no memos until its edit form shows', async () => {
+  // Danbooru puts the edit form, hidden, in every post page; reading the
+  // list there cost every post page's view (final review R33).
+  const pfp = await postPage('zun touhou', {hidden: true});
+  await settle(50);
+  assert.deepEqual(pfp.requests, [], 'no artist name asked for');
+  assert.equal(pfp.$('#pfp-tag-flags').hidden, true);
+  // The Edit tab: posts.js shows the section.
+  pfp.$('#edit').style.display = '';
+  await waitFor(() => flags(pfp).length === 2 &&
+    !flags(pfp).some((f) => f.includes('unknown')));
+  assert.deepEqual(flags(pfp), ['zun:1x2', 'touhou:3']);
+  assert.equal(pfp.requests.filter((r) => r.startsWith('/artists.json'))
+      .length, 1);
 });
 
 test('a memo saved meanwhile shows at once', async () => {

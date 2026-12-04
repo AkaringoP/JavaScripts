@@ -6,8 +6,7 @@
 // nothing: an artist is never saved twice (user request, 2026-12-02).
 import type {ActiveRecord} from '../../model/record';
 import type {UserId} from '../../model/user';
-import {listPages} from '../../storage/pages';
-import {artistNames} from './memo-index';
+import {artistNames, listTagPages} from './memo-index';
 import {tagFromSavedUrl} from './parse';
 
 /** The other page of an artist saved twice, and what kind it is. */
@@ -33,7 +32,8 @@ export async function findArtistTwin(
 ): Promise<ArtistTwin | null> {
   const about = tagFromSavedUrl(url);
   if (!about) return null;
-  const saved = (await listPages(userId)).flatMap(page => {
+  const other = about.kind === 'artist' ? 'wiki' : 'artist';
+  const saved = (await listTagPages(userId, [other])).flatMap(page => {
     const tag = tagFromSavedUrl(page.url);
     return tag && tag.kind !== about.kind ? [{page, tag}] : [];
   });
