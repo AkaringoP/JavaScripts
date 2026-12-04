@@ -248,3 +248,38 @@ test('under reduced motion a Help topic folds at once', async () => {
   assert.equal(topic.open, false);
   assert.equal(folds.length, 0);
 });
+
+test('a topic find in page unfolds folds the one it unfolded before; a ' +
+    'topic the user opened stays (user request, 2026-12-04)', async () => {
+  const loaded = await listPage();
+  const dialog = await openHelp(loaded);
+  const topics = [...dialog.querySelectorAll('details.pfp-help-section')];
+  const opened = () => topics.map((topic) => topic.open);
+  // The browser unfolds a topic for a match: the open attribute, no click.
+  const find = async (topic) => {
+    topic.open = true;
+    await settle();
+  };
+  const [first, second, third, fourth] = topics;
+  await find(second);
+  await find(fourth);
+  assert.equal(second.open, false, 'the earlier match\'s topic folds');
+  assert.equal(fourth.open, true);
+  await find(second);
+  assert.equal(fourth.open, false, 'and back again');
+
+  // One the user opens stays open through the next matches.
+  third.querySelector('summary').click();
+  await settle();
+  for (const animation of loaded.document.getAnimations?.() ?? []) {
+    animation.finish();
+  }
+  await find(first);
+  assert.deepEqual(opened().slice(0, 4), [true, false, true, false]);
+  // One find unfolded and the user then folded is no longer followed.
+  first.querySelector('summary').click();
+  await settle();
+  await find(fourth);
+  assert.equal(third.open, true);
+  assert.equal(fourth.open, true);
+});

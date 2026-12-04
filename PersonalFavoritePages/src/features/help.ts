@@ -78,6 +78,61 @@ function foldSmoothly(
 }
 
 /**
+ * @param node
+ * @return The box that scrolls `node`, if any.
+ */
+function scrollerOf(node: HTMLElement): HTMLElement | null {
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const {overflowY} = getComputedStyle(at);
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      at.scrollHeight > at.clientHeight
+    ) {
+      return at;
+    }
+  }
+  return null;
+}
+
+/**
+ * The browser's find in page (Ctrl+F) unfolds a folded topic that holds
+ * the match; it never folds one again. So a topic it unfolds folds the
+ * one it unfolded before, and only the match's topic stays open (user
+ * request, 2026-12-04). A topic the user opened, by a click or a key on
+ * its summary, is left alone. The list is held still where the new topic
+ * is, so the match does not slide away as a topic above it folds.
+ * @param topics
+ */
+function followFind(topics: HTMLDetailsElement[]): void {
+  // A summary pressed: its next toggle is the user's (the event comes
+  // after the change, as a task).
+  const pressed = new Set<HTMLDetailsElement>();
+  const found = new Set<HTMLDetailsElement>();
+  for (const details of topics) {
+    details
+      .querySelector('summary')
+      ?.addEventListener('click', () => pressed.add(details));
+    details.addEventListener('toggle', () => {
+      const byUser = pressed.delete(details);
+      if (!details.open) {
+        found.delete(details);
+        return;
+      }
+      if (byUser) return;
+      const others = [...found].filter(other => other !== details);
+      found.add(details);
+      if (!others.length) return;
+      const before = details.getBoundingClientRect().top;
+      for (const other of others) other.open = false;
+      const scroller = scrollerOf(details);
+      if (scroller) {
+        scroller.scrollTop += details.getBoundingClientRect().top - before;
+      }
+    });
+  }
+}
+
+/**
  * The list page's Help & Settings (user request, 2026-12-03), two tabs:
  * - Help, a mini wiki: one topic per fold, all folded at first, with only
  *   what is needed to use the script; the keys are drawn as Danbooru draws
@@ -315,6 +370,7 @@ export async function openHelpDialog({
       }),
     ]),
   ]);
+  followFind([...helpPanel.querySelectorAll<HTMLDetailsElement>('details')]);
   const panels: Record<HelpTab, HTMLElement> = {
     help: helpPanel,
     settings: makeSettingsPanel({
