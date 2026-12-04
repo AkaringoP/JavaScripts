@@ -1204,14 +1204,89 @@ body {
   margin-left: auto;
 }
 
+/* Our windows fade in and out, their backdrop with them (user decision,
+   2026-12-04, after Material's, Bootstrap's, Primer's and shadcn's
+   dialogs): 200ms in, slowing to a stop; a shorter 140ms out, speeding
+   up. A dialog and the PC panel also drop 8px as they come and rise as
+   they go; the phone drawer slides in from the right edge and back out
+   (180ms out, as it goes further). Under reduced motion only the fade
+   is left. `hideOverlay` removes a window once its fade ends, and a
+   window that takes the place of one still fading shows at once
+   (`pfp-instant`, `showOverlay`). */
+.pfp-overlay {
+  animation: pfp-fade-in 200ms ease-out;
+}
+
+/* Danbooru dims anything `[inert]` to half (utilities.scss at bbd9f40);
+   a closing window is inert, and fades from where it was. */
+.pfp-overlay.pfp-closing {
+  animation: pfp-fade-out 140ms ease-in forwards;
+  pointer-events: none;
+  opacity: 1;
+}
+
+.pfp-overlay.pfp-drawer-overlay.pfp-closing {
+  animation-duration: 180ms;
+}
+
+.pfp-overlay.pfp-instant {
+  animation: none;
+}
+
+@keyframes pfp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pfp-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  .pfp-toast,
-  .pfp-popover {
-    animation: pfp-toast-in 160ms ease-out;
+  .pfp-overlay :is(.pfp-dialog, .pfp-popover) {
+    animation: pfp-drop-in 200ms ease-out;
   }
 
-  .pfp-popover.pfp-drawer {
+  .pfp-overlay .pfp-popover.pfp-drawer {
     animation: pfp-drawer-in 200ms ease-out;
+  }
+
+  .pfp-overlay.pfp-closing :is(.pfp-dialog, .pfp-popover) {
+    animation: pfp-drop-out 140ms ease-in forwards;
+  }
+
+  /* From where it is: a swipe may have taken it out already. */
+  .pfp-overlay.pfp-closing .pfp-popover.pfp-drawer {
+    animation: pfp-drawer-out 180ms ease-in forwards;
+  }
+
+  .pfp-overlay.pfp-instant :is(.pfp-dialog, .pfp-popover) {
+    animation: none;
+  }
+
+  @keyframes pfp-drop-in {
+    from {
+      transform: translateY(-8px);
+    }
+  }
+
+  @keyframes pfp-drop-out {
+    to {
+      transform: translateY(-8px);
+    }
+  }
+
+  @keyframes pfp-drawer-out {
+    to {
+      transform: translateX(100%);
+    }
+  }
+
+  .pfp-toast {
+    animation: pfp-toast-in 160ms ease-out;
   }
 
   /* After a swipe: sliding out, or back into place. */

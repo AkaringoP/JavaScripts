@@ -4,10 +4,13 @@ import {overlays} from '../registry';
 import {
   ensureStyles,
   fitToVisualViewport,
+  hideOverlay,
   holdKeys,
   isOverlayOpen,
+  isShown,
   keepTouches,
   makeElement,
+  showOverlay,
   tabbables,
   trapFocus,
 } from './dom';
@@ -106,10 +109,10 @@ export function openModal({
   let stopKeys = () => {};
 
   function close(byUser = false) {
-    if (!overlay.isConnected) return;
+    if (!isShown(overlay)) return;
     stopFitting();
     stopKeys();
-    overlay.remove();
+    hideOverlay(overlay);
     overlays.dialogClose = null;
     if (onClose) onClose();
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
@@ -120,7 +123,7 @@ export function openModal({
 
   overlays.dialogClose = () => close();
   keepTouches(overlay);
-  document.body.appendChild(overlay);
+  showOverlay(overlay);
   stopFitting = fitToVisualViewport(overlay);
   stopKeys = holdKeys(overlay, () => close(true));
   // The first control that shows (a hidden file input cannot take it).

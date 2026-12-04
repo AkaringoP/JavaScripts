@@ -29,11 +29,14 @@ import {
   describeError,
   ensureStyles,
   fitToVisualViewport,
+  hideOverlay,
   holdKeys,
   isOverlayOpen,
+  isShown,
   keepTouches,
   makeElement,
   prefersReducedMotion,
+  showOverlay,
   trapFocus,
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
@@ -724,13 +727,16 @@ function renderPopover(
    */
   function close({leaveHistory = false}: {leaveHistory?: boolean} = {}) {
     // A swipe closes once its slide ends; Back may have closed it first.
-    if (!overlay.isConnected) return;
+    if (!isShown(overlay)) return;
     stopFitting();
     stopKeys();
     stateRefreshers.delete(refresh);
     syncArrivals.delete(checkArrivals);
     window.removeEventListener('popstate', onPopState);
-    overlay.remove();
+    // A swipe stopped the opening slide (`animation: none`); the
+    // closing one takes over from where the drawer is.
+    panel.style.removeProperty('animation');
+    hideOverlay(overlay);
     overlays.popoverClose = null;
     if (historyEntry && !leaveHistory) {
       historyEntry = false;
@@ -757,7 +763,7 @@ function renderPopover(
   stateRefreshers.add(refresh);
   syncArrivals.add(checkArrivals);
   keepTouches(overlay);
-  document.body.appendChild(overlay);
+  showOverlay(overlay);
   stopFitting = fitToVisualViewport(overlay);
   // Its keys stay its own when the focus has left it (final review R44).
   stopKeys = holdKeys(overlay, () => close());

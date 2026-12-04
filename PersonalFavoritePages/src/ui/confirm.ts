@@ -6,9 +6,12 @@ import {overlayClosers} from '../registry';
 import {
   ensureStyles,
   fitToVisualViewport,
+  hideOverlay,
   holdKeys,
+  isShown,
   keepTouches,
   makeElement,
+  showOverlay,
   trapFocus,
 } from './dom';
 
@@ -133,11 +136,11 @@ export function askToConfirm({
     let stopKeys = () => {};
 
     function close(confirmed: boolean) {
-      if (!overlay.isConnected) return;
+      if (!isShown(overlay)) return;
       stopFitting();
       stopKeys();
       overlayClosers.delete(leave);
-      overlay.remove();
+      hideOverlay(overlay);
       if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
         returnFocus.focus({preventScroll: true});
       }
@@ -146,7 +149,7 @@ export function askToConfirm({
 
     overlayClosers.add(leave);
     keepTouches(overlay);
-    document.body.appendChild(overlay);
+    showOverlay(overlay);
     stopFitting = fitToVisualViewport(overlay);
     stopKeys = holdKeys(overlay, leave);
     yes.focus();

@@ -5,6 +5,7 @@ import {
   ENTRY_LIMIT,
   FULL_ERROR,
   MOBILE_QUERY,
+  OVERLAY_CLOSE_LIMIT_MS,
   REJECT_MESSAGES,
   STYLE_ID,
   type RejectReason,
@@ -133,9 +134,63 @@ export function keepTouches(element: HTMLElement): void {
   }
 }
 
-/** @return Whether a dialog or popover of ours is open. */
+/** @return Whether a dialog or popover of ours is open (`showOverlay`). */
 export function isOverlayOpen(): boolean {
-  return document.querySelector('.pfp-overlay') !== null;
+  return document.querySelector('.pfp-overlay:not(.pfp-closing)') !== null;
+}
+
+/**
+ * @param overlay A window's backdrop (`.pfp-overlay`).
+ * @return Whether it is open and not on its way out, so that its close
+ *     runs once.
+ */
+export function isShown(overlay: HTMLElement): boolean {
+  return overlay.isConnected && !overlay.classList.contains('pfp-closing');
+}
+
+/**
+ * Puts a window of ours on the page; its CSS fades it in (user decision,
+ * 2026-12-04). One still fading out goes at once, and this one then
+ * shows without the fade: going from one window to the next stays
+ * instant, and the backdrop does not flicker.
+ * @param overlay The window's backdrop (`.pfp-overlay`).
+ */
+export function showOverlay(overlay: HTMLElement): void {
+  const leaving = document.querySelectorAll('.pfp-overlay.pfp-closing');
+  if (leaving.length) overlay.classList.add('pfp-instant');
+  for (const old of leaving) old.remove();
+  document.body.appendChild(overlay);
+}
+
+/**
+ * Takes a window of ours away: its CSS fades it out, and it is removed
+ * when that ends. Meanwhile it takes no input and no longer counts as
+ * open (`isOverlayOpen`, `holdKeys`), so the focus goes back and another
+ * window can open at once. Without an animation (jsdom, no stylesheet)
+ * it goes at once.
+ * @param overlay The window's backdrop (`.pfp-overlay`).
+ */
+export function hideOverlay(overlay: HTMLElement): void {
+  overlay.classList.remove('pfp-instant');
+  overlay.classList.add('pfp-closing');
+  // Keys must not reach it on the way out, wherever the focus goes next.
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && overlay.contains(focused)) {
+    focused.blur();
+  }
+  overlay.inert = true;
+  const fading =
+    typeof overlay.getAnimations === 'function' ? overlay.getAnimations() : [];
+  if (!fading.length) {
+    overlay.remove();
+    return;
+  }
+  const remove = () => overlay.remove();
+  void Promise.all(fading.map(animation => animation.finished)).then(
+    remove,
+    remove,
+  );
+  setTimeout(remove, OVERLAY_CLOSE_LIMIT_MS);
 }
 
 /**
@@ -202,7 +257,7 @@ export function holdKeys(
   onEscape: () => void,
 ): () => void {
   const onKey = (event: KeyboardEvent) => {
-    const open = document.querySelectorAll('.pfp-overlay');
+    const open = document.querySelectorAll('.pfp-overlay:not(.pfp-closing)');
     if (open[open.length - 1] !== overlay) return;
     const target = event.target;
     if (target instanceof Node && overlay.contains(target)) return;

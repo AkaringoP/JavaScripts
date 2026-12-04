@@ -553,6 +553,11 @@ export const SWIPE_CLOSE_SHARE = 0.3;
 export const SWIPE_FLICK_SPEED = 0.5;
 /** The drawer's slide, in and out; matches pfp-drawer-in in GLOBAL_CSS. */
 export const DRAWER_SLIDE_MS = 200;
+/**
+ * A closing window of ours is removed when its fade ends (`hideOverlay`),
+ * or after this long at most: a hidden tab may hold the fade back.
+ */
+export const OVERLAY_CLOSE_LIMIT_MS = 1000;
 // Saving without the dialog (Resolved 47): a second mouse click within
 // this time, or a touch held this long on the navbar save button. The
 // hold time also drives the progress fill (--pfp-hold-ms); the flash

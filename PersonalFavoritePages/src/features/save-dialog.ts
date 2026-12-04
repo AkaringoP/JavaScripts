@@ -29,10 +29,13 @@ import {
   describeError,
   ensureStyles,
   fitToVisualViewport,
+  hideOverlay,
   holdKeys,
   isOverlayOpen,
+  isShown,
   keepTouches,
   makeElement,
+  showOverlay,
   trapFocus,
 } from '../ui/dom';
 import {askToConfirm} from '../ui/confirm';
@@ -617,12 +620,12 @@ function renderSaveDialog(
   }
 
   function close() {
-    if (!overlay.isConnected) return;
+    if (!isShown(overlay)) return;
     clearTimeout(checkTimer);
     checkSeq++;
     stopFitting();
     stopKeys();
-    overlay.remove();
+    hideOverlay(overlay);
     overlays.dialogClose = null;
     if (returnFocus instanceof HTMLElement && returnFocus.isConnected) {
       returnFocus.focus({preventScroll: true});
@@ -648,7 +651,7 @@ function renderSaveDialog(
   updateButtons();
   overlays.dialogClose = close;
   keepTouches(overlay);
-  document.body.appendChild(overlay);
+  showOverlay(overlay);
   stopFitting = fitToVisualViewport(overlay);
   stopKeys = holdKeys(overlay, () => void closeAsked());
   titleInput.focus();

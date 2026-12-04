@@ -2,7 +2,8 @@
  * Focus and keys in the script's windows (final review R44, R46, R49):
  * keys aimed at the page behind an open window go nowhere, Tab stays in
  * it, and the save dialog asks before Esc or the backdrop drop what was
- * typed.
+ * typed. A closing window fades out (user decision, 2026-12-04): it
+ * stays until its fade ends, but no longer counts as open.
  */
 import {test, after} from 'node:test';
 import assert from 'node:assert/strict';
@@ -167,4 +168,80 @@ test('the save dialog: a changed title asks as "Discard your changes?"; ' +
   assert.equal(pfp.$('#pfp-dialog'), null);
   assert.equal(pfp.$('.pfp-confirm'), null);
   assert.equal((await storedRecords(pfp))[0].title, before);
+});
+
+/**
+ * Keeps the windows' fades going until the test ends them: jsdom has no
+ * animations, so a closing window would otherwise go at once.
+ * @param {!Object} pfp
+ * @return {!Array<{element: !Element, end: function()}>} The fades, in
+ *     the order they started.
+ */
+function holdFades(pfp) {
+  const fades = [];
+  pfp.window.Element.prototype.getAnimations = function() {
+    if (!this.classList.contains('pfp-closing')) return [];
+    let end;
+    const finished = new Promise((resolve) => {
+      end = resolve;
+    });
+    fades.push({element: this, end});
+    return [{finished}];
+  };
+  return fades;
+}
+
+test('a closing window stays until its fade ends, out of reach', async () => {
+  const pfp = await openList();
+  const fades = holdFades(pfp);
+  const form = await openHelp(pfp);
+  press(pfp, 'Escape');
+  const leaving = pfp.$('.pfp-overlay');
+  assert.ok(leaving?.contains(form), 'still there while it fades');
+  assert.ok(leaving.classList.contains('pfp-closing'));
+  assert.equal(leaving.inert, true);
+  assert.deepEqual(fades.map((fade) => fade.element), [leaving]);
+  assert.ok(!leaving.contains(pfp.document.activeElement),
+      'the focus went back');
+  // Its Close is pressed again on the way out: nothing more happens.
+  buttonOf(form, 'Close').click();
+  assert.equal(fades.length, 1);
+  fades[0].end();
+  await waitFor(() => !leaving.isConnected);
+  assert.equal(pfp.$('.pfp-overlay'), null);
+});
+
+test('a window opened while another fades out takes its place at once',
+    async () => {
+      const pfp = await openList();
+      const fades = holdFades(pfp);
+      await openHelp(pfp);
+      press(pfp, 'Escape');
+      assert.ok(pfp.$('.pfp-overlay.pfp-closing'));
+      // Shift+L opens nothing while a window is open: the fading one is
+      // not.
+      press(pfp, 'KeyL', {shiftKey: true});
+      await waitFor(() => pfp.$('#pfp-popover'));
+      assert.deepEqual(pfp.$$('.pfp-overlay').map((overlay) => overlay.id),
+          ['pfp-popover'], 'the fading one went');
+      const panel = pfp.$('#pfp-popover');
+      assert.ok(panel.classList.contains('pfp-instant'),
+          'no fade in over the one going');
+      await waitFor(() => pfp.$('.pfp-option'));
+      press(pfp, 'Escape');
+      assert.ok(panel.classList.contains('pfp-closing'));
+      assert.ok(!panel.classList.contains('pfp-instant'),
+          'it fades out as any other');
+      fades.at(-1).end();
+      await waitFor(() => !panel.isConnected);
+    });
+
+test('a fade that never ends: the window goes after a second', async () => {
+  const pfp = await openList();
+  holdFades(pfp);
+  await openHelp(pfp);
+  press(pfp, 'Escape');
+  const leaving = pfp.$('.pfp-overlay.pfp-closing');
+  assert.ok(leaving);
+  await waitFor(() => !leaving.isConnected, 3000);
 });
