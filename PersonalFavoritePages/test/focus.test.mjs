@@ -289,3 +289,46 @@ test('a fade that never ends: the window goes after a second', async () => {
   assert.ok(leaving);
   await waitFor(() => !leaving.isConnected, 3000);
 });
+
+test('the page behind a modal window is inert, a window under a question ' +
+    'too; the panel holds nothing (user request, 2026-12-04)', async () => {
+  const pfp = await saveDialog(false);
+  const body = pfp.document.body;
+  // Inert from before: left as it is.
+  const before = pfp.document.createElement('div');
+  before.setAttribute('inert', '');
+  body.appendChild(before);
+  const held = () => [...body.children]
+      .filter((node) => node.hasAttribute('data-pfp-held'));
+  const dialog = pfp.$('#pfp-dialog');
+  assert.ok(held().length > 0);
+  for (const node of body.children) {
+    if (node === dialog || node === before) continue;
+    assert.ok(node.hasAttribute('inert'), node.id || node.className);
+  }
+  assert.equal(dialog.hasAttribute('inert'), false);
+
+  const memo = pfp.$('textarea[name=memo]');
+  memo.focus();
+  type(pfp, memo, 'typed');
+  press(pfp, 'Escape');
+  await waitFor(() => pfp.$('.pfp-confirm'));
+  assert.ok(dialog.hasAttribute('inert'), 'the dialog under the question');
+  assert.equal(pfp.$('.pfp-confirm').closest('.pfp-overlay')
+      .hasAttribute('inert'), false);
+  buttonOf(pfp.$('.pfp-confirm'), 'Keep editing').click();
+  await waitFor(() => !pfp.$('.pfp-confirm'));
+  assert.equal(dialog.hasAttribute('inert'), false);
+  assert.equal(pfp.document.activeElement, memo);
+
+  buttonOf(dialog, 'Cancel').click();
+  await waitFor(() => !pfp.$('#pfp-dialog'));
+  assert.deepEqual(held(), []);
+  assert.deepEqual([...body.children].filter((node) =>
+    node.hasAttribute('inert')), [before], 'only what was inert before');
+
+  // The quick panel is read beside the page.
+  press(pfp, 'KeyL', {shiftKey: true});
+  await waitFor(() => pfp.$('.pfp-popover'));
+  assert.deepEqual(held(), []);
+});

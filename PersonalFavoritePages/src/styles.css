@@ -1282,6 +1282,13 @@ body {
   animation: pfp-fade-in 200ms ease-out;
 }
 
+/* The page behind a modal window is inert (holdPageBehind), which
+   Danbooru dims to half (utilities.scss at bbd9f40): the backdrop
+   dims it already. */
+[inert][data-pfp-held] {
+  opacity: 1;
+}
+
 /* Danbooru dims anything `[inert]` to half (utilities.scss at bbd9f40);
    a closing window is inert, and fades from where it was. */
 .pfp-overlay.pfp-closing {

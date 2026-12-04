@@ -9,6 +9,7 @@ import {
   OVERLAY_CLOSE_LIMIT_MS,
   REJECT_MESSAGES,
   STYLE_ID,
+  TOAST_ID,
   type RejectReason,
 } from '../config';
 
@@ -149,18 +150,54 @@ export function isShown(overlay: HTMLElement): boolean {
   return overlay.isConnected && !overlay.classList.contains('pfp-closing');
 }
 
+// Marks what holdPageBehind made inert, so only that is let go.
+const HELD = 'data-pfp-held';
+
+/**
+ * While a modal window of ours is open, everything else on the page is
+ * inert (user request, 2026-12-04): the browser's find in page then
+ * finds the window's words only (Chrome leaves inert content out), and
+ * neither a screen reader nor Tab goes behind it. A window under another
+ * is held too. What was inert before stays so; the toast stays live, so
+ * Undo works. Run whenever a window comes or goes.
+ */
+function holdPageBehind(): void {
+  const modals = document.querySelectorAll<HTMLElement>(
+    '.pfp-overlay.pfp-modal:not(.pfp-closing)',
+  );
+  const top = modals[modals.length - 1];
+  for (const node of document.querySelectorAll(`[${HELD}]`)) {
+    node.removeAttribute(HELD);
+    // A closing window stays inert on its way out (hideOverlay).
+    if (!node.classList.contains('pfp-closing')) node.removeAttribute('inert');
+  }
+  if (!top) return;
+  for (const node of document.body.children) {
+    if (node === top || node.id === TOAST_ID || node.hasAttribute('inert')) {
+      continue;
+    }
+    node.setAttribute('inert', '');
+    node.setAttribute(HELD, '');
+  }
+}
+
 /**
  * Puts a window of ours on the page; its CSS fades it in (user decision,
  * 2026-12-04). One still fading out goes at once, and this one then
  * shows without the fade: going from one window to the next stays
  * instant, and the backdrop does not flicker.
  * @param overlay The window's backdrop (`.pfp-overlay`).
+ * @param modal Whether the page behind is held while it is open
+ *     (`holdPageBehind`); not for the quick panel, which is read beside
+ *     the page.
  */
-export function showOverlay(overlay: HTMLElement): void {
+export function showOverlay(overlay: HTMLElement, modal = true): void {
   const leaving = document.querySelectorAll('.pfp-overlay.pfp-closing');
   if (leaving.length) overlay.classList.add('pfp-instant');
   for (const old of leaving) old.remove();
+  overlay.classList.toggle('pfp-modal', modal);
   document.body.appendChild(overlay);
+  holdPageBehind();
 }
 
 /**
@@ -180,6 +217,8 @@ export function hideOverlay(overlay: HTMLElement): void {
     focused.blur();
   }
   overlay.inert = true;
+  // Before the caller puts the focus back behind it.
+  holdPageBehind();
   const fading =
     typeof overlay.getAnimations === 'function' ? overlay.getAnimations() : [];
   if (!fading.length) {

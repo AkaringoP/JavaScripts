@@ -768,7 +768,7 @@ function renderPopover(
   stateRefreshers.add(refresh);
   syncArrivals.add(checkArrivals);
   keepTouches(overlay);
-  showOverlay(overlay);
+  showOverlay(overlay, false);
   stopFitting = fitToVisualViewport(overlay);
   // Its keys stay its own when the focus has left it (final review R44).
   stopKeys = holdKeys(overlay, () => close());
