@@ -685,6 +685,13 @@ body {
   min-height: 28px;
 }
 
+/* A finger's 44px (final review R50; pre-release check P17). */
+@media (pointer: coarse) {
+  .pfp-confirm .pfp-check {
+    min-height: 44px;
+  }
+}
+
 .pfp-confirm > .pfp-dialog-buttons {
   justify-content: flex-end;
   padding-top: 4px;
@@ -2201,11 +2208,18 @@ body {
 
 /* Touch screens keep :hover on the last thing tapped, so Danbooru's
    hover tint stayed on a row just unticked, as if it were still
-   ticked. Its even rows ignore hover already. */
+   ticked. Each row keeps its stripe instead: Danbooru's hover rule
+   out-ranks its even-row one (tables.scss at bbd9f40; pre-release
+   check P7). */
 @media (hover: none) {
   .pfp-table.striped
     .pfp-row:nth-child(odd):not(.pfp-row-selected, .pfp-row-dragging):hover {
     background-color: transparent;
+  }
+
+  .pfp-table.striped
+    .pfp-row:nth-child(even):not(.pfp-row-selected, .pfp-row-dragging):hover {
+    background-color: var(--table-even-row-background);
   }
 }
 
@@ -3133,7 +3147,11 @@ body {
   outline-offset: 1px;
 }
 
-/* An Add preview's "Show more", at the end of its list (final review R40). */
+/* A preview's "Show more", at the end of its list (final review R40). */
 .pfp-import-more {
   padding: 4px 0;
+}
+
+.pfp-import-changes .pfp-import-more {
+  list-style: none;
 }

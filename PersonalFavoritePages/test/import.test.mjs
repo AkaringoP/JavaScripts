@@ -151,12 +151,16 @@ test('Add: the two kept forms arrive without their query', () => {
     entry(2, {url: at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y')}),
     entry(3, {url: at('/uploads/new.html?url=x'), title: undefined}),
     entry(4, {url: at('/uploads?search%5Bstatus%5D=pending')}),
+    // Danbooru sends this on to /uploads/new with its query (routes.rb
+    // at 03c4210; pre-release check P2).
+    entry(5, {url: at('/uploads/batch?url=https%3A%2F%2Fexample.com%2Fb')}),
   ], head), ME).pages.map((page) => [page.url, page.title]));
   assert.deepEqual(pages({kind: 'share'}), [
     [at('/uploads/new'), 'Pool 1'],
     [at('/dmails/new'), 'Pool 2'],
     [at('/uploads/new.html'), '/uploads/new.html'],
     [at('/uploads?search%5Bstatus%5D=pending'), 'Pool 4'],
+    [at('/uploads/batch'), 'Pool 5'],
   ]);
   // This account's own Backup keeps them as they were saved.
   assert.deepEqual(pages({}).map(([url]) => url), [
@@ -164,6 +168,7 @@ test('Add: the two kept forms arrive without their query', () => {
     at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y'),
     at('/uploads/new.html?url=x'),
     at('/uploads?search%5Bstatus%5D=pending'),
+    at('/uploads/batch?url=https%3A%2F%2Fexample.com%2Fb'),
   ]);
 });
 

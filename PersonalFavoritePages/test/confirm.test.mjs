@@ -142,6 +142,45 @@ test('Cancel, Esc and the backdrop answer no and remove nothing',
       assert.equal((await pfp.probe('getSettings')()).confirmRemove, true);
     });
 
+test('the press that opened it does not answer it: a click or tap just ' +
+    'after it opened, or Enter held down (P5)', async () => {
+  const indexedDB = await seededDatabase(PAGES);
+  const pfp = await openList(indexedDB);
+  const click = (target) => target.dispatchEvent(new pfp.window.MouseEvent(
+      'click', {bubbles: true, cancelable: true, detail: 1}));
+
+  // Enter held on ✕: the keys that repeat land on Remove.
+  const form = await askToRemove(pfp, 'Pool 1');
+  const [yes] = buttonsOf(form);
+  assert.equal(pfp.document.activeElement, yes);
+  assert.equal(press(pfp, 'Enter', {repeat: true}).defaultPrevented, true);
+  assert.equal(press(pfp, 'Enter').defaultPrevented, false,
+      'a new press of Enter answers');
+  // The second half of a double click or tap, on Remove or the backdrop.
+  click(yes);
+  pointer(pfp, 'pointerdown', form.parentElement);
+  click(form.parentElement);
+  await settle(50);
+  assert.equal(question(pfp), form);
+  assert.equal(await alive(pfp), 3);
+  // A moment later a click answers.
+  await settle(500);
+  click(yes);
+  await waitFor(() => !question(pfp));
+  await waitFor(async () => (await alive(pfp)) === 2);
+
+  // The backdrop the same: too soon, then not.
+  const again = await askToRemove(pfp, 'Pool 2');
+  pointer(pfp, 'pointerdown', again.parentElement);
+  click(again.parentElement);
+  assert.equal(question(pfp), again);
+  await settle(500);
+  pointer(pfp, 'pointerdown', again.parentElement);
+  click(again.parentElement);
+  await waitFor(() => !question(pfp));
+  assert.equal(await alive(pfp), 2);
+});
+
 test('while it is open, keys aimed at the page behind it go nowhere; ' +
     'Esc there answers no and Tab comes back in (R44)', async () => {
   const indexedDB = await seededDatabase(PAGES);

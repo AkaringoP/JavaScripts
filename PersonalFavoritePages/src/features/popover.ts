@@ -426,14 +426,18 @@ function renderPopover(
       'pfp-has-pinned',
       shown.some(entry => isPinned(entry.page)),
     );
-    manage.textContent = `Manage (${pages.length}) →`;
+    manage.textContent = `Manage (${pages.length.toLocaleString('en')}) →`;
     const hidden = matches.length - (shown.length - fresh.length);
     if (!pages.length) {
       setMessage(emptyListMessage());
     } else if (!matches.length) {
       setMessage('No pages match the filter.');
     } else {
-      setMessage(hidden ? `…and ${hidden} more (refine the filter)` : '');
+      setMessage(
+        hidden
+          ? `…and ${hidden.toLocaleString('en')} more (refine the filter)`
+          : '',
+      );
     }
     const still = kept
       ? shown.findIndex(

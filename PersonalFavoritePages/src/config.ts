@@ -197,6 +197,11 @@ export const ACCOUNT_SUBPAGES =
 // often kept with a prefilled query such as ?url= or ?dmail[to_name]=
 // (Resolved 19).
 export const SAVABLE_FORM_PATTERN = /^\/(?:uploads|dmails)\/new$/;
+// The pages whose query an Add import drops (final review R14): the two
+// forms, and /uploads/batch, which Danbooru sends on to /uploads/new with
+// its query (routes.rb at 03c4210; pre-release check P2).
+export const PREFILLED_FORM_PATTERN =
+  /^\/(?:uploads\/(?:new|batch)|dmails\/new)$/;
 /** A save-scope rule: paths it matches (but `except`) are refused. */
 export interface DenyRule {
   reason: RejectReason;
@@ -489,7 +494,7 @@ export const UNSAFE_TEXT = new RegExp(
     '\\u000E-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]',
   'g',
 );
-/** Pages listed under each heading of a Sync preview before "…and N more". */
+/** Pages listed under each heading of a Sync preview before "Show N more". */
 export const IMPORT_LIST_MAX = 20;
 /**
  * An Add preview's ticks drawn at first, and on each "Show more": 10,000

@@ -178,9 +178,18 @@ test('a Sync preview lists every page it adds, changes and removes',
       assert.equal(lists.length, 3);
       assert.deepEqual(lists[0].slice(0, 2),
           [['Pool 1', '/pools/1'], ['Pool 2', '/pools/2']]);
-      assert.equal(lists[0].length, 21, 'twenty, then the rest counted');
-      assert.equal(pfp.$$('.pfp-import-changes')[0].lastChild.textContent,
-          '…and 2 more');
+      assert.equal(lists[0].length, 21, 'twenty, then a button for the rest');
+      // The rest can be seen too: a page past the twentieth could be one
+      // sent somewhere else (pre-release check P1).
+      const more = pfp.$('.pfp-import-changes .pfp-import-more button');
+      assert.equal(more.textContent, 'Show 2 more (2 not shown)');
+      more.focus();
+      more.click();
+      const all = [...pfp.$$('.pfp-import-changes')[0].children]
+          .map((item) => item.firstChild.textContent);
+      assert.equal(all.length, 22);
+      assert.deepEqual(all.slice(-2), ['Pool 21', 'Pool 22']);
+      assert.equal(pfp.$('.pfp-import-more'), null);
       assert.deepEqual(lists[1], [['Cats → Kittens',
         '/posts?tags=cat → /posts?tags=kitten · memo, pin']]);
       assert.deepEqual(lists[2], [['Help home', '/wiki_pages/help:home']]);
@@ -189,6 +198,29 @@ test('a Sync preview lists every page it adds, changes and removes',
       assert.equal(removing.className, 'pfp-import-warning');
       assert.equal((await storedRecords(pfp)).length, 2);
     });
+
+test('a long Sync preview shows its pages 200 at a time after the first ' +
+    'twenty, the button keeping the focus (P1)', async () => {
+  const pfp = await openImport();
+  const added = Array.from({length: 450}, (_, i) => syncEntry(
+      `aaaaaaaa-${String(i).padStart(4, '0')}`, `/pools/${i + 1}`,
+      {title: `Pool ${i + 1}`}));
+  await paste(pfp, exportText(added), previewed(pfp));
+  const items = () => pfp.$$('.pfp-import-changes li:not(.pfp-import-more)');
+  const more = () => pfp.$('.pfp-import-changes .pfp-import-more button');
+  assert.equal(items().length, 20);
+  assert.equal(more().textContent, 'Show 200 more (430 not shown)');
+  more().focus();
+  more().click();
+  assert.equal(items().length, 220);
+  assert.equal(pfp.document.activeElement, more(), 'still on the button');
+  assert.equal(more().textContent, 'Show 200 more (230 not shown)');
+  more().click();
+  more().click();
+  assert.equal(items().length, 450);
+  assert.equal(more(), null);
+  assert.equal(items()[449].textContent, 'Pool 450/pools/450');
+});
 
 test('another account\'s export is Add mode: tick boxes, saved pages ' +
     'counted, unticked pages stay out', async () => {

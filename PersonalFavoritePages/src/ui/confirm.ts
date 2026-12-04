@@ -7,6 +7,7 @@ import {
   ensureStyles,
   fitToVisualViewport,
   hideOverlay,
+  holdEarlyPresses,
   holdKeys,
   isShown,
   keepTouches,
@@ -126,11 +127,14 @@ export function askToConfirm({
           pressedBackdrop = event.target === overlay;
         },
         onclick: (event: MouseEvent) => {
-          if (pressedBackdrop && event.target === overlay) close(false);
+          if (pressedBackdrop && event.target === overlay && !tooSoon(event)) {
+            close(false);
+          }
         },
       },
       [form],
     );
+    const tooSoon = holdEarlyPresses(overlay);
     const leave = () => close(false);
     let stopFitting = () => {};
     let stopKeys = () => {};

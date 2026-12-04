@@ -2,6 +2,7 @@
 // touches the page until a function is called.
 import GLOBAL_CSS from '../styles.css?inline';
 import {
+  BACKDROP_GRACE_MS,
   ENTRY_LIMIT,
   FULL_ERROR,
   MOBILE_QUERY,
@@ -212,6 +213,20 @@ export function tabbables(container: Element): HTMLElement[] {
     if (node.tabIndex < 0 || disabled || node.closest('[hidden]')) {
       return false;
     }
+    // A group of radio buttons is one stop, as the browser tabs: the
+    // ticked one, or the first when none is (pre-release check P6: Shift+Tab
+    // from Export's second choice left the window).
+    if (node instanceof HTMLInputElement && node.type === 'radio') {
+      const group = [...controls].filter(
+        other =>
+          other instanceof HTMLInputElement &&
+          other.type === 'radio' &&
+          other.name === node.name &&
+          other.form === node.form,
+      ) as HTMLInputElement[];
+      const stop = group.find(radio => radio.checked) ?? group[0];
+      if (node.name && stop !== node) return false;
+    }
     const folded = node.closest('details:not([open])');
     return (
       !folded || (node.tagName === 'SUMMARY' && node.parentElement === folded)
@@ -263,6 +278,9 @@ export function holdKeys(
     if (target instanceof Node && overlay.contains(target)) return;
     event.stopPropagation();
     if (event.isComposing) return;
+    // Nor does Enter or Space press what has the focus behind it
+    // (pre-release check P6). Other keys keep the browser's own uses.
+    if (event.key === 'Enter' || event.key === ' ') event.preventDefault();
     if (event.key === 'Escape') {
       event.preventDefault();
       onEscape();
@@ -274,6 +292,45 @@ export function holdKeys(
   };
   window.addEventListener('keydown', onKey, true);
   return () => window.removeEventListener('keydown', onKey, true);
+}
+
+/**
+ * Keeps the press that opened a window from answering it (pre-release
+ * check P5): a mouse's or a finger's click on one of its buttons or on its
+ * backdrop within BACKDROP_GRACE_MS of opening (the second half of a
+ * double click or a double tap), and Enter held down on one of its
+ * buttons (the key repeats), press nothing. A click from the keyboard
+ * (`detail` 0) and a new press of Enter answer at once.
+ * @param overlay The window's backdrop (`.pfp-overlay`), just opened.
+ * @return Whether a click on the backdrop is too soon to count.
+ */
+export function holdEarlyPresses(
+  overlay: HTMLElement,
+): (event: MouseEvent) => boolean {
+  const openedAt = Date.now();
+  const tooSoon = (event: MouseEvent) =>
+    event.detail > 0 && Date.now() - openedAt < BACKDROP_GRACE_MS;
+  const onButton = (event: Event) =>
+    event.target instanceof Element && event.target.closest('button') !== null;
+  overlay.addEventListener(
+    'click',
+    event => {
+      if (!tooSoon(event) || !onButton(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    true,
+  );
+  overlay.addEventListener(
+    'keydown',
+    event => {
+      if (event.key === 'Enter' && event.repeat && onButton(event)) {
+        event.preventDefault();
+      }
+    },
+    true,
+  );
+  return tooSoon;
 }
 
 /**

@@ -84,6 +84,50 @@ test('Settings tab: Shift+Tab from the tab goes round to Close, not ' +
   assert.equal(pfp.document.activeElement, pfp.$('#pfp-tab-settings'));
 });
 
+test('Export: Shift+Tab from the second choice goes round to Cancel, ' +
+    'and Enter behind the window presses nothing (P6)', async () => {
+  const pfp = await openList();
+  pfp.$$('.pfp-subnav-action')
+      .find((b) => b.textContent === 'Export').click();
+  await waitFor(() => pfp.$('#pfp-dialog'));
+  const form = pfp.$('#pfp-dialog form');
+  const share = form.querySelector('input[name="kind"][value="share"]');
+  share.click();
+  share.focus();
+  press(pfp, 'Tab', {shiftKey: true});
+  const cancel = form.querySelector('.pfp-dialog-buttons button:last-child');
+  assert.equal(cancel.textContent, 'Cancel');
+  assert.equal(pfp.document.activeElement, cancel);
+  // The group is one stop: Tab from Cancel comes to the ticked choice.
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement, share);
+
+  // The focus behind the window (a ⋯ of the list): Enter and Space go
+  // nowhere, other keys keep their default.
+  const behind = pfp.$('.pfp-row button');
+  behind.focus();
+  assert.equal(press(pfp, 'Enter').defaultPrevented, true);
+  assert.equal(press(pfp, ' ', {key: ' '}).defaultPrevented, true);
+  assert.equal(press(pfp, 'KeyC', {ctrlKey: true}).defaultPrevented, false);
+  assert.ok(pfp.$('#pfp-dialog'));
+});
+
+test('a window\'s buttons ignore Enter held down and a click just ' +
+    'after it opened (P5)', async () => {
+  const pfp = await openList();
+  const form = await openHelp(pfp);
+  const close = form.querySelector('.pfp-dialog-buttons button:last-child');
+  close.dispatchEvent(new pfp.window.MouseEvent('click',
+      {bubbles: true, cancelable: true, detail: 2}));
+  assert.ok(pfp.$('#pfp-dialog'), 'a double click\'s second half');
+  close.focus();
+  assert.equal(press(pfp, 'Enter', {repeat: true}).defaultPrevented, true);
+  await settle(500);
+  close.dispatchEvent(new pfp.window.MouseEvent('click',
+      {bubbles: true, cancelable: true, detail: 1}));
+  await waitFor(() => !pfp.$('#pfp-dialog'));
+});
+
 /** A search page, saved or not, with its save dialog open. */
 async function saveDialog(saved) {
   const url = `${SITE}/posts?tags=touhou`;

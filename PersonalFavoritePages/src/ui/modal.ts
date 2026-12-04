@@ -5,6 +5,7 @@ import {
   ensureStyles,
   fitToVisualViewport,
   hideOverlay,
+  holdEarlyPresses,
   holdKeys,
   isOverlayOpen,
   isShown,
@@ -100,11 +101,14 @@ export function openModal({
         pressedBackdrop = event.target === overlay;
       },
       onclick: (event: MouseEvent) => {
-        if (pressedBackdrop && event.target === overlay) close(true);
+        if (pressedBackdrop && event.target === overlay && !tooSoon(event)) {
+          close(true);
+        }
       },
     },
     [form],
   );
+  const tooSoon = holdEarlyPresses(overlay);
   let stopFitting = () => {};
   let stopKeys = () => {};
 

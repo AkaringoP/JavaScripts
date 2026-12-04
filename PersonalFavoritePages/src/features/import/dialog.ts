@@ -23,6 +23,51 @@ import {applyImport} from './apply';
 import {parseImport, readImportFile, ReadImport} from './parse';
 import {ImportPlan, planAdd, planSync, savedAfter, SyncPlan} from './plan';
 
+/**
+ * Draws a preview's items a chunk at a time, `first` and then
+ * IMPORT_ADD_CHUNK on each "Show N more", so every item can be seen
+ * (final review R12: a Sync preview's first twenty could hide the rest)
+ * and a long list is not drawn at once (R40).
+ * @param list The `<ul>` to fill.
+ * @param items
+ * @param draw One item's `<li>`.
+ * @param first How many to draw at once.
+ */
+function drawInChunks<T>(
+  list: HTMLElement,
+  items: readonly T[],
+  draw: (item: T) => HTMLElement,
+  first: number,
+): void {
+  let drawn = 0;
+  const button = makeElement('button', {
+    type: 'button',
+    className: 'pfp-link-button',
+    onclick: () => drawNext(IMPORT_ADD_CHUNK),
+  });
+  const more = makeElement('li', {className: 'pfp-import-more'}, [button]);
+  const drawNext = (count: number) => {
+    const next = items.slice(drawn, drawn + count);
+    drawn += next.length;
+    const left = items.length - drawn;
+    // Before the button, which keeps the focus while more are left.
+    if (more.isConnected) {
+      more.before(...next.map(draw));
+    } else {
+      list.append(...next.map(draw));
+    }
+    if (!left) {
+      more.remove();
+      return;
+    }
+    button.textContent =
+      `Show ${Math.min(left, IMPORT_ADD_CHUNK).toLocaleString('en')} ` +
+      `more (${left.toLocaleString('en')} not shown)`;
+    if (!more.isConnected) list.append(more);
+  };
+  drawNext(first);
+}
+
 /** Hands a file dropped on the page to the open Import dialog. */
 let importFileHandler: ((file: File) => void) | null = null;
 
@@ -227,8 +272,8 @@ export function openImportDialog(user: User, file: File | null = null) {
   }
 
   /**
-   * A Sync preview's list: a heading with the count, then the first
-   * IMPORT_LIST_MAX pages, each a title over an address.
+   * A Sync preview's list: a heading with the count, then every page, a
+   * title over an address, IMPORT_LIST_MAX at first (`drawInChunks`).
    * @param heading e.g. 'It adds'.
    * @param items
    * @param describe The title line and the address line of one item.
@@ -242,26 +287,28 @@ export function openImportDialog(user: User, file: File | null = null) {
     className = '',
   ): HTMLElement[] {
     if (!items.length) return [];
-    const shown = items.slice(0, IMPORT_LIST_MAX);
-    const more = items.length - shown.length;
+    const list = makeElement('ul', {className: 'pfp-import-changes'});
+    drawInChunks(
+      list,
+      items,
+      item => {
+        const [title, address] = describe(item);
+        return makeElement('li', {}, [
+          makeElement('span', {text: title}),
+          makeElement('span', {
+            className: 'pfp-import-item-url',
+            text: address,
+          }),
+        ]);
+      },
+      IMPORT_LIST_MAX,
+    );
     return [
       makeElement('p', {
         className,
         text: `${heading} ${countOf(items.length, 'saved page')}:`,
       }),
-      makeElement('ul', {className: 'pfp-import-changes'}, [
-        ...shown.map(item => {
-          const [title, address] = describe(item);
-          return makeElement('li', {}, [
-            makeElement('span', {text: title}),
-            makeElement('span', {
-              className: 'pfp-import-item-url',
-              text: address,
-            }),
-          ]);
-        }),
-        more ? makeElement('li', {text: `…and ${more} more`}) : null,
-      ]),
+      list,
     ];
   }
 
@@ -374,27 +421,7 @@ export function openImportDialog(user: User, file: File | null = null) {
       };
       // The ticks a chunk at a time; a page not drawn yet stays ticked.
       const list = makeElement('ul', {className: 'pfp-import-list'});
-      const moreButton = makeElement('button', {
-        type: 'button',
-        className: 'pfp-link-button',
-        onclick: () => drawMore(),
-      });
-      const more = makeElement('li', {className: 'pfp-import-more'}, [
-        moreButton,
-      ]);
-      const drawMore = () => {
-        const drawn = list.childElementCount - (more.isConnected ? 1 : 0);
-        const next = pages.slice(drawn, drawn + IMPORT_ADD_CHUNK);
-        more.remove();
-        list.append(...next.map(tickOf));
-        const left = pages.length - drawn - next.length;
-        if (!left) return;
-        moreButton.textContent =
-          `Show ${Math.min(left, IMPORT_ADD_CHUNK).toLocaleString('en')} ` +
-          `more (${left.toLocaleString('en')} not shown)`;
-        list.append(more);
-      };
-      drawMore();
+      drawInChunks(list, pages, tickOf, IMPORT_ADD_CHUNK);
       // Every page at once, drawn or not (final review R52).
       const addable = pages.filter(page => !saved.has(page.url));
       const tickAll = (on: boolean) => {

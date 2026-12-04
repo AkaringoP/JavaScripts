@@ -15,7 +15,7 @@ import {
   IMPORT_MAX_URL,
   IMPORT_MAX_VALUES,
   IMPORT_NAME_MAX,
-  SAVABLE_FORM_PATTERN,
+  PREFILLED_FORM_PATTERN,
 } from '../../config';
 import {isPlainObject} from '../../model/json';
 import {
@@ -190,7 +190,7 @@ export function readImportedPage(
  * may be anyone's, the two form pages lose their query (final review
  * R14; Danbooru 03c4210): the upload page submits the ?url= it opens
  * with at once (file_upload_component.js), and the message composer is
- * filled in from its query.
+ * filled in from its query. /uploads/batch goes on to the upload page.
  * @param input
  * @param mode
  */
@@ -198,7 +198,7 @@ function readUrl(input: string, mode: ImportMode): UrlCheck {
   const checked = sanitizeUrl(input);
   if (!checked.ok || mode !== 'add') return checked;
   const url = new URL(checked.url);
-  if (!url.search || !SAVABLE_FORM_PATTERN.test(routedPath(url.pathname))) {
+  if (!url.search || !PREFILLED_FORM_PATTERN.test(routedPath(url.pathname))) {
     return checked;
   }
   url.search = '';
