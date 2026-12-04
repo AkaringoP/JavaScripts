@@ -189,11 +189,14 @@ type Place = {key: SyncKey; store: SyncStore};
 const stores = new Map<string, SyncStore>();
 
 async function placeOf(
-  token: string,
+  access: GitHubAccess,
   key: SyncKey,
   user: User,
 ): Promise<Place> {
-  saveLocalKey(key);
+  const {token} = access;
+  // Kept for the next sync, but not on a browser that turned sync off
+  // while this one ran: the key goes with the connection.
+  if (syncAccessFor(user.id)?.token === token) saveLocalKey(key);
   const fileName = await dataFileName(key, user.id);
   const id = [token, key.dataGistId, fileName].join(' ');
   if (!stores.has(id)) {
@@ -234,7 +237,7 @@ async function readFile(
   let current = key;
   for (const last of [false, true]) {
     if (current.dataGistId) {
-      const place = await placeOf(access.token, current, user);
+      const place = await placeOf(access, current, user);
       try {
         return {place, text: await place.store.read()};
       } catch (err) {

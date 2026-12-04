@@ -23,7 +23,6 @@ import {
 import {DeviceFlowError, requestDeviceCode, waitForToken} from './device-flow';
 import {GitHubError} from './github';
 import {syncErrorText} from './messages';
-import {startSync} from './run';
 
 const HEADING = 'Sync through GitHub';
 /**
@@ -406,8 +405,6 @@ export function openSyncDialog(
       );
       return;
     }
-    // Once per page: a page that synced before keeps its timers.
-    if (!reconnect) startSync(user);
     const added = result.counts.added ?? 0;
     show([
       reconnect

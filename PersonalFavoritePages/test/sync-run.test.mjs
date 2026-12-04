@@ -924,33 +924,39 @@ test('a page follows its list from the start, so sync turned on in ' +
 });
 
 test('sync turned off under a running sync: it writes nothing more and ' +
-    'leaves no state', async () => {
-  const github = new FakeGitHub();
-  const device = browser();
-  // Turned off (in another tab, say) while the sync reads the file.
-  let watch = null;
-  let off = null;
-  const handle = (request) => {
-    if (watch && !off && request.method === 'GET' &&
-        request.url.endsWith(`/${watch}`)) {
-      off = page.probe('turnOffSync')(USER);
-    }
-    return github.handle(request);
-  };
-  const page = open({handle}, device);
-  await seed(page, [{url: '/posts?tags=a'}]);
-  const key = await connect(page);
-  await sync(page);
-  await page.probe('savePage')(1, {url: `${SITE}/posts?tags=b`, title: 'B'});
-  const name = await page.probe('dataFileName')(key, 1);
-  const before = github.gists.get(key.dataGistId).files.get(name);
-  watch = key.dataGistId;
-  const outcome = await sync(page);
-  await off;
-  assert.deepEqual(outcome, {state: 'off'});
-  assert.equal(github.gists.get(key.dataGistId).files.get(name), before);
-  assert.equal(page.gmValues.has('syncConnection'), false);
-  const state = plain(await page.probe('readSyncState')(1));
-  assert.deepEqual([state.claimedAt, state.syncedAt, state.hash],
-      [0, 0, '']);
+    'leaves no state, no token and no key', async () => {
+  // Turned off (in another tab, say) while the sync reads the key Gist,
+  // then while it reads the file.
+  for (const moment of ['key', 'data']) {
+    const github = new FakeGitHub();
+    const device = browser();
+    let watch = null;
+    let off = null;
+    const handle = (request) => {
+      if (watch && !off && request.method === 'GET' &&
+          request.url.endsWith(`/${watch}`)) {
+        off = page.probe('turnOffSync')(USER);
+      }
+      return github.handle(request);
+    };
+    const page = open({handle}, device);
+    await seed(page, [{url: '/posts?tags=a'}]);
+    const key = await connect(page);
+    await sync(page);
+    await page.probe('savePage')(1, {url: `${SITE}/posts?tags=b`,
+      title: 'B'});
+    const name = await page.probe('dataFileName')(key, 1);
+    const before = github.gists.get(key.dataGistId).files.get(name);
+    watch = moment === 'key' ? key.keyGistId : key.dataGistId;
+    const outcome = await sync(page);
+    await off;
+    assert.ok(off, moment);
+    assert.deepEqual(outcome, {state: 'off'}, moment);
+    assert.equal(github.gists.get(key.dataGistId).files.get(name), before);
+    assert.equal(page.gmValues.has('syncConnection'), false, moment);
+    assert.equal(page.gmValues.has('syncKey'), false, moment);
+    const state = plain(await page.probe('readSyncState')(1));
+    assert.deepEqual([state.claimedAt, state.syncedAt, state.hash],
+        [0, 0, ''], moment);
+  }
 });
