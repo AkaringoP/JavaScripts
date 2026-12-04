@@ -514,9 +514,12 @@ function renderPopover(
           ),
           toSitePath(entry.marks ? entry.href : page.url),
         ]),
+        // One line, cut short; the tooltip shows it whole, as the list
+        // page's does (user request, 2026-12-04).
         page.memo
           ? makeElement('span', {
               className: 'pfp-option-memo',
+              title: page.memo,
               text: page.memo,
             })
           : null,

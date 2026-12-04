@@ -24,7 +24,7 @@ Danbooru's favorites hold posts, and saved searches hold tag searches. This hold
 | :--- | :--- |
 | Bookmark button in the navbar, or `Shift+B` | Opens the save dialog for the page you are on (title, memo). On a page already saved it edits the entry instead. |
 | Double-click the bookmark (PC) / hold it for a second (phone) | Saves at once with the suggested title and no memo. A saved page opens the edit dialog instead, so a slip never removes anything. |
-| A forum post's or comment's `…` menu | **Save to Favorite Pages**, under Copy Link. The title names the topic or post and the author; the memo starts with the message's own words. |
+| A forum post's or comment's `…` menu | **Save to Favorite Pages**, under Copy Link. The title names the topic or post and the author; the memo holds the message's own words, up to a memo's 1,000 characters (longer, it ends on …). |
 | **New** on the list page | Adds any Danbooru address by hand, including `.json` API addresses. |
 
 A few kinds of page can follow their newest state, set by a box in the save dialog:
@@ -74,7 +74,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 
 ## The quick panel
 
-`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has the list page's filter box and order chips, and pinned pages come first with a pin. Under each title come its address and, in italics, its memo. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New** (or, with **NEW pages first in the panel** off in Settings, keep their place with the label).
+`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has the list page's filter box and order chips, and pinned pages come first with a pin. Under each title come its address and, in italics, its memo; on a PC, point at a memo to read it whole, as on the list page. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New** (or, with **NEW pages first in the panel** off in Settings, keep their place with the label).
 
 ## On a phone
 

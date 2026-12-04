@@ -147,16 +147,39 @@ test('the memo leaves out quotes, hides spoilers and joins lines', async () => {
       'First line second line The end is [spoiler] here');
 });
 
-test('a long message is cut to 100 characters with an ellipsis', async () => {
-  const html = `<p>${'word '.repeat(60)}</p>`;
+/** The memo the save dialog starts with for a message of `html`. */
+async function excerptOf(html) {
   const loaded = loadScript(forumPage(forumPost(7, {html})));
   await pageReady(loaded);
   itemOf(openMenu(loaded, loaded.$('#forum_post_7'))).click();
   await waitFor(() => loaded.$('.pfp-dialog') !== null);
-  const memo = loaded.$('[name=memo]').value;
-  assert.equal(memo.length, 100);
-  assert.ok(memo.endsWith('…'));
-  assert.ok(memo.startsWith('word word'));
+  return {memo: loaded.$('[name=memo]').value,
+    over: loaded.$('.pfp-count-over') !== null, loaded};
+}
+
+test('a message goes into the memo whole, up to the memo\'s 1,000',
+    async () => {
+      const words = 'word '.repeat(200).trim();
+      assert.equal((await excerptOf(`<p>${words}</p>`)).memo, words);
+      const full = 'a'.repeat(1000);
+      assert.equal((await excerptOf(`<p>${full}</p>`)).memo, full);
+    });
+
+test('a longer message is cut to 999 characters and an ellipsis', async () => {
+  const {memo, over, loaded} = await excerptOf(
+      `<p>${'word '.repeat(300)}</p>`);
+  assert.equal(memo.length, 1000);
+  assert.ok(memo.endsWith('word…'));
+  assert.ok(!over, 'the counter stays within the limit');
+  loaded.$('.pfp-dialog [type=submit]').click();
+  await waitFor(async () => (await storedRecords(loaded)).length === 1);
+  assert.equal((await storedRecords(loaded))[0].memo, memo);
+});
+
+test('the cut counts as the memo field does: emoji take two', async () => {
+  const {memo, over} = await excerptOf(`<p>${'😀'.repeat(600)}</p>`);
+  assert.equal(memo, `${'😀'.repeat(499)}…`);
+  assert.ok(!over);
 });
 
 test('a saved message reads Edit in Favorite Pages, and the dialog edits it',

@@ -446,6 +446,14 @@ test('the panel shows the order as the list page does: a chip, then ' +
   'oldest first under the pin');
 });
 
+test('a memo shows whole in its tooltip', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  const memos = pfp.$$('.pfp-option-memo');
+  assert.deepEqual(memos.map((memo) => [memo.textContent, memo.title]),
+      [['read later', 'read later']]);
+});
+
 test('a topic saved at its latest page is the current one on any page',
     async () => {
       const pfp = await open([...PAGES,
