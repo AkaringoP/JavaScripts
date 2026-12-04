@@ -16,12 +16,31 @@ import type {UserId} from '../../model/user';
 import {newId} from '../../storage/db';
 import type {AddEntry, SyncEntry} from './parse';
 
-/** What a Sync import would do. `removed` holds the titles it removes. */
+/** A page as a Sync preview names it. */
+export type PlannedPage = {title: string; url: string};
+
+/**
+ * A saved page a Sync import would change: as it is here, as it would
+ * be, and what else changes (memo, pin, order, memo flag, watch).
+ */
+export type PlannedChange = {
+  before: PlannedPage;
+  after: PlannedPage;
+  fields: string[];
+};
+
+/**
+ * What a Sync import would do, with the pages it adds, changes and
+ * removes for the preview to list (final review R12: anyone can write a
+ * file that reads as this account's Backup).
+ */
 export type SyncPlan = {
   puts: PageRecord[];
   deletes: string[];
   counts: Record<string, number>;
-  removed: string[];
+  added: PlannedPage[];
+  changed: PlannedChange[];
+  removed: PlannedPage[];
 };
 
 /** What an Add import would do: it only ever adds. */
@@ -138,7 +157,7 @@ function changedLater(a: PageRecord, b: PageRecord): boolean {
  * @param userId
  * @param local Every record of the account.
  * @param incoming Checked Sync entries.
- * @return `removed` holds the titles of the pages it would remove.
+ * @return Also the pages it would add, change and remove.
  */
 export function planSync(
   userId: UserId,
@@ -223,19 +242,27 @@ export function planSync(
     removed: 0,
     unchanged: 0,
   };
-  const removed: string[] = [];
+  const added: PlannedPage[] = [];
+  const changed: PlannedChange[] = [];
+  const removed: PlannedPage[] = [];
   const tally = (before: PageRecord | null, after: PageRecord | null) => {
     const [was, is] = [before, after].map(
       record => record !== null && isActive(record),
     );
+    // `was` and `is` have just said which of the two are there.
     if (!was && is) {
       counts.added++;
+      added.push(plannedPage(after!));
     } else if (was && !is) {
       counts.removed++;
-      // `was` has just said it is there.
-      removed.push(before!.title);
+      removed.push(plannedPage(before!));
     } else if (was && is && !sameContent(before!, after!)) {
       counts.updated++;
+      changed.push({
+        before: plannedPage(before!),
+        after: plannedPage(after!),
+        fields: changedFields(before!, after!),
+      });
     }
   };
   const puts: PageRecord[] = [];
@@ -267,7 +294,29 @@ export function planSync(
     0,
     incoming.length - counts.added - counts.updated - counts.removed,
   );
-  return {puts, deletes, counts, removed};
+  return {puts, deletes, counts, added, changed, removed};
+}
+
+/** @param record */
+function plannedPage(record: PageRecord): PlannedPage {
+  return {title: record.title, url: record.url};
+}
+
+/**
+ * What a change touches besides the title and the address, which the
+ * preview shows before and after.
+ * @param before
+ * @param after
+ * @return Field names as the preview says them.
+ */
+function changedFields(before: PageRecord, after: PageRecord): string[] {
+  return [
+    before.memo !== after.memo && 'memo',
+    isPinned(before) !== isPinned(after) && 'pin',
+    before.sortOrder !== after.sortOrder && 'order',
+    isTagMemoOn(before) !== isTagMemoOn(after) && 'memo flag',
+    isWatched(before) !== isWatched(after) && 'watch',
+  ].filter((name): name is string => typeof name === 'string');
 }
 
 /**

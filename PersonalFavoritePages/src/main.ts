@@ -70,7 +70,7 @@ import {
 } from './model/latest';
 import {filterPages, sortPages, typeOfUrl} from './model/order';
 import {clampMemo, cleanText, suggestTitle} from './model/title';
-import {classify, sanitizeUrl} from './model/url';
+import {classify, routedPath, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {
   hasNewItems,
@@ -357,6 +357,7 @@ if (import.meta.env.MODE === 'test') {
     reorderPages,
     requestToPromise,
     restoreDailyCheckTime,
+    routedPath,
     sanitizeUrl,
     savePage,
     searchedTag,

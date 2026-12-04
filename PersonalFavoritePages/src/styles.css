@@ -529,7 +529,8 @@
   color: var(--error-color);
 }
 
-.pfp-import-removed {
+/* Sync mode: the pages it adds, changes and removes. */
+.pfp-import-changes {
   margin: 0;
   padding-left: 1.4em;
   overflow-wrap: anywhere;

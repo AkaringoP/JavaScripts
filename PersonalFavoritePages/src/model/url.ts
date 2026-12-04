@@ -62,7 +62,7 @@ export function sanitizeUrl(input: unknown): UrlCheck {
   // One canonical path for '/wiki_pages/help:home' and
   // '/wiki_pages/help%3Ahome' (the setter re-encodes what it must).
   url.pathname = decodeReadable(url.pathname, PATH_KEEP_ENCODED);
-  const path = url.pathname.replace(DATA_EXTENSION_PATTERN, '');
+  const path = routedPath(url.pathname);
   const rule = DENY_RULES.find(
     ({pattern, except}) => pattern.test(path) && !(except && except.test(path)),
   );
@@ -80,6 +80,21 @@ export function sanitizeUrl(input: unknown): UrlCheck {
   url.username = '';
   url.password = '';
   return {ok: true, url: url.href as SanitizedUrl};
+}
+
+/**
+ * The path Danbooru's router reads for a URL path: doubled slashes made
+ * one, trailing slashes and a final format extension (`.html`, `.json`)
+ * dropped, as Rails does before matching a route (final review R13).
+ * Used for the save-scope rules only: the saved URL keeps its own form.
+ * @param pathname A URL's pathname.
+ */
+export function routedPath(pathname: string): string {
+  const path = pathname
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '')
+    .replace(/\.[A-Za-z0-9]+$/, '');
+  return path || '/';
 }
 
 /**

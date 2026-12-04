@@ -149,19 +149,46 @@ test('pasted Sync text of the same account says it merges, and Apply ' +
   await waitFor(() => pfp.$$('.pfp-col-title a').length === 3);
 });
 
-test('a Sync preview lists what it would remove', async () => {
-  const pfp = await openImport();
-  const text = exportText([
-    syncEntry('seed-0001', '/wiki_pages/help:home', {
-      title: 'Help home', deletedAt: BASE_TIME + 9000,
-      updatedAt: BASE_TIME + 9000,
-    }),
-  ]);
-  await paste(pfp, text, previewed(pfp));
-  assert.match(preview(pfp), /It removes 1 page:/);
-  assert.equal(pfp.$('.pfp-import-removed li').textContent, 'Help home');
-  assert.equal((await storedRecords(pfp)).length, 2);
-});
+test('a Sync preview lists every page it adds, changes and removes',
+    async () => {
+      // Anyone can write a file naming this account: what it does is
+      // shown page by page (final review R12).
+      const pfp = await openImport();
+      const added = Array.from({length: 22}, (_, i) => syncEntry(
+          `aaaaaaaa-${String(i).padStart(4, '0')}`, `/pools/${i + 1}`,
+          {title: `Pool ${i + 1}`}));
+      const text = exportText([
+        ...added,
+        // Moved, renamed, pinned and given a memo at once.
+        syncEntry('seed-0000', '/posts?tags=kitten', {
+          title: 'Kittens', memo: 'small', pinned: true, sortOrder: 0,
+          updatedAt: BASE_TIME + 5000,
+        }),
+        syncEntry('seed-0001', '/wiki_pages/help:home', {
+          title: 'Help home', sortOrder: 1000, deletedAt: BASE_TIME + 9000,
+          updatedAt: BASE_TIME + 9000,
+        }),
+      ]);
+      await paste(pfp, text, previewed(pfp));
+      assert.match(preview(pfp),
+          /It adds 22 pages:.*It changes 1 page:.*It removes 1 page:/s);
+      const lists = pfp.$$('.pfp-import-changes').map((list) =>
+        [...list.children].map((item) => [...item.children]
+            .map((line) => line.textContent)));
+      assert.equal(lists.length, 3);
+      assert.deepEqual(lists[0].slice(0, 2),
+          [['Pool 1', '/pools/1'], ['Pool 2', '/pools/2']]);
+      assert.equal(lists[0].length, 21, 'twenty, then the rest counted');
+      assert.equal(pfp.$$('.pfp-import-changes')[0].lastChild.textContent,
+          '…and 2 more');
+      assert.deepEqual(lists[1], [['Cats → Kittens',
+        '/posts?tags=cat → /posts?tags=kitten · memo, pin']]);
+      assert.deepEqual(lists[2], [['Help home', '/wiki_pages/help:home']]);
+      const removing = [...pfp.$$('.pfp-import-preview p')]
+          .find((line) => line.textContent === 'It removes 1 page:');
+      assert.equal(removing.className, 'pfp-import-warning');
+      assert.equal((await storedRecords(pfp)).length, 2);
+    });
 
 test('another account\'s export is Add mode: tick boxes, saved pages ' +
     'counted, unticked pages stay out', async () => {

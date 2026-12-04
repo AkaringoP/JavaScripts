@@ -59,6 +59,56 @@ test('refused URLs give a reason with a message', () => {
   }
 });
 
+test('a denied page is denied however Rails would still route to it', () => {
+  // Rails squeezes doubled slashes, drops trailing ones and reads a final
+  // extension as the format (Danbooru 03c4210, final review R13).
+  const cases = [
+    ['/login.html', 'auth'],
+    [`${SITE}//login`, 'auth'],
+    // Without the site, // starts another host.
+    ['//login', 'external'],
+    ['/login/', 'auth'],
+    ['/settings/', 'form'],
+    ['/settings.html', 'form'],
+    ['/settings.html/', 'form'],
+    ['/users/1/api_keys.html', 'account'],
+    ['/users//1/api_keys/', 'account'],
+    ['/api_keys.html', 'account'],
+    ['/users/deactivate/', 'account'],
+    ['/users/1/deactivate.html', 'account'],
+    ['/posts/5/edit.html', 'form'],
+    ['/forum_topics/new/', 'form'],
+    ['/password_reset.html', 'token'],
+    ['/favorite_pages.html', 'self'],
+  ];
+  for (const [input, reason] of cases) {
+    assert.deepEqual(sanitize(input), {ok: false, reason}, input);
+  }
+  // The two kept forms stay savable in any of these forms, and an accepted
+  // URL keeps the path it was given.
+  for (const input of ['/uploads/new.html', '/uploads/new/', '/dmails/new']) {
+    assert.deepEqual(sanitize(input), {ok: true, url: `${SITE}${input}`}, input);
+  }
+  assert.deepEqual(probe('routedPath')('//posts//1.json/'), '/posts/1');
+  assert.deepEqual(probe('routedPath')('/'), '/');
+  assert.deepEqual(probe('routedPath')('//'), '/');
+});
+
+test('secrets carried in a link are dropped from it', () => {
+  // Each one is a key to something on Danbooru (03c4210): a message's
+  // permanent read link, an upgrade code, an unsubscribe signature.
+  const cases = [
+    ['/dmails/12?key=secret', `${SITE}/dmails/12`],
+    ['/redeem?code=abcd1234', `${SITE}/redeem`],
+    ['/maintenance/user/email_notification?user_id=1&sig=x',
+      `${SITE}/maintenance/user/email_notification?user_id=1`],
+    ['/posts?tags=a&key=1&code=2&sig=3', `${SITE}/posts?tags=a`],
+  ];
+  for (const [input, url] of cases) {
+    assert.deepEqual(sanitize(input), {ok: true, url}, input);
+  }
+});
+
 test('a refusal never carries a url, an acceptance never a reason', () => {
   for (const input of ['/posts', '/login', 'https://example.com/']) {
     const result = sanitize(input);

@@ -84,6 +84,13 @@ test('the open page can be saved unless the page itself says no', () => {
       {controller: 'forum-topics', action: 'create'}), 'form');
   assert.equal(reason('/uploads/new',
       {controller: 'uploads', action: 'new'}), at('/uploads/new'));
+  // The kept forms however Rails routes to them (final review R13).
+  assert.equal(reason('/uploads/new.html',
+      {controller: 'uploads', action: 'new'}), at('/uploads/new.html'));
+  assert.equal(reason('/dmails/new/',
+      {controller: 'dmails', action: 'new'}), at('/dmails/new/'));
+  assert.equal(reason('/forum_topics/new.html',
+      {controller: 'forum-topics', action: 'new'}), 'form');
 });
 
 test('a title comes from the tab, without Danbooru\'s suffix', () => {

@@ -88,17 +88,17 @@ Your list is stored in the browser, so another browser or device starts empty. *
 **Export** — pick what to take, then how:
 
 - **Sync / Backup**: everything, with memos, pins and recent removals. For your other devices, or to keep a copy.
-- **Share**: the saved pages only, memos only if you tick **Include memos**. For another user.
+- **Share**: the saved pages' addresses and titles in your order, memos only if you tick **Include memos**. No pins, dates or account id. For another user.
 - **Download** saves `danbooru-favorite-pages-<name>-<date>.json`; **Copy** puts the same text on the clipboard, to paste into Import elsewhere.
 
 **Import** — choose the file, drop it anywhere on the list page, or paste the copied text. Nothing changes until you press **Apply** under a preview of what would happen.
 
 - **Your own Sync / Backup export merges**: for each page the newer change wins — titles, memos, order, pins and removals alike. A page you removed stays removed; re-importing the same file changes nothing.
   "Newer" goes by each device's clock when the change was made, so keep your devices' clocks right. A time later than now in a file is read as now, so a device with a clock running fast cannot win every merge from then on.
-- **Any other file only adds pages** (another account's export, or a Share export). Pages you already have are skipped, nothing you saved changes, and pins and watches in the file are ignored. You can untick pages in the preview.
+- **Any other file only adds pages** (another account's export, or a Share export). Pages you already have are skipped, nothing you saved changes, and pins and watches in the file are ignored. You can untick pages in the preview. An upload or message-writing page (`/uploads/new`, `/dmails/new`) comes without what follows its `?`, so opening it never starts an upload or fills in a message.
 - **Watches** go with your own Sync / Backup like pins. What you have seen stays on each device: a watch that comes from another device starts from what is there when it is first checked.
 
-Imported files are treated as untrusted: they are checked for size before being read, every address goes through the same checks as a page you save yourself (Danbooru only, no `javascript:` links, keys removed), text is stripped of hidden and direction-changing characters, and everything is shown as plain text. If a file claims to be yours but names another account, the preview warns you, and lists every page it would remove.
+Imported files are treated as untrusted: they are checked for size before being read, every address goes through the same checks as a page you save yourself (Danbooru only, no `javascript:` links, keys removed), text is stripped of hidden and direction-changing characters, and everything is shown as plain text. If a file claims to be yours but names another account, the preview warns you. The preview of your own Sync / Backup lists every page it would add, change or remove.
 
 ## Where your list is kept
 

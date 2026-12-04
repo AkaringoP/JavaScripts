@@ -15,6 +15,7 @@ import {
   IMPORT_MAX_URL,
   IMPORT_MAX_VALUES,
   IMPORT_NAME_MAX,
+  SAVABLE_FORM_PATTERN,
 } from '../../config';
 import {isPlainObject} from '../../model/json';
 import {
@@ -23,7 +24,8 @@ import {
   cleanTitle,
   fallbackTitle,
 } from '../../model/title';
-import {SanitizedUrl, sanitizeUrl} from '../../model/url';
+import {routedPath, SanitizedUrl, sanitizeUrl} from '../../model/url';
+import type {UrlCheck} from '../../model/url';
 import type {User} from '../../model/user';
 
 /** An entry of a file in Add mode: what a new page is made from. */
@@ -132,7 +134,7 @@ export function readImportedPage(
   ) {
     return {ok: false, reason: 'malformed'};
   }
-  const checked = sanitizeUrl(raw.url);
+  const checked = readUrl(raw.url, mode);
   if (!checked.ok) return {ok: false, reason: checked.reason};
   // The checks above leave only a string or nothing in title and memo.
   // Cleaned as saving cleans them (cleanText), so a record reads the same
@@ -181,6 +183,26 @@ export function readImportedPage(
       deletedAt,
     },
   };
+}
+
+/**
+ * The save gate's verdict on an entry's URL. In Add mode, where the file
+ * may be anyone's, the two form pages lose their query (final review
+ * R14; Danbooru 03c4210): the upload page submits the ?url= it opens
+ * with at once (file_upload_component.js), and the message composer is
+ * filled in from its query.
+ * @param input
+ * @param mode
+ */
+function readUrl(input: string, mode: ImportMode): UrlCheck {
+  const checked = sanitizeUrl(input);
+  if (!checked.ok || mode !== 'add') return checked;
+  const url = new URL(checked.url);
+  if (!url.search || !SAVABLE_FORM_PATTERN.test(routedPath(url.pathname))) {
+    return checked;
+  }
+  url.search = '';
+  return sanitizeUrl(url.href);
 }
 
 /**

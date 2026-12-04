@@ -208,7 +208,7 @@ test('page states with a damaged watch leave it out', async () => {
   pfp.close();
 });
 
-test('exports always write the switch', () => {
+test('a Backup always writes the switch; a Share has none', () => {
   const pfp = blank();
   const record = (n, fields) => ({
     id: `id-${n}`, userId: 1, url: `${SITE}/posts?tags=tag_${n}`,
@@ -216,13 +216,13 @@ test('exports always write the switch', () => {
     pinned: false, createdAt: BASE_TIME, updatedAt: BASE_TIME,
     deletedAt: null, ...fields,
   });
-  for (const kind of ['sync', 'share']) {
-    const data = plain(pfp.probe('exportData')(ME,
-        [record(1, {}), record(2, {watch: true})],
-        {kind, includeMemos: true}));
-    assert.deepEqual(data.pages.map((page) => page.watch), [false, true],
-        kind);
-  }
+  const data = (kind) => plain(pfp.probe('exportData')(ME,
+      [record(1, {}), record(2, {watch: true})],
+      {kind, includeMemos: true}));
+  assert.deepEqual(data('sync').pages.map((page) => page.watch),
+      [false, true]);
+  assert.deepEqual(data('share').pages.map((page) => 'watch' in page),
+      [false, false]);
   pfp.close();
 });
 

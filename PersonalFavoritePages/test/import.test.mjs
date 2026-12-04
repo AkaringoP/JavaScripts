@@ -142,6 +142,31 @@ test('addresses go through the same gate as saving', () => {
   assert.equal(Object.values(parsed.invalid).reduce((a, b) => a + b), 6);
 });
 
+test('Add: the two kept forms arrive without their query', () => {
+  // The upload page submits its ?url= as it opens, and the composer is
+  // filled in from its query (Danbooru 03c4210, final review R14).
+  const {fn} = script();
+  const pages = (head) => plain(fn('parseImport')(exportText([
+    entry(1, {url: at('/uploads/new?url=https%3A%2F%2Fexample.com%2Fa.png')}),
+    entry(2, {url: at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y')}),
+    entry(3, {url: at('/uploads/new.html?url=x'), title: undefined}),
+    entry(4, {url: at('/uploads?search%5Bstatus%5D=pending')}),
+  ], head), ME).pages.map((page) => [page.url, page.title]));
+  assert.deepEqual(pages({kind: 'share'}), [
+    [at('/uploads/new'), 'Pool 1'],
+    [at('/dmails/new'), 'Pool 2'],
+    [at('/uploads/new.html'), '/uploads/new.html'],
+    [at('/uploads?search%5Bstatus%5D=pending'), 'Pool 4'],
+  ]);
+  // This account's own Backup keeps them as they were saved.
+  assert.deepEqual(pages({}).map(([url]) => url), [
+    at('/uploads/new?url=https%3A%2F%2Fexample.com%2Fa.png'),
+    at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y'),
+    at('/uploads/new.html?url=x'),
+    at('/uploads?search%5Bstatus%5D=pending'),
+  ]);
+});
+
 test('a Sync entry needs a sound id, place and times', () => {
   const {fn} = script();
   const now = Date.now();
@@ -224,7 +249,8 @@ test('Sync: removals travel, and a later removal here stays', () => {
   ]));
   assert.deepEqual(plan.counts,
       {added: 0, updated: 0, removed: 1, unchanged: 2});
-  assert.deepEqual(plan.removed, ['Gone']);
+  assert.deepEqual(plan.removed, [{title: 'Gone', url: at('/pools/1')}]);
+  assert.deepEqual([plan.added, plan.changed], [[], []]);
   // The removal of a page never saved here is kept too: this device may
   // be the one that passes it on to a device that still has the page.
   assert.deepEqual(plan.puts.map((r) => [r.id, r.deletedAt]),
@@ -260,7 +286,7 @@ test('Sync: one page saved on two devices becomes one record', () => {
   assert.deepEqual(gone.puts.map((r) => [r.id, r.deletedAt]),
       [['id-there', 9]]);
   assert.deepEqual([gone.deletes, gone.removed, gone.counts.removed],
-      [['id-here'], ['Here'], 1]);
+      [['id-here'], [{title: 'Here', url: at('/pools/1')}], 1]);
 });
 
 test('Sync: an address goes to the record that changed last', () => {
@@ -275,7 +301,13 @@ test('Sync: an address goes to the record that changed last', () => {
   assert.deepEqual(taken.deletes, ['id-holder']);
   assert.deepEqual(taken.counts,
       {added: 0, updated: 1, removed: 1, unchanged: 0});
-  assert.deepEqual(taken.removed, ['Holder']);
+  assert.deepEqual(taken.removed, [{title: 'Holder', url: at('/pools/2')}]);
+  // The preview names the move: where it was, where it goes.
+  assert.deepEqual(taken.changed, [{
+    before: {title: 'Pool 1', url: at('/pools/1')},
+    after: {title: 'Moved', url: at('/pools/2')},
+    fields: ['order'],
+  }]);
   // The page here changed later than the move: it keeps its address, and
   // the moved page stays where this device has it.
   const held = plain(fn('planSync')(1, [mover, {...holder, updatedAt: 9}],
@@ -642,13 +674,29 @@ test('Sync export: every record, removals last; Share: saved pages only',
       assert.equal(sync.pages[1].memo, 'b memo', 'Sync always has memos');
       assert.equal(sync.pages[0].type, 'pool', 'type worked out again');
       assert.equal('userId' in sync.pages[0], false);
+      // Share: addresses and titles in the list's order, memos on
+      // request, and nothing that names a record or the account (final
+      // review R12).
       const share = plain(fn('exportData')(ME, records,
           {kind: 'share', includeMemos: false}));
-      assert.deepEqual(share.pages.map((p) => [p.id, p.memo]),
-          [['id-a', ''], ['id-b', '']]);
+      assert.deepEqual(Object.keys(share), ['schema_version', 'exported_at',
+        'user_name', 'kind', 'pages']);
+      assert.deepEqual(share.pages, [
+        {url: at('/pools/3'), title: 'Pool 3'},
+        {url: at('/pools/1'), title: 'Pool 1'},
+      ]);
       const withMemos = plain(fn('exportData')(ME, records,
           {kind: 'share', includeMemos: true}));
+      assert.deepEqual(withMemos.pages.map((p) => Object.keys(p)),
+          [['url', 'title', 'memo'], ['url', 'title', 'memo']]);
       assert.equal(withMemos.pages[1].memo, 'b memo');
+      // Another user's Add reads it whole.
+      const other = script();
+      assert.deepEqual(plain(other.fn('parseImport')(JSON.stringify(withMemos),
+          {id: 2, name: 'other'})).pages, [
+        {url: at('/pools/3'), title: 'Pool 3', memo: ''},
+        {url: at('/pools/1'), title: 'Pool 1', memo: 'b memo'},
+      ]);
     });
 
 test('a Sync export carried to another browser arrives whole, once',

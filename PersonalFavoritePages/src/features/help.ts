@@ -188,7 +188,8 @@ export async function openHelpDialog({
           ...hotkeyKeys(EXPORT_HOTKEY),
           '): Backup ' +
             'takes everything, to keep a copy or carry the list by hand; ' +
-            'Share takes the saved pages only, for another user.',
+            "Share takes the saved pages' addresses and titles, for " +
+            'another user.',
         ),
         item(
           'Download the file, or Copy it and paste it into Import on ' +

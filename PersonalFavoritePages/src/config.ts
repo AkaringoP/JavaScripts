@@ -152,7 +152,19 @@ export const SORT_MODES: readonly {
 // Share exports. commit=Search is noise added by every search form's
 // submit button, and z=1/2/5 only records where a search was started from
 // (tag list links, search box); the server ignores it (Resolved 26).
-export const STRIPPED_PARAMS = new Set(['api_key', 'login', 'commit', 'z']);
+// key, code and sig are secrets in a link (Danbooru 03c4210, final review
+// R13): /dmails/:id?key= reads that message without logging in for good,
+// /redeem?code= fills in an upgrade code, and the e-mail unsubscribe
+// link's sig authorizes the unsubscribe.
+export const STRIPPED_PARAMS = new Set([
+  'api_key',
+  'login',
+  'commit',
+  'z',
+  'key',
+  'code',
+  'sig',
+]);
 // URLs carrying these are one-time links and are refused outright.
 export const TOKEN_PARAMS = Object.freeze(['email_verification_key']);
 // Post links opened from a search keep the search as ?q=...; dropping it
@@ -171,8 +183,9 @@ export interface DenyRule {
   pattern: RegExp;
   except?: RegExp;
 }
-// Matched against the pathname with any data extension removed, so the
-// .json form of a denied page is denied too.
+// Matched against the path as Rails routes it (routedPath: no doubled or
+// trailing slash, no format extension), so /login.html, /settings/ and the
+// .json form of a denied page are denied too.
 export const DENY_RULES: readonly DenyRule[] = Object.freeze([
   {reason: 'token', pattern: /^\/password_reset(?:\/|$)/},
   {reason: 'auth', pattern: /^\/(?:login|logout|session)(?:\/|$)/},
@@ -438,7 +451,7 @@ export const UNSAFE_TEXT = new RegExp(
     '\\u000E-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]',
   'g',
 );
-/** Removed titles listed in a Sync preview before "…and N more". */
+/** Pages listed under each heading of a Sync preview before "…and N more". */
 export const IMPORT_LIST_MAX = 20;
 /** Pause after typing or pasting before the text is read. */
 export const IMPORT_PASTE_DELAY_MS = 250;

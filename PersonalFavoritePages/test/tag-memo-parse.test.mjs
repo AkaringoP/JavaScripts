@@ -106,6 +106,25 @@ test('GroupingTags syntax, read as GroupingTags reads it', () => {
       ['dress', 'bkub', 'smile'], 'metatags and - inside a group too');
 });
 
+test('a tag box full of brackets is read in one pass', () => {
+  // Danbooru tags may hold `[` after their first letter, up to 1,250 a
+  // post (final review R15: each unclosed `[` was looked for again from
+  // the start, seconds on a phone).
+  const open = Array.from({length: 1250}, (unused, i) =>
+    `tag_${'x'.repeat(40)}${i}[1`).join(' ');
+  const nested = `${'a['.repeat(2000)} b ${']'.repeat(1999)}`;
+  for (const text of [open, nested, `${open} ${nested}`]) {
+    const started = performance.now();
+    split(text);
+    assert.ok(performance.now() - started < 250,
+        `${Math.round(performance.now() - started)} ms`);
+  }
+  // Read as before: an unclosed `[` is part of its word, a group whose
+  // `[` is closed holds its tags.
+  assert.deepEqual(split('tag_a[1 tag_b[2]'), ['2', 'tag_a[1']);
+  assert.deepEqual(split('x[ y[ z ] w'), ['z', 'x[', 'w']);
+});
+
 test('the tag a saved page is about', () => {
   assert.deepEqual(tagOf('/wiki_pages/hatsune_miku'),
       {kind: 'wiki', tag: 'hatsune_miku'});

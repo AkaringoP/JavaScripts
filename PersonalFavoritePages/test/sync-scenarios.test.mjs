@@ -504,6 +504,9 @@ async () => {
 
 test('neither Gist says where the other is', async () => {
   const github = new FakeGitHub();
+  // Long ids: a short one such as g1 turns up in random ciphertext now
+  // and then.
+  github.next = 7301946285113;
   const a = browser();
   const one = open(github, a);
   await seed(one, [{url: '/posts?tags=a'}]);

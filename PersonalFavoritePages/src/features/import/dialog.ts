@@ -225,6 +225,45 @@ export function openImportDialog(user: User, file: File | null = null) {
         });
   }
 
+  /**
+   * A Sync preview's list: a heading with the count, then the first
+   * IMPORT_LIST_MAX pages, each a title over an address.
+   * @param heading e.g. 'It adds'.
+   * @param items
+   * @param describe The title line and the address line of one item.
+   * @param className For the heading.
+   * @return Nothing when there are no items.
+   */
+  function changeList<T>(
+    heading: string,
+    items: T[],
+    describe: (item: T) => [string, string],
+    className = '',
+  ): HTMLElement[] {
+    if (!items.length) return [];
+    const shown = items.slice(0, IMPORT_LIST_MAX);
+    const more = items.length - shown.length;
+    return [
+      makeElement('p', {
+        className,
+        text: `${heading} ${countOf(items.length, 'page')}:`,
+      }),
+      makeElement('ul', {className: 'pfp-import-changes'}, [
+        ...shown.map(item => {
+          const [title, address] = describe(item);
+          return makeElement('li', {}, [
+            makeElement('span', {text: title}),
+            makeElement('span', {
+              className: 'pfp-import-item-url',
+              text: address,
+            }),
+          ]);
+        }),
+        more ? makeElement('li', {text: `…and ${more} more`}) : null,
+      ]),
+    ];
+  }
+
   /** Builds the preview for a newly read export. */
   function show() {
     if (!parsed) {
@@ -237,8 +276,8 @@ export function openImportDialog(user: User, file: File | null = null) {
       makeElement('p', {className, text});
     const nodes = [];
     if (parsed.mode === 'sync') {
-      // Sync mode here, so the plan lists what it removes.
-      const {removed} = plan() as SyncPlan;
+      // Sync mode here, so the plan lists the pages it touches.
+      const {added, changed, removed} = plan() as SyncPlan;
       nodes.push(
         line(
           `From ${from}: a Backup of this ` +
@@ -260,22 +299,30 @@ export function openImportDialog(user: User, file: File | null = null) {
         );
       }
       nodes.push(countsLine, limitLine, syncHint);
-      if (removed.length) {
-        nodes.push(
-          line(
-            `It removes ${countOf(removed.length, 'page')}:`,
-            'pfp-import-warning',
-          ),
-        );
-        const shown = removed.slice(0, IMPORT_LIST_MAX);
-        const more = removed.length - shown.length;
-        nodes.push(
-          makeElement('ul', {className: 'pfp-import-removed'}, [
-            ...shown.map(title => makeElement('li', {text: title})),
-            more ? makeElement('li', {text: `…and ${more} more`}) : null,
-          ]),
-        );
-      }
+      // Every page it touches, by title and address (final review R12):
+      // the account id in a file can be typed by anyone, so the counts
+      // alone could hide a page sent somewhere else.
+      nodes.push(
+        ...changeList('It adds', added, page => [
+          page.title,
+          toSitePath(page.url),
+        ]),
+        ...changeList('It changes', changed, ({before, after, fields}) => [
+          before.title === after.title
+            ? after.title
+            : `${before.title} → ${after.title}`,
+          (before.url === after.url
+            ? toSitePath(after.url)
+            : `${toSitePath(before.url)} → ${toSitePath(after.url)}`) +
+            (fields.length ? ` · ${fields.join(', ')}` : ''),
+        ]),
+        ...changeList(
+          'It removes',
+          removed,
+          page => [page.title, toSitePath(page.url)],
+          'pfp-import-warning',
+        ),
+      );
     } else {
       nodes.push(
         line(

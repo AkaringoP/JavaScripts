@@ -1,7 +1,7 @@
 // The page being viewed and whether it can be saved (phase 2, T2.4 #11).
 import {ERROR_ACTIONS, FORM_ACTIONS, SAVABLE_FORM_PATTERN} from '../config';
 import {getCurrentUser} from '../model/user';
-import {sanitizeUrl} from '../model/url';
+import {routedPath, sanitizeUrl} from '../model/url';
 import type {UrlCheck} from '../model/url';
 import {isHtmlDocument} from '../ui/dom';
 
@@ -26,7 +26,7 @@ export function checkCurrentPage(): UrlCheck {
   }
   if (
     FORM_ACTIONS.has(action as string) &&
-    !SAVABLE_FORM_PATTERN.test(new URL(checked.url).pathname)
+    !SAVABLE_FORM_PATTERN.test(routedPath(new URL(checked.url).pathname))
   ) {
     return {ok: false, reason: 'form'};
   }

@@ -179,6 +179,9 @@ test('the first device makes the key Gist and the data Gist', async () => {
 
 test('neither Gist says where the other is', async () => {
   const {github, probe} = setup();
+  // Long ids: a short one such as g1 turns up in a random secret now and
+  // then.
+  github.next = 7301946285113;
   const {key} = plain(await probe('setUpKey')(ACCESS));
   const text = (id) => JSON.stringify([github.gists.get(id).description,
     ...github.gists.get(id).files]);

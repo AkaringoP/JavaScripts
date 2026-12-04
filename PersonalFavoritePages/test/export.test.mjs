@@ -139,8 +139,10 @@ test('Download of a Share export leaves out removals and memos', async () => {
   assert.equal(data.kind, 'share');
   assert.deepEqual(data.pages.map((page) => page.title),
       ['Cats', 'Help home']);
-  assert.deepEqual(data.pages.map((page) => page.memo), ['', '']);
-  assert.equal(data.pages.every((page) => page.deletedAt === null), true);
+  // An address and a title each, nothing more (final review R12).
+  assert.deepEqual(data.pages.map((page) => Object.keys(page)),
+      [['url', 'title'], ['url', 'title']]);
+  assert.equal('user_id' in data, false);
   assert.deepEqual(names,
       [pfp.probe('exportFileName')({name: 'tester'}, 'share')]);
 });
