@@ -135,6 +135,8 @@ test('the tag a saved page is about', () => {
   assert.deepEqual(tagOf('/wiki_pages/.hack%2F%2F'),
       {kind: 'wiki', tag: '.hack//'});
   assert.deepEqual(tagOf('/artists/123'), {kind: 'artist', id: 123});
+  // A tag of digits: Danbooru links its wiki as ~300 (final review R29).
+  assert.deepEqual(tagOf('/wiki_pages/~300'), {kind: 'wiki', tag: '300'});
   for (const path of ['/wiki_pages/123', '/wiki_pages/touhou.json',
     '/wiki_pages/touhou.xml', '/artists/123.json', '/artists',
     '/wiki_pages', '/wiki_pages/a/edit', '/posts?tags=touhou',

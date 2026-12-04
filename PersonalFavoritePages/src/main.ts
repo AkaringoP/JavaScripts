@@ -59,7 +59,7 @@ import {
   knownCategories,
   lookUpCategories,
 } from './features/tag-memo/memo-index';
-import {fetchAliases} from './features/wiki-alias';
+import {fetchAliases, wikiPageUrl} from './features/wiki-alias';
 import {updateAliasedWiki} from './integrations/alias';
 import {checkCurrentPage} from './integrations/current-page';
 import {loadSettings, onGlobalKeydown} from './integrations/hotkeys';
@@ -307,6 +307,7 @@ if (import.meta.env.MODE === 'test') {
     exportData,
     exportFileName,
     fetchAliases,
+    wikiPageUrl,
     fetchArtistNames,
     fetchTagCategories,
     filterPages,

@@ -142,6 +142,7 @@ Other pages of those kinds show a faint bell; click it for the reason. Up to **3
 - **NEW** marks a watched page that has items made after the newest one you saw on this device. **Click NEW to open only those** (`id:>N` added to a search, `search[id_gt]=N` to a list); that counts as seeing them. So does opening the page as you saved it (for a wiki or artist page: the posts with its tag, first page).
 - **When it is checked**: when you open the list page or the quick panel, each watched page at most once every 10 minutes, one request a second. Turning a watch on starts from what is there now, so nothing is new at first.
 - **New only** (beside Stale only) lists the pages marked NEW; the quick panel shows them first, under **New**; and a dot on the panel button in the navbar says some page shows NEW.
+- **Only posts the search shows you count**: a deleted post, unless your Danbooru settings show deleted posts or the search names a `status:`, and a banned one, unless you are an approver, do not make a search NEW, as Danbooru hides them from the search too.
 - **New means made after**: an old post that gains the tag, or a list item that changes, is not new. To catch tags added to old posts, save and watch `/post_versions?search[added_tags_include_any]=tag`.
 - If a Sync import brings more than 30 watches, those past the first 30 in your custom order say **Not checked**. Editing a watched page into an address that cannot be watched stops the watch; the dialog says so first.
 
@@ -164,12 +165,14 @@ What the checks find, and what you have seen, stay on this device; exports leave
 
 | Key | Where | Action |
 | :--- | :--- | :--- |
-| `Shift+B` | Any page | Save this page (or edit it) |
-| `Shift+L` | Any page | Open the quick panel |
+| `Shift+B` | Any page¹ | Save this page (or edit it) |
+| `Shift+L` | Any page¹ | Open the quick panel |
 | `e` / `i` | List page | Export / Import |
 | `q` | List page | Focus the filter (Danbooru's own "focus search box") |
 | `↑` `↓` `Enter` `Shift+Enter` `Esc` | Quick panel | Pick, open, open in a new tab, close |
 | `Ctrl+Enter` / `Esc` | Save dialog | Save / cancel |
+
+¹ Except where Danbooru has the same key: on the upload page `Shift+B` and `Shift+L` dock its window to the bottom and to the left, so use the navbar buttons there.
 
 The keys also show in Danbooru's own keyboard shortcuts window (`?`), under **Favorite Pages**. **Help & Settings** on the list page sums all of this up, and its **Settings** tab turns the memo band, the memo flags and quick save on or off, chooses whether forum topics and reports save at their latest page and date, and sets 20, 50 or 100 rows to a list page.
 

@@ -53,6 +53,10 @@ const CHECK_PAGES = [
 /** [path, what it is]: pages to watch, and two that cannot be. */
 const WATCH_PAGES = [
   ['/posts?tags=touhou', 'post search'],
+  // Its newest posts were one deleted and one banned when it was first
+  // recorded (2026-12-04): the JSON lists them, the gallery does not
+  // (final review R27).
+  ['/posts?tags=id:12686420..12686442', 'post search with hidden posts'],
   ['/posts?tags=touhou+order:score', 'post search by score'],
   ['/wiki_pages/hatsune_miku', 'tag wiki'],
   ['/artists/242747', 'artist (gumugusi)'],

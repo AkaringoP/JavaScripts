@@ -30,6 +30,7 @@ import {
   ensureStyles,
   fitToVisualViewport,
   isOverlayOpen,
+  keepTouches,
   makeElement,
   trapFocus,
 } from '../ui/dom';
@@ -589,6 +590,7 @@ function renderSaveDialog(
   setMessage(formError, '');
   updateButtons();
   overlays.dialogClose = close;
+  keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   titleInput.focus();

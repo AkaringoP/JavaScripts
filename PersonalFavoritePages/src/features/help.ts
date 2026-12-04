@@ -78,6 +78,14 @@ export async function openHelpDialog({
           '), sort it, and turn its pages.',
         ),
         item('On a saved page, the panel starts at that page.'),
+        item(
+          'Where Danbooru has a key of its own (the upload page docks ' +
+            'its window with ',
+          ...hotkeyKeys(SAVE_HOTKEY),
+          ' and ',
+          ...hotkeyKeys(LIST_HOTKEY),
+          "), the key is Danbooru's: use the navbar buttons there.",
+        ),
       ]),
       section('Arranging the list', [
         item(

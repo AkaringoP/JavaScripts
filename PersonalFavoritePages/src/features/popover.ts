@@ -30,6 +30,7 @@ import {
   ensureStyles,
   fitToVisualViewport,
   isOverlayOpen,
+  keepTouches,
   makeElement,
   prefersReducedMotion,
   trapFocus,
@@ -694,6 +695,7 @@ function renderPopover(
   showOrder();
   overlays.popoverClose = close;
   stateRefreshers.add(refresh);
+  keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   if (drawer) {

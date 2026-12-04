@@ -239,6 +239,27 @@ test('pages without a tag box get nothing', async () => {
   assert.equal(pfp.warnings.length, 0);
 });
 
+test('a post search\'s quick edit form gets nothing, quietly', async () => {
+  // Every post search has a hidden quick edit form with a tag box and no
+  // related tags (posts/index.html.erb, danbooru/danbooru 03c4210; final
+  // review R31): it warned on every search.
+  const pfp = loadScript({
+    url: `${SITE}/posts?tags=touhou`,
+    indexedDB: await seededDatabase(SAVED),
+    body: danbooruBody('<div id="quick-edit-div" style="display: none;">' +
+      '<h2>Edit</h2><form id="quick-edit-form" class="simple_form">' +
+      '<div class="input text optional post_tag_string">' +
+      '<label for="post_tag_string">Tags</label>' +
+      '<textarea id="post_tag_string" name="post[tag_string]">touhou' +
+      '</textarea></div></form></div>'),
+  });
+  opened.push(pfp);
+  await pageReady(pfp);
+  await settle(5);
+  assert.equal(pfp.$('#pfp-tag-flags'), null);
+  assert.deepEqual(pfp.warnings, []);
+});
+
 test('a tag box without the related tags warns and adds nothing',
     async () => {
       const pfp = loadScript({

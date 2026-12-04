@@ -91,6 +91,64 @@ test('Shift+B opens the dialog with the tab title and the URL', async () => {
   assert.equal(dialogButton(pfp, 'Remove'), null);
 });
 
+test('Shift+B and Shift+L give way where Danbooru has them', async () => {
+  // The upload page's Dock to Bottom and Dock to Left links
+  // (upload_post_component.html.erb, danbooru/danbooru 03c4210; final
+  // review R24): Danbooru clicks them whatever the script does.
+  const docks = '<div class="popup-menu"><ul class="popup-menu-content">' +
+    '<li><a href="#" id="dock-right-link" data-shortcut="shift+r">' +
+    'Dock to Right</a></li>' +
+    '<li><a href="#" id="dock-bottom-link" data-shortcut="shift+b">' +
+    'Dock to Bottom</a></li>' +
+    '<li><a href="#" id="dock-left-link" data-shortcut="shift+l">' +
+    'Dock to Left</a></li></ul></div>';
+  const pfp = await ready({
+    url: `${SITE}/uploads/1`,
+    body: danbooruBody(docks),
+  });
+  for (const code of ['KeyB', 'KeyL']) {
+    const event = press(pfp, code, {shiftKey: true});
+    assert.equal(event.defaultPrevented, false, code);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-popover'), null);
+  // The navbar buttons still work there.
+  pfp.$(SAVE_BUTTON).click();
+  await waitFor(() => pfp.$('#pfp-dialog') !== null);
+});
+
+test('the keys wait while a modal window of Danbooru\'s is open', async () => {
+  // The `?` key's shortcuts window is a jQuery UI modal: it takes the
+  // focus back from anything outside it (jquery-ui 1.14.2 dialog.js,
+  // _allowInteraction), so a window of ours over it could not be typed in
+  // (shortcuts.js, danbooru/danbooru 03c4210; final review R31).
+  const pfp = await ready({
+    body: danbooruBody('<div class="ui-dialog ui-widget ui-front" ' +
+      'role="dialog"><div>Keyboard Shortcuts</div></div>' +
+      '<div class="ui-widget-overlay ui-front"></div>'),
+  });
+  for (const code of ['KeyB', 'KeyL']) {
+    assert.equal(press(pfp, code, {shiftKey: true}).defaultPrevented, false,
+        code);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-popover'), null);
+  pfp.$('.ui-widget-overlay').remove();
+  await openByKey(pfp);
+});
+
+test('a data-shortcut holding several keys counts each', async () => {
+  const pfp = await ready({
+    body: danbooruBody(
+        '<a href="#" id="x" data-shortcut="shift+x shift+l">X</a>'),
+  });
+  assert.equal(press(pfp, 'KeyL', {shiftKey: true}).defaultPrevented,
+      false);
+  await openByKey(pfp);
+});
+
 test('Save stores the sanitised URL, title and memo, and says so',
     async () => {
       const pfp = await ready({url: `${PAGE_URL}&api_key=secret&z=1`});

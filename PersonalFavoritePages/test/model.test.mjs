@@ -188,13 +188,29 @@ test('a saved address points at the target its daily check asks about',
       assert.deepEqual(target('/wiki_pages/help:tag_aliases'),
           {kind: 'tag', key: 'help:tag_aliases'},
           'asked about like any title; Danbooru knows no such tag');
+      // As Danbooru reads a wiki address (WikiPage.find_by_id_or_title,
+      // normalize_title, to_param; danbooru/danbooru 03c4210; final review
+      // R29): digits alone are a page id, and a tag of digits is `~300`.
+      assert.deepEqual(target('/wiki_pages/~300'), {kind: 'tag', key: '300'});
+      assert.deepEqual(target('/wiki_pages/~Blue_Sky'),
+          {kind: 'tag', key: 'blue_sky'});
+      assert.deepEqual(target('/wiki_pages/__blue%20%20sky_'),
+          {kind: 'tag', key: 'blue_sky'});
       for (const path of ['/posts', '/posts?tags=blue_sky', '/pools',
         '/pools/5/edit', '/users/1', '/posts/0', '/posts/2147483648',
         '/posts/99999999999999999999', '/artists/show_or_new?name=x',
-        '/posts/12.json', '/forum_topics/7/edit']) {
+        '/posts/12.json', '/forum_topics/7/edit', '/wiki_pages/123']) {
         assert.equal(target(path), null, path);
       }
     });
+
+test('a tag\'s wiki page is at the address Danbooru links it at', () => {
+  const wikiPageUrl = probe('wikiPageUrl');
+  assert.equal(wikiPageUrl('blue_sky'), at('/wiki_pages/blue_sky'));
+  assert.equal(wikiPageUrl('300'), at('/wiki_pages/~300'),
+      'digits alone would be a page id');
+  assert.equal(wikiPageUrl('re:zero'), at('/wiki_pages/re:zero'));
+});
 
 test('a stored check keeps only what is well-formed', () => {
   const read = (raw) => {

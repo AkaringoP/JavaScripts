@@ -116,6 +116,23 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
+/**
+ * Keeps the touches that start in `element` from Danbooru's swipe
+ * navigation: on post searches, posts and forum topics it reads
+ * touchstart and touchend on document.body and turns a quick sideways
+ * swipe into the next or previous page (swipeable.js, danbooru/danbooru
+ * 03c4210; final review R23). Pointer events, which the script's own
+ * gestures read, still reach the page.
+ * @param element
+ */
+export function keepTouches(element: HTMLElement): void {
+  for (const type of ['touchstart', 'touchend'] as const) {
+    element.addEventListener(type, event => event.stopPropagation(), {
+      passive: true,
+    });
+  }
+}
+
 /** @return Whether a dialog or popover of ours is open. */
 export function isOverlayOpen(): boolean {
   return document.querySelector('.pfp-overlay') !== null;

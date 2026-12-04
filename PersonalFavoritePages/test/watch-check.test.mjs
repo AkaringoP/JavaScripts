@@ -13,6 +13,7 @@ import {
 } from './harness.mjs';
 
 const ME = {id: 1, name: 'tester'};
+const POST_FIELDS = 'id%2Cis_deleted%2Cis_banned';
 const MINUTE = 60 * 1000;
 const at = (path) => SITE + path;
 const blank = (options = {}) =>
@@ -62,8 +63,14 @@ function untimed(watch) {
 const watchWarnings = (pfp) =>
   pfp.warnings.filter((warning) => /watch|artist/.test(warning));
 
+/**
+ * A check's request: a post search asks for its newest 20 posts with
+ * whether each is deleted or banned (final review R27), a list for its
+ * newest item.
+ */
 const checkUrl = (path) => at(`${path}${path.includes('?') ? '&' : '?'}` +
-    'limit=1&only=id');
+    (path.startsWith('/posts.json') ?
+      `limit=20&only=${POST_FIELDS}` : 'limit=1&only=id'));
 
 test('a round asks about each watched page that is due, once', async () => {
   const now = Date.now();
@@ -448,6 +455,76 @@ test('opening the list page or the panel runs a round', async () => {
   page.close();
 });
 
+test('a check takes the newest post the search shows', async () => {
+  // Danbooru's JSON lists deleted and banned posts; its gallery hides them
+  // unless the account shows deleted posts or the search names a status,
+  // and banned ones from all but approvers (PostPreviewComponent,
+  // PostSets::Post#show_deleted?, danbooru/danbooru 03c4210; seen on the
+  // site 2026-12-04). NEW for a hidden post opened "No posts found"
+  // (final review R27).
+  const rows = [
+    {id: 130, is_deleted: true, is_banned: false},
+    {id: 125, is_deleted: false, is_banned: true},
+    {id: 120, is_deleted: false, is_banned: false},
+  ];
+  const answer = (list) => () => jsonResponse(list);
+  const cases = [
+    ['/posts?tags=touhou', ME, 120],
+    ['/posts?tags=touhou', {...ME, showDeletedPosts: true}, 130],
+    ['/posts?tags=touhou', {...ME, isApprover: true}, 125],
+    ['/posts?tags=touhou+status:any', ME, 130],
+    ['/posts?tags=touhou+-is:deleted', ME, 130],
+    ['/posts?tags=touhou+(status:deleted+or+status:active)', ME, 130],
+    ['/posts?tags=touhou+mystatus:any', ME, 120],
+  ];
+  for (const [url, user, top] of cases) {
+    const pfp = blank({fetch: danbooru({
+      [`/posts.json?tags=${new URL(url, SITE).searchParams.get('tags')}`]:
+        answer(rows),
+    })});
+    const [page] = await seed(pfp, [{url, watch: true}]);
+    await putPageState(pfp, [page.id], {watch: {seenId: 100}});
+    await pfp.probe('checkWatches')(user, 0);
+    assert.deepEqual(untimed(await watchOf(pfp, page.id)),
+        {seenId: 100, topId: top}, `${url} ${JSON.stringify(user)}`);
+    pfp.close();
+  }
+});
+
+test('a search whose newest posts are all hidden shows no NEW', async () => {
+  const pfp = blank({fetch: danbooru({
+    '/posts.json?tags=banned_artist': () => jsonResponse([
+      {id: 130, is_deleted: false, is_banned: true},
+      {id: 125, is_deleted: true, is_banned: false},
+    ]),
+  })});
+  const [page] = await seed(pfp, [{url: '/posts?tags=banned_artist', watch: true}]);
+  await putPageState(pfp, [page.id], {watch: {seenId: 100}});
+  await pfp.probe('checkWatches')(ME, 0);
+  const watch = await watchOf(pfp, page.id);
+  assert.deepEqual(untimed(watch), {seenId: 100, topId: 0});
+  assert.equal(pfp.probe('hasNewItems')(watch), false);
+  assert.deepEqual(watchWarnings(pfp), []);
+});
+
+test('the account\'s gallery settings come from Danbooru\'s page',
+    async () => {
+      const read = (userData) => {
+        const pfp = blank({userData});
+        const user = plain(pfp.probe('getCurrentUser')());
+        pfp.close();
+        return user;
+      };
+      assert.deepEqual(read({}), {id: 1, name: 'tester',
+        showDeletedPosts: false, isApprover: false});
+      assert.deepEqual(read({'show-deleted-posts': 'true',
+        'is-approver': 'false'}), {id: 1, name: 'tester',
+        showDeletedPosts: true, isApprover: false});
+      assert.deepEqual(read({'show-deleted-posts': 'false',
+        'is-approver': 'true'}), {id: 1, name: 'tester',
+        showDeletedPosts: false, isApprover: true});
+    });
+
 test('turning a watch on checks the order and takes the newest item',
     async () => {
       const pfp = blank({fetch: danbooru({
@@ -471,7 +548,7 @@ test('turning a watch on checks the order and takes the newest item',
 
       assert.equal(await start(ME, search), 'watching');
       assert.equal(pfp.requests.at(-1),
-          at('/posts.json?tags=touhou&limit=20&only=id'));
+          at(`/posts.json?tags=touhou&limit=20&only=${POST_FIELDS}`));
       assert.equal(untimed(await watchOf(pfp, search.id)).seenId, 30);
       assert.equal(await start(ME, empty), 'watching');
       assert.deepEqual(untimed(await watchOf(pfp, empty.id)), {seenId: 0});
@@ -489,7 +566,7 @@ test('turning a watch on checks the order and takes the newest item',
       assert.equal(await start(ME, artist), 'watching');
       assert.deepEqual(pfp.requests, [
         '/artists.json?search%5Bid%5D=11&only=id%2Cname&limit=1000',
-        at('/posts.json?tags=ningen_mame&limit=20&only=id'),
+        at(`/posts.json?tags=ningen_mame&limit=20&only=${POST_FIELDS}`),
       ]);
       assert.equal(untimed(await watchOf(pfp, artist.id)).seenId, 7);
 

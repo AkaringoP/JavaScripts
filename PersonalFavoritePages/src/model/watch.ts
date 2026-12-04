@@ -5,15 +5,17 @@
 // posts with its tag (user decision 2026-12-03).
 import {
   META_WIKI_PREFIXES,
-  POST_ORDER_METATAG_PATTERN,
+  POST_ORDER_METATAGS,
   POST_SEARCH_PATTERN,
   QUERY_LIMIT,
   SITE_ORIGIN,
   TRUTHY_PATTERN,
+  WATCH_START_SAMPLE,
   WATCHABLE_LISTS,
 } from '../config';
 import {targetOf, wikiTagOf} from './target';
 import {classify, SanitizedUrl, sanitizeUrl} from './url';
+import type {User} from './user';
 
 /** Why a page cannot be watched (shown next to the switch). */
 export const WATCH_PROBLEMS = Object.freeze({
@@ -43,19 +45,60 @@ function truthy(value: string | null): boolean {
 }
 
 /**
- * @param tags A post search.
+ * A post search's query as Danbooru takes it: `tags`, or `post[tags]`
+ * when there is no `tags` (PostsController#post_set, danbooru/danbooru
+ * 03c4210; final review R30).
+ * @param params
+ */
+function postQueryOf(params: URLSearchParams): string {
+  return params.get('tags') ?? params.get('post[tags]') ?? '';
+}
+
+/**
+ * A post search's metatags, its terms read about as Danbooru's parser
+ * reads them (post_query/parser.rb, danbooru/danbooru 03c4210; final
+ * review R30): a term starts after spaces, brackets and the `-` or `~`
+ * before it; a quoted value ends at its closing quote, where the next
+ * term may start with no space; a bare one at a space, without the
+ * brackets that close a group. Any `name:` term counts, whatever the
+ * name (`re:zero` too): only some names are looked for.
+ * @param query
+ * @return Each metatag's name, lower case, and value.
+ */
+function metatagsOf(query: string): {name: string; value: string}[] {
+  const metatags: {name: string; value: string}[] = [];
+  let rest = query;
+  for (;;) {
+    rest = rest.replace(/^[\s()~-]+/, '');
+    if (!rest) return metatags;
+    const metatag =
+      /^([A-Za-z0-9_]+):(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|(\S*))/.exec(
+        rest,
+      );
+    if (metatag) {
+      const [whole, name, double, single, bare] = metatag;
+      metatags.push({
+        name: name.toLowerCase(),
+        value: double ?? single ?? bare.replace(/\)+$/, ''),
+      });
+      rest = rest.slice(whole.length);
+    } else {
+      rest = rest.replace(/^\S+/, '');
+    }
+  }
+}
+
+/**
+ * @param query A post search.
  * @return What its order metatags make of it, or null when it stays
  *     newest first.
  */
-function postOrderProblem(tags: string): string | null {
-  for (const word of tags.split(/\s+/)) {
-    const metatag = POST_ORDER_METATAG_PATTERN.exec(word);
-    if (!metatag) continue;
-    const [, name, value] = metatag;
-    if (name.toLowerCase() === 'random') return WATCH_PROBLEMS.random;
+function postOrderProblem(query: string): string | null {
+  for (const {name, value} of metatagsOf(query)) {
+    if (name === 'random') return WATCH_PROBLEMS.random;
     if (
-      name.toLowerCase() !== 'order' ||
-      value.replace(/"/g, '').toLowerCase() !== 'id_desc'
+      POST_ORDER_METATAGS.includes(name) &&
+      (name !== 'order' || value.toLowerCase() !== 'id_desc')
     ) {
       return WATCH_PROBLEMS.order;
     }
@@ -69,9 +112,8 @@ function postOrderProblem(tags: string): string | null {
  *     a page by id (`/wiki_pages/123`) or a meta wiki (`help:`…).
  */
 function watchedTagOf(url: string): string {
-  const path = new URL(url, SITE_ORIGIN).pathname;
   const tag = wikiTagOf(url);
-  if (!tag || /^\/wiki_pages\/\d+$/.test(path)) return '';
+  if (!tag) return '';
   return META_WIKI_PREFIXES.some(prefix => tag.startsWith(prefix)) ? '' : tag;
 }
 
@@ -93,7 +135,7 @@ export function watchProblem(url: string): string | null {
     if (params.get('md5')) return WATCH_PROBLEMS.single;
     // A `date:` or `age:` search is in creation order, which for posts is
     // id order (user decision 2026-12-03).
-    return postOrderProblem(params.get('tags') || '');
+    return postOrderProblem(postQueryOf(params));
   }
   const orders = WATCHABLE_LISTS.get(path);
   if (!orders) return WATCH_PROBLEMS.notById;
@@ -193,28 +235,88 @@ export function searchedTag(url: string): string {
   if (!POST_SEARCH_PATTERN.test(path) || !canHoldWatch(url)) return '';
   const page = params.get('page');
   if (page !== null && page !== '1') return '';
-  const words = (params.get('tags') || '').trim().split(/\s+/);
+  const words = postQueryOf(params).trim().split(/\s+/);
   return words.length === 1 ? words[0].toLowerCase() : '';
 }
 
 /**
  * The address that asks Danbooru for the ids of a watched page's newest
- * items: its JSON, from the first page, newest first.
+ * items: its JSON, from the first page, newest first. A post search also
+ * asks whether each post is deleted or banned (isShownPost). Without
+ * `redirect`, which the artist search box adds: Danbooru answers it with
+ * the first item's own page when the answer holds one item
+ * (ApplicationController#redirect_to_show, danbooru/danbooru 03c4210;
+ * final review R28), and a check asks for one.
  * @param url A post search or list (watchedSearchUrl).
  * @param limit How many items.
  * @return An absolute address, its query percent-encoded (Danbooru's
  *     front refuses a bare `<` or `>`).
  */
 export function watchCheckUrl(url: string, limit: number): string {
-  const {path} = parse(url);
+  const posts = POST_SEARCH_PATTERN.test(parse(url).path);
   const address = new URL(url, SITE_ORIGIN);
-  address.pathname = `${POST_SEARCH_PATTERN.test(path) ? '/posts' : path}.json`;
-  for (const name of ['page', 'limit', 'only']) {
+  address.pathname = `${posts ? '/posts' : parse(url).path}.json`;
+  for (const name of ['page', 'limit', 'only', 'redirect']) {
     address.searchParams.delete(name);
   }
   address.searchParams.set('limit', String(limit));
-  address.searchParams.set('only', 'id');
+  address.searchParams.set('only', posts ? 'id,is_deleted,is_banned' : 'id');
   return address.href;
+}
+
+/**
+ * How many items a check or a visit asks for: a post search's newest
+ * WATCH_START_SAMPLE, as some of them may be hidden (isShownPost), a
+ * list's newest one.
+ * @param url A post search or list (watchedSearchUrl).
+ */
+export function checkSample(url: string): number {
+  return POST_SEARCH_PATTERN.test(parse(url).path) ? WATCH_START_SAMPLE : 1;
+}
+
+/**
+ * The values of a `status:` or `is:` metatag that make the gallery show
+ * deleted posts, negated or not (PostSets::Post#has_status_metatag?).
+ */
+const STATUSES_SHOWING_DELETED: readonly string[] = Object.freeze([
+  'all',
+  'any',
+  'active',
+  'unmoderated',
+  'modqueue',
+  'deleted',
+  'appealed',
+]);
+
+/**
+ * Whether Danbooru's gallery shows a post of a watched search's answer.
+ * The JSON lists deleted and banned posts; the gallery hides a deleted
+ * one unless the account shows deleted posts or the search names a
+ * status, and a banned one from all but approvers (PostPreviewComponent,
+ * PostSets::Post#show_deleted?, danbooru/danbooru 03c4210; seen on the
+ * site, 2026-12-04). NEW for a hidden post opened "No posts found" (final
+ * review R27). A list's items are all shown.
+ * @param url The search (watchedSearchUrl).
+ * @param user
+ * @param post The post's `is_deleted` and `is_banned`.
+ */
+export function isShownPost(
+  url: string,
+  user: User,
+  post: {deleted: boolean; banned: boolean},
+): boolean {
+  const {path, params} = parse(url);
+  if (!POST_SEARCH_PATTERN.test(path)) return true;
+  const statusShown = () =>
+    metatagsOf(postQueryOf(params)).some(
+      ({name, value}) =>
+        (name === 'status' || name === 'is') &&
+        STATUSES_SHOWING_DELETED.includes(value.toLowerCase()),
+    );
+  return (
+    (!post.banned || Boolean(user.isApprover)) &&
+    (!post.deleted || Boolean(user.showDeletedPosts) || statusShown())
+  );
 }
 
 /**
@@ -238,8 +340,11 @@ export function unreadTopicsPath(ids: readonly number[]): string {
 
 /**
  * The page with only the items after `seenId`: `id:>N` added to a post
- * search (`id:` is outside the tag limit), `search[id_gt]=N` to a list
- * (alongside any `search[id]` of the page's own). From the first page.
+ * search (`id:` is outside the tag limit; a search with `or` in brackets
+ * first, as `or` binds loosest: `cat or dog id:>N` is `cat or (dog
+ * id:>N)`, post_query/parser.rb, danbooru/danbooru 03c4210, final review
+ * R26), `search[id_gt]=N` to a list (alongside any `search[id]` of the
+ * page's own). From the first page.
  * @param url A post search or list (watchedSearchUrl).
  * @param seenId The last item seen.
  * @return The address, through the save gate.
@@ -250,7 +355,10 @@ export function newItemsUrl(url: string, seenId: number): SanitizedUrl {
   const params = address.searchParams;
   params.delete('page');
   if (POST_SEARCH_PATTERN.test(path)) {
-    params.set('tags', `${params.get('tags') || ''} id:>${seenId}`.trim());
+    const tags = postQueryOf(params).trim();
+    const query = /(?:^|\s)or(?:\s|$)/i.test(tags) ? `(${tags})` : tags;
+    params.delete('post[tags]');
+    params.set('tags', `${query} id:>${seenId}`.trim());
   } else {
     const own = Number(params.get('search[id_gt]'));
     params.set(

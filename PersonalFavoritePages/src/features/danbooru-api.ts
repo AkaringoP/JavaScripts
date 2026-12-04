@@ -2,7 +2,8 @@
 // flags (Resolved 51, A2.4, feature B): with boot/document-start.ts, the
 // only module that fetches. Danbooru's search rules are from
 // danbooru/danbooru 317f586 (the site ran 8980b0a, an ancestor, on
-// 2026-12-03): `search[id]=1,2` is RangeParser's list (QUERY_LIMIT at
+// 2026-12-03; unchanged at 03c4210, checked 2026-12-04):
+// `search[id]=1,2` is RangeParser's list (QUERY_LIMIT at
 // most; more gives an empty list), `search[name_space]` is an exact
 // match on names split at spaces (SEARCH_LIST_MAX at most; more is a
 // 422), `only` trims the fields, and `limit` goes up to QUERY_LIMIT

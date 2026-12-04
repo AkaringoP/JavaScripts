@@ -5,6 +5,7 @@ import {
   ensureStyles,
   fitToVisualViewport,
   isOverlayOpen,
+  keepTouches,
   makeElement,
   trapFocus,
 } from './dom';
@@ -108,6 +109,7 @@ export function openModal({
   }
 
   overlays.dialogClose = () => close();
+  keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);
   // The first control that shows (a hidden file input cannot take it).

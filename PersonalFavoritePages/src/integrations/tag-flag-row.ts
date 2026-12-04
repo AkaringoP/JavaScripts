@@ -15,7 +15,7 @@ import {flagLabel} from '../features/tag-memo/parse';
 import {flagMeta, makeMemoPanel} from '../features/tag-memo/panel';
 import type {PanelFlag} from '../features/tag-memo/panel';
 import type {UserId} from '../model/user';
-import {makeElement, prefersReducedMotion} from '../ui/dom';
+import {keepTouches, makeElement, prefersReducedMotion} from '../ui/dom';
 import {makeIcon} from '../ui/icons';
 
 /** A tap moves no further and lasts no longer (DanbooruInsights' tap). */
@@ -146,6 +146,9 @@ export function createFlagRow(
       ]),
     ],
   );
+  // A scrub, or the row scrolled sideways, is no swipe to another post
+  // (posts#show's edit form; final review R23).
+  keepTouches(element);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   const motionMs = () => (prefersReducedMotion() ? 0 : FLAG_MOTION_MS);
   /** The flags that are staying (not on their way out). */

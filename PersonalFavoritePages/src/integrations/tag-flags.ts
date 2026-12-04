@@ -1,8 +1,8 @@
 // Tag memo flags (A2.6, A2.7): on Danbooru's upload page and post edit
 // form, every tag in the tag box that has a memo (a saved wiki or artist
 // page) gets an index flag in a row just before the related tags. Danbooru
-// markup from danbooru/danbooru bbd9f40, unchanged at 8980b0a (the
-// site's code on 2026-12-03): the tag box `#post_tag_string`,
+// markup from danbooru/danbooru bbd9f40, unchanged at 03c4210 (checked
+// 2026-12-04): the tag box `#post_tag_string`,
 // `#related-tags-container` (_container.html.erb, upload_post_component),
 // the tag counter `[data-tag-counter]` (tag_counter.js), and the edit
 // dialog `#edit-dialog`, which takes the same `form#form` node and gives
@@ -24,6 +24,12 @@ const TAG_FIELD = '#post_tag_string';
 const RELATED_TAGS = '#related-tags-container';
 const TAG_COUNTER = `[data-tag-counter][data-for="${TAG_FIELD}"]`;
 const EDIT_DIALOG = '#edit-dialog';
+/**
+ * A post search's hidden quick edit form: a tag box with no related tags
+ * (posts/index.html.erb, danbooru/danbooru 03c4210). No flags there, and
+ * no warning (final review R31).
+ */
+const QUICK_EDIT_FORM = '#quick-edit-form';
 /** Typing settles for this long before the flags follow. */
 const INPUT_DELAY_MS = 150;
 /**
@@ -71,7 +77,7 @@ function placeRow(row: HTMLElement, field: HTMLElement): void {
  */
 export async function initTagFlags(user: User): Promise<void> {
   const field = document.querySelector<HTMLTextAreaElement>(TAG_FIELD);
-  if (!field) return;
+  if (!field || field.closest(QUICK_EDIT_FORM)) return;
   // Settings can turn every flag off (each page has its own switch too).
   await app.settingsReady;
   if (!app.settings.showTagFlags) return;

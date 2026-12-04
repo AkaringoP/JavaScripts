@@ -199,7 +199,7 @@ test('the bell turns watching on, asking Danbooru, and off again',
           'opens.');
       assert.equal(toastIsError(pfp), false);
       assert.deepEqual(pfp.requests,
-          [`${SITE}/posts.json?tags=a&limit=20&only=id`]);
+          [`${SITE}/posts.json?tags=a&limit=20&only=id%2Cis_deleted%2Cis_banned`]);
       assert.equal((await recordOf(pfp, 'seed-0000')).watch, true);
       assert.equal((await watchOf(pfp, 'seed-0000')).seenId, 30);
       assert.equal(pfp.document.activeElement, bellOf(pfp, 'Search'),

@@ -1,11 +1,15 @@
 {
- "recorded": "2026-12-03T12:34:22.118Z",
+ "recorded": "2026-12-04T07:03:14.875Z",
  "site": "https://danbooru.donmai.us",
  "account": "anonymous",
  "pages": [
   [
    "/posts?tags=touhou",
    "post search"
+  ],
+  [
+   "/posts?tags=id:12686420..12686442",
+   "post search with hidden posts"
   ],
   [
    "/posts?tags=touhou+order:score",
@@ -42,6 +46,7 @@
  ],
  "outcomes": {
   "post search": "watching",
+  "post search with hidden posts": "watching",
   "post search by score": "unwatchable",
   "tag wiki": "watching",
   "artist (gumugusi)": "watching",
@@ -52,151 +57,338 @@
   "pool": "unwatchable"
  },
  "seen": {
-  "post search": 12683227,
-  "tag wiki": 12682150,
+  "post search": 12688407,
+  "post search with hidden posts": 12686438,
+  "tag wiki": 12687784,
   "artist (gumugusi)": 4793165,
-  "notes": 4557124,
-  "comments": 2650442,
-  "forum posts": 487723,
-  "tag aliases": 248676
+  "notes": 4557728,
+  "comments": 2650590,
+  "forum posts": 487886,
+  "tag aliases": 248739
  },
  "newOnly": {
-  "post search": "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12683227&limit=20&only=id",
-  "tag wiki": "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12682150&limit=20&only=id",
-  "artist (gumugusi)": "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id",
-  "notes": "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557124&limit=20&only=id",
-  "comments": "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650442&limit=20&only=id",
-  "forum posts": "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487723&limit=20&only=id",
-  "tag aliases": "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248676&limit=20&only=id"
+  "post search": "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12688407&limit=20&only=id%2Cis_deleted%2Cis_banned",
+  "post search with hidden posts": "https://danbooru.donmai.us/posts.json?tags=id%3A12686420..12686442+id%3A%3E12686438&limit=20&only=id%2Cis_deleted%2Cis_banned",
+  "tag wiki": "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12687784&limit=20&only=id%2Cis_deleted%2Cis_banned",
+  "artist (gumugusi)": "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id%2Cis_deleted%2Cis_banned",
+  "notes": "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557728&limit=20&only=id",
+  "comments": "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650590&limit=20&only=id",
+  "forum posts": "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487886&limit=20&only=id",
+  "tag aliases": "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248739&limit=20&only=id"
  },
  "responses": {
-  "https://danbooru.donmai.us/posts.json?tags=touhou&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=touhou&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12683344
+     "id": 12688541,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683327
+     "id": 12688537,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683318
+     "id": 12688527,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683278
+     "id": 12688453,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683227
+     "id": 12688407,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683186
+     "id": 12688370,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683084
+     "id": 12688367,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683059
+     "id": 12688364,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683046
+     "id": 12688332,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682877
+     "id": 12688275,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682871
+     "id": 12688250,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682859
+     "id": 12688240,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682843
+     "id": 12688172,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682799
+     "id": 12688171,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682798
+     "id": 12688168,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682791
+     "id": 12688100,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682786
+     "id": 12688045,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682778
+     "id": 12688008,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682772
+     "id": 12687989,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682764
+     "id": 12687988,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
-  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=id%3A12686420..12686442&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12683272
+     "id": 12686442,
+     "is_deleted": true,
+     "is_banned": false
     },
     {
-     "id": 12682952
+     "id": 12686441,
+     "is_deleted": false,
+     "is_banned": true
     },
     {
-     "id": 12682888
+     "id": 12686440,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682473
+     "id": 12686439,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682150
+     "id": 12686438,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682142
+     "id": 12686437,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682084
+     "id": 12686436,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682047
+     "id": 12686435,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682046
+     "id": 12686434,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682045
+     "id": 12686433,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681947
+     "id": 12686432,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681918
+     "id": 12686431,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681818
+     "id": 12686430,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681656
+     "id": 12686429,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681613
+     "id": 12686428,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681541
+     "id": 12686427,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681421
+     "id": 12686426,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681155
+     "id": 12686425,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12681038
+     "id": 12686424,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12680884
+     "id": 12686423,
+     "is_deleted": false,
+     "is_banned": false
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku&limit=20&only=id%2Cis_deleted%2Cis_banned": {
+   "status": 200,
+   "body": [
+    {
+     "id": 12688473,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12688326,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687963,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687929,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687784,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687660,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687541,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687190,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687176,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12687046,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686839,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686824,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686792,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686777,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686772,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686750,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686712,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686638,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686621,
+     "is_deleted": false,
+     "is_banned": false
+    },
+    {
+     "id": 12686523,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
@@ -209,26 +401,38 @@
     }
    ]
   },
-  "https://danbooru.donmai.us/posts.json?tags=gumugusi&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=gumugusi&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12296495
+     "id": 12296495,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12296494
+     "id": 12296494,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 9856574
+     "id": 9856574,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 5154053
+     "id": 5154053,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 4793165
+     "id": 4793165,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 4668889
+     "id": 4668889,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
@@ -236,64 +440,64 @@
    "status": 200,
    "body": [
     {
-     "id": 4557128
+     "id": 4557732
     },
     {
-     "id": 4557127
+     "id": 4557731
     },
     {
-     "id": 4557126
+     "id": 4557730
     },
     {
-     "id": 4557125
+     "id": 4557729
     },
     {
-     "id": 4557124
+     "id": 4557728
     },
     {
-     "id": 4557123
+     "id": 4557727
     },
     {
-     "id": 4557122
+     "id": 4557726
     },
     {
-     "id": 4557121
+     "id": 4557725
     },
     {
-     "id": 4557120
+     "id": 4557724
     },
     {
-     "id": 4557119
+     "id": 4557723
     },
     {
-     "id": 4557118
+     "id": 4557722
     },
     {
-     "id": 4557117
+     "id": 4557721
     },
     {
-     "id": 4557116
+     "id": 4557720
     },
     {
-     "id": 4557115
+     "id": 4557719
     },
     {
-     "id": 4557114
+     "id": 4557718
     },
     {
-     "id": 4557113
+     "id": 4557717
     },
     {
-     "id": 4557112
+     "id": 4557716
     },
     {
-     "id": 4557111
+     "id": 4557715
     },
     {
-     "id": 4557110
+     "id": 4557714
     },
     {
-     "id": 4557109
+     "id": 4557713
     }
    ]
   },
@@ -301,64 +505,64 @@
    "status": 200,
    "body": [
     {
-     "id": 2650446
+     "id": 2650594
     },
     {
-     "id": 2650445
+     "id": 2650593
     },
     {
-     "id": 2650444
+     "id": 2650592
     },
     {
-     "id": 2650443
+     "id": 2650591
     },
     {
-     "id": 2650442
+     "id": 2650590
     },
     {
-     "id": 2650441
+     "id": 2650589
     },
     {
-     "id": 2650440
+     "id": 2650588
     },
     {
-     "id": 2650439
+     "id": 2650587
     },
     {
-     "id": 2650438
+     "id": 2650586
     },
     {
-     "id": 2650437
+     "id": 2650585
     },
     {
-     "id": 2650436
+     "id": 2650584
     },
     {
-     "id": 2650435
+     "id": 2650583
     },
     {
-     "id": 2650434
+     "id": 2650582
     },
     {
-     "id": 2650433
+     "id": 2650581
     },
     {
-     "id": 2650432
+     "id": 2650580
     },
     {
-     "id": 2650431
+     "id": 2650579
     },
     {
-     "id": 2650430
+     "id": 2650578
     },
     {
-     "id": 2650429
+     "id": 2650577
     },
     {
-     "id": 2650428
+     "id": 2650576
     },
     {
-     "id": 2650427
+     "id": 2650575
     }
    ]
   },
@@ -366,64 +570,64 @@
    "status": 200,
    "body": [
     {
-     "id": 487727
+     "id": 487890
     },
     {
-     "id": 487726
+     "id": 487889
     },
     {
-     "id": 487725
+     "id": 487888
     },
     {
-     "id": 487724
+     "id": 487887
     },
     {
-     "id": 487723
+     "id": 487886
     },
     {
-     "id": 487722
+     "id": 487885
     },
     {
-     "id": 487721
+     "id": 487884
     },
     {
-     "id": 487720
+     "id": 487883
     },
     {
-     "id": 487719
+     "id": 487882
     },
     {
-     "id": 487718
+     "id": 487881
     },
     {
-     "id": 487717
+     "id": 487880
     },
     {
-     "id": 487716
+     "id": 487879
     },
     {
-     "id": 487715
+     "id": 487878
     },
     {
-     "id": 487714
+     "id": 487877
     },
     {
-     "id": 487713
+     "id": 487876
     },
     {
-     "id": 487712
+     "id": 487875
     },
     {
-     "id": 487711
+     "id": 487874
     },
     {
-     "id": 487710
+     "id": 487873
     },
     {
-     "id": 487709
+     "id": 487872
     },
     {
-     "id": 487708
+     "id": 487871
     }
    ]
   },
@@ -431,88 +635,64 @@
    "status": 200,
    "body": [
     {
-     "id": 248680
+     "id": 248743
     },
     {
-     "id": 248679
+     "id": 248742
     },
     {
-     "id": 248678
+     "id": 248741
     },
     {
-     "id": 248677
+     "id": 248740
     },
     {
-     "id": 248676
+     "id": 248739
     },
     {
-     "id": 248675
+     "id": 248738
     },
     {
-     "id": 248674
+     "id": 248737
     },
     {
-     "id": 248673
+     "id": 248736
     },
     {
-     "id": 248672
+     "id": 248735
     },
     {
-     "id": 248671
+     "id": 248734
     },
     {
-     "id": 248670
+     "id": 248733
     },
     {
-     "id": 248669
+     "id": 248732
     },
     {
-     "id": 248668
+     "id": 248731
     },
     {
-     "id": 248667
+     "id": 248730
     },
     {
-     "id": 248666
+     "id": 248729
     },
     {
-     "id": 248665
+     "id": 248728
     },
     {
-     "id": 248664
+     "id": 248727
     },
     {
-     "id": 248663
+     "id": 248726
     },
     {
-     "id": 248662
+     "id": 248725
     },
     {
-     "id": 248661
-    }
-   ]
-  },
-  "https://danbooru.donmai.us/posts.json?tags=touhou&limit=1&only=id": {
-   "status": 200,
-   "body": [
-    {
-     "id": 12683344
-    }
-   ]
-  },
-  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku&limit=1&only=id": {
-   "status": 200,
-   "body": [
-    {
-     "id": 12683272
-    }
-   ]
-  },
-  "https://danbooru.donmai.us/posts.json?tags=gumugusi&limit=1&only=id": {
-   "status": 200,
-   "body": [
-    {
-     "id": 12296495
+     "id": 248724
     }
    ]
   },
@@ -520,7 +700,7 @@
    "status": 200,
    "body": [
     {
-     "id": 4557128
+     "id": 4557732
     }
    ]
   },
@@ -528,7 +708,7 @@
    "status": 200,
    "body": [
     {
-     "id": 2650446
+     "id": 2650594
     }
    ]
   },
@@ -536,7 +716,7 @@
    "status": 200,
    "body": [
     {
-     "id": 487727
+     "id": 487890
     }
    ]
   },
@@ -544,126 +724,175 @@
    "status": 200,
    "body": [
     {
-     "id": 248680
+     "id": 248743
     }
    ]
   },
-  "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12683227&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=touhou+id%3A%3E12688407&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12683344
+     "id": 12688541,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683327
+     "id": 12688537,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683318
+     "id": 12688527,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12683278
+     "id": 12688453,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
-  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12682150&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=id%3A12686420..12686442+id%3A%3E12686438&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12683272
+     "id": 12686442,
+     "is_deleted": true,
+     "is_banned": false
     },
     {
-     "id": 12682952
+     "id": 12686441,
+     "is_deleted": false,
+     "is_banned": true
     },
     {
-     "id": 12682888
+     "id": 12686440,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12682473
+     "id": 12686439,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
-  "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=hatsune_miku+id%3A%3E12687784&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 12296495
+     "id": 12688473,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 12296494
+     "id": 12688326,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 9856574
+     "id": 12687963,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 5154053
+     "id": 12687929,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
-  "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557124&limit=20&only=id": {
+  "https://danbooru.donmai.us/posts.json?tags=gumugusi+id%3A%3E4793165&limit=20&only=id%2Cis_deleted%2Cis_banned": {
    "status": 200,
    "body": [
     {
-     "id": 4557128
+     "id": 12296495,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 4557127
+     "id": 12296494,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 4557126
+     "id": 9856574,
+     "is_deleted": false,
+     "is_banned": false
     },
     {
-     "id": 4557125
+     "id": 5154053,
+     "is_deleted": false,
+     "is_banned": false
     }
    ]
   },
-  "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650442&limit=20&only=id": {
+  "https://danbooru.donmai.us/notes.json?search%5Bid_gt%5D=4557728&limit=20&only=id": {
    "status": 200,
    "body": [
     {
-     "id": 2650446
+     "id": 4557732
     },
     {
-     "id": 2650445
+     "id": 4557731
     },
     {
-     "id": 2650444
+     "id": 4557730
     },
     {
-     "id": 2650443
+     "id": 4557729
     }
    ]
   },
-  "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487723&limit=20&only=id": {
+  "https://danbooru.donmai.us/comments.json?group_by=comment&search%5Bid_gt%5D=2650590&limit=20&only=id": {
    "status": 200,
    "body": [
     {
-     "id": 487727
+     "id": 2650594
     },
     {
-     "id": 487726
+     "id": 2650593
     },
     {
-     "id": 487725
+     "id": 2650592
     },
     {
-     "id": 487724
+     "id": 2650591
     }
    ]
   },
-  "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248676&limit=20&only=id": {
+  "https://danbooru.donmai.us/forum_posts.json?search%5Bid_gt%5D=487886&limit=20&only=id": {
    "status": 200,
    "body": [
     {
-     "id": 248680
+     "id": 487890
     },
     {
-     "id": 248679
+     "id": 487889
     },
     {
-     "id": 248678
+     "id": 487888
     },
     {
-     "id": 248677
+     "id": 487887
+    }
+   ]
+  },
+  "https://danbooru.donmai.us/tag_aliases.json?search%5Bid_gt%5D=248739&limit=20&only=id": {
+   "status": 200,
+   "body": [
+    {
+     "id": 248743
+    },
+    {
+     "id": 248742
+    },
+    {
+     "id": 248741
+    },
+    {
+     "id": 248740
     }
    ]
   }

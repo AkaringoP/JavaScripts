@@ -140,6 +140,7 @@ export function jsonResponse(data, status = 200) {
  * (none by default: every request fails with `onerror`).
  *
  * @param {{url?: string, userId?: ?number, userName?: string,
+ *     userData?: !Object<string, string>,
  *     title?: string, body?: string, indexedDB?: !IDBFactory,
  *     phone?: boolean, reducedMotion?: boolean, contentType?: string,
  *     fetch?: function(string, !Object=): *,
@@ -155,7 +156,9 @@ export function jsonResponse(data, status = 200) {
  *     browser. `phone` makes Danbooru's phone layout query match.
  *     `contentType` other than HTML stands for a JSON document. A
  *     `storage.grant` of 'throw' makes persist() fail. `before` runs on
- *     the window before the script, for extra stubs. `source` runs another
+ *     the window before the script, for extra stubs. `userData` adds the
+ *     account's other body attributes (`{'is-approver': 'true'}` is
+ *     `data-current-user-is-approver="true"`). `source` runs another
  *     script in place of the test bundle (an older release; no `probe`).
  *     `github` answers a GM request; a throw is a network error.
  * @return {!Loaded}
@@ -165,6 +168,7 @@ export function loadScript(options = {}) {
     url = `${SITE}/posts`,
     userId = 1,
     userName = 'tester',
+    userData = {},
     title = 'Danbooru',
     body,
     indexedDB = new IDBFactory(),
@@ -183,7 +187,10 @@ export function loadScript(options = {}) {
   } = options;
   const userAttrs = userId === null ? 'data-current-user-id="null"' :
       `data-current-user-id="${userId}" ` +
-      `data-current-user-name="${userName}"`;
+      `data-current-user-name="${userName}"` +
+      Object.entries(userData)
+          .map(([name, value]) => ` data-current-user-${name}="${value}"`)
+          .join('');
   const warnings = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('warn', (...args) => warnings.push(args.join(' ')));

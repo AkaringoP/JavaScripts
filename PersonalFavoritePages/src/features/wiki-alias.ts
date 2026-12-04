@@ -18,10 +18,9 @@ import {
   SEARCH_LIST_MAX,
   TAG_CATEGORY,
   TITLE_MAX,
-  WIKI_PAGE_PATH,
 } from '../config';
 import {clampText} from '../model/title';
-import {wikiTagOf} from '../model/target';
+import {wikiPathOf, wikiTagOf} from '../model/target';
 import type {PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
 import {queryLength, sanitizeUrl, type SanitizedUrl} from '../model/url';
@@ -110,7 +109,7 @@ async function movePage(
  * @return The address of the tag's wiki page, as it is saved.
  */
 export function wikiPageUrl(tag: string): SanitizedUrl | null {
-  const checked = sanitizeUrl(`${WIKI_PAGE_PATH}${encodeURIComponent(tag)}`);
+  const checked = sanitizeUrl(wikiPathOf(tag));
   return checked.ok ? checked.url : null;
 }
 
@@ -131,12 +130,10 @@ export function moveAliasedWiki(
   oldTag: string,
   newTag: string,
 ): Promise<boolean> {
-  return movePage(
-    userId,
-    saved,
-    `${WIKI_PAGE_PATH}${encodeURIComponent(newTag)}`,
-    [wikiTitleFor(oldTag), wikiTitleFor(newTag)],
-  );
+  return movePage(userId, saved, wikiPathOf(newTag), [
+    wikiTitleFor(oldTag),
+    wikiTitleFor(newTag),
+  ]);
 }
 
 /**

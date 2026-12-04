@@ -284,11 +284,17 @@ export const WATCHABLE_LISTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['/bans', ['id_desc']],
 ]);
 /**
- * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`
- * and `random:`); only `order:id_desc` keeps it.
+ * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`,
+ * danbooru/danbooru 03c4210); only `order:id_desc` keeps it. `random:`
+ * changes it too.
  */
-export const POST_ORDER_METATAG_PATTERN =
-  /^[-~(]*(order|ordfav|ordvote|ordfavgroup|ordpool|random):(.*)$/i;
+export const POST_ORDER_METATAGS: readonly string[] = Object.freeze([
+  'order',
+  'ordfav',
+  'ordvote',
+  'ordfavgroup',
+  'ordpool',
+]);
 /** What Danbooru reads as true in a parameter (`String#truthy?`). */
 export const TRUTHY_PATTERN = /^(?:true|t|yes|y|on|1)$/i;
 /**
@@ -316,12 +322,19 @@ export const LATEST_PAGE = 'last';
 // Danbooru.config.posts_per_page, which both the topic page and its
 // "page N" link in the forum list (ForumTopic#last_page) go by.
 export const FORUM_POSTS_PER_PAGE = 20;
-// Danbooru's paginate() clamps ?limit= to this.
-export const FORUM_LIMIT_MAX = 1000;
+// A topic page's ?limit= is clamped to this (forum_topics_controller.rb's
+// max_limit since danbooru/danbooru 24ea092, 2026-11-23; 1000 before, the
+// paginate() default; final review R25).
+export const FORUM_LIMIT_MAX = 200;
 // A report saved with search[to]=latest ends on tomorrow whenever it opens
-// (Resolved 48): Danbooru counts up to the start of the end date
-// (Aggregatable, to.to_date), so only tomorrow takes in today. Danbooru
-// cannot read the word itself; links and arrivals swap in the date.
+// (Resolved 48). Danbooru reads the date in its own time zone (US
+// Eastern, config.time_zone) and, since danbooru/danbooru cb1bf4c
+// (2026-11-22), counts the whole end date (Aggregatable#date_range; it
+// stopped at its start before): tomorrow still takes in all of today
+// wherever the browser is, at the cost of an empty column for tomorrow
+// (final review R30). Without search[to] Danbooru would end now, but the
+// address would no longer match the saved one. Danbooru cannot read the
+// word itself; links and arrivals swap in the date.
 export const REPORT_PATTERN = /^\/reports\/[a-z_]+$/;
 export const REPORT_END_PARAM = 'search[to]';
 export const LATEST_DATE = 'latest';

@@ -69,7 +69,8 @@ test('the script loads and the probe reaches its scope', () => {
 
 test('the logged-in account comes from the body attributes', () => {
   assert.deepEqual({...loadScript({userId: 42, userName: 'noa'})
-      .probe('getCurrentUser()')}, {id: 42, name: 'noa'});
+      .probe('getCurrentUser()')}, {id: 42, name: 'noa',
+    showDeletedPosts: false, isApprover: false});
   assert.equal(loadScript({userId: null}).probe('getCurrentUser()'), null);
 });
 

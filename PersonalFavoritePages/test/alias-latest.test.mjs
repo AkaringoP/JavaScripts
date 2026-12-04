@@ -411,6 +411,13 @@ test('a topic opened as ?page=last moves to its newest page', async () => {
   await waitFor(() => longer.navigations.length > 0);
   assert.equal(longer.navigations[0].url,
       at('/forum_topics/7?page=5&limit=10'));
+  // A topic page holds 200 posts at most since danbooru/danbooru 24ea092
+  // (forum_topics_controller.rb; final review R25): 900 posts asked
+  // 1000 at a time are five pages, not one.
+  const capped = topic('/forum_topics/7?page=last&limit=1000', 900);
+  await waitFor(() => capped.navigations.length > 0);
+  assert.equal(capped.navigations[0].url,
+      at('/forum_topics/7?page=5&limit=1000'));
 });
 
 test('a topic with one page only drops ?page=last from its address',

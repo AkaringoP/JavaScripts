@@ -3,8 +3,9 @@
 // ordered. No DOM, no storage. The tag box is read as Danbooru's
 // post_edit.rb reads it at danbooru/danbooru 8980b0a, the code
 // danbooru.donmai.us ran on 2026-12-03 (tag_category.rb too); routes.rb
-// as of bbd9f40.
+// as of bbd9f40; all unchanged at 03c4210 (checked 2026-12-04).
 import {TAG_CATEGORY as CATEGORY} from '../../config';
+import {wikiTagOf} from '../../model/target';
 
 /**
  * Category prefixes (TagCategory.mapping). Each adds the tag after it
@@ -266,15 +267,7 @@ export function tagFromSavedUrl(url: string): SavedTag | null {
   if (/\.(json|xml|html)$/.test(path)) return null;
   const artist = /^\/artists\/(\d+)$/.exec(path);
   if (artist) return {kind: 'artist', id: Number(artist[1])};
-  const wiki = /^\/wiki_pages\/([^/]+)$/.exec(path);
-  if (!wiki || /^\d+$/.test(wiki[1])) return null;
-  let title: string;
-  try {
-    title = decodeURIComponent(wiki[1]);
-  } catch {
-    return null;
-  }
-  const tag = title.trim().toLowerCase().replace(/\s+/g, '_');
+  const tag = wikiTagOf(url);
   return tag ? {kind: 'wiki', tag} : null;
 }
 
