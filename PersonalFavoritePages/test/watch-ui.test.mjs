@@ -126,8 +126,8 @@ function type(pfp, field, value) {
   field.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
 }
 
-test('rows that can be watched get a bell; others say why or have none',
-    async () => {
+test('rows that can be watched get a bell; others say what to change or ' +
+    'have none', async () => {
       const now = Date.now();
       const {indexedDB} = await database([
         {url: '/posts?tags=a', title: 'Search', watch: true},
@@ -139,6 +139,9 @@ test('rows that can be watched get a bell; others say why or have none',
         {url: '/forum_topics?search[title]=x', title: 'Topic list'},
         {url: '/pools/5', title: 'Pool'},
         {url: '/forum_topics/4', title: 'Topic'},
+        {url: '/posts?tags=a+random:5', title: 'Random'},
+        {url: '/users?name=albert', title: 'One user'},
+        {url: '/forum_topics', title: 'Forum'},
       ], {0: {seenId: 1, topId: 1, checkedAt: now}});
       const pfp = await openList(indexedDB);
       const look = (title) => {
@@ -155,17 +158,20 @@ test('rows that can be watched get a bell; others say why or have none',
       assert.deepEqual(look('By score'), [null, 'true',
         'Cannot be watched: Only the newest-first order can be watched. ' +
         'To watch its new posts, save this search without order:score.']);
-      assert.deepEqual(look('Help wiki'), [null, 'true',
-        'Cannot be watched: This wiki page is not about a tag.']);
-      assert.deepEqual(look('Topic list'), [null, 'true',
-        'Cannot be watched: This list is not in the order its items ' +
-        'were made.']);
+      assert.deepEqual(look('Random'), [null, 'true',
+        'Cannot be watched: A random pick cannot be watched. To watch its ' +
+        'new posts, save this search without random.']);
+      // No other address of these could be watched either: no bell, as
+      // for the pages of other kinds (user decision, 2026-12-04).
+      for (const title of ['Help wiki', 'Topic list', 'Forum', 'One user']) {
+        assert.equal(look(title), null, title);
+      }
       assert.equal(look('Pool'), null);
       assert.equal(look('Topic'), null);
       assert.equal(bellOf(pfp, 'Search').getAttribute('aria-label'),
           'Watch "Search" for new posts');
       assert.equal(pfp.$$('thead .pfp-col-watch').length, 1);
-      assert.equal(pfp.$$('tbody .pfp-col-watch').length, 9,
+      assert.equal(pfp.$$('tbody .pfp-col-watch').length, 12,
           'every row keeps the column');
       assert.deepEqual(pfp.requests, []);
     });

@@ -17,7 +17,7 @@ import {classify, toSitePath} from '../../model/url';
 import type {ListRead, PageState} from '../../model/page-state';
 import {describeStatus} from '../../model/status';
 import type {User} from '../../model/user';
-import {WATCH_PROBLEMS, watchedNoun, watchProblem} from '../../model/watch';
+import {isLastingProblem, watchedNoun, watchProblem} from '../../model/watch';
 import {listPageStates} from '../../storage/page-state';
 import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
@@ -756,13 +756,14 @@ export function createListView(
 
   /**
    * The bell of a page that can be watched (feature C), filled while it
-   * is. A post search, list or wiki page that cannot be watched gets a
-   * faint one that says why; other kinds of page get none.
+   * is. A page that could be watched at another address (another order,
+   * no random pick…) gets a faint one that says what to change; any other
+   * gets none (`isLastingProblem`).
    * @param page
    */
   function makeWatchButton(page: ActiveRecord): HTMLElement | null {
     const problem = watchProblem(page.url);
-    if (problem === WATCH_PROBLEMS.notList) return null;
+    if (problem !== null && isLastingProblem(problem)) return null;
     const noun = watchedNoun(page.url);
     const on = isWatched(page);
     const busy = watchBusy.has(page.id);

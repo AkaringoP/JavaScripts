@@ -25,13 +25,38 @@ export const WATCH_PROBLEMS = Object.freeze({
   notTag: 'This wiki page is not about a tag.',
   notById: 'This list is not in the order its items were made.',
   order: 'Only the newest-first order can be watched.',
-  random: 'A random pick cannot be watched.',
+  random:
+    'A random pick cannot be watched. To watch its new posts, save this ' +
+    'search without random.',
   byPost:
     'Comments grouped by post cannot be watched. Search them, or list ' +
     'them by comment.',
   single: 'This opens a single page, not a list.',
-  selfFirst: 'This list puts your account first.',
+  selfFirst:
+    'This list puts your account first. To watch its new items, save this ' +
+    'list without current_user_first.',
 });
+
+/**
+ * Why no other address of a page could be watched either: such a page has
+ * no bell, as a page of another kind has none (user decision, 2026-12-04:
+ * a faint bell that could never ring only puzzled). The other reasons say
+ * what to change, under a faint bell.
+ */
+const LASTING_PROBLEMS: readonly string[] = [
+  WATCH_PROBLEMS.notList,
+  WATCH_PROBLEMS.notTag,
+  WATCH_PROBLEMS.notById,
+  WATCH_PROBLEMS.single,
+];
+
+/**
+ * @param problem What `watchProblem` says of a page.
+ * @return Whether no change to the page's address would let it be watched.
+ */
+export function isLastingProblem(problem: string): boolean {
+  return LASTING_PROBLEMS.includes(problem);
+}
 
 /** A saved address read as the parts the rules look at. */
 function parse(url: string): {path: string; params: URLSearchParams} {

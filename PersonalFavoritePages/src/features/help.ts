@@ -231,7 +231,8 @@ export async function openHelpDialog({
           'The bell watches a post search, a list Danbooru shows newest ' +
             "first (notes, comments, forum posts, aliases…), or a tag's " +
             'wiki or artist page, which watches the posts with its tag. ' +
-            'A faint bell says why a page cannot be watched.',
+            'A faint bell says what to change to watch a page; a page ' +
+            'that can never be watched has no bell.',
         ),
         item(
           'When this list or the panel opens, Danbooru is asked about ' +

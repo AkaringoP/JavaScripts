@@ -139,7 +139,7 @@ The **bell** on a row of the list page watches the page for new items:
 - **Lists** that Danbooru shows newest first: post, note, wiki, artist and commentary versions, notes, comments (searched, or listed by comment), forum posts, dmails, tag aliases and implications, BURs, flags, appeals, approvals and disapprovals, replacements, favorites, votes, mod actions, artists, users and bans. Sorted any other way, a list cannot be watched.
 - **A tag's wiki page, or an artist page**: the bell watches the posts with that tag.
 
-Other pages of those kinds show a faint bell; click it for the reason. A search or list sorted another way says what to leave out: save it again without that to watch it. Up to **30** pages can be watched.
+A search or list that could be watched if it were saved another way (sorted otherwise, a random pick…) shows a faint bell; click it to see what to leave out. Pages that can never be watched, such as the forum's topic list, have no bell. Up to **30** pages can be watched.
 
 - **NEW** marks a watched page that has items made after the newest one you saw on this device. **Click NEW to open only those** (`id:>N` added to a search, `search[id_gt]=N` to a list); that counts as seeing them. So does opening the page as you saved it (for a wiki or artist page: the posts with its tag, first page).
 - **When it is checked**: when you open the list page or the quick panel, each watched page at most once every 10 minutes, one request a second. Turning a watch on starts from what is there now, so nothing is new at first.
