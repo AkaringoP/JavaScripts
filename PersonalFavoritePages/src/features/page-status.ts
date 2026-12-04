@@ -2,8 +2,10 @@
 // Each kind at most once a day per browser and account (claimDailyCheck),
 // in batches (danbooru-api.ts), the answers kept in page_state
 // (recordChecks). A page never checked at its address (saved, edited or
-// moved since its kind's check) is asked about the next time the list
-// opens, whatever the day. Danbooru's behaviour is from danbooru/danbooru
+// moved since its kind's check, or brought in by a sync: the labels are
+// this device's own) is asked about the next time the list or the panel
+// opens, whatever the day, and at once when a sync brings it in while
+// either is open (user request, 2026-12-04). Danbooru's behaviour is from danbooru/danbooru
 // 317f586 (TASK B.1): posts, pools, comments, forum topics and artists
 // come back deleted with is_deleted; a deleted forum post, a topic above
 // the account's level and a BUR whose post was deleted are left out for
@@ -26,7 +28,7 @@ import type {TargetState} from '../model/page-state';
 import {targetOf, type Target} from '../model/target';
 import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
-import type {ListRead, PageState} from '../model/page-state';
+import type {CheckScope, ListRead, PageState} from '../model/page-state';
 import type {ActiveRecord, PageRecord} from '../model/record';
 import {sortPages} from '../model/order';
 import {describeStatus} from '../model/status';
@@ -434,19 +436,23 @@ async function checkKind(
   userId: UserId,
   kind: TargetKind,
   pages: readonly Checked[],
+  scope: CheckScope,
 ): Promise<StepOutcome> {
   const none: StepOutcome = {changed: false, notes: []};
-  let last: number | null;
+  let last: number | null = null;
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
     // does not ask too.
-    last = await claimDailyCheck(userId, kind, Date.now());
+    if (scope === 'daily') {
+      last = await claimDailyCheck(userId, kind, Date.now());
+    }
   } catch (err) {
     console.warn(LOG_PREFIX, `${kind} check unavailable`, err);
     return none;
   }
-  // Not its day: only the pages never checked. Two tabs opening the list
-  // together may both ask about those; the day's check stays one tab's.
+  // Not its day, or only those wanted: the pages never checked. Two tabs
+  // opening the list together may both ask about those; the day's check
+  // stays one tab's.
   const asked = last === null ? pages.filter(page => page.unchecked) : pages;
   if (!asked.length) return none;
   let answer: Answer;
@@ -533,9 +539,11 @@ async function newlyStale(
  * are asked about whatever the day, so a page saved, edited or moved
  * since its kind's check shows its state the next time the list opens.
  * A failed kind is tried again the next time the list opens; the others
- * keep their answers.
+ * keep their answers. A tab's runs go one after another, so two of them
+ * (the list page's and the panel's, say) never ask about the same page.
  * @param user
  * @param read The list as the caller read it just before, if it did.
+ * @param scope The day's round, or only the pages never checked.
  * @return `read`: the pages and states the checks started from, after
  *     any alias moves, for the watch checks that follow (their watches
  *     are as stored), null when the list could not be read. `notes`:
@@ -543,16 +551,46 @@ async function newlyStale(
  *     the pages that went stale, for the line above the list (final
  *     review R42: a toast went before it was read).
  */
-export async function checkPageStates(
+export function checkPageStates(
   user: User,
   read?: ListRead,
+  scope: CheckScope = 'daily',
+): Promise<{read: ListRead | null; notes: string[]}> {
+  // Behind another run, what the caller read is out of date by the time
+  // this one starts.
+  const fresh = queued ? undefined : read;
+  queued++;
+  const run = queue
+    .then(() => runChecks(user, fresh, scope))
+    .finally(() => {
+      queued--;
+    });
+  queue = run.catch(() => {});
+  return run;
+}
+
+/** This tab's runs of the checks, one after another. */
+let queue: Promise<unknown> = Promise.resolve();
+/** Runs waiting or running. */
+let queued = 0;
+
+/**
+ * One run of checkPageStates.
+ * @param user
+ * @param read
+ * @param scope
+ */
+async function runChecks(
+  user: User,
+  read: ListRead | undefined,
+  scope: CheckScope,
 ): Promise<{read: ListRead | null; notes: string[]}> {
   const outcomes: StepOutcome[] = [];
   let checked: ListRead | null = null;
   try {
     const before = read ? read.states : await listPageStates(user.id);
     let saved = read ? read.pages : await listPages(user.id);
-    const aliases = await checkWikiAliases(user.id, saved, before);
+    const aliases = await checkWikiAliases(user.id, saved, before, scope);
     outcomes.push(aliases);
     // A wiki page moved on has lost its state: it is checked as new.
     let states = before;
@@ -571,7 +609,7 @@ export async function checkPageStates(
     }
     for (const kind of ORDER) {
       const pages = byKind.get(kind);
-      if (pages) outcomes.push(await checkKind(user.id, kind, pages));
+      if (pages) outcomes.push(await checkKind(user.id, kind, pages, scope));
     }
     if (outcomes.some(outcome => outcome.changed)) {
       outcomes.push(await newlyStale(user.id, saved, before));

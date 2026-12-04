@@ -31,7 +31,7 @@ import {
   SYNC_RETRY_MS,
 } from '../../config';
 import type {User} from '../../model/user';
-import {notifyPagesChanged} from '../../registry';
+import {notifyPagesChanged, runAll, syncArrivals} from '../../registry';
 import {pageWriteListeners} from '../../storage/db';
 import {isActive, type ActiveRecord} from '../../model/record';
 import {
@@ -344,6 +344,7 @@ async function syncClaimed(
     if ((counts.added ?? 0) + (counts.updated ?? 0) + (counts.removed ?? 0)) {
       notifyPagesChanged();
     }
+    if ((counts.added ?? 0) + (counts.updated ?? 0)) runAll(syncArrivals);
   }
   // Every synced device purges at the same age before it writes, so none
   // writes back what another purged.

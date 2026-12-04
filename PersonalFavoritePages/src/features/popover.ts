@@ -22,7 +22,7 @@ import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
 import {watchedNoun} from '../model/watch';
-import {app, overlays, stateRefreshers} from '../registry';
+import {app, overlays, stateRefreshers, syncArrivals} from '../registry';
 import {listPageStates} from '../storage/page-state';
 import {findSavedPage, listPages} from '../storage/pages';
 import {
@@ -40,6 +40,7 @@ import {makeIcon} from '../ui/icons';
 import {makeNewChip, makeStatusChips} from '../ui/status';
 import {openHelpDialog} from './help';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
+import {checkPageStates} from './page-status';
 import {checkWatches} from './watch-check';
 import {tokenExpiryText} from './sync/messages';
 import {
@@ -140,14 +141,21 @@ function renderPopover(
       makeElement('option', {value, text: label}),
     ),
   );
-  const dirButton = makeElement('button', {
-    type: 'button',
-    className: 'pfp-popover-dir',
-    onclick: () => {
-      dir = dir === 'asc' ? 'desc' : 'asc';
-      applyOrder();
+  // What the order chip shows; the select lies unseen over it, as on
+  // the list page (user request, 2026-12-04).
+  const sortLabel = makeElement('span', {className: 'pfp-sort-label'});
+  const dirButton = makeElement(
+    'button',
+    {
+      type: 'button',
+      className: 'pfp-popover-dir pfp-sort-dir',
+      onclick: () => {
+        dir = dir === 'asc' ? 'desc' : 'asc';
+        applyOrder();
+      },
     },
-  });
+    [makeIcon('up')],
+  );
   const list = makeElement('div', {
     id: POPOVER_LIST_ID,
     className: 'pfp-popover-list',
@@ -209,8 +217,18 @@ function renderPopover(
           ]
         : []),
       makeElement('div', {className: 'pfp-popover-bar'}, [
-        filterInput,
-        sortSelect,
+        makeElement('span', {className: 'pfp-search'}, [
+          makeIcon('search'),
+          filterInput,
+        ]),
+        makeElement('span', {className: 'pfp-sort-chip'}, [
+          sortSelect,
+          makeElement('span', {className: 'pfp-view-chip'}, [
+            makeIcon('sort'),
+            sortLabel,
+            makeIcon('chevron'),
+          ]),
+        ]),
         dirButton,
       ]),
       list,
@@ -293,8 +311,16 @@ function renderPopover(
       states = stored;
       artistNames = names;
       // Once the list shows, with what it read: started together, the
-      // two reads of 10,000 pages took 650 ms (final review R40).
-      if (!again) void checkWatches(user, undefined, {pages: saved, states});
+      // two reads of 10,000 pages took 650 ms (final review R40). First
+      // the pages never checked here, such as those a sync brought in,
+      // as the list page would (user request, 2026-12-04); the day's
+      // round stays the list page's.
+      if (!again) {
+        const read = {pages: saved, states};
+        void checkPageStates(user, read, 'unchecked').then(checked =>
+          checkWatches(user, undefined, checked.read ?? read),
+        );
+      }
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));
@@ -310,8 +336,9 @@ function renderPopover(
 
   function showOrder() {
     sortSelect.value = mode;
+    sortLabel.textContent = SORT_MODES.find(({value}) => value === mode)!.label;
     dirButton.disabled = mode === 'custom';
-    dirButton.textContent = dir === 'asc' ? '↑' : '↓';
+    dirButton.classList.toggle('pfp-sort-desc', dir === 'desc');
     dirButton.setAttribute(
       'aria-label',
       dir === 'asc' ? 'Ascending order' : 'Descending order',
@@ -698,6 +725,7 @@ function renderPopover(
     stopFitting();
     stopKeys();
     stateRefreshers.delete(refresh);
+    syncArrivals.delete(checkArrivals);
     window.removeEventListener('popstate', onPopState);
     overlay.remove();
     overlays.popoverClose = null;
@@ -715,10 +743,16 @@ function renderPopover(
     void load(true);
   }
 
+  /** A sync brought pages in while the panel is open. */
+  function checkArrivals() {
+    void checkPageStates(user, undefined, 'unchecked');
+  }
+
   setMessage('');
   showOrder();
   overlays.popoverClose = close;
   stateRefreshers.add(refresh);
+  syncArrivals.add(checkArrivals);
   keepTouches(overlay);
   document.body.appendChild(overlay);
   stopFitting = fitToVisualViewport(overlay);

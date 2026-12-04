@@ -10,7 +10,12 @@ import {
 } from '../../config';
 import type {Hotkey} from '../../config';
 import type {User} from '../../model/user';
-import {app, overlayClosers, stateRefreshers} from '../../registry';
+import {
+  app,
+  overlayClosers,
+  stateRefreshers,
+  syncArrivals,
+} from '../../registry';
 import {purgeTombstones} from '../../storage/pages';
 import {claimDailyCheck} from '../../storage/settings';
 import {tombstoneTtl} from '../sync/connection';
@@ -66,6 +71,13 @@ export async function initListPage(user: User | null): Promise<void> {
     root.replaceChildren(view.element);
     stateRefreshers.add(view.reload);
     overlayClosers.add(() => view.closeMenu());
+    // Pages a sync brings in are checked at once, not at the next visit:
+    // their labels are this device's own (user request, 2026-12-04).
+    syncArrivals.add(() => {
+      void checkPageStates(user, undefined, 'unchecked').then(({notes}) =>
+        view.showNotes(notes),
+      );
+    });
     // q, and the subnav's e and i (Resolved 56).
     const listKeys: Array<[Readonly<Hotkey>, () => unknown]> = [
       [FILTER_HOTKEY, () => view.focusFilter()],

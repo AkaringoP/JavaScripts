@@ -750,33 +750,31 @@ body {
   touch-action: pan-y;
 }
 
-/* Filter, then the order picker, on one line (wrapping when narrow). */
+/* Filter, then the order and its direction, on one line (wrapping when
+   narrow): the list page's search box and chips (user request,
+   2026-12-04). */
 .pfp-popover-bar {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--pfp-gap);
+}
+
+.pfp-popover .pfp-popover-bar .pfp-search {
+  flex: 1 1 12em;
 }
 
 .pfp-popover input.pfp-popover-filter {
   box-sizing: border-box;
-  flex: 1 1 12em;
-  min-width: 0;
+  width: 100%;
+  min-height: 32px;
   margin: 0;
-}
-
-.pfp-popover .pfp-popover-sort,
-.pfp-popover .pfp-popover-dir {
-  box-sizing: border-box;
-  margin: 0;
+  padding-left: 30px;
 }
 
 /* The drawer is narrow: filter on its own line, the order under it. */
-.pfp-popover.pfp-drawer input.pfp-popover-filter {
+.pfp-popover.pfp-drawer .pfp-popover-bar .pfp-search {
   flex-basis: 100%;
-}
-
-.pfp-popover.pfp-drawer .pfp-popover-sort {
-  flex: 1 1 auto;
 }
 
 /* Only the list scrolls; the filter and footer stay put. */
@@ -873,11 +871,23 @@ body {
 .pfp-option-memo {
   display: block;
   overflow: hidden;
-  color: var(--pfp-muted-text-color);
-  font-size: 0.85em;
   text-overflow: ellipsis;
   /* nowrap also collapses newlines in the memo to single spaces. */
   white-space: nowrap;
+}
+
+/* The address smaller and muted, the memo in the text colour and in
+   italics, so the two lines tell apart at a glance (user request,
+   2026-12-04, after mock-ups of three ways). */
+.pfp-option-url {
+  color: var(--pfp-muted-text-color);
+  font-size: 0.8em;
+}
+
+.pfp-option-memo {
+  color: inherit;
+  font-size: 0.85em;
+  font-style: italic;
 }
 
 .pfp-popover .pfp-popover-message {
@@ -1397,14 +1407,14 @@ body {
   min-width: 0;
 }
 
-.pfp-page .pfp-search {
+:is(.pfp-page, .pfp-popover) .pfp-search {
   position: relative;
   display: block;
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.pfp-page .pfp-search .pfp-icon {
+:is(.pfp-page, .pfp-popover) .pfp-search .pfp-icon {
   position: absolute;
   top: 50%;
   left: 8px;
@@ -1431,7 +1441,7 @@ body {
   gap: var(--pfp-gap);
 }
 
-.pfp-page .pfp-view-chip {
+:is(.pfp-page, .pfp-popover) .pfp-view-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1444,7 +1454,7 @@ body {
   white-space: nowrap;
 }
 
-.pfp-page .pfp-view-chip .pfp-icon {
+:is(.pfp-page, .pfp-popover) .pfp-view-chip .pfp-icon {
   width: 16px;
   height: 16px;
 }
@@ -1452,13 +1462,13 @@ body {
 /* The control lies unseen over its chip, so a click or a tap is its own
    and the keyboard reaches it as ever; the chip shows its state. */
 .pfp-page .pfp-chip-toggle,
-.pfp-page .pfp-sort-chip {
+:is(.pfp-page, .pfp-popover) .pfp-sort-chip {
   position: relative;
   display: inline-flex;
 }
 
 .pfp-page .pfp-chip-toggle input,
-.pfp-page .pfp-sort-chip select {
+:is(.pfp-page, .pfp-popover) .pfp-sort-chip select {
   position: absolute;
   top: 0;
   left: 0;
@@ -1488,13 +1498,16 @@ body {
 }
 
 .pfp-page .pfp-chip-toggle input:focus-visible + .pfp-view-chip,
-.pfp-page .pfp-sort-chip select:focus-visible + .pfp-view-chip {
+:is(.pfp-page, .pfp-popover)
+  .pfp-sort-chip
+  select:focus-visible
+  + .pfp-view-chip {
   outline: 2px solid var(--focus-ring-color);
   outline-offset: -2px;
   border-color: transparent;
 }
 
-.pfp-page .pfp-sort-chip .pfp-view-chip {
+:is(.pfp-page, .pfp-popover) .pfp-sort-chip .pfp-view-chip {
   padding: 0 8px 0 10px;
 }
 
@@ -1513,7 +1526,7 @@ body {
 
 /* The direction, a round chip of its own; faint and off in Custom
    order, which has none. */
-.pfp-page .pfp-sort-dir {
+:is(.pfp-page, .pfp-popover) .pfp-sort-dir {
   position: relative;
   display: inline-flex;
   flex: none;
@@ -1531,16 +1544,16 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-.pfp-page .pfp-sort-dir .pfp-icon {
+:is(.pfp-page, .pfp-popover) .pfp-sort-dir .pfp-icon {
   width: 16px;
   height: 16px;
 }
 
-.pfp-page .pfp-sort-dir.pfp-sort-desc .pfp-icon {
+:is(.pfp-page, .pfp-popover) .pfp-sort-dir.pfp-sort-desc .pfp-icon {
   rotate: 180deg;
 }
 
-.pfp-page .pfp-sort-dir:disabled {
+:is(.pfp-page, .pfp-popover) .pfp-sort-dir:disabled {
   background: transparent;
   color: var(--text-color);
   opacity: 0.4;
@@ -1549,15 +1562,15 @@ body {
 
 /* Not Danbooru's grey for a button pressed or under the pointer, which
    a phone keeps after a tap (buttons.scss). */
-.pfp-page .pfp-sort-dir:not(:disabled):is(:hover, :active) {
+:is(.pfp-page, .pfp-popover) .pfp-sort-dir:not(:disabled):is(:hover, :active) {
   background-color: transparent;
   box-shadow: none;
 }
 
 @media (hover: hover) {
   .pfp-page .pfp-chip-toggle:hover .pfp-view-chip,
-  .pfp-page .pfp-sort-chip:hover .pfp-view-chip,
-  .pfp-page .pfp-sort-dir:not(:disabled):hover {
+  :is(.pfp-page, .pfp-popover) .pfp-sort-chip:hover .pfp-view-chip,
+  :is(.pfp-page, .pfp-popover) .pfp-sort-dir:not(:disabled):hover {
     border-color: var(--link-color);
   }
 
@@ -2251,11 +2264,6 @@ body {
     min-height: 44px;
   }
 
-  .pfp-popover .pfp-popover-sort,
-  .pfp-popover .pfp-popover-dir {
-    min-height: 44px;
-  }
-
   .pfp-toast {
     left: 16px;
     right: 16px;
@@ -2280,14 +2288,19 @@ body {
     flex: none;
   }
 
-  .pfp-page .pfp-search .pfp-icon {
+  :is(.pfp-page, .pfp-popover) .pfp-search .pfp-icon {
     left: 12px;
     width: 18px;
     height: 18px;
   }
 
-  .pfp-page .pfp-filter {
+  .pfp-page .pfp-filter,
+  .pfp-popover input.pfp-popover-filter {
     padding-left: 38px;
+  }
+
+  .pfp-popover input.pfp-popover-filter {
+    min-height: 44px;
   }
 
   /* Danbooru's solid blue button, as a pill without its shadow. */
@@ -2310,28 +2323,28 @@ body {
     height: 18px;
   }
 
-  .pfp-page .pfp-view-chip {
+  :is(.pfp-page, .pfp-popover) .pfp-view-chip {
     min-height: 36px;
     padding: 0 14px;
     border-radius: 18px;
   }
 
-  .pfp-page .pfp-sort-chip .pfp-view-chip {
+  :is(.pfp-page, .pfp-popover) .pfp-sort-chip .pfp-view-chip {
     padding: 0 10px 0 12px;
   }
 
-  .pfp-page .pfp-sort-dir {
+  :is(.pfp-page, .pfp-popover) .pfp-sort-dir {
     width: 36px;
     height: 36px;
   }
 
   .pfp-page .pfp-chip-toggle input,
-  .pfp-page .pfp-sort-chip select {
+  :is(.pfp-page, .pfp-popover) .pfp-sort-chip select {
     top: -4px;
     height: calc(100% + 8px);
   }
 
-  .pfp-page .pfp-sort-dir::before {
+  :is(.pfp-page, .pfp-popover) .pfp-sort-dir::before {
     content: '';
     position: absolute;
     inset: -5px;

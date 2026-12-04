@@ -47,6 +47,12 @@ export function runAll(callbacks: Set<() => void>): void {
   }
 }
 
+/**
+ * Called when a sync has brought pages in: the list page, and the panel
+ * while open, check those never checked (user request, 2026-12-04).
+ */
+export const syncArrivals = new Set<() => void>();
+
 /** Re-syncs every saved-state indicator after the list changed. */
 export function notifyPagesChanged(): void {
   runAll(stateRefreshers);

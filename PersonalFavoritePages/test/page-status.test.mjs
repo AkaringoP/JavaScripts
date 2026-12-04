@@ -2,8 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
 import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
-  pageReady, plain, putPageState, seed, storedRecords, waitFor} from
-  './harness.mjs';
+  pageReady, plain, press, putPageState, seed, settle, storedRecords,
+  waitFor} from './harness.mjs';
+import {FakeGitHub, TOKEN} from './fake-github.mjs';
 
 // Feature B's daily checks (features/page-status.ts). Danbooru's answers
 // follow danbooru/danbooru 317f586 (TASK B.1).
@@ -560,3 +561,79 @@ test('the list page runs the checks in the background', async () => {
     (await findingsByPath(pfp))['/posts/1'] !== null, 3000);
   assert.deepEqual(paths(pfp), ['/posts.json']);
 });
+
+/** The status chips of the panel's options or the list's rows. */
+const chips = (pfp, selector) => pfp.$$(selector)
+    .flatMap((row) => [...row.querySelectorAll('.pfp-status')])
+    .map((chip) => chip.textContent);
+
+test('the panel asks about pages never checked here, not the day\'s round',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const seeder = script(undefined, indexedDB);
+      await seed(seeder, [{url: '/posts/1'}, {url: '/forum_posts/9'}]);
+      await putPageState(seeder, ['seed-0000'], {check: {checkedAt: 1}});
+      seeder.close();
+      const pfp = loadScript({
+        body: danbooruBody('<p>content</p>'),
+        indexedDB,
+        fetch: danbooru(WORLD),
+      });
+      await pageReady(pfp);
+      press(pfp, 'KeyL', {shiftKey: true});
+      await waitFor(async () =>
+        (await findingsByPath(pfp))['/forum_posts/9'] !== null, 3000);
+      assert.deepEqual((await findingsByPath(pfp))['/forum_posts/9'],
+          {bur: 'pending'});
+      assert.deepEqual(paths(pfp), ['/forum_posts.json',
+        '/bulk_update_requests.json'], 'no post asked about: checked before');
+      await waitFor(() => chips(pfp, '.pfp-option').includes('PENDING'));
+
+      // The list page's round is still to come today.
+      const list = loadScript({
+        url: LIST_URL,
+        title: 'Page not found | Danbooru',
+        body: danbooruBody(NOT_FOUND),
+        indexedDB,
+        fetch: danbooru(WORLD),
+      });
+      await pageReady(list);
+      await waitFor(async () =>
+        (await findingsByPath(list))['/posts/1']?.deleted === true, 3000);
+    });
+
+test('pages a sync brings in are checked at once on the open list page',
+    async () => {
+      const github = new FakeGitHub();
+      const other = loadScript({
+        url: `${SITE}/static/blank`,
+        github: (request) => github.handle(request),
+        fetch: async () => jsonResponse([]),
+        indexedDB: new IDBFactory(),
+        gmValues: new Map(),
+      });
+      await seed(other, [{url: '/forum_posts/9', title: 'Pending BUR'}]);
+      assert.equal(plain(await other.probe('connectAccount')(ME, TOKEN,
+          () => false)).ok, true);
+
+      const pfp = loadScript({
+        url: LIST_URL,
+        title: 'Page not found | Danbooru',
+        body: danbooruBody(NOT_FOUND),
+        github: (request) => github.handle(request),
+        fetch: danbooru(WORLD),
+        indexedDB: new IDBFactory(),
+        gmValues: new Map(),
+      });
+      await pageReady(pfp);
+      await waitFor(() => pfp.$('.pfp-list') !== null);
+      await settle();
+      assert.equal(plain(await pfp.probe('connectAccount')(ME, TOKEN,
+          () => false)).ok, true);
+      await waitFor(async () =>
+        (await findingsByPath(pfp))['/forum_posts/9'] !== null, 3000);
+      assert.deepEqual((await findingsByPath(pfp))['/forum_posts/9'],
+          {bur: 'pending'});
+      await waitFor(() => chips(pfp, '.pfp-row').includes('PENDING'));
+      other.close();
+    });

@@ -135,8 +135,9 @@ export async function openHelpDialog({
         item(
           'Once a day, this page asks Danbooru about the posts, pools, ' +
             'forum topics and posts, comments, artists, BURs and wiki ' +
-            'tags you saved. A page you have just saved is asked about ' +
-            'the next time you open this list.',
+            'tags you saved. A page you have just saved, or one a sync ' +
+            'brings in, is asked about the next time you open this list ' +
+            'or the panel.',
         ),
         item(
           'A label says what changed. Deleted, Banned, Locked and ' +

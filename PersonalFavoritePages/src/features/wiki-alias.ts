@@ -21,7 +21,7 @@ import {
 } from '../config';
 import {clampText} from '../model/title';
 import {wikiPathOf, wikiTagOf} from '../model/target';
-import type {PageState} from '../model/page-state';
+import type {CheckScope, PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
 import {queryLength, sanitizeUrl, type SanitizedUrl} from '../model/url';
 import type {UserId} from '../model/user';
@@ -145,15 +145,17 @@ export function moveAliasedWiki(
  * nothing saved is a wiki page; a failed check is tried again the next
  * time the list opens. On other days only the wiki pages never checked
  * are asked about, so a new one does not show EMPTY for a day instead of
- * its alias.
+ * its alias; so too in the `unchecked` scope, which claims no day.
  * @param userId
  * @param saved The account's saved pages.
  * @param states Their states: which were never checked.
+ * @param scope The day's round, or only the pages never checked.
  */
 export async function checkWikiAliases(
   userId: UserId,
   saved: readonly PageRecord[],
   states: ReadonlyMap<string, PageState>,
+  scope: CheckScope = 'daily',
 ): Promise<StepOutcome> {
   const done: StepOutcome = {changed: false, notes: []};
   /** Saved wiki pages and their tags. */
@@ -161,11 +163,13 @@ export async function checkWikiAliases(
     .map(page => ({page, tag: wikiTagOf(page.url)}))
     .filter(({tag}) => tag);
   if (!wikis.length) return done;
-  let last;
+  let last: number | null = null;
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
     // does not check too (and report the moves as "saved already").
-    last = await claimDailyCheck(userId, 'alias', Date.now());
+    if (scope === 'daily') {
+      last = await claimDailyCheck(userId, 'alias', Date.now());
+    }
   } catch (err) {
     console.warn(LOG_PREFIX, 'wiki alias check unavailable', err);
     return done;

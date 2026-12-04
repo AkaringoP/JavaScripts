@@ -74,7 +74,7 @@ Open it from **Favorite Pages** in the navbar, the site map ("More »"), or the 
 
 ## The quick panel
 
-`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has its own order picker, and pinned pages come first with a pin. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New** (or, with **NEW pages first in the panel** off in Settings, keep their place with the label).
+`Shift+L` (or the list button next to the bookmark in the navbar) opens a panel over any page: type to filter, `↑` `↓` to pick, `Enter` to open, `Shift+Enter` for a new tab, `Esc` to close. It has the list page's filter box and order chips, and pinned pages come first with a pin. Under each title come its address and, in italics, its memo. On a page you saved, the pick starts at that page, so `↑` `↓` reach its neighbours at once. It shows the same labels as the list page (below), and the pages marked **NEW** come first, under **New** (or, with **NEW pages first in the panel** off in Settings, keep their place with the label).
 
 ## On a phone
 
@@ -111,7 +111,7 @@ Imported files are treated as untrusted: they are checked for size before being 
 
 ## Pages that changed on Danbooru
 
-Once a day, when you open the list page, it asks Danbooru about what your saved pages point at: posts, pools, forum topics and forum posts, comments, artists, BURs, and the tags of wiki pages. A page you save, edit or that moves is asked about the next time you open the list, whatever the day. Searches and other lists are not checked.
+Once a day, when you open the list page, it asks Danbooru about what your saved pages point at: posts, pools, forum topics and forum posts, comments, artists, BURs, and the tags of wiki pages. A page you save, edit or that moves, and one a sync brings in from another device, is asked about the next time you open the list or the quick panel, whatever the day (at once, if the sync comes while one of them is open). Searches and other lists are not checked.
 
 What changed shows as a label next to the title, in the style of Danbooru's forum labels, on the list page and in the quick panel:
 
@@ -129,7 +129,7 @@ What changed shows as a label next to the title, in the style of Danbooru's foru
 - **An artist follows on its own.** When an artist's tag is aliased, its saved wiki page moves to the new tag's wiki, and an artist entry merged into another moves to that artist. A title you wrote yourself stays as it is.
 - **Any other aliased wiki page asks first**, since an alias can change what a tag means. Click **ALIASED → tag** (or `⋯` on a phone) for **Replace with** the new tag's wiki, **Keep as it is** (asked again only if the tag is later aliased elsewhere) or **Remove**. Opening the old wiki page shows the same choice in a band at the top. Replace is not offered when the new tag's wiki is saved already.
 
-The labels are kept on this device only; exports leave them out.
+The labels are kept on this device only; exports and sync leave them out, and each device asks for its own (above).
 
 ## New items and unread forum topics
 
@@ -156,7 +156,7 @@ Favorite Pages only asks when you open the list or the panel, and only whether s
 
 The script asks nothing of any other site, and asks Danbooru only for small JSON answers:
 
-- **Daily checks** (above): a few requests per kind of page, batched, once a day; a page saved, edited or moved since is asked about the next time the list page opens.
+- **Daily checks** (above): a few requests per kind of page, batched, once a day; a page saved, edited or moved since, or brought in by a sync, is asked about the next time the list page or the quick panel opens.
 - **Watches and forum topics**: when the list page or the quick panel opens, at most once every 10 minutes for each watched page and once for all saved topics, one request a second across your tabs. One more when you turn a watch on, and one when you open a watched page, to note the newest item you saw.
 - **Memos while tagging and watched artists**: the names of saved artists and the categories of tags with memos, each remembered for a week.
 - **A forum topic you open at its latest page**: its post count, to find that page.
