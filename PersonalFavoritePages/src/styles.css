@@ -35,6 +35,14 @@ body {
   /* Washes the page out like Danbooru's own dialog overlay. */
   background: color-mix(
     in srgb, var(--body-background-color) 50%, transparent);
+  overscroll-behavior: contain;
+}
+
+/* While one of our windows is open, a finger dragged down must not
+   reload the page (a phone browser's pull to refresh): typed text would
+   be lost (user request, 2026-12-04). The page itself still scrolls. */
+:root:has(.pfp-overlay:not(.pfp-closing)) {
+  overscroll-behavior-y: contain;
 }
 
 .pfp-dialog {
@@ -1738,6 +1746,11 @@ body {
   font: inherit;
   line-height: inherit;
   cursor: pointer;
+  /* In a phone's menu these sit at the top of the page, where a tap
+     that slips downwards read as a pull to refresh (Firefox for Android)
+     and the window never opened: a touch that starts on one pans the
+     page sideways at most (user request, 2026-12-04). */
+  touch-action: pan-x pinch-zoom;
 }
 
 #subnav-menu .pfp-subnav-action:hover,
