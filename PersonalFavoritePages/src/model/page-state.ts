@@ -4,8 +4,26 @@
 // page that no other device needs.
 import {BUR_STATUSES, WATCH_CHECK_INTERVAL_MS, type BurStatus} from '../config';
 import {isPlainObject} from './json';
-import {isWatched} from './record';
+import {isWatched, type ActiveRecord} from './record';
 import type {UserId} from './user';
+
+/**
+ * The account's saved pages and their states as one view read them,
+ * handed to the checks that follow so they do not read the list again
+ * (final review R35, R40).
+ */
+export interface ListRead {
+  pages: readonly ActiveRecord[];
+  states: ReadonlyMap<string, PageState>;
+}
+
+/**
+ * What a run of the checks asks about: `daily`, the list page's round
+ * (each kind once a day, and on other days the pages never checked);
+ * `unchecked`, only the pages never checked, with no claim on the day:
+ * the panel, and pages a sync brings in (user request, 2026-12-04).
+ */
+export type CheckScope = 'daily' | 'unchecked';
 
 /** What the last daily check said about a page's target. */
 export interface TargetState {

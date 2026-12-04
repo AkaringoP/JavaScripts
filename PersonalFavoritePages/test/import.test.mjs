@@ -142,6 +142,36 @@ test('addresses go through the same gate as saving', () => {
   assert.equal(Object.values(parsed.invalid).reduce((a, b) => a + b), 6);
 });
 
+test('Add: the two kept forms arrive without their query', () => {
+  // The upload page submits its ?url= as it opens, and the composer is
+  // filled in from its query (Danbooru 03c4210, final review R14).
+  const {fn} = script();
+  const pages = (head) => plain(fn('parseImport')(exportText([
+    entry(1, {url: at('/uploads/new?url=https%3A%2F%2Fexample.com%2Fa.png')}),
+    entry(2, {url: at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y')}),
+    entry(3, {url: at('/uploads/new.html?url=x'), title: undefined}),
+    entry(4, {url: at('/uploads?search%5Bstatus%5D=pending')}),
+    // Danbooru sends this on to /uploads/new with its query (routes.rb
+    // at 03c4210; pre-release check P2).
+    entry(5, {url: at('/uploads/batch?url=https%3A%2F%2Fexample.com%2Fb')}),
+  ], head), ME).pages.map((page) => [page.url, page.title]));
+  assert.deepEqual(pages({kind: 'share'}), [
+    [at('/uploads/new'), 'Pool 1'],
+    [at('/dmails/new'), 'Pool 2'],
+    [at('/uploads/new.html'), '/uploads/new.html'],
+    [at('/uploads?search%5Bstatus%5D=pending'), 'Pool 4'],
+    [at('/uploads/batch'), 'Pool 5'],
+  ]);
+  // This account's own Backup keeps them as they were saved.
+  assert.deepEqual(pages({}).map(([url]) => url), [
+    at('/uploads/new?url=https%3A%2F%2Fexample.com%2Fa.png'),
+    at('/dmails/new?dmail%5Bto_name%5D=x&dmail%5Bbody%5D=y'),
+    at('/uploads/new.html?url=x'),
+    at('/uploads?search%5Bstatus%5D=pending'),
+    at('/uploads/batch?url=https%3A%2F%2Fexample.com%2Fb'),
+  ]);
+});
+
 test('a Sync entry needs a sound id, place and times', () => {
   const {fn} = script();
   const now = Date.now();
@@ -200,7 +230,7 @@ test('Sync: the newer change wins, record by record', () => {
     entry(4, {id: 'id-new-page', updatedAt: 30}),
   ]));
   assert.deepEqual(plan.counts,
-      {added: 1, updated: 2, removed: 0, unchanged: 1, conflicts: 0});
+      {added: 1, updated: 2, removed: 0, unchanged: 1});
   const put = Object.fromEntries(plan.puts.map((r) => [r.id, r]));
   assert.deepEqual(Object.keys(put).sort(),
       ['id-new-page', 'id-same', 'id-unpinned']);
@@ -223,60 +253,264 @@ test('Sync: removals travel, and a later removal here stays', () => {
     entry(3, {id: 'id-never-here', updatedAt: 30, deletedAt: 30}),
   ]));
   assert.deepEqual(plan.counts,
-      {added: 0, updated: 0, removed: 1, unchanged: 2, conflicts: 0});
-  assert.deepEqual(plan.removed, ['Gone']);
+      {added: 0, updated: 0, removed: 1, unchanged: 2});
+  assert.deepEqual(plan.removed, [{title: 'Gone', url: at('/pools/1')}]);
+  assert.deepEqual([plan.added, plan.changed], [[], []]);
+  // The removal of a page never saved here is kept too: this device may
+  // be the one that passes it on to a device that still has the page.
   assert.deepEqual(plan.puts.map((r) => [r.id, r.deletedAt]),
-      [['id-removed-there', 20]]);
+      [['id-removed-there', 20], ['id-never-here', 30]]);
 });
 
 test('Sync: one page saved on two devices becomes one record', () => {
   const {fn} = script();
-  // Saved here first; edited later on the other device.
-  const kept = plain(fn('planSync')(1, [
-    local(1, {id: 'id-here-first', title: 'Here', createdAt: 5,
-      updatedAt: 5}),
+  // Edited later on the other device: that record stays, whole.
+  const theirs = plain(fn('planSync')(1, [
+    local(1, {id: 'id-here', title: 'Here', createdAt: 5, updatedAt: 5}),
   ], [
-    entry(1, {id: 'id-there-later', title: 'There', createdAt: 7,
-      updatedAt: 9}),
+    entry(1, {id: 'id-there', title: 'There', createdAt: 7, updatedAt: 9}),
   ]));
-  assert.deepEqual(kept.puts.map((r) => [r.id, r.title, r.createdAt,
-    r.updatedAt]), [['id-here-first', 'There', 5, 9]]);
-  assert.deepEqual(kept.deletes, []);
-  assert.equal(kept.counts.updated, 1);
-  // Saved there first: this device's record gives way to that id.
-  const moved = plain(fn('planSync')(1, [
-    local(1, {id: 'id-here-later', title: 'Here', createdAt: 7,
-      updatedAt: 9}),
+  assert.deepEqual(theirs.puts.map((r) => [r.id, r.title, r.createdAt,
+    r.updatedAt]), [['id-there', 'There', 7, 9]]);
+  assert.deepEqual(theirs.deletes, ['id-here']);
+  assert.deepEqual(theirs.counts,
+      {added: 0, updated: 1, removed: 0, unchanged: 0},
+      'to the user the page changed: nothing came or went');
+  // Changed here later: this device's record stays, the file's is left.
+  const mine = plain(fn('planSync')(1, [
+    local(1, {id: 'id-here', title: 'Here', createdAt: 7, updatedAt: 9}),
   ], [
-    entry(1, {id: 'id-there-first', title: 'There', createdAt: 5,
-      updatedAt: 6}),
+    entry(1, {id: 'id-there', title: 'There', createdAt: 5, updatedAt: 6}),
   ]));
-  assert.deepEqual(moved.puts.map((r) => [r.id, r.title, r.createdAt,
-    r.updatedAt]), [['id-there-first', 'Here', 5, 9]]);
-  assert.deepEqual(moved.deletes, ['id-here-later']);
-  // Already one record with the same content: nothing to do.
-  const same = plain(fn('planSync')(1, [
-    local(1, {id: 'id-here-first', createdAt: 5, updatedAt: 5}),
-  ], [entry(1, {id: 'id-there-later', createdAt: 7, updatedAt: 5})]));
-  assert.deepEqual([same.puts, same.counts.unchanged], [[], 1]);
+  assert.deepEqual([mine.puts, mine.deletes], [[], []]);
+  assert.equal(mine.counts.unchanged, 1);
+  // Removed there after it was saved here: the removal stays.
+  const gone = plain(fn('planSync')(1, [
+    local(1, {id: 'id-here', title: 'Here', updatedAt: 7}),
+  ], [entry(1, {id: 'id-there', updatedAt: 9, deletedAt: 9})]));
+  assert.deepEqual(gone.puts.map((r) => [r.id, r.deletedAt]),
+      [['id-there', 9]]);
+  assert.deepEqual([gone.deletes, gone.removed, gone.counts.removed],
+      [['id-here'], [{title: 'Here', url: at('/pools/1')}], 1]);
 });
 
-test('Sync: an address change that would collide is left out', () => {
+test('Sync: an address goes to the record that changed last', () => {
   const {fn} = script();
-  const local2 = local(2, {id: 'id-holder', updatedAt: 1});
-  const collide = plain(fn('planSync')(1, [
-    local(1, {id: 'id-mover', updatedAt: 1}), local2,
-  ], [entry(2, {id: 'id-mover', updatedAt: 5})]));
-  assert.deepEqual([collide.puts, collide.counts.conflicts], [[], 1]);
-  // Only an old removal holds the address: it gives way.
-  const freed = plain(fn('planSync')(1, [
-    local(1, {id: 'id-mover', updatedAt: 1}),
-    {...local2, deletedAt: 1},
-  ], [entry(2, {id: 'id-mover', updatedAt: 5})]));
+  const holder = local(2, {id: 'id-holder', title: 'Holder', updatedAt: 3});
+  const mover = local(1, {id: 'id-mover', updatedAt: 1});
+  // A page moved there onto the address of a page saved here.
+  const taken = plain(fn('planSync')(1, [mover, holder],
+      [entry(2, {id: 'id-mover', title: 'Moved', updatedAt: 5})]));
+  assert.deepEqual(taken.puts.map((r) => [r.id, r.url, r.title]),
+      [['id-mover', at('/pools/2'), 'Moved']]);
+  assert.deepEqual(taken.deletes, ['id-holder']);
+  assert.deepEqual(taken.counts,
+      {added: 0, updated: 1, removed: 1, unchanged: 0});
+  assert.deepEqual(taken.removed, [{title: 'Holder', url: at('/pools/2')}]);
+  // The preview names the move: where it was, where it goes.
+  assert.deepEqual(taken.changed, [{
+    before: {title: 'Pool 1', url: at('/pools/1')},
+    after: {title: 'Moved', url: at('/pools/2')},
+    fields: ['order'],
+  }]);
+  // The page here changed later than the move: it keeps its address, and
+  // the moved page stays where this device has it.
+  const held = plain(fn('planSync')(1, [mover, {...holder, updatedAt: 9}],
+      [entry(2, {id: 'id-mover', updatedAt: 5})]));
+  assert.deepEqual([held.puts, held.deletes], [[], []]);
+  // Had this device moved it and the file kept the old address, it goes
+  // back there: either device ends with the same two pages.
+  const back = plain(fn('planSync')(1,
+      [{...mover, url: at('/pools/2'), updatedAt: 5}],
+      [entry(1, {id: 'id-mover', updatedAt: 1}),
+        entry(2, {id: 'id-holder', updatedAt: 9})]));
+  assert.deepEqual(back.puts.map((r) => [r.id, r.url, r.updatedAt]).sort(),
+      [['id-holder', at('/pools/2'), 9], ['id-mover', at('/pools/1'), 1]]);
+  assert.deepEqual(back.deletes, []);
+  // With no other address on either side, it gives way.
+  const nowhere = plain(fn('planSync')(1, [{...holder, updatedAt: 9}],
+      [entry(2, {id: 'id-mover', updatedAt: 5})]));
+  assert.deepEqual([nowhere.puts, nowhere.deletes], [[], []]);
+  // An old removal holds the address: it gives way.
+  const freed = plain(fn('planSync')(1, [mover, {...holder, deletedAt: 3}],
+      [entry(2, {id: 'id-mover', updatedAt: 5})]));
   assert.deepEqual(freed.puts.map((r) => [r.id, r.url]),
       [['id-mover', at('/pools/2')]]);
   assert.deepEqual(freed.deletes, ['id-holder']);
+  assert.deepEqual(freed.counts,
+      {added: 0, updated: 1, removed: 0, unchanged: 0});
 });
+
+test('Sync: a time newer than the one here is stored, content or not', () => {
+  const {fn} = script();
+  // Another device stamped the record without changing it (a rule that
+  // has since gone, or a clock): this device takes the time, or the two
+  // would each write their own to the file for ever.
+  const plan = plain(fn('planSync')(1,
+      [local(1, {id: 'id-same', updatedAt: 10})],
+      [entry(1, {id: 'id-same', updatedAt: 20})]));
+  assert.deepEqual(plan.puts.map((r) => [r.id, r.updatedAt]),
+      [['id-same', 20]]);
+  assert.deepEqual(plan.counts,
+      {added: 0, updated: 0, removed: 0, unchanged: 1});
+});
+
+test('Sync: two changes in the same millisecond fall the same way on both ' +
+    'devices', () => {
+  const {fn} = script();
+  const a = local(1, {id: 'id-tie', title: 'Alpha', updatedAt: 10});
+  const b = local(1, {id: 'id-tie', title: 'Beta', updatedAt: 10});
+  const {userId: _a, ...entryA} = a;
+  const {userId: _b, ...entryB} = b;
+  const onA = plain(fn('planSync')(1, [a], [entryB]));
+  const onB = plain(fn('planSync')(1, [b], [entryA]));
+  const titleOn = (plan, own) => (plan.puts[0] ?? own).title;
+  assert.equal(titleOn(onA, a), titleOn(onB, b));
+  assert.equal(onA.puts.length + onB.puts.length, 1, 'one of them gives way');
+});
+
+/**
+ * A device as planSync sees it: its records, a merge with a file, and
+ * the file it would write.
+ */
+function deviceOf(fn, records) {
+  let list = records.map((record) => ({...record}));
+  return {
+    get records() {
+      return list;
+    },
+    /** As an export lists them: the same fields in the same order. */
+    file() {
+      return list.map((r) => ({id: r.id, url: r.url, title: r.title,
+        memo: r.memo, sortOrder: r.sortOrder, pinned: r.pinned,
+        tagMemo: r.tagMemo !== false, watch: r.watch === true,
+        createdAt: r.createdAt, updatedAt: r.updatedAt,
+        deletedAt: r.deletedAt}));
+    },
+    merge(file) {
+      const before = list.filter((r) => r.deletedAt === null).length;
+      const plan = plain(fn('planSync')(1, list, file));
+      const gone = new Set(plan.deletes);
+      const put = new Map(plan.puts.map((r) => [r.id, r]));
+      list = [...list.filter((r) => !gone.has(r.id) && !put.has(r.id)),
+        ...plan.puts];
+      const urls = list.map((r) => r.url);
+      assert.equal(new Set(urls).size, urls.length, 'one record per address');
+      assert.equal(list.filter((r) => r.deletedAt === null).length,
+          before + plan.counts.added - plan.counts.removed,
+          'the counts add up to the list (savedAfter)');
+      return plan;
+    },
+    /** Its records, in a form two devices can be compared by. */
+    state() {
+      return list.map(({type: _type, ...rest}) => rest)
+          .sort((x, y) => x.id.localeCompare(y.id));
+    },
+  };
+}
+
+test('Sync: the file\'s order does not change the result', () => {
+  const {fn} = script();
+  const records = [
+    local(1, {id: 'id-one', updatedAt: 1}),
+    local(2, {id: 'id-two', updatedAt: 1}),
+    local(3, {id: 'id-three', updatedAt: 1}),
+    local(4, {id: 'id-gone', updatedAt: 1, deletedAt: 1}),
+  ];
+  // On the other device: one and two swapped addresses, three moved onto
+  // the old removal's address, and a new page took three's old address.
+  const file = [
+    entry(2, {id: 'id-one', updatedAt: 5}),
+    entry(1, {id: 'id-two', updatedAt: 6}),
+    entry(4, {id: 'id-three', updatedAt: 7}),
+    entry(3, {id: 'id-new', updatedAt: 8}),
+  ];
+  const orders = [file, [...file].reverse(),
+    [file[2], file[0], file[3], file[1]]];
+  const results = orders.map((order) => {
+    const device = deviceOf(fn, records);
+    device.merge(order);
+    return device.state();
+  });
+  assert.deepEqual(results[1], results[0]);
+  assert.deepEqual(results[2], results[0]);
+  assert.deepEqual(results[0].map((r) => [r.id, r.url.slice(SITE.length)]), [
+    ['id-new', '/pools/3'], ['id-one', '/pools/2'],
+    ['id-three', '/pools/4'], ['id-two', '/pools/1']]);
+});
+
+test('Sync: devices that merge each other\'s lists end with the same list',
+    () => {
+      const {fn} = script();
+      // A small pool of addresses, so pages meet: saved twice, moved onto
+      // each other, removed and saved again, in any order of syncs.
+      let seed = 20261204;
+      const random = (n) => {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        return Math.floor(seed / 65536) % n;
+      };
+      const sameList = (a, b) => {
+        const text = (file) => JSON.stringify(
+            [...file].sort((x, y) => x.id.localeCompare(y.id)));
+        return text(a) === text(b);
+      };
+      for (let round = 0; round < 300; round++) {
+        let clock = 100;
+        let nextId = 0;
+        const devices = [deviceOf(fn, []), deviceOf(fn, []), deviceOf(fn, [])];
+        let file = [];
+        /** @return {boolean} Whether the device wrote the file. */
+        const sync = (device) => {
+          device.merge(file);
+          const mine = device.file();
+          if (sameList(mine, file)) return false;
+          file = mine;
+          return true;
+        };
+        const act = (device) => {
+          const list = device.records;
+          const live = list.filter((r) => r.deletedAt === null);
+          const url = at(`/pools/${random(4) + 1}`);
+          const holder = list.find((r) => r.url === url);
+          const now = clock += random(3);
+          const kind = random(4);
+          if (kind === 0 && !(holder && holder.deletedAt === null)) {
+            // Save: a new record, or the removal there back under its id.
+            const record = local(1, {id: holder?.id ?? `id-${nextId++}`,
+              url, title: `t${now}`, createdAt: now, updatedAt: now});
+            if (holder) list.splice(list.indexOf(holder), 1);
+            list.push(record);
+          } else if (kind === 1 && live.length) {
+            const page = live[random(live.length)];
+            Object.assign(page, {deletedAt: now, updatedAt: now});
+          } else if (kind === 2 && live.length) {
+            const page = live[random(live.length)];
+            Object.assign(page, {title: `t${now}`, updatedAt: now});
+          } else if (kind === 3 && live.length &&
+              !(holder && holder.deletedAt === null)) {
+            // Edit the address: an old removal there is dropped.
+            const page = live[random(live.length)];
+            if (holder) list.splice(list.indexOf(holder), 1);
+            Object.assign(page, {url, updatedAt: now});
+          }
+        };
+        for (let step = 0; step < 12; step++) {
+          const device = devices[random(devices.length)];
+          if (random(3) === 0) sync(device); else act(device);
+        }
+        // No more changes: a few rounds of syncs must settle.
+        let quiet = 0;
+        for (let turn = 0; turn < 30 && quiet < devices.length; turn++) {
+          quiet = sync(devices[turn % devices.length]) ? 0 : quiet + 1;
+        }
+        assert.equal(quiet, devices.length, `round ${round}: no device ` +
+            'writes any more');
+        assert.deepEqual(devices[1].state(), devices[0].state(),
+            `round ${round}`);
+        assert.deepEqual(devices[2].state(), devices[0].state(),
+            `round ${round}`);
+      }
+    });
 
 test('Add: new pages go in a block under the pinned ones', () => {
   const {fn} = script();
@@ -325,19 +559,20 @@ test('Apply writes the plan made on what is stored at that moment',
       assert.deepEqual(stored.map((r) => r.title), ['One', 'Saved']);
     });
 
-test('Apply drops the state of pages it deletes or moves', async () => {
+test('Apply drops the state of a page it moves; one replaced at its ' +
+    'address hands its state on', async () => {
   const {pfp, fn} = script();
   await seed(pfp, [
-    {id: 'id-here-later', url: '/pools/1', createdAt: 7, updatedAt: 9},
+    {id: 'id-here', url: '/pools/1', createdAt: 7, updatedAt: 9},
     {id: 'id-mover', url: '/pools/2', updatedAt: 1},
     {id: 'id-edited', url: '/pools/3', updatedAt: 1},
     {id: 'id-untouched', url: '/pools/4', updatedAt: 1},
   ]);
   await putPageState(pfp,
-      ['id-here-later', 'id-mover', 'id-edited', 'id-untouched']);
+      ['id-here', 'id-mover', 'id-edited', 'id-untouched']);
   const parsed = fn('parseImport')(exportText([
-    // Saved there first: the record here gives way to that id.
-    entry(1, {id: 'id-there-first', createdAt: 5, updatedAt: 6}),
+    // Saved there too and changed later: the record here gives way.
+    entry(1, {id: 'id-there', createdAt: 5, updatedAt: 12}),
     entry(5, {id: 'id-mover', updatedAt: 5}),
     entry(3, {id: 'id-edited', title: 'New title', updatedAt: 5}),
   ]), ME);
@@ -345,8 +580,50 @@ test('Apply drops the state of pages it deletes or moves', async () => {
   const stored = await storedRecords(pfp);
   assert.deepEqual(stored.map((r) => [r.id, r.url.slice(SITE.length)]).sort(),
       [['id-edited', '/pools/3'], ['id-mover', '/pools/5'],
-        ['id-there-first', '/pools/1'], ['id-untouched', '/pools/4']]);
-  assert.deepEqual(await pageStateIds(pfp), ['id-edited', 'id-untouched']);
+        ['id-there', '/pools/1'], ['id-untouched', '/pools/4']]);
+  // The same page under the file's id keeps what this device knew of it.
+  assert.deepEqual(await pageStateIds(pfp),
+      ['id-edited', 'id-there', 'id-untouched']);
+});
+
+test('Apply lets pages swap addresses and take one just left', async () => {
+  const {pfp, fn} = script();
+  await seed(pfp, [
+    {id: 'id-page-one', url: '/pools/1', updatedAt: 1},
+    {id: 'id-page-two', url: '/pools/2', updatedAt: 1},
+    {id: 'id-page-three', url: '/pools/3', updatedAt: 1},
+    {id: 'id-page-four', url: '/pools/4', updatedAt: 1},
+  ]);
+  // One address per record at every step (the unique index): each of
+  // these writes would fail if the address were still taken.
+  const parsed = fn('parseImport')(exportText([
+    entry(2, {id: 'id-page-one', updatedAt: 5}),
+    entry(1, {id: 'id-page-two', updatedAt: 5}),
+    entry(4, {id: 'id-page-three', updatedAt: 5}),
+    entry(5, {id: 'id-page-four', updatedAt: 5}),
+    entry(3, {id: 'id-page-new', updatedAt: 5}),
+  ]), ME);
+  assert.deepEqual(plain(await fn('applyImport')(ME, parsed, {})),
+      {added: 1, updated: 4, removed: 0, unchanged: 0});
+  assert.deepEqual((await storedRecords(pfp))
+      .map((r) => [r.id, r.url.slice(SITE.length)]).sort(),
+  [['id-page-four', '/pools/5'], ['id-page-new', '/pools/3'], ['id-page-one', '/pools/2'],
+    ['id-page-three', '/pools/4'], ['id-page-two', '/pools/1']]);
+});
+
+test('Apply that changes nothing writes nothing', async () => {
+  const {pfp, fn} = script();
+  await seed(pfp, [{id: 'id-page-one', url: '/pools/1', updatedAt: 9}]);
+  let writes = 0;
+  const counting = () => writes++;
+  fn('pageWriteListeners').add(counting);
+  const parsed = fn('parseImport')(exportText([
+    entry(1, {id: 'id-page-one', updatedAt: 5}),
+  ]), ME);
+  assert.deepEqual(plain(await fn('applyImport')(ME, parsed, {})),
+      {added: 0, updated: 0, removed: 0, unchanged: 1});
+  assert.equal(writes, 0, 'nobody is told the list changed');
+  fn('pageWriteListeners').delete(counting);
 });
 
 test('Apply never writes over another account\'s record', async () => {
@@ -402,13 +679,29 @@ test('Sync export: every record, removals last; Share: saved pages only',
       assert.equal(sync.pages[1].memo, 'b memo', 'Sync always has memos');
       assert.equal(sync.pages[0].type, 'pool', 'type worked out again');
       assert.equal('userId' in sync.pages[0], false);
+      // Share: addresses and titles in the list's order, memos on
+      // request, and nothing that names a record or the account (final
+      // review R12).
       const share = plain(fn('exportData')(ME, records,
           {kind: 'share', includeMemos: false}));
-      assert.deepEqual(share.pages.map((p) => [p.id, p.memo]),
-          [['id-a', ''], ['id-b', '']]);
+      assert.deepEqual(Object.keys(share), ['schema_version', 'exported_at',
+        'user_name', 'kind', 'pages']);
+      assert.deepEqual(share.pages, [
+        {url: at('/pools/3'), title: 'Pool 3'},
+        {url: at('/pools/1'), title: 'Pool 1'},
+      ]);
       const withMemos = plain(fn('exportData')(ME, records,
           {kind: 'share', includeMemos: true}));
+      assert.deepEqual(withMemos.pages.map((p) => Object.keys(p)),
+          [['url', 'title', 'memo'], ['url', 'title', 'memo']]);
       assert.equal(withMemos.pages[1].memo, 'b memo');
+      // Another user's Add reads it whole.
+      const other = script();
+      assert.deepEqual(plain(other.fn('parseImport')(JSON.stringify(withMemos),
+          {id: 2, name: 'other'})).pages, [
+        {url: at('/pools/3'), title: 'Pool 3', memo: ''},
+        {url: at('/pools/1'), title: 'Pool 1', memo: 'b memo'},
+      ]);
     });
 
 test('a Sync export carried to another browser arrives whole, once',
@@ -431,12 +724,14 @@ test('a Sync export carried to another browser arrives whole, once',
       const parsed = to.fn('parseImport')(text, ME);
       assert.equal(parsed.mode, 'sync');
       assert.deepEqual(plain(await to.fn('applyImport')(ME, parsed, {})),
-          {added: 2, updated: 0, removed: 0, unchanged: 1, conflicts: 0});
-      const arrived = (await storedRecords(to.pfp))
-          .filter((r) => r.deletedAt === null);
-      assert.deepEqual(arrived, before.filter((r) => r.deletedAt === null));
+          {added: 2, updated: 0, removed: 0, unchanged: 1});
+      // The removal travels too, for the devices this one syncs with.
+      const byId = (records) =>
+        [...records].sort((x, y) => x.id.localeCompare(y.id));
+      assert.equal(before.filter((r) => r.deletedAt !== null).length, 1);
+      assert.deepEqual(byId(await storedRecords(to.pfp)), byId(before));
       assert.deepEqual(plain(await to.fn('applyImport')(ME, parsed, {})),
-          {added: 0, updated: 0, removed: 0, unchanged: 3, conflicts: 0},
+          {added: 0, updated: 0, removed: 0, unchanged: 3},
           'a second import changes nothing');
     });
 
@@ -451,7 +746,7 @@ test('a memo ending on a space comes back from a Sync file unchanged',
       const parsed = from.fn('parseImport')(text, ME);
       assert.equal(parsed.pages[0].memo, 'brown_hair blunt_bangs ');
       assert.deepEqual(plain(await from.fn('applyImport')(ME, parsed, {})),
-          {added: 0, updated: 0, removed: 0, unchanged: 1, conflicts: 0},
+          {added: 0, updated: 0, removed: 0, unchanged: 1},
           'the same memo, so nothing to update');
       const imported = from.fn('parseImport')(JSON.stringify({
         schema_version: 1, exported_at: '2026-11-01T00:00:00.000Z',

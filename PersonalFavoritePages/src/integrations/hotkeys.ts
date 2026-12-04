@@ -10,7 +10,7 @@ import {app, notifyPagesChanged} from '../registry';
 import {defaultSaveUrl, findSavedPage, savePage} from '../storage/pages';
 import {getSettings} from '../storage/settings';
 import {describeError, isOverlayOpen} from '../ui/dom';
-import {isHotkeyEvent, matchesHotkey} from '../ui/keys';
+import {formatHotkey, isHotkeyEvent, matchesHotkey} from '../ui/keys';
 import {showToast} from '../ui/toast';
 import {checkCurrentPage} from './current-page';
 
@@ -31,7 +31,26 @@ export function onGlobalKeydown(event: KeyboardEvent): void {
   const action = HOTKEY_ACTIONS.find(({hotkey}) =>
     matchesHotkey(event, hotkey),
   );
-  if (action && action.run()) event.preventDefault();
+  if (action && !isDanbooruShortcut(action.hotkey) && action.run()) {
+    event.preventDefault();
+  }
+}
+
+/**
+ * Whether the page has Danbooru's own shortcut on this key: a link whose
+ * `data-shortcut` names it, which Danbooru clicks on that key whatever
+ * the script does (shortcuts.js), such as the upload page's Dock to
+ * Bottom (shift+b) and Dock to Left (shift+l)
+ * (upload_post_component.html.erb, danbooru/danbooru 03c4210). The
+ * script gives way there; its navbar buttons still work (final review
+ * R24, user decision 2026-12-04).
+ * @param hotkey
+ */
+function isDanbooruShortcut(hotkey: Readonly<Hotkey>): boolean {
+  const keys = formatHotkey(hotkey).toLowerCase();
+  return [...document.querySelectorAll('[data-shortcut]')].some(element =>
+    element.getAttribute('data-shortcut')!.split(/\s+/).includes(keys),
+  );
 }
 
 /**

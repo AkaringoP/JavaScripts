@@ -13,11 +13,15 @@ import {countOf} from '../ui/text';
 import {showToast} from '../ui/toast';
 
 /**
- * The export file (D10). Sync / Backup takes every record, removals
+ * The export file (D10). Backup takes every record, removals
  * (tombstones) included, so another device can follow edits, moves and
- * removals; Share takes the saved pages alone, memos only on request.
- * Pins travel too (Resolved 52). `type` is informative: an import works
- * it out again from the URL.
+ * removals. Pins travel too (Resolved 52). `type` is informative: an
+ * import works it out again from the URL.
+ * Share takes the saved pages alone, in the list's order, each an
+ * address and a title, memos only on request: no ids, places, pins,
+ * times or account id (final review R12), which another user's Add has
+ * no use for and which would help anyone write a file that changes this
+ * account's list.
  * @param user
  * @param records Every record of the account.
  * @param options `kind` is 'sync' or 'share'; `includeMemos` matters for
@@ -28,12 +32,22 @@ export function exportData(
   records: PageRecord[],
   {kind, includeMemos}: {kind: string; includeMemos: boolean},
 ) {
-  const sync = kind === 'sync';
+  const saved = sortPages(records.filter(isActive), 'custom', 'asc');
+  if (kind !== 'sync') {
+    return {
+      schema_version: EXPORT_SCHEMA_VERSION,
+      exported_at: new Date().toISOString(),
+      user_name: user.name,
+      kind,
+      pages: saved.map(record => ({
+        url: record.url,
+        title: record.title,
+        ...(includeMemos ? {memo: record.memo} : {}),
+      })),
+    };
+  }
   // Saved pages in the list's order, then the removals.
-  const taken = [
-    ...sortPages(records.filter(isActive), 'custom', 'asc'),
-    ...(sync ? records.filter(record => !isActive(record)) : []),
-  ];
+  const taken = [...saved, ...records.filter(record => !isActive(record))];
   return {
     schema_version: EXPORT_SCHEMA_VERSION,
     exported_at: new Date().toISOString(),
@@ -44,7 +58,7 @@ export function exportData(
       id: record.id,
       url: record.url,
       title: record.title,
-      memo: sync || includeMemos ? record.memo : '',
+      memo: record.memo,
       type: classify(record.url),
       sortOrder: record.sortOrder,
       pinned: isPinned(record),
@@ -115,14 +129,14 @@ export async function openExportDialog(user: User): Promise<void> {
     );
   const syncOption = option(
     'sync',
-    'Sync / Backup',
-    'Everything, with memos and removals: for your other devices, ' +
-      'or to keep a copy.',
+    'Backup',
+    'Everything, with memos and removals: to keep a copy, or to carry ' +
+      'the list to another device by hand.',
   );
   const shareOption = option(
     'share',
     'Share',
-    'Your saved pages only: for another user.',
+    'Addresses and titles of your saved pages: for another user.',
   );
   const memoBox = makeElement('input', {
     type: 'checkbox',
@@ -259,9 +273,9 @@ export async function openExportDialog(user: User): Promise<void> {
     const sharing = kind() === 'share';
     memoField.hidden = !sharing;
     summary.textContent = sharing
-      ? `${countOf(active.length, 'page')}, ` +
+      ? `${countOf(active.length, 'saved page')}, ` +
         (memoBox.checked ? 'with memos.' : 'without memos.')
-      : `${countOf(active.length, 'page')}` +
+      : `${countOf(active.length, 'saved page')}` +
         (removed ? ` and ${countOf(removed, 'removal')}.` : '.');
     const empty = sharing ? !active.length : !records.length;
     for (const button of actions) button.disabled = empty;

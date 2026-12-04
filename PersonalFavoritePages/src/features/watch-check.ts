@@ -7,7 +7,9 @@
 // (claimWatchCheck), so two tabs never ask about the same page, and a
 // round cut short by leaving the page goes on where it stopped the next
 // time. The request is the page's JSON with `limit=1&only=id`
-// (watchCheckUrl; C.0). A tag's wiki page or an artist page is checked
+// (watchCheckUrl; C.0), and a post search's newest 20 with whether each
+// is deleted or banned, the newest its gallery shows taken (isShownPost,
+// final review R27). A tag's wiki page or an artist page is checked
 // through the posts with its tag (decision 5); an artist's name comes
 // from the tag memo cache or one lookup, and an artist that cannot be
 // named is passed over until its next turn. A failed check keeps what
@@ -22,7 +24,7 @@ import {
   WATCH_START_SAMPLE,
 } from '../config';
 import {splitWatched} from '../model/order';
-import {isWatchDue} from '../model/page-state';
+import {isWatchDue, type ListRead} from '../model/page-state';
 import {isWatched} from '../model/record';
 import {targetOf} from '../model/target';
 import {classify, queryLength, type SanitizedUrl} from '../model/url';
@@ -30,6 +32,8 @@ import type {User, UserId} from '../model/user';
 import {
   artistIdOf,
   canHoldWatch,
+  checkSample,
+  isShownPost,
   searchedTag,
   unreadTopicsPath,
   watchCheckUrl,
@@ -61,8 +65,11 @@ import {fetchArtistNames} from './tag-memo/lookup';
 interface Watched {
   id: string;
   url: string;
-  /** Null for an artist page whose artist is not named this time. */
-  check: string | null;
+  /**
+   * The search or list it is checked through, and the request. Null for
+   * an artist page whose artist is not named this time.
+   */
+  check: {search: string; href: string} | null;
 }
 
 /** What turning a watch on did. */
@@ -93,12 +100,44 @@ async function artistNamesOf(
   ids: readonly number[],
   now: number,
 ): Promise<{names: Map<number, string>; asked: boolean}> {
-  const {artists} = await readTagCache(userId, now);
-  const missing = ids.filter(id => !artists.has(id));
+  const {artists, unnamedArtists} = await readTagCache(userId, now);
+  const missing = ids.filter(id => !artists.has(id) && !unnamedArtists.has(id));
   if (!missing.length) return {names: artists, asked: false};
   const found = await fetchArtistNames(missing);
-  if (found.size) await writeTagCache(userId, {artists: found}, now);
+  const unnamed = missing.filter(id => !found.has(id));
+  await writeTagCache(userId, {artists: found, unnamedArtists: unnamed}, now);
   return {names: new Map([...artists, ...found]), asked: true};
+}
+
+/** An item of an answer to a watch request. */
+interface Item {
+  id: number;
+  /** A post's `is_deleted` and `is_banned` (false for a list's items). */
+  deleted: boolean;
+  banned: boolean;
+}
+
+/**
+ * @param rows An answer to a watch request.
+ * @return The items, in the answer's order.
+ * @throws When an item has no id.
+ */
+function itemsOf(rows: readonly unknown[]): Item[] {
+  return rows.map(row => {
+    const fields = (row && typeof row === 'object' ? row : {}) as {
+      id?: unknown;
+      is_deleted?: unknown;
+      is_banned?: unknown;
+    };
+    if (!Number.isSafeInteger(fields.id) || (fields.id as number) <= 0) {
+      throw new Error('unexpected response');
+    }
+    return {
+      id: fields.id as number,
+      deleted: fields.is_deleted === true,
+      banned: fields.is_banned === true,
+    };
+  });
 }
 
 /**
@@ -107,13 +146,23 @@ async function artistNamesOf(
  * @throws When an item has no id.
  */
 function idsOf(rows: readonly unknown[]): number[] {
-  return rows.map(row => {
-    const {id} = (row && typeof row === 'object' ? row : {}) as {id?: unknown};
-    if (!Number.isSafeInteger(id) || (id as number) <= 0) {
-      throw new Error('unexpected response');
-    }
-    return id as number;
-  });
+  return itemsOf(rows).map(item => item.id);
+}
+
+/**
+ * @param rows The answer to a check of a watched search or list.
+ * @param search The search or list (watchedSearchUrl).
+ * @param user
+ * @return The newest item its page shows; 0 when none of those asked
+ *     for is shown, as for an empty list.
+ * @throws When an item has no id.
+ */
+function newestShown(
+  rows: readonly unknown[],
+  search: string,
+  user: User,
+): number {
+  return itemsOf(rows).find(item => isShownPost(search, user, item))?.id ?? 0;
 }
 
 /**
@@ -122,14 +171,20 @@ function idsOf(rows: readonly unknown[]): number[] {
  * cannot name is asked about once a check interval, not on every round.
  * @param userId
  * @param gapMs Waited after a lookup, before the first check.
+ * @param read The list as the caller read it just before, if it did.
  */
-async function watchedPages(userId: UserId, gapMs: number): Promise<Watched[]> {
-  const watched = splitWatched(await listPages(userId)).checked;
+async function watchedPages(
+  userId: UserId,
+  gapMs: number,
+  read?: ListRead,
+): Promise<Watched[]> {
+  const pages = read ? read.pages : await listPages(userId);
+  const watched = splitWatched(pages).checked;
   let names = new Map<number, string>();
   const artists = watched.filter(page => artistIdOf(page.url) !== null);
   if (artists.length) {
     const now = Date.now();
-    const states = await listPageStates(userId);
+    const states = read ? read.states : await listPageStates(userId);
     const due = artists
       .filter(page => isWatchDue(states.get(page.id)?.watch, now))
       .map(page => artistIdOf(page.url)!);
@@ -150,7 +205,13 @@ async function watchedPages(userId: UserId, gapMs: number): Promise<Watched[]> {
       url,
       artist === null ? undefined : names.get(artist),
     );
-    return {id, url, check: search && watchCheckUrl(search, 1)};
+    return {
+      id,
+      url,
+      check: search
+        ? {search, href: watchCheckUrl(search, checkSample(search))}
+        : null,
+    };
   });
 }
 
@@ -216,9 +277,13 @@ async function checkTopics(userId: UserId, gapMs: number): Promise<void> {
  * One round: the forum topics, then the watched pages: claim, ask,
  * record, until no page is due; each page once at most.
  */
-async function runChecks(user: User, gapMs: number): Promise<void> {
+async function runChecks(
+  user: User,
+  gapMs: number,
+  read?: ListRead,
+): Promise<void> {
   await checkTopics(user.id, gapMs);
-  const pages = await watchedPages(user.id, gapMs);
+  const pages = await watchedPages(user.id, gapMs, read);
   if (!pages.length) return;
   const claimed = new Set<string>();
   for (;;) {
@@ -239,7 +304,8 @@ async function runChecks(user: User, gapMs: number): Promise<void> {
     // An artist not named this time waits for its next turn.
     if (!page.check) continue;
     try {
-      const [top = 0] = idsOf(await getRows(page.check));
+      const {search, href} = page.check;
+      const top = newestShown(await getRows(href), search, user);
       if (await recordWatchCheck(user.id, page, top)) notifyPagesChanged();
     } catch (err) {
       console.warn(LOG_PREFIX, 'watch check failed', err);
@@ -253,12 +319,15 @@ async function runChecks(user: User, gapMs: number): Promise<void> {
  * tab joins it.
  * @param user
  * @param gapMs The least time between two requests.
+ * @param read The list as the caller read it just before (the list page,
+ *     the panel), so the round does not read it again.
  */
 export function checkWatches(
   user: User,
   gapMs = WATCH_REQUEST_GAP_MS,
+  read?: ListRead,
 ): Promise<void> {
-  running ??= runChecks(user, gapMs)
+  running ??= runChecks(user, gapMs, read)
     .catch(err => console.warn(LOG_PREFIX, 'watch checks unavailable', err))
     .finally(() => {
       running = null;
@@ -365,7 +434,8 @@ export async function readOnVisit(
     const tag = searchedTag(here);
     if (tag) shown.push(...(await pagesWatchedAs(user.id, tag)));
     if (!shown.length) return;
-    const [top = 0] = idsOf(await getRows(watchCheckUrl(here, 1)));
+    const rows = await getRows(watchCheckUrl(here, checkSample(here)));
+    const top = newestShown(rows, here, user);
     const now = Date.now();
     const changed = await Promise.all(
       shown.map(page => recordWatchVisit(user.id, page, top, now)),

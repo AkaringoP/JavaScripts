@@ -15,6 +15,12 @@ import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
 
 const at = (path) => SITE + path;
 const toast = (pfp) => pfp.$('#pfp-toast')?.textContent ?? '';
+/** The list page's line on what the day's checks did (R42). */
+const notice = (pfp) => {
+  const line = pfp.$('.pfp-list-notice');
+  return line && !line.hidden ?
+    line.querySelector('.pfp-list-notice-text').textContent : '';
+};
 
 /**
  * An old tag's wiki page after the tag was aliased: Danbooru shows "does
@@ -211,6 +217,28 @@ test('Keep and Remove from the alias band', async () => {
   assert.ok((await storedRecords(remove))[0].deletedAt !== null);
 });
 
+test('Keep that fails to save leaves the band asking', async () => {
+  // Final review R22: the band went whatever the save did.
+  const pfp = aliasedWiki('eye_contact', 'looking_at_viewer',
+      {indexedDB: await seededDatabase([{url: '/wiki_pages/eye_contact'}])});
+  await pageReady(pfp);
+  await waitFor(() => band(pfp));
+  const db = await pfp.probe('openDB')();
+  const transaction = db.transaction;
+  db.transaction = () => {
+    throw new pfp.window.Error('The database is broken');
+  };
+  bandButton(pfp, 'Keep').click();
+  await waitFor(() => !bandButton(pfp, 'Keep').disabled);
+  assert.ok(band(pfp), 'still asking');
+  assert.equal(toast(pfp), 'Could not access browser storage.');
+  db.transaction = transaction;
+  bandButton(pfp, 'Keep').click();
+  await waitFor(() => band(pfp) === null);
+  assert.deepEqual((await states(pfp))['seed-0000'].alias,
+      {to: 'looking_at_viewer', kept: true});
+});
+
 test('no notice, or no saved entry: the wiki page is left alone',
     async () => {
       const plain = aliasedWiki('eye_contact', null, {
@@ -268,7 +296,8 @@ test('the list page checks saved wiki pages for aliases once a day',
         blue_sky: {to: 'sky', category: 1},
         scenery: {to: 'landscape', category: 0},
       }});
-      await waitFor(() => toast(pfp) !== '');
+      await waitFor(() => notice(pfp) !== '');
+      assert.equal(toast(pfp), '', 'a line that stays, not a toast');
       assert.equal(aliasRequests(pfp).length, 1);
       const params = new URL(aliasRequests(pfp)[0], SITE).searchParams;
       assert.equal(new URL(aliasRequests(pfp)[0], SITE).pathname,
@@ -279,9 +308,9 @@ test('the list page checks saved wiki pages for aliases once a day',
       assert.equal(params.get('search[status]'), 'active');
       assert.equal(params.get('only'),
           'antecedent_name,consequent_name,consequent_tag[category]');
-      assert.equal(toast(pfp), 'Moved 2 artist wiki pages to the tags they ' +
+      assert.equal(notice(pfp), 'Moved 2 artist wiki pages to the tags they ' +
           'were aliased to: eye_contact → looking_at_viewer, blue_sky → sky. ' +
-          '1 saved page needs a look: Page 4. "Stale only" lists them.');
+          '1 saved page needs a look: Page 4. The Stale filter lists them.');
       const urls = (await storedRecords(pfp)).map((r) => [r.url, r.title]);
       assert.deepEqual(urls, [
         [at('/wiki_pages/looking_at_viewer'), 'Looking At Viewer Wiki'],
@@ -319,7 +348,7 @@ test('a failed check is tried again the next time the list opens',
         indexedDB: failing.window.indexedDB,
         aliases: {eye_contact: {to: 'looking_at_viewer', category: 1}},
       });
-      await waitFor(() => toast(again) !== '');
+      await waitFor(() => notice(again) !== '');
       assert.equal(aliasRequests(again).length, 1);
       assert.equal((await storedRecords(again))[0].url,
           at('/wiki_pages/looking_at_viewer'));
@@ -389,6 +418,13 @@ test('a topic opened as ?page=last moves to its newest page', async () => {
   await waitFor(() => longer.navigations.length > 0);
   assert.equal(longer.navigations[0].url,
       at('/forum_topics/7?page=5&limit=10'));
+  // A topic page holds 200 posts at most since danbooru/danbooru 24ea092
+  // (forum_topics_controller.rb; final review R25): 900 posts asked
+  // 1000 at a time are five pages, not one.
+  const capped = topic('/forum_topics/7?page=last&limit=1000', 900);
+  await waitFor(() => capped.navigations.length > 0);
+  assert.equal(capped.navigations[0].url,
+      at('/forum_topics/7?page=5&limit=1000'));
 });
 
 test('a topic with one page only drops ?page=last from its address',

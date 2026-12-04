@@ -4,6 +4,7 @@
 import {
   MAX_RECORD_ID,
   TARGET_PATTERNS,
+  WIKI_PAGE_PATH,
   WIKI_PAGE_PATTERN,
   type TargetKind,
 } from '../config';
@@ -12,21 +13,41 @@ export type Target =
   {kind: 'tag'; key: string} | {kind: Exclude<TargetKind, 'tag'>; key: number};
 
 /**
+ * The tag a wiki page's address names, read as Danbooru reads it
+ * (WikiPage.find_by_id_or_title and normalize_title, danbooru/danbooru
+ * 03c4210; final review R29): digits alone are the page's id, not a
+ * title (a tag of digits is linked as `~300`, wikiPathOf); a title is
+ * lower case, without a `~` in front, its spaces one underscore and none
+ * at either end.
  * @param url A sanitized URL.
- * @return The tag a wiki page is about, as Danbooru writes tag
- *     names (lower case, underscores); empty for other pages.
+ * @return The tag; empty for a page by id and for other pages.
  */
 export function wikiTagOf(url: string): string {
   const match = WIKI_PAGE_PATTERN.exec(new URL(url).pathname);
   if (!match) return '';
+  let title: string;
   try {
-    return decodeURIComponent(match[1])
-      .trim()
-      .toLowerCase()
-      .replace(/\s+/g, '_');
+    title = decodeURIComponent(match[1]);
   } catch {
     return '';
   }
+  if (/^\d+$/.test(title)) return '';
+  return title
+    .toLowerCase()
+    .replace(/^~/, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '');
+}
+
+/**
+ * @param tag A tag name.
+ * @return The path Danbooru links the tag's wiki page at
+ *     (WikiPage#to_param): `~` before a name of digits alone.
+ */
+export function wikiPathOf(tag: string): string {
+  const prefix = /^\d+$/.test(tag) ? '~' : '';
+  return `${WIKI_PAGE_PATH}${prefix}${encodeURIComponent(tag)}`;
 }
 
 /**

@@ -13,9 +13,13 @@ import {
   settle, waitFor,
 } from './harness.mjs';
 
-/** The post page's edit section, tags as given. */
-function editForm(tags, related = '') {
-  return `<section id="edit"><form id="form" class="simple_form"
+/**
+ * The post page's edit section, tags as given; hidden as a post page has
+ * it until the Edit tab (posts/show.html.erb, danbooru/danbooru 03c4210).
+ */
+function editForm(tags, related = '', hidden = false) {
+  const style = hidden ? ' style="display: none;"' : '';
+  return `<section id="edit"${style}><form id="form" class="simple_form"
  action="/posts/1" method="post">
 <div class="input fixed-width-container">
  <div class="flex justify-between">
@@ -54,12 +58,12 @@ after(async () => {
  * A post page with the edit form; Danbooru answers artist 10 is "zun"
  * and categories for the tags it is asked about.
  */
-async function postPage(tags,
-    {related = '', saved = SAVED, fetch, reducedMotion = false} = {}) {
+async function postPage(tags, {related = '', saved = SAVED, fetch,
+  reducedMotion = false, hidden = false} = {}) {
   const indexedDB = await seededDatabase(saved);
   const pfp = loadScript({
     url: `${SITE}/posts/1`, indexedDB, reducedMotion,
-    body: danbooruBody(editForm(tags, related)),
+    body: danbooruBody(editForm(tags, related, hidden)),
     fetch: fetch ?? (async (url) => url.startsWith('/artists.json') ?
       jsonResponse([{id: 10, name: 'zun'}]) :
       jsonResponse([{name: 'touhou', category: 3}, {name: 'smile', category: 0},
@@ -160,6 +164,22 @@ test('no tags with memos: the row is hidden', async () => {
   assert.equal(pfp.$$('#pfp-tag-flags .pfp-flag').length, 0);
 });
 
+test('a post page reads no memos until its edit form shows', async () => {
+  // Danbooru puts the edit form, hidden, in every post page; reading the
+  // list there cost every post page's view (final review R33).
+  const pfp = await postPage('zun touhou', {hidden: true});
+  await settle(50);
+  assert.deepEqual(pfp.requests, [], 'no artist name asked for');
+  assert.equal(pfp.$('#pfp-tag-flags').hidden, true);
+  // The Edit tab: posts.js shows the section.
+  pfp.$('#edit').style.display = '';
+  await waitFor(() => flags(pfp).length === 2 &&
+    !flags(pfp).some((f) => f.includes('unknown')));
+  assert.deepEqual(flags(pfp), ['zun:1x2', 'touhou:3']);
+  assert.equal(pfp.requests.filter((r) => r.startsWith('/artists.json'))
+      .length, 1);
+});
+
 test('a memo saved meanwhile shows at once', async () => {
   const pfp = await postPage('1girl', {saved: []});
   await settle(50);
@@ -196,6 +216,20 @@ test('in the edit dialog the row sits between "Tags" and the box',
           'related-tags-container');
     });
 
+test('the row keeps its own display whatever is written on it', async () => {
+  // Closing Danbooru's edit dialog runs jQuery's show() on what stands
+  // before the tag box (posts.js close_edit_dialog, 03c4210), which writes
+  // display: block on a hidden row (final review R22). Only rules marked
+  // important win over that; jsdom does not apply them, so the rules are
+  // checked here, and the outcome was checked in Chromium.
+  const pfp = await postPage('touhou');
+  await waitFor(() => flags(pfp).length === 1);
+  const css = pfp.$('#pfp-style').textContent.replace(/\s+/g, ' ');
+  assert.match(css, /\.pfp-tag-flags \{ display: grid !important;/);
+  assert.match(css,
+      /\.pfp-tag-flags\[hidden\] \{ display: none !important; \}/);
+});
+
 test('pressing a flag keeps the box focused and submits nothing',
     async () => {
       const pfp = await postPage('touhou');
@@ -223,6 +257,27 @@ test('pages without a tag box get nothing', async () => {
   await pageReady(pfp);
   assert.equal(pfp.$('#pfp-tag-flags'), null);
   assert.equal(pfp.warnings.length, 0);
+});
+
+test('a post search\'s quick edit form gets nothing, quietly', async () => {
+  // Every post search has a hidden quick edit form with a tag box and no
+  // related tags (posts/index.html.erb, danbooru/danbooru 03c4210; final
+  // review R31): it warned on every search.
+  const pfp = loadScript({
+    url: `${SITE}/posts?tags=touhou`,
+    indexedDB: await seededDatabase(SAVED),
+    body: danbooruBody('<div id="quick-edit-div" style="display: none;">' +
+      '<h2>Edit</h2><form id="quick-edit-form" class="simple_form">' +
+      '<div class="input text optional post_tag_string">' +
+      '<label for="post_tag_string">Tags</label>' +
+      '<textarea id="post_tag_string" name="post[tag_string]">touhou' +
+      '</textarea></div></form></div>'),
+  });
+  opened.push(pfp);
+  await pageReady(pfp);
+  await settle(5);
+  assert.equal(pfp.$('#pfp-tag-flags'), null);
+  assert.deepEqual(pfp.warnings, []);
 });
 
 test('a tag box without the related tags warns and adds nothing',

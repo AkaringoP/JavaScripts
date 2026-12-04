@@ -83,8 +83,9 @@ export function showAliasBand(
     });
     const keep = action('Keep', 'Keep this page as it is', async () => {
       busy(true);
-      await keepAliased(user.id, aliased);
-      band.remove();
+      // A failed save leaves the question up (final review R22).
+      if ((await keepAliased(user.id, aliased)) === 'failed') busy(false);
+      else band.remove();
     });
     const remove = action('Remove', 'Remove from Favorite Pages', async () => {
       busy(true);

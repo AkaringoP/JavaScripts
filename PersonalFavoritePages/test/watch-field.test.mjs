@@ -208,7 +208,7 @@ test('page states with a damaged watch leave it out', async () => {
   pfp.close();
 });
 
-test('exports always write the switch', () => {
+test('a Backup always writes the switch; a Share has none', () => {
   const pfp = blank();
   const record = (n, fields) => ({
     id: `id-${n}`, userId: 1, url: `${SITE}/posts?tags=tag_${n}`,
@@ -216,13 +216,13 @@ test('exports always write the switch', () => {
     pinned: false, createdAt: BASE_TIME, updatedAt: BASE_TIME,
     deletedAt: null, ...fields,
   });
-  for (const kind of ['sync', 'share']) {
-    const data = plain(pfp.probe('exportData')(ME,
-        [record(1, {}), record(2, {watch: true})],
-        {kind, includeMemos: true}));
-    assert.deepEqual(data.pages.map((page) => page.watch), [false, true],
-        kind);
-  }
+  const data = (kind) => plain(pfp.probe('exportData')(ME,
+      [record(1, {}), record(2, {watch: true})],
+      {kind, includeMemos: true}));
+  assert.deepEqual(data('sync').pages.map((page) => page.watch),
+      [false, true]);
+  assert.deepEqual(data('share').pages.map((page) => 'watch' in page),
+      [false, false]);
   pfp.close();
 });
 
@@ -311,13 +311,17 @@ test('Sync: a file without the field keeps this device\'s switch',
 
 test('Sync: the same page saved on two devices keeps the newer switch',
     async () => {
-      const {record, records} = await syncOver({watch: true},
+      // Different ids, same URL: the record changed last stays.
+      const {record, records, state} = await syncOver({watch: true},
           [entry({id: 'page-0002', createdAt: BASE_TIME + 1,
             updatedAt: BASE_TIME + 5, memo: 'from the file'})]);
       assert.equal(records.length, 1);
-      assert.equal(record.id, 'page-0001');
+      assert.equal(record.id, 'page-0002');
       assert.equal(record.memo, 'from the file');
       assert.equal(record.watch, true, 'the file has no field: kept');
+      assert.deepEqual(state, {id: 'page-0002', userId: 1,
+        check: {checkedAt: 1}, watch: {seenId: 7}},
+      'this device\'s starting point goes with the page to its new id');
     });
 
 test('Sync: a removal, or an address that cannot be watched, is never ' +
@@ -464,6 +468,10 @@ test('the v1.x release and this one read each other\'s files', async () => {
   ]);
   const pfp = await listPage(here);
   const [, watched] = await storedRecords(pfp);
+  // The list page's own round checks the watch as it opens: let it
+  // record first, or its answer lands on the state set below.
+  await waitFor(async () =>
+    (await stateOf(pfp, watched.id))?.watch?.topId !== undefined);
   const now = Date.now();
   await putPageState(pfp, [watched.id],
       {watch: {seenId: 7, topId: 9, checkedAt: now}});
@@ -490,8 +498,9 @@ test('the v1.x release and this one read each other\'s files', async () => {
   assert.match(await pasteImport(other, share), /Added 3 pages\./);
   assert.deepEqual((await oldRecords(shared)).map((r) => [r.title, r.memo]),
       [['Help', ''], ['Touhou', 'weekly'], ['Pool', '']]);
-  // Its own Sync file, with no switch, back here: newer, so it updates
-  // the pages, and the watch and its starting point stay.
+  // Its own Sync file, with no switch, back here: newer, so its records
+  // take the place of the ones here (under their own ids), and the watch
+  // and its starting point stay with the page.
   const back = await copyExport(other, 'sync');
   assert.equal('watch' in JSON.parse(back).pages[0], false);
   other.close();
@@ -499,9 +508,11 @@ test('the v1.x release and this one read each other\'s files', async () => {
       /Imported: 0 new, 3 updated, 0 removed\./);
   const after = await storedRecords(pfp);
   assert.equal(after.length, 3);
-  assert.deepEqual(after.filter((record) => record.watch)
-      .map((record) => [record.id, record.url]), [[watched.id, SEARCH]]);
-  assert.deepEqual((await stateOf(pfp, watched.id)).watch,
+  const stillWatched = after.filter((record) => record.watch);
+  assert.deepEqual(stillWatched.map((record) => record.url), [SEARCH]);
+  assert.notEqual(stillWatched[0].id, watched.id);
+  assert.deepEqual((await stateOf(pfp, stillWatched[0].id)).watch,
       {seenId: 7, topId: 9, checkedAt: now});
+  assert.equal(await stateOf(pfp, watched.id), null);
   pfp.close();
 });

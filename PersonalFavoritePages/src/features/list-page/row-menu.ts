@@ -3,7 +3,8 @@
 import {sortPages} from '../../model/order';
 import {isPinned} from '../../model/record';
 import {makeElement} from '../../ui/dom';
-import {partBounds} from './move';
+import {moveRequest, partBounds} from './move';
+import type {MoveRequest} from './move';
 import {pageOffset, pageSize} from './state';
 import type {ListState} from './state';
 
@@ -187,8 +188,9 @@ export function createRowMenu(): RowMenu {
 }
 
 /**
- * The ⋯ menu's moves for a row, as in Resolved 31; null entries are
- * separators.
+ * The ⋯ menu's moves for a row, as in Resolved 31, with one place up or
+ * down first (final review R47: without a drag there was no small
+ * step); null entries are separators.
  * @param state
  * @param id
  * @param send Runs a move: from, to and the toast text.
@@ -196,7 +198,7 @@ export function createRowMenu(): RowMenu {
 export function moveActions(
   state: ListState,
   id: string,
-  send: (from: number, to: number, done: string) => unknown,
+  send: (request: MoveRequest, from: number, done: string) => unknown,
 ): Array<RowAction | null> {
   const ordered = sortPages(state.pages, 'custom', 'asc');
   const from = ordered.findIndex(page => page.id === id);
@@ -212,23 +214,35 @@ export function moveActions(
   ): RowAction => ({
     label,
     enabled,
-    run: () => send(from, to, done),
+    run: () =>
+      send(
+        moveRequest(
+          ordered.map(page => page.id),
+          from,
+          to,
+        ),
+        from,
+        done,
+      ),
   });
   // "of list": the whole list's ends, not this page's; under the
   // pinned pages for the rest.
   const part = isPinned(ordered[from]) ? 'pinned pages' : 'list';
   return [
+    action('Move up', from > start, from - 1, 'Moved up.'),
+    action('Move down', from < end, from + 1, 'Moved down.'),
+    null,
     action(
-      'Move to previous page',
+      'Move to previous list page',
       offset - 1 >= start,
       offset - 1,
-      `Moved to page ${state.pageNumber - 1}.`,
+      `Moved to list page ${state.pageNumber - 1}.`,
     ),
     action(
-      'Move to next page',
+      'Move to next list page',
       offset + pageSize() <= end,
       offset + pageSize(),
-      `Moved to page ${state.pageNumber + 1}.`,
+      `Moved to list page ${state.pageNumber + 1}.`,
     ),
     null,
     action(

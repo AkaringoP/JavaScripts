@@ -7,6 +7,9 @@ import {
   SETTINGS_KEY,
   SORT_MODES,
   STORE_SETTINGS,
+  SYNC_HINT_KEY,
+  SYNC_INTERVAL_MS,
+  SYNC_LEASE_MS,
   type DailyCheckKind,
   type PageSize,
   type Settings,
@@ -49,6 +52,8 @@ export function readSettings(stored: unknown): Settings {
     showTagFlags: flag(row.showTagFlags, DEFAULT_SETTINGS.showTagFlags),
     quickSave: flag(row.quickSave, DEFAULT_SETTINGS.quickSave),
     openLatest: flag(row.openLatest, DEFAULT_SETTINGS.openLatest),
+    newFirst: flag(row.newFirst, DEFAULT_SETTINGS.newFirst),
+    confirmRemove: flag(row.confirmRemove, DEFAULT_SETTINGS.confirmRemove),
     pageSize: PAGE_SIZES.includes(row.pageSize as PageSize)
       ? (row.pageSize as PageSize)
       : DEFAULT_SETTINGS.pageSize,
@@ -84,6 +89,8 @@ export function saveSettings(partial: Partial<Settings>): Promise<Settings> {
           showTagFlags: next.showTagFlags,
           quickSave: next.quickSave,
           openLatest: next.openLatest,
+          newFirst: next.newFirst,
+          confirmRemove: next.confirmRemove,
           pageSize: next.pageSize,
         },
       }),
@@ -139,4 +146,227 @@ export async function restoreDailyCheckTime(
       store.put({key: dailyCheckKey(userId, kind), value: time}),
     ),
   );
+}
+
+/**
+ * This browser's sync of one account (feature E, E.4), in the settings
+ * row `sync:<userId>`: never exported or synced.
+ */
+export type SyncState = {
+  /** When a tab claimed the sync that is running; 0 for none. */
+  claimedAt: number;
+  /** When the last sync was tried, and when one last went through. */
+  triedAt: number;
+  syncedAt: number;
+  /** The SHA-256 of the list as the last sync left it ('' for none). */
+  hash: string;
+  /**
+   * Writes to the list this browser noted (pageWriteListeners), and how
+   * many there were when the last sync that went through read the list:
+   * the list changed since when they differ. The schedule reads them, not
+   * the list (final review R32: hashing it on every page took 0.4 s at
+   * 10,000 pages).
+   */
+  changes: number;
+  syncedChanges: number;
+  /**
+   * The data file as the last sync that went through found it, when that
+   * sync wrote nothing (the store's version; '' after a write): while the
+   * file is still that, it holds nothing the list here lacks, and is not
+   * downloaded again (final review R39).
+   */
+  fileVersion: string;
+  /** Why the last sync failed ('' when it went through). */
+  error: string;
+  /** How many syncs in a row failed; the wait grows with it. */
+  fails: number;
+  /** No sync before this (GitHub's rate limit). */
+  retryAt: number;
+};
+
+const NO_SYNC: SyncState = {
+  claimedAt: 0,
+  triedAt: 0,
+  syncedAt: 0,
+  hash: '',
+  changes: 0,
+  syncedChanges: 0,
+  fileVersion: '',
+  error: '',
+  fails: 0,
+  retryAt: 0,
+};
+
+const syncKey = (userId: UserId) => `sync:${userId}`;
+
+/** @return The row's fields, any malformed one at its start value. */
+function readSyncRow(value: unknown): SyncState {
+  const row = isPlainObject(value) ? value : {};
+  const number = (name: keyof SyncState) =>
+    Number.isFinite(row[name]) ? (row[name] as number) : 0;
+  const text = (name: keyof SyncState) =>
+    typeof row[name] === 'string' ? (row[name] as string) : '';
+  return {
+    claimedAt: number('claimedAt'),
+    triedAt: number('triedAt'),
+    syncedAt: number('syncedAt'),
+    hash: text('hash'),
+    changes: number('changes'),
+    syncedChanges: number('syncedChanges'),
+    fileVersion: text('fileVersion'),
+    error: text('error'),
+    fails: number('fails'),
+    retryAt: number('retryAt'),
+  };
+}
+
+/** @return This browser's sync state of the account. */
+export async function readSyncState(userId: UserId): Promise<SyncState> {
+  const row = await withStore(STORE_SETTINGS, 'readonly', store =>
+    requestToPromise(store.get(syncKey(userId))),
+  );
+  return row ? readSyncRow(row.value) : {...NO_SYNC};
+}
+
+/**
+ * Claims the account's sync for this tab, in one transaction, so of two
+ * tabs only one syncs. Not while another tab's claim is younger than
+ * SYNC_LEASE_MS (a claim from the future, after the clock went back, is
+ * not held to), nor before `retryAt` (up to an hour ahead).
+ * @param userId
+ * @param now
+ * @param due Whether a sync is due, given the state.
+ * @return The state before the claim; 'busy' when another tab holds it;
+ *     'not due'.
+ */
+export function claimSync(
+  userId: UserId,
+  now: number,
+  due: (state: SyncState) => boolean,
+): Promise<SyncState | 'busy' | 'not due'> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    if (
+      state.claimedAt &&
+      state.claimedAt <= now &&
+      now - state.claimedAt < SYNC_LEASE_MS
+    ) {
+      return 'busy';
+    }
+    // A retryAt further off than a sync's interval came from a clock since
+    // set back (GitHub's limits reset within the hour).
+    const waiting =
+      state.retryAt > now && state.retryAt - now <= 12 * SYNC_INTERVAL_MS;
+    if (waiting || !due(state)) {
+      return 'not due';
+    }
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {...state, claimedAt: now, triedAt: now},
+      }),
+    );
+    return state;
+  });
+}
+
+/**
+ * Keeps a running sync's claim alive: a sync may take longer than
+ * SYNC_LEASE_MS, and a claim that lapsed would let another tab start one
+ * beside it.
+ * @param userId
+ * @param claimedAt The claim as this tab last set it.
+ * @param now
+ * @return Whether the claim was this tab's still, and is now `now`.
+ */
+export function renewSyncClaim(
+  userId: UserId,
+  claimedAt: number,
+  now: number,
+): Promise<boolean> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    if (!row || readSyncRow(row.value).claimedAt !== claimedAt) return false;
+    await requestToPromise(
+      store.put({key: syncKey(userId), value: {...row.value, claimedAt: now}}),
+    );
+    return true;
+  });
+}
+
+/**
+ * Ends the claim with what the sync found.
+ * @param userId
+ * @param result A sync that went through gives `hash`, `syncedAt`,
+ *     `syncedChanges` and `fileVersion` and clears `error`; a failed one
+ *     gives `error` (and `retryAt`).
+ *     `fails` is counted from them (one more after an error, none after
+ *     a sync that went through) unless given, to put a state back.
+ */
+export function finishSync(
+  userId: UserId,
+  result: Partial<Omit<SyncState, 'claimedAt' | 'triedAt'>>,
+): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {
+          ...state,
+          retryAt: 0,
+          fails: result.error ? state.fails + 1 : 0,
+          ...result,
+          claimedAt: 0,
+        },
+      }),
+    );
+  });
+}
+
+/**
+ * Counts a write to the account's list, for the sync schedule.
+ * @param userId
+ */
+export function noteListChange(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    const row = await requestToPromise(store.get(syncKey(userId)));
+    const state = row ? readSyncRow(row.value) : {...NO_SYNC};
+    await requestToPromise(
+      store.put({
+        key: syncKey(userId),
+        value: {...state, changes: state.changes + 1},
+      }),
+    );
+  });
+}
+
+/** Forgets the account's sync state (sync turned off, or reconnected). */
+export function forgetSyncState(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    await requestToPromise(store.delete(syncKey(userId)));
+  });
+}
+
+const hintKey = (userId: UserId) => `${SYNC_HINT_KEY}:${userId}`;
+
+/**
+ * @param userId
+ * @return Whether the account's hint to turn sync on, shown when its
+ *     Backup is imported, was dismissed on this browser (E.6).
+ */
+export async function isSyncHintDismissed(userId: UserId): Promise<boolean> {
+  const row = await withStore(STORE_SETTINGS, 'readonly', store =>
+    requestToPromise(store.get(hintKey(userId))),
+  );
+  return row?.value === true;
+}
+
+/** Dismisses that hint for the account, on this browser. */
+export function dismissSyncHint(userId: UserId): Promise<void> {
+  return withStore(STORE_SETTINGS, 'readwrite', async store => {
+    await requestToPromise(store.put({key: hintKey(userId), value: true}));
+  });
 }

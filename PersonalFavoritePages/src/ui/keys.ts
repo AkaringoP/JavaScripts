@@ -57,7 +57,12 @@ function isTypingTarget(target: EventTarget | null): boolean {
 /**
  * @param event
  * @return Whether a hotkey may act on this key press: not while
- *     typing, composing, repeating or with one of our overlays open.
+ *     typing, composing, repeating or with one of our overlays or a
+ *     modal window of Danbooru's open. Danbooru's modals (the `?` key's
+ *     shortcuts, the saved search window) are jQuery UI's, which take the
+ *     focus back from anything outside them (jquery-ui 1.14.2 dialog.js,
+ *     _allowInteraction; shortcuts.js, danbooru/danbooru 03c4210): a
+ *     window of ours over one could not be typed in (final review R31).
  */
 export function isHotkeyEvent(event: KeyboardEvent): boolean {
   return (
@@ -65,6 +70,7 @@ export function isHotkeyEvent(event: KeyboardEvent): boolean {
     !event.isComposing &&
     !event.defaultPrevented &&
     !isTypingTarget(event.target) &&
-    !isOverlayOpen()
+    !isOverlayOpen() &&
+    !document.querySelector('.ui-widget-overlay')
   );
 }

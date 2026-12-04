@@ -53,6 +53,21 @@ export const WATCH_START_SAMPLE = 20;
 export const SORT_STEP = 1000;
 /** Tombstones older than this are purged (PLAN D1-6). */
 export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/**
+ * An account synced through GitHub keeps them a year (feature E, E.5),
+ * so a removal reaches a device that was away for months. Every synced
+ * device purges at this same age, or one would write back what another
+ * purged, sync after sync. A device whose last sync is older asks before
+ * merging (`stale`).
+ */
+export const SYNC_TOMBSTONE_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+/**
+ * Removals this close to SYNC_TOMBSTONE_TTL_MS are left out when a sync
+ * compares the list with the file: devices whose clocks differ purge them
+ * at different moments, and each would write its own list in turn until
+ * both had (pre-release check P15).
+ */
+export const SYNC_PURGE_MARGIN_MS = 24 * 60 * 60 * 1000;
 
 /** A fixed hotkey: the physical key and whether Shift is held. */
 export interface Hotkey {
@@ -67,6 +82,13 @@ export type SortDir = 'asc' | 'desc';
 
 /** Rows on a list page, as Settings offers them. */
 export const PAGE_SIZES = Object.freeze([20, 50, 100] as const);
+/**
+ * The list page's filter follows each key at once up to this many saved
+ * pages; past it, once typing has paused FILTER_DELAY_MS (final review
+ * R36: 10,000 pages took up to 100 ms a key, 510 ms on a slow phone).
+ */
+export const FILTER_DELAY_FROM = 1000;
+export const FILTER_DELAY_MS = 100;
 export type PageSize = (typeof PAGE_SIZES)[number];
 
 /** The settings in effect (the order last picked, and Settings' tab). */
@@ -81,6 +103,17 @@ export interface Settings {
   quickSave: boolean;
   /** Forum topics and reports save at their latest page and date. */
   openLatest: boolean;
+  /**
+   * The panel lists the pages that show NEW again at the top, under New;
+   * off, they keep their place with the label only (user request,
+   * 2026-12-04).
+   */
+  newFirst: boolean;
+  /**
+   * Removing one page asks first ("Don't ask again" turns it off; final
+   * review R41). Removing several always asks.
+   */
+  confirmRemove: boolean;
   /** Rows on a list page. */
   pageSize: PageSize;
 }
@@ -123,6 +156,8 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   showTagFlags: true,
   quickSave: true,
   openLatest: true,
+  newFirst: true,
+  confirmRemove: true,
   pageSize: 20,
 });
 
@@ -144,7 +179,19 @@ export const SORT_MODES: readonly {
 // Share exports. commit=Search is noise added by every search form's
 // submit button, and z=1/2/5 only records where a search was started from
 // (tag list links, search box); the server ignores it (Resolved 26).
-export const STRIPPED_PARAMS = new Set(['api_key', 'login', 'commit', 'z']);
+// key, code and sig are secrets in a link (Danbooru 03c4210, final review
+// R13): /dmails/:id?key= reads that message without logging in for good,
+// /redeem?code= fills in an upgrade code, and the e-mail unsubscribe
+// link's sig authorizes the unsubscribe.
+export const STRIPPED_PARAMS = new Set([
+  'api_key',
+  'login',
+  'commit',
+  'z',
+  'key',
+  'code',
+  'sig',
+]);
 // URLs carrying these are one-time links and are refused outright.
 export const TOKEN_PARAMS = Object.freeze(['email_verification_key']);
 // Post links opened from a search keep the search as ?q=...; dropping it
@@ -157,23 +204,35 @@ export const ACCOUNT_SUBPAGES =
 // often kept with a prefilled query such as ?url= or ?dmail[to_name]=
 // (Resolved 19).
 export const SAVABLE_FORM_PATTERN = /^\/(?:uploads|dmails)\/new$/;
+// The pages whose query an Add import drops (final review R14): the two
+// forms, and /uploads/batch, which Danbooru sends on to /uploads/new with
+// its query (routes.rb at 03c4210; pre-release check P2).
+export const PREFILLED_FORM_PATTERN =
+  /^\/(?:uploads\/(?:new|batch)|dmails\/new)$/;
 /** A save-scope rule: paths it matches (but `except`) are refused. */
 export interface DenyRule {
   reason: RejectReason;
   pattern: RegExp;
   except?: RegExp;
 }
-// Matched against the pathname with any data extension removed, so the
-// .json form of a denied page is denied too.
+// Matched against the path as Rails routes it (routedPath: no doubled or
+// trailing slash, no format extension), so /login.html, /settings/ and the
+// .json form of a denied page are denied too. A user is any segment, not
+// digits only: Rails' find reads `/users/1abc` as user 1 (pre-release
+// check P11), and the pages that redirect to a denied one are denied
+// with it (routes.rb at 03c4210).
 export const DENY_RULES: readonly DenyRule[] = Object.freeze([
   {reason: 'token', pattern: /^\/password_reset(?:\/|$)/},
   {reason: 'auth', pattern: /^\/(?:login|logout|session)(?:\/|$)/},
   {
     reason: 'account',
-    pattern: new RegExp(`^/users/\\d+/(?:${ACCOUNT_SUBPAGES})(?:/|$)`),
+    pattern: new RegExp(`^/users/[^/]+/(?:${ACCOUNT_SUBPAGES})(?:/|$)`),
   },
   {reason: 'account', pattern: /^\/(?:api_keys|password)(?:\/|$)/},
-  {reason: 'account', pattern: /^\/users\/(?:\d+\/)?deactivate$/},
+  {reason: 'account', pattern: /^\/users\/(?:[^/]+\/)?deactivate$/},
+  // Redirects to /password/edit and /users/deactivate.
+  {reason: 'account', pattern: /^\/\.well-known\/change-password$/},
+  {reason: 'account', pattern: /^\/maintenance\/user\/deletion$/},
   // Writing and editing forms: Rails' new / edit routes plus the personal
   // settings page (Resolved 17), except the two that work as tools.
   {reason: 'form', pattern: /\/(?:new|edit)$/, except: SAVABLE_FORM_PATTERN},
@@ -263,11 +322,17 @@ export const WATCHABLE_LISTS: ReadonlyMap<string, readonly string[]> = new Map([
   ['/bans', ['id_desc']],
 ]);
 /**
- * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`
- * and `random:`); only `order:id_desc` keeps it.
+ * Post search metatags that change the order (`PostQuery::ORDER_METATAGS`,
+ * danbooru/danbooru 03c4210); only `order:id_desc` keeps it. `random:`
+ * changes it too.
  */
-export const POST_ORDER_METATAG_PATTERN =
-  /^[-~(]*(order|ordfav|ordvote|ordfavgroup|ordpool|random):(.*)$/i;
+export const POST_ORDER_METATAGS: readonly string[] = Object.freeze([
+  'order',
+  'ordfav',
+  'ordvote',
+  'ordfavgroup',
+  'ordpool',
+]);
 /** What Danbooru reads as true in a parameter (`String#truthy?`). */
 export const TRUTHY_PATTERN = /^(?:true|t|yes|y|on|1)$/i;
 /**
@@ -295,12 +360,19 @@ export const LATEST_PAGE = 'last';
 // Danbooru.config.posts_per_page, which both the topic page and its
 // "page N" link in the forum list (ForumTopic#last_page) go by.
 export const FORUM_POSTS_PER_PAGE = 20;
-// Danbooru's paginate() clamps ?limit= to this.
-export const FORUM_LIMIT_MAX = 1000;
+// A topic page's ?limit= is clamped to this (forum_topics_controller.rb's
+// max_limit since danbooru/danbooru 24ea092, 2026-11-23; 1000 before, the
+// paginate() default; final review R25).
+export const FORUM_LIMIT_MAX = 200;
 // A report saved with search[to]=latest ends on tomorrow whenever it opens
-// (Resolved 48): Danbooru counts up to the start of the end date
-// (Aggregatable, to.to_date), so only tomorrow takes in today. Danbooru
-// cannot read the word itself; links and arrivals swap in the date.
+// (Resolved 48). Danbooru reads the date in its own time zone (US
+// Eastern, config.time_zone) and, since danbooru/danbooru cb1bf4c
+// (2026-11-22), counts the whole end date (Aggregatable#date_range; it
+// stopped at its start before): tomorrow still takes in all of today
+// wherever the browser is, at the cost of an empty column for tomorrow
+// (final review R30). Without search[to] Danbooru would end now, but the
+// address would no longer match the saved one. Danbooru cannot read the
+// word itself; links and arrivals swap in the date.
 export const REPORT_PATTERN = /^\/reports\/[a-z_]+$/;
 export const REPORT_END_PARAM = 'search[to]';
 export const LATEST_DATE = 'latest';
@@ -319,7 +391,7 @@ export const ALIAS_NOTICE = 'This tag has been aliased to';
 // kind's last time is a settings row of its own, `<kind>CheckedAt:<userId>`,
 // so it never mixes with the settings or travels in an export ('alias'
 // keeps the row v2.1 and older wrote).
-export type DailyCheckKind = 'alias' | TargetKind;
+export type DailyCheckKind = 'alias' | 'purge' | TargetKind;
 
 // Feature B: what a saved single-record page points at (model/target.ts),
 // checked once a day per kind. A wiki page is checked by its tag.
@@ -386,9 +458,14 @@ export const TAG_CATEGORY = Object.freeze({
 // Tag memo flags (A2.3): artist names and tag categories Danbooru gave,
 // kept per account in a row of the settings store. An entry older than a
 // week is asked for again (an artist renamed, a tag recategorised); each
-// list keeps its most recent entries only.
+// list keeps its most recent entries only: as many artists as a list can
+// have saved artist pages, and TAG_CACHE_MAX tags. An artist Danbooru
+// gave no name for is asked about again a day later, not on every page
+// (final review R38: past 2,000 artists, or with one Danbooru does not
+// answer, every page with a tag box asked again).
 export const TAG_CACHE_KEY = 'tagCache';
 export const TAG_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const TAG_CACHE_MISS_TTL_MS = 24 * 60 * 60 * 1000;
 export const TAG_CACHE_MAX = 2000;
 
 /** The README, the Help window's "More" (Resolved 58). */
@@ -412,12 +489,12 @@ export const IMPORT_MAX_ENTRIES = 50000;
 export const IMPORT_MAX_VALUES = 20 * IMPORT_MAX_ENTRIES;
 export const IMPORT_MAX_URL = 8192;
 /**
- * How much of an imported text field is read, as a multiple of its limit
- * in characters: room for characters two code units long and for what
- * cleaning drops, while a field millions of characters long is never
- * split into characters whole (Resolved 60).
+ * How much of a text field is read before cleaning, as a multiple of its
+ * limit in characters: room for characters two code units long and for
+ * what cleaning drops, while a field millions of characters long (from a
+ * file) is never split into characters whole (Resolved 60).
  */
-export const IMPORT_TEXT_FACTOR = 4;
+export const TEXT_READ_FACTOR = 4;
 /** The owner's name a file gives, as shown in the preview. */
 export const IMPORT_NAME_MAX = 64;
 /** Record ids as newId() makes them (UUIDs, or the fallback form). */
@@ -430,8 +507,14 @@ export const UNSAFE_TEXT = new RegExp(
     '\\u000E-\\u001F\\u007F-\\u009F\\u202A-\\u202E\\u2066-\\u2069]',
   'g',
 );
-/** Removed titles listed in a Sync preview before "…and N more". */
+/** Pages listed under each heading of a Sync preview before "Show N more". */
 export const IMPORT_LIST_MAX = 20;
+/**
+ * An Add preview's ticks drawn at first, and on each "Show more": 10,000
+ * at once made 60,000 nodes and took 0.8 s, 4 s on a slow phone (final
+ * review R40).
+ */
+export const IMPORT_ADD_CHUNK = 200;
 /** Pause after typing or pasting before the text is read. */
 export const IMPORT_PASTE_DELAY_MS = 250;
 /** Why an imported entry was left out, as the preview says it. */
@@ -488,15 +571,121 @@ export const SWIPE_CLOSE_SHARE = 0.3;
 export const SWIPE_FLICK_SPEED = 0.5;
 /** The drawer's slide, in and out; matches pfp-drawer-in in GLOBAL_CSS. */
 export const DRAWER_SLIDE_MS = 200;
+/**
+ * A closing window of ours is removed when its fade ends (`hideOverlay`),
+ * or after this long at most: a hidden tab may hold the fade back.
+ */
+export const OVERLAY_CLOSE_LIMIT_MS = 1000;
 // Saving without the dialog (Resolved 47): a second mouse click within
 // this time, or a touch held this long on the navbar save button. The
 // hold time also drives the progress fill (--pfp-hold-ms); the flash
 // after a quick save matches pfp-quick-saved in GLOBAL_CSS.
 export const DOUBLE_CLICK_MS = 250;
 export const LONG_PRESS_MS = 1200;
+// A click on the save dialog's backdrop this soon after it opened does not
+// close it: it is the second half of a double click slower than
+// DOUBLE_CLICK_MS but within the system's (500 ms by default on Windows),
+// which landed on the dialog the first click opened (final review R21).
+export const BACKDROP_GRACE_MS = 500;
 export const QUICK_SAVED_MS = 600;
 export const TOAST_ID = 'pfp-toast';
+// The least a toast stays: a notice, an error or a long notice. A longer
+// one stays as long as it takes to read, up to TOAST_MAX_MS (final
+// review R42).
 export const TOAST_MS = 1500;
 export const TOAST_ERROR_MS = 3000;
+export const TOAST_MAX_MS = 10000;
+/** The least a toast with a button stays (Material's snackbar: 4 to 10 s). */
+export const TOAST_ACTION_MS = 6000;
+/** Reading time per character, after a second to notice the toast. */
+export const TOAST_CHAR_MS = 65;
 /** Pause after typing before an edited URL is checked against the list. */
 export const URL_CHECK_DELAY_MS = 150;
+
+// Sync through the user's own Gists (feature E). Checked on the site with
+// the E.0 spike (TASK.md), PC Chrome and Firefox for Android.
+/** GitHub's REST API, and the version of it the requests are written for. */
+export const GITHUB_API = 'https://api.github.com';
+export const GITHUB_API_VERSION = '2022-11-28';
+/**
+ * Where a Gist file's raw_url points. The API gives at most 900 KiB of a
+ * file's content (`truncated` above that); the rest is read from there.
+ */
+export const GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com';
+/** Gist list pages read when looking for the key Gist (100 Gists each). */
+export const GIST_LIST_PAGES = 30;
+/** One request to GitHub, at most. */
+export const GITHUB_TIMEOUT_MS = 30_000;
+/**
+ * The key Gist's file (feature E, E.3): how a device finds the key Gist
+ * another made. Found by this name, as the user can edit a description.
+ */
+export const SYNC_KEY_FILE = 'pfp-sync-key.json';
+/** The two secret Gists' descriptions, as the user's Gist list shows them. */
+export const SYNC_KEY_GIST_DESCRIPTION =
+  'Danbooru Personal Favorite Pages: sync key (keep private)';
+export const SYNC_DATA_GIST_DESCRIPTION =
+  'Danbooru Personal Favorite Pages: synced list (encrypted)';
+/**
+ * The data Gist's readme is named by the tag the key file holds,
+ * `pfp-sync-<tag>.md`: how a device finds the data Gist among the user's
+ * own (the key file does not say where it is, so the key Gist's link
+ * alone opens nothing; final review R11).
+ */
+export const SYNC_DATA_TAG_PREFIX = 'pfp-sync-';
+export const SYNC_DATA_TAG_SUFFIX = '.md';
+/**
+ * The sealed file at most, in characters. GitHub gives a file whole (its
+ * raw_url) up to 10 MB; a larger one could be read by no device.
+ */
+export const SYNC_FILE_MAX_CHARS = 9 * 1024 * 1024;
+/** The manager's storage key of this device's copy of the sync key. */
+export const SYNC_KEY_VALUE = 'syncKey';
+/** The manager's storage key of the GitHub connection (token, accounts). */
+export const SYNC_CONNECTION_VALUE = 'syncConnection';
+/**
+ * Sync's schedule (feature E, E.4): when a page opens, at most this often
+ * (sooner when the list changed since the last sync, but not more often
+ * than SYNC_RETRY_MS); after the list changes, once it has been quiet
+ * this long.
+ */
+export const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+export const SYNC_RETRY_MS = 60 * 1000;
+/**
+ * After a sync that failed, the next waits SYNC_RETRY_MS, then twice as
+ * long after each further failure, up to this.
+ */
+export const SYNC_BACKOFF_MAX_MS = 60 * 60 * 1000;
+export const SYNC_DEBOUNCE_MS = 5 * 1000;
+/** A tab's claim on an account's sync; longer than a sync takes. */
+export const SYNC_LEASE_MS = 2 * 60 * 1000;
+/** Another tab is syncing: try again after this, this many times. */
+export const SYNC_BUSY_RETRY_MS = 15 * 1000;
+export const SYNC_BUSY_RETRIES = 8;
+/**
+ * Connecting (feature E, E.6): GitHub's device flow for the OAuth app
+ * "PFP Sync" (E.0a; the client id is public, there is no secret), the
+ * pages a person opens, and the token pages filled in for the fallback.
+ * E.0 found both token pages fill in the Gists permission; neither fills
+ * in an expiry (30 days by default).
+ */
+export const GITHUB_CLIENT_ID = 'Ov23li2cAXb9MJ4xGiwu';
+export const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code';
+export const GITHUB_ACCESS_TOKEN_URL =
+  'https://github.com/login/oauth/access_token';
+export const GITHUB_DEVICE_PAGE = 'https://github.com/login/device';
+/** Where an OAuth app's access is revoked (E.7). */
+export const GITHUB_APPS_PAGE = 'https://github.com/settings/applications';
+export const GITHUB_TOKEN_PAGE =
+  'https://github.com/settings/personal-access-tokens/new' +
+  '?name=Danbooru+Favorite+Pages+sync' +
+  '&description=Sync+for+the+Personal+Favorite+Pages+userscript&gists=write';
+export const GITHUB_CLASSIC_TOKEN_PAGE =
+  'https://github.com/settings/tokens/new?scopes=gist' +
+  '&description=Danbooru+Favorite+Pages+sync';
+/** The longest a device code is waited for (GitHub's own is 15 min). */
+export const DEVICE_FLOW_MAX_MS = 15 * 60 * 1000;
+/** A token that expires within this is pointed out. */
+export const SYNC_EXPIRY_NOTICE_MS = 7 * 24 * 60 * 60 * 1000;
+/** The settings row key that a sync hint was dismissed for an account. */
+export const SYNC_HINT_KEY = 'syncHintDismissed';

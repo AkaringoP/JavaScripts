@@ -14,6 +14,15 @@ import {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
+/**
+ * Called after every committed transaction that wrote to the pages store,
+ * whoever wrote: sync (feature E, E.4) follows the list's changes from
+ * here rather than from each place that changes it. One that only read
+ * the pages (a page's state recorded, a save that changed nothing) tells
+ * no one (final review R40: each such one cost a sync's look at the list).
+ */
+export const pageWriteListeners = new Set<() => void>();
+
 /** Opens the database once per page and reuses the connection. */
 export function openDB(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
@@ -103,16 +112,52 @@ export async function withStores<T>(
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([...storeNames], mode);
+    const stores = storeNames.map(name => tx.objectStore(name));
     let result: T;
     let failed = false;
+    let pagesWritten = false;
+    if (mode === 'readwrite' && storeNames.includes(STORE_PAGES)) {
+      // The pages store's writes are noted on the store object itself,
+      // the one `work` gets (a transaction hands out one object a store).
+      const pages = stores[storeNames.indexOf(STORE_PAGES)];
+      try {
+        for (const name of ['put', 'add', 'delete', 'clear'] as const) {
+          const write = pages[name].bind(pages) as (
+            ...args: unknown[]
+          ) => unknown;
+          const noted = (...args: unknown[]) => {
+            pagesWritten = true;
+            return write(...args);
+          };
+          Object.defineProperty(pages, name, {value: noted});
+          // A sandbox may drop the property without a word (pre-release
+          // check P14: never seen, not ruled out on Firefox).
+          if (pages[name] !== noted) throw new Error('write not noted');
+        }
+      } catch {
+        // A store object that takes no properties (a manager's sandbox):
+        // every such transaction counts as a write, as before R40.
+        pagesWritten = true;
+      }
+    }
     tx.oncomplete = () => {
-      if (!failed) resolve(result);
+      if (failed) return;
+      resolve(result);
+      if (pagesWritten) {
+        for (const listener of pageWriteListeners) {
+          try {
+            listener();
+          } catch (err) {
+            console.error(LOG_PREFIX, err);
+          }
+        }
+      }
     };
     tx.onabort = () => {
       if (!failed) reject(tx.error || new Error('transaction aborted'));
     };
     Promise.resolve()
-      .then(() => work(...storeNames.map(name => tx.objectStore(name))))
+      .then(() => work(...stores))
       .then(
         value => {
           result = value;

@@ -13,6 +13,14 @@ const PROBLEMS = pfp.probe('WATCH_PROBLEMS');
 const at = (path) => SITE + path;
 after(() => pfp.close());
 
+/** Why a list cannot be watched, as `watchProblem` says it. */
+function listReason(why) {
+  return why === 'order' ?
+    `${PROBLEMS.order} To watch its new items, save this list without its ` +
+      'order.' :
+    PROBLEMS[why];
+}
+
 /** The stored form of an address, as saving makes it. */
 function stored(path) {
   const checked = pfp.probe('sanitizeUrl')(at(path));
@@ -28,6 +36,10 @@ test('post searches can be watched unless their order changes', () => {
     '/posts?tags=touhou+age:<1d', '/posts?tags=date:2026-12-01',
     '/posts?tags=limit:200+touhou', '/posts?tags=-ordinary',
     '/posts?tags=touhou&random=false',
+    // Terms as Danbooru's parser reads them (post_query/parser.rb,
+    // danbooru/danbooru 03c4210; final review R30).
+    '/posts?tags=(touhou+order:id_desc)', '/posts?tags=user:"a+order:score"',
+    '/posts?post[tags]=touhou', '/posts?tags=touhou&post[tags]=order:score',
   ]) {
     assert.equal(problem(stored(path)), null, path);
   }
@@ -37,6 +49,10 @@ test('post searches can be watched unless their order changes', () => {
     ['/posts?tags=order:custom+id:1,2', 'order'],
     ['/posts?tags=touhou+-order:score', 'order'],
     ['/posts?tags=(order:score)', 'order'],
+    ['/posts?tags=user:"a+b"order:score', 'order'],
+    ["/posts?tags=user:'a+b'random:5", 'random'],
+    ['/posts?tags=(touhou)+~(order:score+1girl)', 'order'],
+    ['/posts?post[tags]=touhou+order:score', 'order'],
     ['/posts?tags=ordfav:someone', 'order'],
     ['/posts?tags=ordvote:someone', 'order'],
     ['/posts?tags=ordfavgroup:5', 'order'],
@@ -47,8 +63,42 @@ test('post searches can be watched unless their order changes', () => {
     ['/posts?tags=touhou&random=yes', 'random'],
     ['/posts?md5=0123456789abcdef0123456789abcdef', 'single'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.ok(problem(stored(path)).startsWith(PROBLEMS[why]), path);
   }
+});
+
+test('an order says what to change to watch the search, as typed (user ' +
+    'request, 2026-12-04; P3)', () => {
+  for (const [path, change] of [
+    ['/posts?tags=user:AkaringoP+order:change+-status:banned',
+      'without order:change'],
+    ['/posts?tags=user:AkaringoP+order:score+age:<1w', 'without order:score'],
+    ['/posts?tags=user:"a+b"order:score', 'without order:score'],
+    ['/posts?tags=a+-order:Score+(order:score)+order:score',
+      'without -order:Score and order:score'],
+    ['/posts?tags=order:"score"', 'without order:"score"'],
+    // These filter as well: what picks the same posts newest first.
+    ['/posts?tags=Ordpool:5', 'with pool:5 in place of Ordpool:5'],
+    ['/posts?tags=ordfavgroup:"my+group"',
+      'with favgroup:"my group" in place of ordfavgroup:"my group"'],
+    ['/posts?tags=ordvote:someone', 'with upvote:someone in place of ' +
+      'ordvote:someone'],
+    ['/posts?tags=ordfav:someone+order:score',
+      'without order:score, and with fav:someone in place of ' +
+      'ordfav:someone'],
+  ]) {
+    assert.equal(problem(stored(path)),
+        'Only the newest-first order can be watched. To watch its new ' +
+        `posts, save this search ${change}.`, path);
+  }
+  assert.equal(problem(stored('/posts?tags=a+order:score+random:5')),
+      PROBLEMS.random, 'leaving the order out would not do');
+  assert.equal(
+      problem(stored('/bulk_update_requests?search[order]=id_asc')),
+      'Only the newest-first order can be watched. To watch its new ' +
+      'items, save this list without its order.');
+  assert.equal(problem(stored('/posts?tags=a+order:id_desc')), null,
+      'newest first already');
 });
 
 test('lists Danbooru orders by id can be watched, with their orders', () => {
@@ -99,7 +149,7 @@ test('lists Danbooru orders by id can be watched, with their orders', () => {
     ['/users?name=albert', 'single'],
     ['/users?search[current_user_first]=true', 'selfFirst'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.equal(problem(stored(path)), listReason(why), path);
   }
 });
 
@@ -119,7 +169,7 @@ test('comments only when Danbooru lists them by comment', () => {
     ['/comments?search[post_tags_match]=touhou&group_by=post', 'byPost'],
     ['/comments?group_by=comment&search[order]=score_desc', 'order'],
   ]) {
-    assert.equal(problem(stored(path)), PROBLEMS[why], path);
+    assert.equal(problem(stored(path)), listReason(why), path);
   }
 });
 
@@ -127,7 +177,7 @@ test('a tag\'s wiki or artist page can be watched; other pages cannot',
     () => {
       for (const path of [
         '/wiki_pages/touhou', '/wiki_pages/Hatsune Miku', '/wiki_pages/re:zero',
-        '/wiki_pages/list', '/artists/1',
+        '/wiki_pages/list', '/artists/1', '/wiki_pages/~300',
       ]) {
         assert.equal(problem(stored(path)), null, path);
       }
@@ -162,6 +212,7 @@ test('a wiki or artist page is watched through the posts with its tag',
           '/comments?group_by=comment'],
         ['/wiki_pages/Hatsune Miku', undefined, '/posts?tags=hatsune_miku'],
         ['/wiki_pages/re:zero', undefined, '/posts?tags=re:zero'],
+        ['/wiki_pages/~300', undefined, '/posts?tags=300'],
         ['/wiki_pages/c%2B%2B', undefined, '/posts?tags=c%2B%2B'],
         ['/wiki_pages/a%26b', 'ignored', '/posts?tags=a%26b'],
         ['/artists/1', 'ningen_mame', '/posts?tags=ningen_mame'],
@@ -186,17 +237,27 @@ test('a wiki or artist page is watched through the posts with its tag',
 test('the check asks for the newest ids, from the first page', () => {
   const check = pfp.probe('watchCheckUrl');
   for (const [path, limit, want] of [
-    ['/posts?tags=touhou', 1, '/posts.json?tags=touhou&limit=1&only=id'],
-    ['/?tags=touhou', 1, '/posts.json?tags=touhou&limit=1&only=id'],
-    ['/posts', 20, '/posts.json?limit=20&only=id'],
+    // A post search also asks which posts are deleted or banned (final
+    // review R27).
+    ['/posts?tags=touhou', 1,
+      '/posts.json?tags=touhou&limit=1&only=id%2Cis_deleted%2Cis_banned'],
+    ['/?tags=touhou', 1,
+      '/posts.json?tags=touhou&limit=1&only=id%2Cis_deleted%2Cis_banned'],
+    ['/posts', 20, '/posts.json?limit=20&only=id%2Cis_deleted%2Cis_banned'],
     ['/posts?tags=a+age:<1d&page=3&limit=5', 1,
-      '/posts.json?tags=a+age%3A%3C1d&limit=1&only=id'],
+      '/posts.json?tags=a+age%3A%3C1d&limit=1&only=id%2Cis_deleted%2Cis_banned'],
     ['/forum_posts?search[topic_id]=1&page=b10', 1,
       '/forum_posts.json?search%5Btopic_id%5D=1&limit=1&only=id'],
     ['/comments?group_by=comment', 20,
       '/comments.json?group_by=comment&limit=20&only=id'],
     ['/bans?search[order]=id_desc', 1,
       '/bans.json?search%5Border%5D=id_desc&limit=1&only=id'],
+    // The artist search box adds redirect=true, and Danbooru answers it
+    // with the first item's own page when the answer holds one item
+    // (ApplicationController#redirect_to_show, danbooru/danbooru 03c4210;
+    // final review R28): a check asks for one.
+    ['/artists?search[any_name_matches]=a&redirect=true', 1,
+      '/artists.json?search%5Bany_name_matches%5D=a&limit=1&only=id'],
   ]) {
     const url = check(stored(path), limit);
     assert.equal(url, at(want), path);
@@ -214,6 +275,14 @@ test('"new only" adds the last item seen to the page', () => {
     ['/posts', 5, '/posts?tags=id:>5'],
     ['/?tags=a+b&page=4', 5, '/?tags=a+b+id:>5'],
     ['/posts?tags=a+id:>3', 5, '/posts?tags=a+id:>3+id:>5'],
+    // "or" binds loosest: cat or dog id:>5 is cat or (dog id:>5)
+    // (post_query/parser.rb, danbooru/danbooru 03c4210; final review R26).
+    ['/posts?tags=cat+or+dog', 5, '/posts?tags=(cat+or+dog)+id:>5'],
+    ['/posts?tags=cat+OR+dog', 5, '/posts?tags=(cat+OR+dog)+id:>5'],
+    ['/posts?tags=~cat+~dog', 5, '/posts?tags=~cat+~dog+id:>5'],
+    ['/posts?tags=sword_or_shield', 5, '/posts?tags=sword_or_shield+id:>5'],
+    // Danbooru reads post[tags] when there is no tags (posts_controller.rb).
+    ['/posts?post[tags]=touhou', 5, '/posts?tags=touhou+id:>5'],
     ['/forum_posts?search[topic_id]=1&page=3', 487697,
       '/forum_posts?search[topic_id]=1&search[id_gt]=487697'],
     ['/comments?group_by=comment', 0,

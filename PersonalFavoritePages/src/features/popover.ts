@@ -22,22 +22,30 @@ import {classify, sanitizeUrl, toSitePath} from '../model/url';
 import {getCurrentUser} from '../model/user';
 import type {User} from '../model/user';
 import {watchedNoun} from '../model/watch';
-import {app, overlays, stateRefreshers} from '../registry';
+import {app, overlays, stateRefreshers, syncArrivals} from '../registry';
 import {listPageStates} from '../storage/page-state';
 import {findSavedPage, listPages} from '../storage/pages';
 import {
   describeError,
   ensureStyles,
   fitToVisualViewport,
+  hideOverlay,
+  holdKeys,
   isOverlayOpen,
+  isShown,
+  keepTouches,
   makeElement,
   prefersReducedMotion,
+  showOverlay,
   trapFocus,
 } from '../ui/dom';
 import {makeIcon} from '../ui/icons';
 import {makeNewChip, makeStatusChips} from '../ui/status';
+import {openHelpDialog} from './help';
 import {defaultOrder, emptyListMessage, rememberOrder} from './order';
+import {checkPageStates} from './page-status';
 import {checkWatches} from './watch-check';
+import {tokenExpiryText} from './sync/messages';
 import {
   cachedArtistNames,
   isPlainClick,
@@ -79,7 +87,6 @@ export function openPopover({
   const user = getCurrentUser();
   if (!user || isOverlayOpen()) return false;
   renderPopover(user, {drawer, focusFilter});
-  void checkWatches(user);
   return true;
 }
 
@@ -137,14 +144,21 @@ function renderPopover(
       makeElement('option', {value, text: label}),
     ),
   );
-  const dirButton = makeElement('button', {
-    type: 'button',
-    className: 'pfp-popover-dir',
-    onclick: () => {
-      dir = dir === 'asc' ? 'desc' : 'asc';
-      applyOrder();
+  // What the order chip shows; the select lies unseen over it, as on
+  // the list page (user request, 2026-12-04).
+  const sortLabel = makeElement('span', {className: 'pfp-sort-label'});
+  const dirButton = makeElement(
+    'button',
+    {
+      type: 'button',
+      className: 'pfp-popover-dir pfp-sort-dir',
+      onclick: () => {
+        dir = dir === 'asc' ? 'desc' : 'asc';
+        applyOrder();
+      },
     },
-  });
+    [makeIcon('up')],
+  );
   const list = makeElement('div', {
     id: POPOVER_LIST_ID,
     className: 'pfp-popover-list',
@@ -159,6 +173,8 @@ function renderPopover(
     onfocusin: () => filterInput.focus(),
   });
   const message = makeElement('p', {className: 'pfp-popover-message'});
+  // Sync's token runs out within the week (feature E, E.6).
+  const expiry = tokenExpiryText(user.id);
   const manage = makeElement('a', {
     className: 'pfp-popover-manage',
     href: LIST_PATH,
@@ -189,9 +205,33 @@ function renderPopover(
       },
     },
     [
+      // A press takes it to the place it names (final review R51).
+      ...(expiry
+        ? [
+            makeElement('button', {
+              type: 'button',
+              className: 'pfp-popover-notice',
+              text: expiry,
+              onclick: () => {
+                close();
+                void openHelpDialog({tab: 'settings', toSync: true});
+              },
+            }),
+          ]
+        : []),
       makeElement('div', {className: 'pfp-popover-bar'}, [
-        filterInput,
-        sortSelect,
+        makeElement('span', {className: 'pfp-search'}, [
+          makeIcon('search'),
+          filterInput,
+        ]),
+        makeElement('span', {className: 'pfp-sort-chip'}, [
+          sortSelect,
+          makeElement('span', {className: 'pfp-view-chip'}, [
+            makeIcon('sort'),
+            sortLabel,
+            makeIcon('chevron'),
+          ]),
+        ]),
         dirButton,
       ]),
       list,
@@ -203,6 +243,16 @@ function renderPopover(
           keyHint(['Shift', 'Enter'], 'new tab'),
           keyHint(['Esc'], 'close'),
         ]),
+        // The drawer has no Esc key, and a tap beside it is easy to miss
+        // (final review R49).
+        drawer
+          ? makeElement('button', {
+              type: 'button',
+              className: 'pfp-popover-close',
+              text: 'Close',
+              onclick: () => close(),
+            })
+          : null,
         manage,
       ]),
     ],
@@ -263,6 +313,18 @@ function renderPopover(
       currentId = current ? current.id : null;
       states = stored;
       artistNames = names;
+      // Once the list shows, with what it read: started together, the
+      // two reads of 10,000 pages took 650 ms (final review R40). The
+      // pages never checked here, such as those a sync brought in, as
+      // the list page would (user request, 2026-12-04; the day's round
+      // stays the list page's), and the watches beside them, not after:
+      // a long check held NEW back (pre-release check P4). A watch whose
+      // page moves meanwhile is not recorded (recordWatchCheck).
+      if (!again) {
+        const read = {pages: saved, states};
+        void checkPageStates(user, read, 'unchecked');
+        void checkWatches(user, undefined, read);
+      }
     } catch (err) {
       console.error(LOG_PREFIX, err);
       setMessage(describeError(err));
@@ -278,8 +340,9 @@ function renderPopover(
 
   function showOrder() {
     sortSelect.value = mode;
+    sortLabel.textContent = SORT_MODES.find(({value}) => value === mode)!.label;
     dirButton.disabled = mode === 'custom';
-    dirButton.textContent = dir === 'asc' ? '↑' : '↓';
+    dirButton.classList.toggle('pfp-sort-desc', dir === 'desc');
     dirButton.setAttribute(
       'aria-label',
       dir === 'asc' ? 'Ascending order' : 'Descending order',
@@ -307,22 +370,25 @@ function renderPopover(
     const matches = filterPages(pages, filterInput.value);
     // Feature C: while nothing is typed, the pages that show NEW come
     // first again: watched pages open only their new items, unread forum
-    // topics open as saved (opening them reads them).
-    const fresh: Entry[] = typed
-      ? []
-      : pages.filter(hasNews).map(page => {
-          const href = newItemsHref(
-            page.url,
-            states.get(page.id)?.watch,
-            artistNames,
-          );
-          return {
-            page,
-            href: href ?? openableUrl(page.url),
-            fresh: true,
-            marks: href !== null,
-          };
-        });
+    // topics open as saved (opening them reads them). Settings can leave
+    // them in their place, with the label only (user request,
+    // 2026-12-04).
+    const fresh: Entry[] =
+      typed || !app.settings.newFirst
+        ? []
+        : pages.filter(hasNews).map(page => {
+            const href = newItemsHref(
+              page.url,
+              states.get(page.id)?.watch,
+              artistNames,
+            );
+            return {
+              page,
+              href: href ?? openableUrl(page.url),
+              fresh: true,
+              marks: href !== null,
+            };
+          });
     shown = [
       ...fresh,
       ...matches.slice(0, POPOVER_LIMIT).map(page => ({
@@ -361,14 +427,18 @@ function renderPopover(
       'pfp-has-pinned',
       shown.some(entry => isPinned(entry.page)),
     );
-    manage.textContent = `Manage (${pages.length}) →`;
+    manage.textContent = `Manage (${pages.length.toLocaleString('en')}) →`;
     const hidden = matches.length - (shown.length - fresh.length);
     if (!pages.length) {
       setMessage(emptyListMessage());
     } else if (!matches.length) {
       setMessage('No pages match the filter.');
     } else {
-      setMessage(hidden ? `…and ${hidden} more (refine the filter)` : '');
+      setMessage(
+        hidden
+          ? `…and ${hidden.toLocaleString('en')} more (refine the filter)`
+          : '',
+      );
     }
     const still = kept
       ? shown.findIndex(
@@ -452,9 +522,12 @@ function renderPopover(
           ),
           toSitePath(entry.marks ? entry.href : page.url),
         ]),
+        // One line, cut short; the tooltip shows it whole, as the list
+        // page's does (user request, 2026-12-04).
         page.memo
           ? makeElement('span', {
               className: 'pfp-option-memo',
+              title: page.memo,
               text: page.memo,
             })
           : null,
@@ -651,6 +724,7 @@ function renderPopover(
   }
 
   let stopFitting = () => {};
+  let stopKeys = () => {};
 
   /**
    * @param options `leaveHistory` is true when the
@@ -658,11 +732,16 @@ function renderPopover(
    */
   function close({leaveHistory = false}: {leaveHistory?: boolean} = {}) {
     // A swipe closes once its slide ends; Back may have closed it first.
-    if (!overlay.isConnected) return;
+    if (!isShown(overlay)) return;
     stopFitting();
+    stopKeys();
     stateRefreshers.delete(refresh);
+    syncArrivals.delete(checkArrivals);
     window.removeEventListener('popstate', onPopState);
-    overlay.remove();
+    // A swipe stopped the opening slide (`animation: none`); the
+    // closing one takes over from where the drawer is.
+    panel.style.removeProperty('animation');
+    hideOverlay(overlay);
     overlays.popoverClose = null;
     if (historyEntry && !leaveHistory) {
       historyEntry = false;
@@ -678,12 +757,21 @@ function renderPopover(
     void load(true);
   }
 
+  /** A sync brought pages in while the panel is open. */
+  function checkArrivals() {
+    void checkPageStates(user, undefined, 'unchecked');
+  }
+
   setMessage('');
   showOrder();
   overlays.popoverClose = close;
   stateRefreshers.add(refresh);
-  document.body.appendChild(overlay);
+  syncArrivals.add(checkArrivals);
+  keepTouches(overlay);
+  showOverlay(overlay, false);
   stopFitting = fitToVisualViewport(overlay);
+  // Its keys stay its own when the focus has left it (final review R44).
+  stopKeys = holdKeys(overlay, () => close());
   if (drawer) {
     // Still inside the tap that opened it: a history entry added without
     // a user gesture may be skipped by Back.

@@ -419,6 +419,41 @@ test('on a saved page the highlight starts at that page', async () => {
   assert.equal(activeTitle(pfp), 'Favourite pool', 're-sorted: still it');
 });
 
+test('the panel shows the order as the list page does: a chip, then ' +
+    'the direction', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  const bar = pfp.$('.pfp-popover-bar');
+  assert.ok(bar.querySelector('.pfp-search .pfp-icon') &&
+      bar.querySelector('.pfp-search .pfp-popover-filter'),
+  'the filter in its box with a magnifier');
+  const label = () => bar.querySelector('.pfp-sort-label').textContent;
+  const dir = bar.querySelector('.pfp-sort-dir');
+  assert.ok(bar.querySelector('.pfp-sort-chip .pfp-popover-sort'),
+      'the select lies over its chip');
+  assert.equal(label(), 'Custom order');
+  assert.ok(dir.disabled, 'Custom order has no direction');
+  assert.equal(dir.textContent, '', 'an icon, no arrow character');
+  sortBy(pfp, 'created');
+  assert.equal(label(), 'Date added');
+  assert.ok(!dir.disabled);
+  assert.ok(dir.classList.contains('pfp-sort-desc'));
+  dir.click();
+  assert.ok(!dir.classList.contains('pfp-sort-desc'));
+  assert.ok(dir.getAttribute('aria-label').startsWith('Ascending'));
+  assert.deepEqual(titlesOf(pfp).slice(1),
+      ['Touhou wiki', 'Favourite pool', 'Hololive search'],
+  'oldest first under the pin');
+});
+
+test('a memo shows whole in its tooltip', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  const memos = pfp.$$('.pfp-option-memo');
+  assert.deepEqual(memos.map((memo) => [memo.textContent, memo.title]),
+      [['read later', 'read later']]);
+});
+
 test('a topic saved at its latest page is the current one on any page',
     async () => {
       const pfp = await open([...PAGES,
@@ -443,3 +478,36 @@ test('an unsaved page, or one past the panel\'s rows, starts at the top',
       assert.equal(activeTitle(pfp), 'Pool 1');
       assert.deepEqual(currentTitles(pfp), []);
     });
+
+test('the drawer has a Close button; the desktop panel needs none (R49)',
+    async () => {
+      const desk = await open();
+      await openAndList(desk);
+      assert.equal(desk.$('.pfp-popover-close'), null);
+
+      const pfp = await open(PAGES, {phone: true});
+      let pops = 0;
+      pfp.window.addEventListener('popstate', () => pops++);
+      pfp.$('#main-menu .pfp-nav-panel').click();
+      await waitFor(() => optionsOf(pfp).length === 4);
+      const close = pfp.$('.pfp-popover-footer .pfp-popover-close');
+      assert.equal(close.textContent, 'Close');
+      assert.equal(close.nextElementSibling,
+          pfp.$('.pfp-popover-manage'), 'beside Manage');
+      close.click();
+      assert.equal(panelOf(pfp), null);
+      await waitFor(() => pops === 1, 1000);
+      assert.deepEqual(pfp.navigations, []);
+    });
+
+test('Tab goes round the panel through Manage (R49)', async () => {
+  const pfp = await open();
+  await openAndList(pfp);
+  const filter = pfp.$('.pfp-popover-filter');
+  const manage = pfp.$('.pfp-popover-manage');
+  assert.equal(pfp.document.activeElement, filter);
+  press(pfp, 'Tab', {shiftKey: true});
+  assert.equal(pfp.document.activeElement, manage, 'the last stop');
+  press(pfp, 'Tab');
+  assert.equal(pfp.document.activeElement, filter);
+});

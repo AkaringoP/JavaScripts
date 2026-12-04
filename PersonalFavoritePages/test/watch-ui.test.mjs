@@ -126,8 +126,31 @@ function type(pfp, field, value) {
   field.dispatchEvent(new pfp.window.Event('input', {bubbles: true}));
 }
 
-test('rows that can be watched get a bell; others say why or have none',
-    async () => {
+test('a watch kept at an address that cannot be watched now can be ' +
+    'turned off from its bell (P10)', async () => {
+  const {indexedDB} = await database([
+    {url: '/posts?post[tags]=order:score', title: 'Sorted', watch: true},
+    {url: '/forum_topics', title: 'Forum', watch: true},
+  ]);
+  const pfp = await openList(indexedDB);
+  for (const title of ['Sorted', 'Forum']) {
+    const bell = bellOf(pfp, title);
+    assert.ok(bell, title);
+    assert.equal(bell.getAttribute('aria-pressed'), 'true');
+    assert.equal(bell.getAttribute('aria-disabled'), null);
+    assert.match(bell.title, /^Watched, but never checked: .* Click to stop watching it\.$/);
+    bell.click();
+    await waitFor(async () => !(await storedRecords(pfp))
+        .find((record) => record.title === title).watch);
+  }
+  // Off, the one that could be watched elsewhere has a faint bell; the
+  // other none.
+  await waitFor(() => bellOf(pfp, 'Forum') === null);
+  assert.equal(bellOf(pfp, 'Sorted').getAttribute('aria-disabled'), 'true');
+});
+
+test('rows that can be watched get a bell; others say what to change or ' +
+    'have none', async () => {
       const now = Date.now();
       const {indexedDB} = await database([
         {url: '/posts?tags=a', title: 'Search', watch: true},
@@ -139,6 +162,9 @@ test('rows that can be watched get a bell; others say why or have none',
         {url: '/forum_topics?search[title]=x', title: 'Topic list'},
         {url: '/pools/5', title: 'Pool'},
         {url: '/forum_topics/4', title: 'Topic'},
+        {url: '/posts?tags=a+random:5', title: 'Random'},
+        {url: '/users?name=albert', title: 'One user'},
+        {url: '/forum_topics', title: 'Forum'},
       ], {0: {seenId: 1, topId: 1, checkedAt: now}});
       const pfp = await openList(indexedDB);
       const look = (title) => {
@@ -153,18 +179,22 @@ test('rows that can be watched get a bell; others say why or have none',
       assert.deepEqual(look('Wiki'), ['false', null, 'Watch for new posts']);
       assert.deepEqual(look('Artist'), ['false', null, 'Watch for new posts']);
       assert.deepEqual(look('By score'), [null, 'true',
-        'Cannot be watched: Only the newest-first order can be watched.']);
-      assert.deepEqual(look('Help wiki'), [null, 'true',
-        'Cannot be watched: This wiki page is not about a tag.']);
-      assert.deepEqual(look('Topic list'), [null, 'true',
-        'Cannot be watched: This list is not in the order its items ' +
-        'were made.']);
+        'Cannot be watched: Only the newest-first order can be watched. ' +
+        'To watch its new posts, save this search without order:score.']);
+      assert.deepEqual(look('Random'), [null, 'true',
+        'Cannot be watched: A random pick cannot be watched. To watch its ' +
+        'new posts, save this search without random.']);
+      // No other address of these could be watched either: no bell, as
+      // for the pages of other kinds (user decision, 2026-12-04).
+      for (const title of ['Help wiki', 'Topic list', 'Forum', 'One user']) {
+        assert.equal(look(title), null, title);
+      }
       assert.equal(look('Pool'), null);
       assert.equal(look('Topic'), null);
       assert.equal(bellOf(pfp, 'Search').getAttribute('aria-label'),
           'Watch "Search" for new posts');
       assert.equal(pfp.$$('thead .pfp-col-watch').length, 1);
-      assert.equal(pfp.$$('tbody .pfp-col-watch').length, 9,
+      assert.equal(pfp.$$('tbody .pfp-col-watch').length, 12,
           'every row keeps the column');
       assert.deepEqual(pfp.requests, []);
     });
@@ -176,7 +206,13 @@ test('a bell that says why shows the reason and changes nothing',
       ]);
       const pfp = await openList(indexedDB);
       bellOf(pfp, 'By score').click();
-      assert.equal(toast(pfp), 'Only the newest-first order can be watched.');
+      assert.equal(toast(pfp), 'Only the newest-first order can be ' +
+          'watched. To watch its new posts, save this search without ' +
+          'order:score.');
+      assert.equal(bellOf(pfp, 'By score').getAttribute('aria-label'),
+          'Cannot watch "By score": Only the newest-first order can be ' +
+          'watched. To watch its new posts, save this search without ' +
+          'order:score.');
       await settle();
       assert.deepEqual(pfp.requests, []);
       assert.equal((await recordOf(pfp, 'seed-0000')).watch, undefined);
@@ -199,7 +235,7 @@ test('the bell turns watching on, asking Danbooru, and off again',
           'opens.');
       assert.equal(toastIsError(pfp), false);
       assert.deepEqual(pfp.requests,
-          [`${SITE}/posts.json?tags=a&limit=20&only=id`]);
+          [`${SITE}/posts.json?tags=a&limit=20&only=id%2Cis_deleted%2Cis_banned`]);
       assert.equal((await recordOf(pfp, 'seed-0000')).watch, true);
       assert.equal((await watchOf(pfp, 'seed-0000')).seenId, 30);
       assert.equal(pfp.document.activeElement, bellOf(pfp, 'Search'),
@@ -363,7 +399,7 @@ test('NEW opens only the new items and reads them', async () => {
   assert.deepEqual(pfp.requests, []);
 });
 
-test('"New only" lists the watched pages with new items', async () => {
+test('the New items filter lists the watched pages with new items', async () => {
   const now = Date.now();
   const {indexedDB} = await database([
     {url: '/posts?tags=a', title: 'New A', watch: true},
@@ -379,7 +415,7 @@ test('"New only" lists the watched pages with new items', async () => {
     4: {seenId: 0, topId: 2, checkedAt: now},
   });
   const pfp = await openList(indexedDB);
-  assert.equal(pfp.$('.pfp-new-count').textContent, '(2)');
+  assert.equal(pfp.$('.pfp-new-count').textContent, '2');
   assert.ok(pfp.$$('.pfp-col-handle').length > 0);
   tick(pfp, 'pfp-new-only');
   assert.deepEqual(titles(pfp), ['New A', 'New C']);
@@ -468,6 +504,33 @@ test('the panel puts the pages with new items first', async () => {
       [{method: 'assign', url: `${SITE}/posts?tags=a+id%3A%3E5`}]);
   assert.equal((await watchOf(pfp, 'seed-0000')).seenId, 9);
 });
+
+test('NEW pages first off: no New group, each keeps its place and label',
+    async () => {
+      const now = Date.now();
+      const {indexedDB} = await database([
+        {url: '/posts?tags=a', title: 'Search', watch: true},
+        {url: '/pools/5', title: 'Pool'},
+        {url: '/posts?tags=b', title: 'Seen', watch: true},
+      ], {
+        0: {seenId: 5, topId: 9, checkedAt: now},
+        2: {seenId: 9, topId: 9, checkedAt: now},
+      });
+      const setup = loadScript({url: `${SITE}/static/blank`, indexedDB});
+      await setup.probe('saveSettings')({newFirst: false});
+      setup.close();
+      const pfp = await visit('/pools/5', indexedDB);
+      await waitFor(() => pfp.$('.pfp-nav-panel.pfp-has-new'));
+      press(pfp, 'KeyL', {shiftKey: true});
+      await waitFor(() => pfp.$$('.pfp-option').length === 3);
+      assert.equal(pfp.$('.pfp-option-group'), null);
+      const options = pfp.$$('.pfp-option');
+      assert.deepEqual(options.map((option) => option.getAttribute('href')),
+          [`${SITE}/posts?tags=a`, `${SITE}/pools/5`, `${SITE}/posts?tags=b`],
+          'each opens as saved');
+      assert.deepEqual(options.map((option) => chipsOf(option)),
+          [['NEW'], [], []]);
+    });
 
 test('the panel: a typed filter drops the group, a click reads too',
     async () => {
@@ -592,7 +655,7 @@ test('the dot is on the list page too, and goes with the last watch',
       bellOf(pfp, 'Search').click();
       await waitFor(() => toast(pfp) === 'No longer watched.');
       await waitFor(() => !pfp.$('.pfp-nav-panel.pfp-has-new'));
-      assert.equal(pfp.$('.pfp-new-count').textContent, '(0)');
+      assert.equal(pfp.$('.pfp-new-count').textContent, '0');
     });
 
 test('the edit dialog says when an edit stops a watch', async () => {
@@ -631,7 +694,8 @@ test('the edit dialog says when an edit stops a watch', async () => {
   assert.deepEqual(note(), []);
   type(pfp, url, '/posts?tags=a+order:score');
   assert.deepEqual(note(), ['Updating stops watching it for new posts: ' +
-      'Only the newest-first order can be watched.']);
+      'Only the newest-first order can be watched. To watch its new posts, ' +
+      'save this search without order:score.']);
   type(pfp, url, '/posts?tags=a+b');
   assert.deepEqual(note(), [], 'still watchable');
   type(pfp, url, '/posts?tags=a+random:5');

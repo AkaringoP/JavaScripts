@@ -5,7 +5,9 @@
  * - a module's top level touches no page object (only main.ts runs code:
  *   in the bundle every other module's top level runs before it);
  * - no innerHTML, and no @ts-nocheck;
- * - fetch only where the script's two same-origin requests live.
+ * - fetch only where the script's two same-origin requests live;
+ * - the userscript manager's APIs (GM_*, the '$' module) only in
+ *   features/sync/, the one place that leaves Danbooru (feature E).
  */
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -129,6 +131,8 @@ test('only main.ts runs code that touches the page at its top level', () => {
           !(ts.isPropertyAccessExpression(node.parent) &&
             node.parent.name === node) &&
           !ts.isPropertyAssignment(node.parent) &&
+          // A member of a type (`history?: unknown`) is no code.
+          !ts.isPropertySignature(node.parent) &&
           !ts.isTypeReferenceNode(node.parent)) {
         const {line} = source.getLineAndCharacterOfPosition(node.getStart());
         touches.push(`${file}:${line + 1} ${node.text}`);
@@ -211,4 +215,40 @@ test('fetch only in the modules that make the two requests', () => {
       []);
   assert.deepEqual([...FETCH_ALLOWED].filter((file) => !found.has(file)), [],
       'an allowed module that no longer fetches comes off the list');
+});
+
+/** Where the manager's APIs may be used (feature E, E.1). */
+const GM_ALLOWED = 'features/sync/';
+
+/**
+ * @param {!ts.SourceFile} source
+ * @return {!Array<string>} What in it is the manager's: imports from '$'
+ *     and GM_* / GM / unsafeWindow names.
+ */
+function managerUses(source) {
+  const found = [];
+  for (const node of source.statements) {
+    if (ts.isImportDeclaration(node) &&
+        ts.isStringLiteral(node.moduleSpecifier) &&
+        node.moduleSpecifier.text === '$') {
+      found.push("import from '$'");
+    }
+  }
+  for (const {text} of identifiers(source)) {
+    if (/^GM_|^GM$|^unsafeWindow$/.test(text)) found.push(text);
+  }
+  return found;
+}
+
+test('the manager\'s APIs only in features/sync/', () => {
+  const sample = ts.createSourceFile('sample.ts',
+      "import {GM_getValue} from '$';\nGM_xmlhttpRequest({});\n" +
+      'unsafeWindow.x = GM.info;\n', ts.ScriptTarget.Latest, true);
+  assert.deepEqual([...new Set(managerUses(sample))].sort(),
+      ["import from '$'", 'GM', 'GM_getValue', 'GM_xmlhttpRequest',
+        'unsafeWindow'].sort(), 'the check finds each kind');
+  const outside = files.filter((file) => !file.startsWith(GM_ALLOWED))
+      .flatMap((file) => managerUses(parsed.get(file))
+          .map((use) => `${file}: ${use}`));
+  assert.deepEqual(outside, []);
 });

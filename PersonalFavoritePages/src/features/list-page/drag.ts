@@ -3,7 +3,9 @@
 import {SWIPE_START_PX} from '../../config';
 import {makeElement, prefersReducedMotion} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
-import {pageOffset, tableRows} from './state';
+import {moveRequest} from './move';
+import type {MoveRequest} from './move';
+import {tableRows} from './state';
 import type {ListState} from './state';
 
 /** Distance from the viewport edge that scrolls the page while dragging. */
@@ -47,12 +49,12 @@ export interface RowDrag {
 
 /**
  * @param state
- * @param commit Saves a move (positions across all list pages).
+ * @param commit Saves a move, named by ids.
  * @return The pointer drag of the list's rows.
  */
 export function createRowDrag(
   state: ListState,
-  commit: (from: number, to: number) => Promise<boolean>,
+  commit: (request: MoveRequest) => Promise<boolean>,
 ): RowDrag {
   /** Row drag in progress; null when none. */
   let move: Move | null = null;
@@ -186,7 +188,11 @@ export function createRowDrag(
     const table = state.content.querySelector('table');
     if (table) table.classList.remove('pfp-table-sorting');
     for (const {row} of move.slots) row.style.transform = '';
-    move.row.classList.remove('pfp-row-dragging', 'pfp-row-settling');
+    move.row.classList.remove(
+      'pfp-row-dragging',
+      'pfp-row-settling',
+      'pfp-row-lifted',
+    );
     if (move.to !== move.from && move.row.isConnected) {
       const rows = move.slots.map(({row}) => row);
       rows.splice(move.from, 1);
@@ -227,11 +233,24 @@ export function createRowDrag(
         const {pointerId, y} = hold!;
         endHold();
         startDrag(row, handle, pointerId, y);
+        if (move && move.row === row) signalLift(row);
       }, DRAG_HOLD_MS),
     };
     document.addEventListener('pointermove', onHoldMove);
     document.addEventListener('pointerup', endHold);
     document.addEventListener('pointercancel', endHold);
+  }
+
+  /**
+   * Tells the finger the row it rests on now moves: the row pops and is
+   * ringed until let go (pfp-row-lifted in styles.css), and phones that
+   * can buzz once, as the navbar's quick save does (user request,
+   * 2026-12-04: nothing showed when the wait was over).
+   * @param row
+   */
+  function signalLift(row: HTMLElement) {
+    row.classList.add('pfp-row-lifted');
+    if (navigator.vibrate) navigator.vibrate(30);
   }
 
   /** A finger that wanders off ≡ before the row lifts is scrolling. */
@@ -341,11 +360,13 @@ export function createRowDrag(
   function onDragEnd(event: PointerEvent) {
     if (!isDragEvent(event)) return;
     releasePointer();
-    const {from, to} = move!;
-    const offset = pageOffset(state);
+    const {from, to, slots} = move!;
+    // The rows as the user saw them: the list may have been read again
+    // while this one was lifted (no redraw meanwhile).
+    const ids = slots.map(slot => slot.row.dataset.id!);
     settleMove(move!, () => {
       move = null;
-      if (from !== to) void commit(offset + from, offset + to);
+      if (from !== to) void commit(moveRequest(ids, from, to));
     });
   }
 

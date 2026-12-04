@@ -39,7 +39,8 @@ function type(pfp, field, value) {
 }
 
 function toastText(pfp) {
-  const toast = pfp.$('#pfp-toast');
+  // The words alone, without a button such as Undo.
+  const toast = pfp.$('#pfp-toast .pfp-toast-text');
   return toast ? toast.textContent : null;
 }
 
@@ -91,6 +92,64 @@ test('Shift+B opens the dialog with the tab title and the URL', async () => {
   assert.equal(dialogButton(pfp, 'Remove'), null);
 });
 
+test('Shift+B and Shift+L give way where Danbooru has them', async () => {
+  // The upload page's Dock to Bottom and Dock to Left links
+  // (upload_post_component.html.erb, danbooru/danbooru 03c4210; final
+  // review R24): Danbooru clicks them whatever the script does.
+  const docks = '<div class="popup-menu"><ul class="popup-menu-content">' +
+    '<li><a href="#" id="dock-right-link" data-shortcut="shift+r">' +
+    'Dock to Right</a></li>' +
+    '<li><a href="#" id="dock-bottom-link" data-shortcut="shift+b">' +
+    'Dock to Bottom</a></li>' +
+    '<li><a href="#" id="dock-left-link" data-shortcut="shift+l">' +
+    'Dock to Left</a></li></ul></div>';
+  const pfp = await ready({
+    url: `${SITE}/uploads/1`,
+    body: danbooruBody(docks),
+  });
+  for (const code of ['KeyB', 'KeyL']) {
+    const event = press(pfp, code, {shiftKey: true});
+    assert.equal(event.defaultPrevented, false, code);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-popover'), null);
+  // The navbar buttons still work there.
+  pfp.$(SAVE_BUTTON).click();
+  await waitFor(() => pfp.$('#pfp-dialog') !== null);
+});
+
+test('the keys wait while a modal window of Danbooru\'s is open', async () => {
+  // The `?` key's shortcuts window is a jQuery UI modal: it takes the
+  // focus back from anything outside it (jquery-ui 1.14.2 dialog.js,
+  // _allowInteraction), so a window of ours over it could not be typed in
+  // (shortcuts.js, danbooru/danbooru 03c4210; final review R31).
+  const pfp = await ready({
+    body: danbooruBody('<div class="ui-dialog ui-widget ui-front" ' +
+      'role="dialog"><div>Keyboard Shortcuts</div></div>' +
+      '<div class="ui-widget-overlay ui-front"></div>'),
+  });
+  for (const code of ['KeyB', 'KeyL']) {
+    assert.equal(press(pfp, code, {shiftKey: true}).defaultPrevented, false,
+        code);
+  }
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.equal(pfp.$('.pfp-popover'), null);
+  pfp.$('.ui-widget-overlay').remove();
+  await openByKey(pfp);
+});
+
+test('a data-shortcut holding several keys counts each', async () => {
+  const pfp = await ready({
+    body: danbooruBody(
+        '<a href="#" id="x" data-shortcut="shift+x shift+l">X</a>'),
+  });
+  assert.equal(press(pfp, 'KeyL', {shiftKey: true}).defaultPrevented,
+      false);
+  await openByKey(pfp);
+});
+
 test('Save stores the sanitised URL, title and memo, and says so',
     async () => {
       const pfp = await ready({url: `${PAGE_URL}&api_key=secret&z=1`});
@@ -140,11 +199,14 @@ test('Remove leaves a tombstone and the button goes back to unsaved',
       const indexedDB = await seededDatabase([
         {url: PAGE_URL, title: 'Old title'},
       ]);
-      const pfp = await ready({indexedDB});
+      const pfp = await ready({indexedDB, confirm: true});
       await waitFor(() => isSaved(pfp));
       await openByKey(pfp);
       dialogButton(pfp, 'Remove').click();
       await waitFor(() => pfp.$('#pfp-dialog') === null && !isSaved(pfp));
+      // Asked as every single removal is (final review R41).
+      assert.deepEqual(pfp.dialogs, [{type: 'confirm',
+        message: 'Remove "Old title" from Favorite Pages?'}]);
       const records = await storedRecords(pfp);
       assert.equal(records.length, 1);
       assert.equal(records[0].id, 'seed-0000');
@@ -152,6 +214,17 @@ test('Remove leaves a tombstone and the button goes back to unsaved',
       assert.equal(toastText(pfp), 'Removed from Favorite Pages.');
       assert.equal(pfp.$(SAVE_BUTTON).title,
           'Save this page to Favorite Pages');
+
+      // Undo brings it back as it was, and the button with it.
+      const undo = pfp.$('#pfp-toast .pfp-toast-action');
+      assert.equal(undo.textContent, 'Undo');
+      undo.click();
+      await waitFor(() => isSaved(pfp));
+      assert.equal(toastText(pfp), 'Back in Favorite Pages.');
+      const [back] = await storedRecords(pfp);
+      assert.equal(back.id, 'seed-0000');
+      assert.equal(back.title, 'Old title');
+      assert.equal(back.deletedAt, null);
     });
 
 test('title and memo are limited to 300 and 1,000 characters', async () => {
@@ -292,6 +365,29 @@ test('a single mouse click opens the dialog once the wait is over',
       assert.deepEqual(await storedRecords(pfp), []);
     });
 
+test('a slow double click leaves the dialog it opened open', async () => {
+  // The second click lands on the backdrop of the dialog the first one
+  // opened (final review R21): it does not close it.
+  const pfp = await ready();
+  const button = pfp.$(SAVE_BUTTON);
+  pointer(pfp, 'pointerdown', button, {pointerType: 'mouse'});
+  click(pfp, button, 1);
+  await waitFor(() => pfp.$('#pfp-dialog') !== null);
+  const backdrop = () => {
+    const overlay = pfp.$('#pfp-dialog');
+    pointer(pfp, 'pointerdown', overlay, {pointerType: 'mouse'});
+    click(pfp, overlay, 2);
+  };
+  backdrop();
+  assert.notEqual(pfp.$('#pfp-dialog'), null);
+  // Later, a press on the backdrop closes it as before.
+  await new Promise((resolve) =>
+    setTimeout(resolve, pfp.probe('BACKDROP_GRACE_MS')));
+  backdrop();
+  assert.equal(pfp.$('#pfp-dialog'), null);
+  assert.deepEqual(await storedRecords(pfp), []);
+});
+
 test('a long touch on a phone saves without the dialog', async () => {
   const pfp = await ready({phone: true});
   const button = pfp.$(SAVE_BUTTON);
@@ -330,11 +426,13 @@ test('keys pressed in the open dialog do not reach the page', async () => {
   const form = pfp.$('#pfp-dialog form');
   press(pfp, 'KeyB', {shiftKey: true, target: form});
   press(pfp, 'KeyL', {shiftKey: true, target: form});
-  // Same keys aimed at the page itself are ignored while the dialog is up.
+  // Aimed at the page behind it, they do not reach it either (final
+  // review R44: a key meant for the memo could turn the page).
   press(pfp, 'KeyB', {shiftKey: true, target: pfp.document.body});
+  press(pfp, 'KeyD', {target: pfp.document.body});
   assert.equal(pfp.$$('.pfp-overlay').length, 1);
   assert.equal(pfp.$$('#pfp-dialog').length, 1);
-  assert.equal(reached, 1);
+  assert.equal(reached, 0);
 });
 
 test('the button re-reads storage after a bfcache restore', async () => {

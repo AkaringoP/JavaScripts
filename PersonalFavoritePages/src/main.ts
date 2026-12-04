@@ -3,6 +3,7 @@
 // (phase 2, T2.6): document-start work first, then the lifecycle hooks,
 // then init once the document is parsed.
 import {
+  BACKDROP_GRACE_MS,
   DEFAULT_SETTINGS,
   LIST_PATH,
   REJECT_MESSAGES,
@@ -35,7 +36,13 @@ import {countJsonValues, parseImport} from './features/import/parse';
 import {planAdd, planSync} from './features/import/plan';
 import {initListPage} from './features/list-page';
 import {listPageHref, pageNumberFromUrl} from './features/list-page/address';
-import {movePage, sortOrderBetween} from './features/list-page/move';
+import {
+  movePage,
+  moveRequest,
+  placeMove,
+  planMove,
+  sortOrderBetween,
+} from './features/list-page/move';
 import {titleBeforeList} from './features/list-page/title';
 import {closePopover} from './features/popover';
 import {closeSaveDialog, makeField} from './features/save-dialog';
@@ -52,7 +59,7 @@ import {
   knownCategories,
   lookUpCategories,
 } from './features/tag-memo/memo-index';
-import {fetchAliases} from './features/wiki-alias';
+import {fetchAliases, wikiPageUrl} from './features/wiki-alias';
 import {updateAliasedWiki} from './integrations/alias';
 import {checkCurrentPage} from './integrations/current-page';
 import {loadSettings, onGlobalKeydown} from './integrations/hotkeys';
@@ -69,8 +76,8 @@ import {
   withLatest,
 } from './model/latest';
 import {filterPages, sortPages, typeOfUrl} from './model/order';
-import {clampMemo, suggestTitle} from './model/title';
-import {classify, sanitizeUrl} from './model/url';
+import {clampMemo, cleanText, suggestTitle} from './model/title';
+import {classify, routedPath, sanitizeUrl} from './model/url';
 import {getCurrentUser} from './model/user';
 import {
   hasNewItems,
@@ -80,7 +87,12 @@ import {
 } from './model/page-state';
 import {describeStatus} from './model/status';
 import {targetOf, wikiTagOf} from './model/target';
-import {requestToPromise, withStore} from './storage/db';
+import {
+  openDB,
+  pageWriteListeners,
+  requestToPromise,
+  withStore,
+} from './storage/db';
 import {checkPageStates} from './features/page-status';
 import {checkWatches, readOnVisit, startWatching} from './features/watch-check';
 import {
@@ -102,14 +114,15 @@ import {
   countPages,
   deletePage,
   deletePages,
+  removePages,
+  restorePages,
   findSavedPage,
   getPageByUrl,
   listAllRecords,
   listPagesAt,
   listPages,
   purgeTombstones,
-  renumberAll,
-  reorderPage,
+  reorderPages,
   savePage,
   setPagePinned,
   unwatchPage,
@@ -118,13 +131,65 @@ import {
 } from './storage/pages';
 import {
   claimDailyCheck,
+  claimSync,
+  finishSync,
   getSettings,
   readSettings,
+  readSyncState,
+  renewSyncClaim,
+  isSyncHintDismissed,
+  dismissSyncHint,
   restoreDailyCheckTime,
   saveSettings,
 } from './storage/settings';
 import {ensureStyles, isHtmlDocument, makeElement} from './ui/dom';
 import {hideToast} from './ui/toast';
+import {
+  SyncFileError,
+  dataFileName,
+  unseal,
+  seal,
+  sealedKeyId,
+} from './features/sync/cipher';
+import {
+  forgetConnection,
+  isSyncAllowed,
+  isTokenShaped,
+  readConnection,
+  saveConnection,
+  tombstoneTtl,
+} from './features/sync/connection';
+import {GitHubError, failureOf} from './features/sync/github';
+import {
+  connectAccount,
+  expiryOf,
+  readGitHubUser,
+} from './features/sync/connect';
+import {requestDeviceCode, waitForToken} from './features/sync/device-flow';
+import {syncErrorText, tokenExpiryText} from './features/sync/messages';
+import {openSyncDialog} from './features/sync/onboarding';
+import {startAfreshFor, turnOffSync} from './features/sync/actions';
+import {openTurnOffDialog, outcomeText} from './features/sync/settings-section';
+import {isSyncDue, startSync, syncAccount} from './features/sync/run';
+import {
+  checkKey,
+  findKey,
+  forgetLocalKey,
+  readLocalKey,
+  locateDataGist,
+  saveLocalKey,
+  setUpKey,
+  startAfresh,
+} from './features/sync/key';
+import {
+  createGist,
+  deleteGist,
+  findGistsWithFile,
+  gistFileStore,
+  isOwnSecret,
+  readGist,
+  writeGistFiles,
+} from './features/sync/gist';
 
 // The script runs at document-start (boot/document-start.ts); everything
 // else waits for the parsed document.
@@ -157,6 +222,7 @@ function init(): void {
   void updateAliasedWiki(user);
   const here = checkCurrentPage();
   if (here.ok) void readOnVisit(user, here.url);
+  startSync(user);
 }
 
 // Close overlays before the page goes into the bfcache, and re-read saved
@@ -169,9 +235,53 @@ window.addEventListener('pageshow', event => {
 });
 
 // Test builds only (vite build --mode test): the names the tests reach
-// (test/harness.mjs). A production build drops this branch and debug.ts.
+// (test/harness.mjs). A production build drops this branch and the hook.
 if (import.meta.env.MODE === 'test') {
   exposeForTests({
+    startAfreshFor,
+    turnOffSync,
+    openTurnOffDialog,
+    outcomeText,
+    connectAccount,
+    expiryOf,
+    readGitHubUser,
+    requestDeviceCode,
+    waitForToken,
+    syncErrorText,
+    tokenExpiryText,
+    openSyncDialog,
+    isTokenShaped,
+    isSyncHintDismissed,
+    dismissSyncHint,
+    GitHubError,
+    SyncFileError,
+    forgetConnection,
+    isSyncDue,
+    readConnection,
+    saveConnection,
+    startSync,
+    tombstoneTtl,
+    syncAccount,
+    checkKey,
+    createGist,
+    dataFileName,
+    findKey,
+    forgetLocalKey,
+    unseal,
+    readLocalKey,
+    locateDataGist,
+    saveLocalKey,
+    seal,
+    sealedKeyId,
+    setUpKey,
+    startAfresh,
+    deleteGist,
+    failureOf,
+    findGistsWithFile,
+    gistFileStore,
+    readGist,
+    writeGistFiles,
+    BACKDROP_GRACE_MS,
     DEFAULT_SETTINGS,
     LIST_PATH,
     REJECT_MESSAGES,
@@ -189,21 +299,34 @@ if (import.meta.env.MODE === 'test') {
     claimTopicCheck,
     claimWatchCheck,
     clampMemo,
+    cleanText,
     classify,
     countJsonValues,
     countPages,
     deletePage,
     deletePages,
+    removePages,
+    restorePages,
     describeStatus,
     exportData,
     exportFileName,
     fetchAliases,
+    wikiPageUrl,
     fetchArtistNames,
     fetchTagCategories,
     filterPages,
     flagLabel,
     findSavedPage,
     getCurrentUser,
+    claimSync,
+    finishSync,
+    readSyncState,
+    renewSyncClaim,
+    isSyncAllowed,
+    isOwnSecret,
+    openDB,
+    pageWriteListeners,
+    stateRefreshers,
     getPageByUrl,
     getSettings,
     hasNewItems,
@@ -226,6 +349,9 @@ if (import.meta.env.MODE === 'test') {
     markWatchSeen,
     matchMemos,
     movePage,
+    moveRequest,
+    placeMove,
+    planMove,
     newItemsUrl,
     notifyPagesChanged,
     openableUrl,
@@ -243,10 +369,10 @@ if (import.meta.env.MODE === 'test') {
     recordUnreadTopics,
     recordWatchCheck,
     recordWatchVisit,
-    renumberAll,
-    reorderPage,
+    reorderPages,
     requestToPromise,
     restoreDailyCheckTime,
+    routedPath,
     sanitizeUrl,
     savePage,
     searchedTag,

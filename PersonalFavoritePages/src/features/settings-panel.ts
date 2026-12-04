@@ -4,12 +4,20 @@
 // is put back and a toast says why.
 import {LOG_PREFIX, PAGE_SIZES} from '../config';
 import type {PageSize, Settings} from '../config';
+import {getCurrentUser} from '../model/user';
 import {app, notifyPagesChanged} from '../registry';
 import {saveSettings} from '../storage/settings';
 import {describeError, makeElement} from '../ui/dom';
 import {showToast} from '../ui/toast';
+import {makeSyncSection} from './sync/settings-section';
 
-type Switch = 'showMemoBand' | 'showTagFlags' | 'quickSave' | 'openLatest';
+type Switch =
+  | 'showMemoBand'
+  | 'showTagFlags'
+  | 'quickSave'
+  | 'openLatest'
+  | 'newFirst'
+  | 'confirmRemove';
 
 /** The switches, in the order shown, with what each one does. */
 const SWITCHES: ReadonlyArray<{key: Switch; name: string; note: string}> = [
@@ -39,6 +47,18 @@ const SWITCHES: ReadonlyArray<{key: Switch; name: string; note: string}> = [
     note:
       'Forum topics are saved to open at their newest page, and reports ' +
       "at their latest date. The save dialog's box can still change it.",
+  },
+  {
+    key: 'newFirst',
+    name: 'NEW pages first in the panel',
+    note:
+      'Pages marked NEW are listed again at the top of the quick panel, ' +
+      'under New. Off, they stay in their place with the label.',
+  },
+  {
+    key: 'confirmRemove',
+    name: 'Ask before removing a page',
+    note: 'Removing one saved page asks first. Removing several always asks.',
   },
 ];
 
@@ -89,8 +109,15 @@ function settingRow(
   );
 }
 
-/** @return The Settings tab's content. */
-export function makeSettingsPanel(): HTMLElement {
+/**
+ * @param options For the sync row (makeSyncSection): `back` reopens
+ *     Help & Settings, `focusSync` focuses the row.
+ * @return The Settings tab's content.
+ */
+export function makeSettingsPanel({
+  back,
+  focusSync = false,
+}: {back?: () => void; focusSync?: boolean} = {}): HTMLElement {
   const switches = SWITCHES.map(({key, name, note}) => {
     const box = makeElement('input', {
       type: 'checkbox',
@@ -119,6 +146,7 @@ export function makeSettingsPanel(): HTMLElement {
     ),
   );
   rows.value = String(app.settings.pageSize);
+  const user = getCurrentUser();
   return makeElement('div', {className: 'pfp-settings'}, [
     ...switches,
     settingRow(
@@ -126,6 +154,7 @@ export function makeSettingsPanel(): HTMLElement {
       'How many saved pages each page of this list shows.',
       rows,
     ),
+    ...(user ? [makeSyncSection(user, {back, focus: focusSync})] : []),
     makeElement('p', {
       className: 'pfp-settings-footer',
       text: 'Changes are saved at once, in this browser.',

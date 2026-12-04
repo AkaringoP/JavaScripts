@@ -109,11 +109,11 @@ test('rows show what the checks found, dimmed or struck through',
           'today\'s checks are done');
     });
 
-test('"Stale only" shows only what needs a look, and stops moves',
+test('the Stale filter shows only what needs a look, and stops moves',
     async () => {
       const pfp = await openList(await database());
       const box = pfp.$('#pfp-stale-only');
-      assert.equal(pfp.$('.pfp-stale-count').textContent, '(5)');
+      assert.equal(pfp.$('.pfp-stale-count').textContent, '5');
       assert.ok(pfp.$$('.pfp-col-handle').length > 0);
       box.checked = true;
       box.dispatchEvent(new pfp.window.Event('change', {bubbles: true}));

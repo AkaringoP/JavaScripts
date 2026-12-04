@@ -156,20 +156,20 @@ test('a page the switch does not apply to keeps what it has', async () => {
   pfp.close();
 });
 
-test('exports always write the switch', () => {
+test('a Backup always writes the switch; a Share has none', () => {
   const pfp = loadScript({url: `${SITE}/static/blank`});
   const record = (n, fields) => ({
     id: `id-${n}`, userId: 1, url: `${SITE}/wiki_pages/tag_${n}`,
     title: `T${n}`, memo: '', type: 'wiki', sortOrder: n, pinned: false,
     createdAt: BASE_TIME, updatedAt: BASE_TIME, deletedAt: null, ...fields,
   });
-  for (const kind of ['sync', 'share']) {
-    const data = plain(pfp.probe('exportData')(ME,
-        [record(1, {}), record(2, {tagMemo: false})],
-        {kind, includeMemos: true}));
-    assert.deepEqual(data.pages.map((page) => page.tagMemo), [true, false],
-        kind);
-  }
+  const data = (kind) => plain(pfp.probe('exportData')(ME,
+      [record(1, {}), record(2, {tagMemo: false})],
+      {kind, includeMemos: true}));
+  assert.deepEqual(data('sync').pages.map((page) => page.tagMemo),
+      [true, false]);
+  assert.deepEqual(data('share').pages.map((page) => 'tagMemo' in page),
+      [false, false]);
   pfp.close();
 });
 
@@ -239,12 +239,12 @@ test('Sync: a file without the field keeps this device\'s switch',
 
 test('Sync: the same page saved on two devices keeps the newer switch',
     async () => {
-      // Different ids, same URL: merged under the id saved first.
+      // Different ids, same URL: the record changed last stays.
       const {record, records} = await syncOver({tagMemo: false},
           [entry({id: 'page-0002', createdAt: BASE_TIME + 1,
             updatedAt: BASE_TIME + 5, memo: 'from the file'})]);
       assert.equal(records.length, 1);
-      assert.equal(record.id, 'page-0001');
+      assert.equal(record.id, 'page-0002');
       assert.equal(record.memo, 'from the file');
       assert.equal(record.tagMemo, false, 'the file has no field: kept');
     });

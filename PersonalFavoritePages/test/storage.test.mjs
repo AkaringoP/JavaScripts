@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
-import {SITE, loadScript, pageStateIds, plain, putPageState, seed,
+import {SITE, loadScript, pageStateIds, plain, putPageState, seed, settle,
   storedRecords} from './harness.mjs';
 
 const DB_NAME = 'PersonalFavoritePagesDB';
@@ -129,7 +129,75 @@ test('the 10,000th page fits, the next does not; edits still work',
       await assert.rejects(save({url: at('/posts/1'), title: 'Revived'}),
           /list full/, 'bringing back a removal needs room too');
       assert.equal((await records()).length, 10001);
+      // Undo needs room as well.
+      const removal = await pfp.probe('removePages')(1, [seeded[1].id]);
+      await save({url: at('/pools/2'), title: 'Took its place'});
+      await assert.rejects(pfp.probe('restorePages')(1, removal),
+          /list full/);
     });
+
+test('Undo puts removed pages back as they were, newer, so a sync takes ' +
+    'them back too', async () => {
+  const {pfp, records} = storage();
+  const seeded = await seed(pfp, [
+    {url: '/pools/1', title: 'Pinned', memo: 'note ', pinned: true},
+    {url: '/posts?tags=cat', title: 'Cats', watch: true},
+    {url: '/pools/3', title: 'Stays'},
+  ]);
+  await putPageState(pfp, [seeded[1].id], {watch: {seenId: 5, topId: 9}});
+  const removal = await pfp.probe('removePages')(1,
+      [seeded[0].id, seeded[1].id, seeded[1].id, 'no-such-id']);
+  assert.equal(removal.pages.length, 2);
+  const gone = await records();
+  assert.equal(gone[0].title, '/pools/1', 'the tombstone lost its title');
+  assert.equal(gone[0].deletedAt, removal.at);
+
+  assert.equal(await pfp.probe('restorePages')(1, removal), 2);
+  const back = await records();
+  for (const [i, record] of back.slice(0, 2).entries()) {
+    const {updatedAt, ...rest} = record;
+    const {updatedAt: before, ...was} = seeded[i];
+    assert.deepEqual(rest, was);
+    assert.ok(updatedAt > removal.at, 'newer than the removal');
+  }
+  // The watch is back, its starting point to be taken again.
+  assert.equal(back[1].watch, true);
+  const states = await pfp.probe('listPageStates')(1);
+  assert.equal(states.get(seeded[1].id)?.watch ?? null, null);
+  // A second Undo finds nothing to put back.
+  assert.equal(await pfp.probe('restorePages')(1, removal), 0);
+});
+
+test('Undo leaves alone a page saved again, synced over, purged or of ' +
+    'another account', async () => {
+  const {pfp, save, update, records} = storage();
+  const seeded = await seed(pfp, [
+    {url: '/pools/1', title: 'Saved again'},
+    {url: '/pools/2', title: 'Synced over'},
+    {url: '/pools/3', title: 'Purged'},
+    {url: '/pools/4', title: 'Untouched'},
+  ]);
+  const removal = await pfp.probe('removePages')(1,
+      seeded.map((record) => record.id));
+  await save({url: at('/pools/1'), title: 'Anew'});
+  // As a sync's merge writes a newer tombstone from another device.
+  const tombstone = (await records())[1];
+  await pfp.probe('withStore')('pages', 'readwrite', (store) =>
+    pfp.probe('requestToPromise')(store.put(
+        {...tombstone, updatedAt: removal.at + 5, deletedAt: removal.at + 5})));
+  await pfp.probe('withStore')('pages', 'readwrite', (store) =>
+    pfp.probe('requestToPromise')(store.delete(seeded[2].id)));
+
+  assert.equal(await pfp.probe('restorePages')(2, removal), 0,
+      'another account puts back nothing');
+  assert.equal(await pfp.probe('restorePages')(1, removal), 1);
+  const after = await records();
+  assert.deepEqual(after.map((r) => [r.title, r.deletedAt === null]), [
+    ['Anew', true],
+    ['/pools/2', false],
+    ['Untouched', true],
+  ]);
+});
 
 test('editing changes the title, memo and address through the gate',
     async () => {
@@ -254,33 +322,27 @@ test('a pin goes to the end of the pinned pages, an unpin to the top of ' +
   assert.deepEqual(await records(), before, 'pinning a pinned page: no-op');
 });
 
-test('renumbering spaces the order out, pinned pages first', async () => {
-  const {pfp, records} = storage();
-  await seed(pfp, [
-    {url: '/pools/1', sortOrder: 5},
-    {url: '/pools/2', sortOrder: 6, pinned: true},
-    {url: '/pools/3', sortOrder: 5.5},
-    {url: '/pools/4', sortOrder: 1, deletedAt: 1},
-  ]);
-  pfp.window.Date.now = () => 1234;
-  await pfp.probe('renumberAll')(1);
-  const stored = await records();
-  assert.deepEqual(stored.map((r) => [r.url.slice(SITE.length), r.sortOrder]),
-      [['/pools/2', 0], ['/pools/4', 1], ['/pools/1', 1000],
-        ['/pools/3', 2000]], 'the removal keeps its place');
-  assert.ok(stored.filter((r) => r.deletedAt === null)
-      .every((r) => r.updatedAt === 1234), 'moves win a later Sync');
-});
-
-test('a move stores the new place', async () => {
-  const {pfp, records} = storage();
-  await seed(pfp, [{url: '/pools/1'}, {url: '/pools/2'}]);
-  const moved = await pfp.probe('reorderPage')(1, 'seed-0000', 1500);
-  assert.equal(moved.sortOrder, 1500);
-  assert.deepEqual(urls(await records()), ['/pools/2', '/pools/1']);
-  await assert.rejects(pfp.probe('reorderPage')(2, 'seed-0000', 0),
-      /page not found/);
-});
+test('new places are stored together, and only for pages that move',
+    async () => {
+      const {pfp, records} = storage();
+      await seed(pfp, [{url: '/pools/1'}, {url: '/pools/2'},
+        {url: '/pools/3', updatedAt: 1}]);
+      pfp.window.Date.now = () => 1234;
+      const [, , third] = await records();
+      await pfp.probe('reorderPages')(1,
+          [['seed-0000', 1500], ['seed-0002', third.sortOrder]]);
+      const stored = await records();
+      assert.deepEqual(urls(stored), ['/pools/2', '/pools/1', '/pools/3']);
+      assert.deepEqual(stored.map((r) => r.updatedAt === 1234),
+          [false, true, false], 'a page left in its place is not stamped');
+      // All or none: one page that is not the account's stops the rest.
+      await assert.rejects(pfp.probe('reorderPages')(1,
+          [['seed-0001', 9000], ['no-such-page', 0]]), /page not found/);
+      await assert.rejects(pfp.probe('reorderPages')(2, [['seed-0000', 0]]),
+          /page not found/);
+      assert.deepEqual(urls(await records()),
+          ['/pools/2', '/pools/1', '/pools/3']);
+    });
 
 test('a failing transaction leaves nothing behind', async () => {
   const {pfp, records} = storage();
@@ -337,26 +399,31 @@ test('settings: only known fields are kept, damage falls back',
   const defaults = plain(pfp.probe('DEFAULT_SETTINGS'));
   assert.deepEqual(defaults, {defaultSort: 'custom',
     defaultSortDir: 'desc', showMemoBand: true, showTagFlags: true,
-    quickSave: true, openLatest: true, pageSize: 20},
+    quickSave: true, openLatest: true, newFirst: true, confirmRemove: true,
+    pageSize: 20},
   'every switch on, 20 rows');
   for (const damaged of [null, [], 'x', {defaultSort: 'nope',
     defaultSortDir: 'up', showMemoBand: 'no', showTagFlags: 1,
-    quickSave: null, openLatest: 'yes', pageSize: 30,
-    hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
+    quickSave: null, openLatest: 'yes', newFirst: 0, confirmRemove: 'no',
+    pageSize: 30, hotkeySave: {code: 'KeyX', shiftKey: false}}]) {
     assert.deepEqual(read(damaged), defaults);
   }
   assert.deepEqual(read({defaultSort: 'title', defaultSortDir: 'desc',
     showMemoBand: false, showTagFlags: false, quickSave: false,
-    openLatest: false, pageSize: 100}), {defaultSort: 'title',
+    openLatest: false, newFirst: false, confirmRemove: false,
+    pageSize: 100}), {defaultSort: 'title',
     defaultSortDir: 'desc', showMemoBand: false, showTagFlags: false,
-    quickSave: false, openLatest: false, pageSize: 100});
+    quickSave: false, openLatest: false, newFirst: false,
+    confirmRemove: false, pageSize: 100});
   await pfp.probe('saveSettings')({defaultSort: 'type'});
   await pfp.probe('saveSettings')({showMemoBand: false});
   await pfp.probe('saveSettings')({defaultSortDir: 'desc', extra: 1});
   await pfp.probe('saveSettings')({pageSize: 50, quickSave: false});
+  await pfp.probe('saveSettings')({confirmRemove: false});
   const other = storage({indexedDB}).pfp;
   const expected = {...defaults, defaultSort: 'type', defaultSortDir: 'desc',
-    showMemoBand: false, pageSize: 50, quickSave: false};
+    showMemoBand: false, pageSize: 50, quickSave: false,
+    confirmRemove: false};
   assert.deepEqual(plain(await other.probe('getSettings')()), expected);
   const row = await pfp.probe('withStore')('settings', 'readonly',
       (store) => pfp.probe('requestToPromise')(store.get('global')));
@@ -660,4 +727,113 @@ test('page states are read per account, damage left out', async () => {
   assert.deepEqual(states.get('a').check, {checkedAt: 1, banned: true});
   assert.equal(states.get('c').check, undefined, 'a check with no time');
   assert.deepEqual(states.get('d').check, {checkedAt: 3});
+});
+
+test('only a write to the pages store says the list changed', async () => {
+  // Final review R40: a state recorded in a transaction that only reads
+  // the pages, or a save that changes nothing, cost a sync's look at the
+  // whole list.
+  const {pfp, save, update, remove} = storage();
+  const [page] = await seed(pfp, [{url: '/posts?tags=a', watch: true}]);
+  let told = 0;
+  const listener = () => told++;
+  pfp.probe('pageWriteListeners').add(listener);
+  const now = Date.now();
+  await pfp.probe('recordChecks')(1,
+      [{id: page.id, url: page.url, check: {checkedAt: now}}]);
+  await pfp.probe('claimWatchCheck')(1, [page], now, 0);
+  await pfp.probe('recordWatchCheck')(1, page, 5);
+  await update(page.id, {title: page.title});
+  await save({url: page.url, title: page.title});
+  assert.equal(told, 0, 'nothing in the list changed');
+  await update(page.id, {title: 'Changed'});
+  assert.equal(told, 1);
+  await save({url: at('/pools/1'), title: 'Pool'});
+  assert.equal(told, 2);
+  await remove([page.id]);
+  assert.equal(told, 3);
+  await remove([page.id]);
+  assert.equal(told, 3, 'removed already');
+  pfp.probe('pageWriteListeners').delete(listener);
+});
+
+test('a store object that drops what is defined on it counts every ' +
+    'transaction on the pages as a write (P14)', async () => {
+  const {pfp, save} = storage({before: (window) => {
+    const define = window.Object.defineProperty;
+    // As a sandbox might: no error, nothing kept.
+    window.Object.defineProperty = (target, name, descriptor) =>
+      typeof target.openCursor === 'function' && name === 'put' ?
+        target : define(target, name, descriptor);
+  }});
+  let told = 0;
+  pfp.probe('pageWriteListeners').add(() => told++);
+  await save({url: at('/pools/1'), title: 'Pool'});
+  assert.equal(told, 1);
+});
+
+test('a removal of many pages takes each, once', async () => {
+  const {pfp, remove, records} = storage();
+  const seeded = await seed(pfp, [
+    ...Array.from({length: 300}, (_, i) =>
+      ({url: `/posts/${i + 1}`, watch: i < 3})),
+    {url: '/pools/1', userId: 2},
+  ]);
+  await pfp.probe('watchPage')(1, seeded[3], 7);
+  const ids = seeded.map((page) => page.id);
+  assert.equal(await remove([...ids, ...ids, 'no-such-id']), 300);
+  const stored = await records();
+  assert.equal(stored.filter((record) => record.deletedAt).length, 300);
+  assert.ok(stored.every((record) => record.memo === '' && !record.watch));
+  assert.deepEqual(await pageStateIds(pfp), []);
+  assert.equal((await storedRecords(pfp, 2))[0].deletedAt, null);
+});
+
+test('the NEW dot reads only the pages that may show NEW', async () => {
+  // Final review R34: the dot read every page's state on every page.
+  const {pfp, remove} = storage();
+  const [search, topic, plainPage, other] = await seed(pfp, [
+    {url: '/posts?tags=a', watch: true},
+    {url: '/forum_topics/7'},
+    {url: '/pools/1'},
+    {url: '/posts?tags=b', watch: true},
+  ]);
+  // States from before the list existed: the first read makes it.
+  await putPageState(pfp, [search.id], {watch: {seenId: 5, topId: 9}});
+  await putPageState(pfp, [plainPage.id], {check: {checkedAt: 1}});
+  const news = async () => plain(await pfp.probe('listNewItemPages')(1));
+  const list = async () => plain((await pfp.probe('withStore')('settings',
+      'readonly', (store) => pfp.probe('requestToPromise')(
+          store.get('newItemIds:1'))))?.value);
+  assert.deepEqual(await news(), [search.id]);
+  assert.deepEqual(await list(), [search.id]);
+
+  // A check, an unread topic: noted as they are written.
+  await pfp.probe('recordWatchCheck')(1, other, 3);
+  await pfp.probe('recordWatchCheck')(1, other, 4);
+  await pfp.probe('recordUnreadTopics')(1, [{...topic, topic: 7}],
+      new Set([7]));
+  assert.deepEqual((await news()).sort(), [search.id, other.id, topic.id]
+      .sort());
+  // Seen: no longer listed.
+  await pfp.probe('markWatchSeen')(1, search);
+  assert.deepEqual((await news()).sort(), [other.id, topic.id].sort());
+  assert.deepEqual((await list()).sort(), [other.id, topic.id].sort());
+  // A page removed with its state: passed over, then dropped.
+  await remove([other.id]);
+  assert.deepEqual(await news(), [topic.id]);
+  await settle(20);
+  assert.deepEqual(await list(), [topic.id]);
+  // The same page saved under another id by a Sync takes its state on.
+  const file = JSON.stringify({schema_version: 1, exported_at: 1,
+    user_id: 1, user_name: 'tester', kind: 'sync', pages: [{
+      id: 'from-another-device', url: topic.url, title: 'Topic', memo: '',
+      sortOrder: 0, pinned: false, createdAt: 1, updatedAt: Date.now() + 1000,
+      deletedAt: null, watch: false, tagMemo: true,
+    }]});
+  const parsed = pfp.probe('parseImport')(file, {id: 1, name: 'tester'},
+      Date.now());
+  await pfp.probe('applyImport')({id: 1, name: 'tester'}, parsed,
+      {includeMemos: true, skip: new Set()});
+  assert.deepEqual(await news(), ['from-another-device']);
 });

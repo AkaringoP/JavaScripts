@@ -13,6 +13,7 @@
 import {
   FORUM_TOPIC_PATTERN,
   LOG_PREFIX,
+  MEMO_MAX,
   TITLE_MAX,
   TITLE_SUFFIX_PATTERN,
 } from '../config';
@@ -31,8 +32,6 @@ const MESSAGE_MENU_BUTTON =
   'article.comment a.popup-menu-button';
 const MESSAGE_SAVE_LABEL = 'Save to Favorite Pages';
 const MESSAGE_EDIT_LABEL = 'Edit in Favorite Pages';
-/** Length of the message text put in a new entry's memo (Resolved 35). */
-const EXCERPT_MAX = 100;
 /** Block-level DText output, kept apart by a space in an excerpt. */
 const EXCERPT_BLOCKS =
   'p, div, li, tr, pre, h1, h2, h3, h4, h5, h6, details, summary';
@@ -110,8 +109,11 @@ function messageTitle(context: string, article: Element): string {
 }
 
 /**
- * The start of a message's own words, on one line: quotes of earlier
- * messages are left out and spoilers stay hidden (Resolved 35).
+ * A message's own words, on one line: quotes of earlier messages are left
+ * out and spoilers stay hidden (Resolved 35). As much as a memo holds;
+ * longer, it is cut and ends on "…", MEMO_MAX all told (user request,
+ * 2026-12-04; 100 characters before). Counted as the memo field counts,
+ * in UTF-16 units, so its counter never goes over.
  * @param article
  */
 function messageExcerpt(article: Element): string {
@@ -129,9 +131,14 @@ function messageExcerpt(article: Element): string {
   for (const block of copy.querySelectorAll(EXCERPT_BLOCKS)) {
     block.append(' ');
   }
-  const chars = Array.from(copy.textContent!.replace(/\s+/g, ' ').trim());
-  if (chars.length <= EXCERPT_MAX) return chars.join('');
-  return `${chars.slice(0, EXCERPT_MAX).join('').trimEnd()}…`;
+  const text = copy.textContent!.replace(/\s+/g, ' ').trim();
+  if (text.length <= MEMO_MAX) return text;
+  let cut = '';
+  for (const char of text) {
+    if (cut.length + char.length > MEMO_MAX - 1) break;
+    cut += char;
+  }
+  return `${cut.trimEnd()}…`;
 }
 
 /**

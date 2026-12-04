@@ -164,6 +164,33 @@ test('an artist Danbooru cannot name is left out, with a warning',
       pfp.close();
     });
 
+test('an artist Danbooru does not name is asked about once a day',
+    async () => {
+      // Final review R38: a deleted or hidden artist was asked about on
+      // every page with a tag box.
+      const indexedDB = await seededDatabase([
+        {url: '/artists/10', memo: 'artist page memo'},
+        {url: '/artists/11', memo: 'gone artist memo'},
+      ]);
+      const pfp = loadScript({
+        url: `${SITE}/static/blank`, indexedDB,
+        fetch: async () => jsonResponse([{id: 10, name: 'bkub'}]),
+      });
+      const build = async (now) => plain([...(await pfp.probe(
+          'buildMemoIndex')(1, now)).keys()]);
+      assert.deepEqual(await build(BASE_TIME), ['bkub']);
+      assert.deepEqual(pfp.requests.map((r) =>
+        new URL(r, SITE).searchParams.get('search[id]')), ['10,11']);
+      assert.deepEqual(await build(BASE_TIME + 1000), ['bkub']);
+      assert.equal(pfp.requests.length, 1, 'not asked again the same day');
+      assert.deepEqual(await build(BASE_TIME + 24 * 60 * 60 * 1000),
+          ['bkub']);
+      assert.deepEqual(pfp.requests.slice(1).map((r) =>
+        new URL(r, SITE).searchParams.get('search[id]')), ['11'],
+      'a day on, only the unnamed one');
+      pfp.close();
+    });
+
 test('categories: the page first, then artist pages, then the cache',
     () => {
       const pfp = loadScript({url: `${SITE}/static/blank`});

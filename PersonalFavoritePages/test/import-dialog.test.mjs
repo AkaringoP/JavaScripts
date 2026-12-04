@@ -130,7 +130,7 @@ test('pasted Sync text of the same account says it merges, and Apply ' +
     }),
   ]);
   await paste(pfp, text, previewed(pfp));
-  assert.match(preview(pfp), /Sync \/ Backup export of this account/);
+  assert.match(preview(pfp), /a Backup of this account/);
   assert.match(preview(pfp), /merged into this list/);
   assert.match(counts(pfp), /1 new · 1 updated/);
   assert.equal(apply(pfp).disabled, false);
@@ -149,18 +149,77 @@ test('pasted Sync text of the same account says it merges, and Apply ' +
   await waitFor(() => pfp.$$('.pfp-col-title a').length === 3);
 });
 
-test('a Sync preview lists what it would remove', async () => {
+test('a Sync preview lists every page it adds, changes and removes',
+    async () => {
+      // Anyone can write a file naming this account: what it does is
+      // shown page by page (final review R12).
+      const pfp = await openImport();
+      const added = Array.from({length: 22}, (_, i) => syncEntry(
+          `aaaaaaaa-${String(i).padStart(4, '0')}`, `/pools/${i + 1}`,
+          {title: `Pool ${i + 1}`}));
+      const text = exportText([
+        ...added,
+        // Moved, renamed, pinned and given a memo at once.
+        syncEntry('seed-0000', '/posts?tags=kitten', {
+          title: 'Kittens', memo: 'small', pinned: true, sortOrder: 0,
+          updatedAt: BASE_TIME + 5000,
+        }),
+        syncEntry('seed-0001', '/wiki_pages/help:home', {
+          title: 'Help home', sortOrder: 1000, deletedAt: BASE_TIME + 9000,
+          updatedAt: BASE_TIME + 9000,
+        }),
+      ]);
+      await paste(pfp, text, previewed(pfp));
+      assert.match(preview(pfp),
+          /It adds 22 saved pages:.*It changes 1 saved page:.*It removes 1 saved page:/s);
+      const lists = pfp.$$('.pfp-import-changes').map((list) =>
+        [...list.children].map((item) => [...item.children]
+            .map((line) => line.textContent)));
+      assert.equal(lists.length, 3);
+      assert.deepEqual(lists[0].slice(0, 2),
+          [['Pool 1', '/pools/1'], ['Pool 2', '/pools/2']]);
+      assert.equal(lists[0].length, 21, 'twenty, then a button for the rest');
+      // The rest can be seen too: a page past the twentieth could be one
+      // sent somewhere else (pre-release check P1).
+      const more = pfp.$('.pfp-import-changes .pfp-import-more button');
+      assert.equal(more.textContent, 'Show 2 more (2 not shown)');
+      more.focus();
+      more.click();
+      const all = [...pfp.$$('.pfp-import-changes')[0].children]
+          .map((item) => item.firstChild.textContent);
+      assert.equal(all.length, 22);
+      assert.deepEqual(all.slice(-2), ['Pool 21', 'Pool 22']);
+      assert.equal(pfp.$('.pfp-import-more'), null);
+      assert.deepEqual(lists[1], [['Cats → Kittens',
+        '/posts?tags=cat → /posts?tags=kitten · memo, pin']]);
+      assert.deepEqual(lists[2], [['Help home', '/wiki_pages/help:home']]);
+      const removing = [...pfp.$$('.pfp-import-preview p')]
+          .find((line) => line.textContent === 'It removes 1 saved page:');
+      assert.equal(removing.className, 'pfp-import-warning');
+      assert.equal((await storedRecords(pfp)).length, 2);
+    });
+
+test('a long Sync preview shows its pages 200 at a time after the first ' +
+    'twenty, the button keeping the focus (P1)', async () => {
   const pfp = await openImport();
-  const text = exportText([
-    syncEntry('seed-0001', '/wiki_pages/help:home', {
-      title: 'Help home', deletedAt: BASE_TIME + 9000,
-      updatedAt: BASE_TIME + 9000,
-    }),
-  ]);
-  await paste(pfp, text, previewed(pfp));
-  assert.match(preview(pfp), /It removes 1 page:/);
-  assert.equal(pfp.$('.pfp-import-removed li').textContent, 'Help home');
-  assert.equal((await storedRecords(pfp)).length, 2);
+  const added = Array.from({length: 450}, (_, i) => syncEntry(
+      `aaaaaaaa-${String(i).padStart(4, '0')}`, `/pools/${i + 1}`,
+      {title: `Pool ${i + 1}`}));
+  await paste(pfp, exportText(added), previewed(pfp));
+  const items = () => pfp.$$('.pfp-import-changes li:not(.pfp-import-more)');
+  const more = () => pfp.$('.pfp-import-changes .pfp-import-more button');
+  assert.equal(items().length, 20);
+  assert.equal(more().textContent, 'Show 200 more (430 not shown)');
+  more().focus();
+  more().click();
+  assert.equal(items().length, 220);
+  assert.equal(pfp.document.activeElement, more(), 'still on the button');
+  assert.equal(more().textContent, 'Show 200 more (230 not shown)');
+  more().click();
+  more().click();
+  assert.equal(items().length, 450);
+  assert.equal(more(), null);
+  assert.equal(items()[449].textContent, 'Pool 450/pools/450');
 });
 
 test('another account\'s export is Add mode: tick boxes, saved pages ' +
@@ -188,7 +247,63 @@ test('another account\'s export is Add mode: tick boxes, saved pages ' +
   assert.ok(titles.includes('Dogs'));
   assert.ok(!titles.includes('Foxes'));
   assert.ok(!titles.includes('Cats again'));
-  assert.match(pfp.$('#pfp-toast').textContent, /^Added 1 page\./);
+  assert.match(pfp.$('#pfp-toast').textContent, /^Added 1 saved page\./);
+});
+
+test('a long Add preview draws its ticks 200 at a time', async () => {
+  // Final review R40: 10,000 ticks at once took 0.8 s, 4 s on a phone.
+  const pfp = await openImport();
+  const pages = Array.from({length: 450}, (_, i) =>
+    ({url: '/posts?tags=t' + i, title: 'Page ' + i}));
+  await paste(pfp, exportText(pages, {user_id: 2, user_name: 'noa'}),
+      previewed(pfp));
+  const ticks = () => pfp.$$('.pfp-import-list input[type="checkbox"]');
+  const more = () => pfp.$('.pfp-import-more button');
+  assert.equal(ticks().length, 200);
+  assert.equal(more().textContent, 'Show 200 more (250 not shown)');
+  assert.match(counts(pfp), /450 to add/);
+  more().click();
+  assert.equal(ticks().length, 400);
+  assert.equal(more().textContent, 'Show 50 more (50 not shown)');
+  ticks()[399].click();
+  more().click();
+  assert.equal(ticks().length, 450);
+  assert.equal(more(), null);
+  assert.match(counts(pfp), /449 to add/);
+  apply(pfp).click();
+  await waitFor(() => pfp.$('#pfp-dialog') === null);
+  const titles = (await storedRecords(pfp)).map((record) => record.title);
+  assert.equal(titles.length, 2 + 449);
+  assert.ok(!titles.includes('Page 399') && titles.includes('Page 449'));
+});
+
+test('Select none and Select all tick every page to add, drawn or not ' +
+    '(R52)', async () => {
+  const pfp = await openImport();
+  const pages = Array.from({length: 250}, (_, i) =>
+    ({url: '/posts?tags=t' + i, title: 'Page ' + i}));
+  pages.push({url: '/posts?tags=cat', title: 'Cats again'});
+  await paste(pfp, exportText(pages, {user_id: 2, user_name: 'noa'}),
+      previewed(pfp));
+  const ticks = () => pfp.$$('.pfp-import-list input[type="checkbox"]');
+  const choice = (text) => pfp.$$('.pfp-import-select button')
+      .find((button) => button.textContent === text);
+  assert.equal(pfp.$('.pfp-import-select').textContent,
+      'Select all · Select none');
+  choice('Select none').click();
+  assert.match(counts(pfp), /^0 to add · 1 already saved/);
+  assert.ok(ticks().every((tick) => !tick.checked));
+  assert.equal(apply(pfp).disabled, true);
+  // The pages drawn later come unticked too.
+  pfp.$('.pfp-import-more button').click();
+  assert.equal(ticks().length, 251);
+  assert.ok(ticks().every((tick) => !tick.checked));
+  ticks()[249].click();
+  assert.match(counts(pfp), /^1 to add/);
+  choice('Select all').click();
+  assert.match(counts(pfp), /^250 to add · 1 already saved/);
+  assert.deepEqual(ticks().filter((tick) => !tick.checked).length, 1,
+      'the saved page stays as it is');
 });
 
 test('a Share export of the same account is Add mode too', async () => {

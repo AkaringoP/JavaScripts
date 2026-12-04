@@ -2,8 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {IDBFactory} from 'fake-indexeddb';
 import {LIST_URL, NOT_FOUND, SITE, danbooruBody, jsonResponse, loadScript,
-  pageReady, plain, putPageState, seed, storedRecords, waitFor} from
-  './harness.mjs';
+  pageReady, plain, press, putPageState, seed, settle, storedRecords,
+  waitFor} from './harness.mjs';
+import {FakeGitHub, TOKEN} from './fake-github.mjs';
 
 // Feature B's daily checks (features/page-status.ts). Danbooru's answers
 // follow danbooru/danbooru 317f586 (TASK B.1).
@@ -246,6 +247,29 @@ test('tag names go 500 a request, a list search\'s most', async () => {
   assert.equal(new Set(lists.flat()).size, 501);
 });
 
+test('a long check stores each request\'s answer as it comes: what was ' +
+    'answered stays when a later one fails (P4)', async () => {
+  let failing = true;
+  const pfp = script(danbooru({}, (url) => failing &&
+    url.pathname === '/posts.json' &&
+    url.searchParams.get('tags').includes('id:201,')));
+  await seed(pfp, Array.from({length: 250}, (_, i) =>
+    ({url: `/posts/${i + 1}`})));
+  await pfp.probe('checkPageStates')(ME, undefined, 'unchecked');
+  const found = await findingsByPath(pfp);
+  assert.deepEqual(found['/posts/200'], {missing: true});
+  assert.equal(found['/posts/201'], null);
+  assert.equal(Object.values(found).filter(Boolean).length, 200);
+  // The next run asks about the rest only.
+  failing = false;
+  const before = pfp.requests.length;
+  await pfp.probe('checkPageStates')(ME, undefined, 'unchecked');
+  const asked = pfp.requests.slice(before).map((r) =>
+    new URL(r, SITE).searchParams.get('tags').slice(3).split(','));
+  assert.deepEqual(asked.map((ids) => ids.length), [50]);
+  assert.ok(Object.values(await findingsByPath(pfp)).every(Boolean));
+});
+
 test('a kind is asked about once a day, by one of two tabs', async () => {
   const indexedDB = new IDBFactory();
   const respond = danbooru(WORLD);
@@ -283,7 +307,7 @@ test('pages saved or moved after the day\'s check are asked about at once',
       await save(1, {url: at('/wiki_pages/blue_sky'), title: 'Blue sky'});
       await save(1, {url: at('/wiki_pages/eye_contact'), title: 'Eye'});
       const later = script(respond, indexedDB);
-      await later.probe('checkPageStates')(ME);
+      const {notes} = await later.probe('checkPageStates')(ME);
       // Each request's list, in no particular order.
       const asked = (path, param, by = ',') => later.requests
           .filter((r) => new URL(r, SITE).pathname === path)
@@ -307,8 +331,8 @@ test('pages saved or moved after the day\'s check are asked about at once',
           .find((r) => r.url.endsWith('/eye_contact'));
       assert.deepEqual(plain(states.get(eye.id).alias),
           {to: 'looking_at_viewer'});
-      assert.equal(later.$('#pfp-toast').textContent, '3 saved pages need ' +
-          'a look: Eye, Blue sky, Busy topic. "Stale only" lists them.');
+      assert.equal(notes.join(' '), '3 saved pages need ' +
+          'a look: Eye, Blue sky, Busy topic. The Stale filter lists them.');
 
       const again = script(respond, indexedDB);
       await again.probe('checkPageStates')(ME);
@@ -439,7 +463,7 @@ test('an artist merged into another moves on to that one', async () => {
     {url: '/artists/43'}, {url: '/artists/44'}, {url: '/artists/45'},
     {url: '/artists/46'}, {url: '/artists/50'},
   ]);
-  await pfp.probe('checkPageStates')(ME);
+  const {notes} = await pfp.probe('checkPageStates')(ME);
   const records = await storedRecords(pfp);
   assert.deepEqual(records.map((r) =>
     [r.id, r.url.slice(SITE.length), r.title, r.memo, r.pinned]), [
@@ -467,10 +491,10 @@ test('an artist merged into another moves on to that one', async () => {
       ['new_name', 'nobody', 'other', 'taken', 'twice']);
   assert.equal(lookup.get('search[is_deleted]'), 'false');
   assert.equal(lookup.get('only'), 'id,name');
-  assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 2 artist pages to ' +
+  assert.equal(notes.join(' '), 'Moved 2 artist pages to ' +
       'the artists they were merged into: user_old → new_name, ' +
       'second → other. 3 saved pages need a look: Page 2, Page 4, ' +
-      'Page 5. "Stale only" lists them.');
+      'Page 5. The Stale filter lists them.');
 
   const next = script(respond, indexedDB);
   await next.probe('checkPageStates')(ME);
@@ -496,7 +520,7 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
         {url: '/wiki_pages/eye_contact'},
         {url: '/artists/13'},
       ]);
-      await pfp.probe('checkPageStates')(ME);
+      const {notes} = await pfp.probe('checkPageStates')(ME);
       const states = await pfp.probe('listPageStates')(1);
       assert.deepEqual((await storedRecords(pfp)).map((r) =>
         [r.url.slice(SITE.length), r.title, plain(states.get(r.id) || null)]), [
@@ -508,11 +532,11 @@ test('saved wiki pages of aliased tags: an artist\'s moves, others wait',
             empty: true}}],
         ['/artists/30', 'Page 2', null],
       ], 'the moved wiki is checked as its new tag the same day');
-      assert.equal(pfp.$('#pfp-toast').textContent, 'Moved 1 artist wiki ' +
+      assert.equal(notes.join(' '), 'Moved 1 artist wiki ' +
           'page to the tag it was aliased to: old_artist → new_artist. ' +
           'Moved 1 artist page to the artist it was merged into: ' +
           'user_old → new_name. 1 saved page needs a look: Page 1. ' +
-          '"Stale only" lists them.', 'one toast');
+          'The Stale filter lists them.', 'one line');
     });
 
 test('pages that went stale are named once', async () => {
@@ -520,9 +544,9 @@ test('pages that went stale are named once', async () => {
   const first = script(danbooru(WORLD), indexedDB);
   await seed(first, [{url: '/posts/1', title: 'Gone post'},
     {url: '/posts/4'}, {url: '/pools/5', title: 'Gone pool', pinned: true}]);
-  await first.probe('checkPageStates')(ME);
-  assert.equal(first.$('#pfp-toast').textContent, '2 saved pages need a ' +
-      'look: Gone pool, Gone post. "Stale only" lists them.',
+  const firstRun = await first.probe('checkPageStates')(ME);
+  assert.equal(firstRun.notes.join(' '), '2 saved pages need a ' +
+      'look: Gone pool, Gone post. The Stale filter lists them.',
   'as the list shows them, pinned first');
 
   // The next day: asked again, the same answers, nothing to say.
@@ -530,17 +554,17 @@ test('pages that went stale are named once', async () => {
   await restore(1, 'post', 0);
   await restore(1, 'pool', 0);
   const next = script(danbooru(WORLD), indexedDB);
-  await next.probe('checkPageStates')(ME);
+  const nextRun = await next.probe('checkPageStates')(ME);
   assert.deepEqual(paths(next), ['/posts.json', '/pools.json']);
-  assert.equal(next.$('#pfp-toast'), null);
+  assert.deepEqual(plain(nextRun.notes), []);
 
   // A day later another post is deleted: only that one is news.
   await restore(1, 'post', 0);
   const later = script(danbooru({...WORLD,
     posts: {...WORLD.posts, 4: {is_deleted: true}}}), indexedDB);
-  await later.probe('checkPageStates')(ME);
-  assert.equal(later.$('#pfp-toast').textContent, '1 saved page needs a ' +
-      'look: Page 1. "Stale only" lists them.');
+  const laterRun = await later.probe('checkPageStates')(ME);
+  assert.equal(laterRun.notes.join(' '), '1 saved page needs a ' +
+      'look: Page 1. The Stale filter lists them.');
 });
 
 test('the list page runs the checks in the background', async () => {
@@ -560,3 +584,79 @@ test('the list page runs the checks in the background', async () => {
     (await findingsByPath(pfp))['/posts/1'] !== null, 3000);
   assert.deepEqual(paths(pfp), ['/posts.json']);
 });
+
+/** The status chips of the panel's options or the list's rows. */
+const chips = (pfp, selector) => pfp.$$(selector)
+    .flatMap((row) => [...row.querySelectorAll('.pfp-status')])
+    .map((chip) => chip.textContent);
+
+test('the panel asks about pages never checked here, not the day\'s round',
+    async () => {
+      const indexedDB = new IDBFactory();
+      const seeder = script(undefined, indexedDB);
+      await seed(seeder, [{url: '/posts/1'}, {url: '/forum_posts/9'}]);
+      await putPageState(seeder, ['seed-0000'], {check: {checkedAt: 1}});
+      seeder.close();
+      const pfp = loadScript({
+        body: danbooruBody('<p>content</p>'),
+        indexedDB,
+        fetch: danbooru(WORLD),
+      });
+      await pageReady(pfp);
+      press(pfp, 'KeyL', {shiftKey: true});
+      await waitFor(async () =>
+        (await findingsByPath(pfp))['/forum_posts/9'] !== null, 3000);
+      assert.deepEqual((await findingsByPath(pfp))['/forum_posts/9'],
+          {bur: 'pending'});
+      assert.deepEqual(paths(pfp), ['/forum_posts.json',
+        '/bulk_update_requests.json'], 'no post asked about: checked before');
+      await waitFor(() => chips(pfp, '.pfp-option').includes('PENDING'));
+
+      // The list page's round is still to come today.
+      const list = loadScript({
+        url: LIST_URL,
+        title: 'Page not found | Danbooru',
+        body: danbooruBody(NOT_FOUND),
+        indexedDB,
+        fetch: danbooru(WORLD),
+      });
+      await pageReady(list);
+      await waitFor(async () =>
+        (await findingsByPath(list))['/posts/1']?.deleted === true, 3000);
+    });
+
+test('pages a sync brings in are checked at once on the open list page',
+    async () => {
+      const github = new FakeGitHub();
+      const other = loadScript({
+        url: `${SITE}/static/blank`,
+        github: (request) => github.handle(request),
+        fetch: async () => jsonResponse([]),
+        indexedDB: new IDBFactory(),
+        gmValues: new Map(),
+      });
+      await seed(other, [{url: '/forum_posts/9', title: 'Pending BUR'}]);
+      assert.equal(plain(await other.probe('connectAccount')(ME, TOKEN,
+          () => false)).ok, true);
+
+      const pfp = loadScript({
+        url: LIST_URL,
+        title: 'Page not found | Danbooru',
+        body: danbooruBody(NOT_FOUND),
+        github: (request) => github.handle(request),
+        fetch: danbooru(WORLD),
+        indexedDB: new IDBFactory(),
+        gmValues: new Map(),
+      });
+      await pageReady(pfp);
+      await waitFor(() => pfp.$('.pfp-list') !== null);
+      await settle();
+      assert.equal(plain(await pfp.probe('connectAccount')(ME, TOKEN,
+          () => false)).ok, true);
+      await waitFor(async () =>
+        (await findingsByPath(pfp))['/forum_posts/9'] !== null, 3000);
+      assert.deepEqual((await findingsByPath(pfp))['/forum_posts/9'],
+          {bur: 'pending'});
+      await waitFor(() => chips(pfp, '.pfp-row').includes('PENDING'));
+      other.close();
+    });

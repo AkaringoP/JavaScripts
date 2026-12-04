@@ -29,10 +29,17 @@ test('only the test bundle carries the probe', () => {
 test('the published header keeps what tells installs apart', () => {
   const v1 = header(read('../PersonalFavoritePages.user.js'));
   const published = header(read('../dist/PersonalFavoritePages.user.js'));
-  for (const key of ['name', 'namespace', 'match', 'run-at', 'grant',
-    'author', 'license', 'icon', 'description']) {
+  for (const key of ['name', 'namespace', 'match', 'run-at', 'author',
+    'license', 'icon', 'description']) {
     assert.deepEqual(published[key], v1[key], key);
   }
+  // v1.x and v2.0–2.3 had `@grant none`; feature E (v2.4) asks for these
+  // and nothing more.
+  assert.deepEqual(v1.grant, ['none']);
+  assert.deepEqual(published.grant, ['GM_deleteValue', 'GM_getValue',
+    'GM_setValue', 'GM_xmlhttpRequest']);
+  assert.deepEqual(published.connect, ['github.com', 'api.github.com',
+    'gist.githubusercontent.com']);
   const buildUrl = 'https://github.com/AkaringoP/JavaScripts/raw/refs/' +
       'heads/build/PersonalFavoritePages.user.js';
   assert.deepEqual(published.updateURL, [buildUrl]);
@@ -62,7 +69,8 @@ test('the script loads and the probe reaches its scope', () => {
 
 test('the logged-in account comes from the body attributes', () => {
   assert.deepEqual({...loadScript({userId: 42, userName: 'noa'})
-      .probe('getCurrentUser()')}, {id: 42, name: 'noa'});
+      .probe('getCurrentUser()')}, {id: 42, name: 'noa',
+    showDeletedPosts: false, isApprover: false});
   assert.equal(loadScript({userId: null}).probe('getCurrentUser()'), null);
 });
 
@@ -101,4 +109,51 @@ test('the Danbooru layout carries the navbar the script builds on', () => {
   const pfp = loadScript({body: danbooruBody('<p>hi</p>')});
   assert.ok(pfp.$('#nav #main-menu #nav-more'));
   assert.equal(pfp.$('#page > p').textContent, 'hi');
+});
+
+test('the manager\'s storage is shared by loads given the same values',
+    () => {
+      const gmValues = new Map();
+      const first = loadScript({gmValues});
+      first.window.GM_setValue('key', {a: 1});
+      const second = loadScript({gmValues});
+      assert.deepEqual({...second.window.GM_getValue('key', null)}, {a: 1});
+      second.window.GM_deleteValue('key');
+      assert.equal(first.window.GM_getValue('key', 'gone'), 'gone');
+      assert.equal(loadScript().window.GM_getValue('key', 'none'), 'none',
+          'a load of its own has storage of its own');
+    });
+
+test('GM_xmlhttpRequest is recorded and answered by `github`', async () => {
+  const loaded = loadScript({
+    github: (request) => request.url.endsWith('/fail') ?
+      Promise.reject(new Error('offline')) :
+      {status: 201, body: {id: 'g1'}, headers: {ETag: '"e1"'}},
+  });
+  const send = (url) => new Promise((resolve) => {
+    loaded.window.GM_xmlhttpRequest({
+      method: 'POST', url, headers: {'Accept': 'application/json'},
+      data: '{}', nocache: true,
+      onload: (response) => resolve(response),
+      onerror: () => resolve('error'),
+    });
+  });
+  const answer = await send('https://api.github.com/gists');
+  assert.equal(answer.status, 201);
+  assert.deepEqual(JSON.parse(answer.responseText), {id: 'g1'});
+  assert.equal(answer.responseHeaders, 'ETag: "e1"\r\n');
+  assert.equal(await send('https://api.github.com/fail'), 'error');
+  assert.deepEqual(loaded.gmRequests.map((r) => [r.method, r.url, r.nocache,
+    r.data, r.headers.Accept]), [
+    ['POST', 'https://api.github.com/gists', true, '{}', 'application/json'],
+    ['POST', 'https://api.github.com/fail', true, '{}', 'application/json'],
+  ]);
+  const offline = loadScript();
+  const failed = await new Promise((resolve) => {
+    offline.window.GM_xmlhttpRequest({
+      url: 'https://api.github.com/user',
+      onload: () => resolve('loaded'), onerror: () => resolve('error'),
+    });
+  });
+  assert.equal(failed, 'error', 'no `github`, no network');
 });

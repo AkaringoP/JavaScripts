@@ -10,13 +10,127 @@ import {
   SAVE_HOTKEY,
 } from '../config';
 import {app} from '../registry';
-import {isOverlayOpen, makeElement} from '../ui/dom';
+import {isOverlayOpen, makeElement, prefersReducedMotion} from '../ui/dom';
 import {hotkeyKeys} from '../ui/keys';
 import {openModal} from '../ui/modal';
 import {makeSettingsPanel} from './settings-panel';
 
 /** The two tabs of Help & Settings. */
 export type HelpTab = 'help' | 'settings';
+
+/** A Help topic's body folded away: what `foldSmoothly` grows it from. */
+const FOLDED: Keyframe = {height: '0px', marginBottom: '0px', opacity: 0};
+
+/**
+ * @param body
+ * @return What a topic's body shows now, mid-fold too.
+ */
+function foldState(body: HTMLElement): Keyframe {
+  const style = getComputedStyle(body);
+  return {
+    height: `${body.getBoundingClientRect().height}px`,
+    marginBottom: style.marginBottom,
+    opacity: style.opacity,
+  };
+}
+
+/**
+ * A Help topic unfolds and folds smoothly (user request, 2026-12-04), as
+ * our windows come and go: its body grows and fades in over 200ms,
+ * slowing to a stop, and shrinks and fades out over 140ms, speeding up;
+ * a click on the way turns it back from where it is. The `<details>`
+ * stays open until the body has shrunk away. Under reduced motion, or
+ * without animations (jsdom), it folds at once, as the browser does.
+ * @param details
+ * @param summary
+ * @param body
+ */
+function foldSmoothly(
+  details: HTMLDetailsElement,
+  summary: HTMLElement,
+  body: HTMLElement,
+): void {
+  let fold: Animation | null = null;
+  let closing = false;
+  summary.addEventListener('click', event => {
+    if (prefersReducedMotion() || typeof body.animate !== 'function') return;
+    event.preventDefault();
+    const from = details.open ? foldState(body) : FOLDED;
+    fold?.cancel();
+    closing = details.open && !closing;
+    details.open = true;
+    const to = closing ? FOLDED : foldState(body);
+    body.style.overflow = 'hidden';
+    const running = body.animate([from, to], {
+      duration: closing ? 140 : 200,
+      easing: closing ? 'ease-in' : 'ease-out',
+      fill: 'forwards',
+    });
+    fold = running;
+    running.onfinish = () => {
+      if (closing) details.open = false;
+      closing = false;
+      fold = null;
+      running.cancel();
+      body.style.removeProperty('overflow');
+    };
+  });
+}
+
+/**
+ * @param node
+ * @return The box that scrolls `node`, if any.
+ */
+function scrollerOf(node: HTMLElement): HTMLElement | null {
+  for (let at = node.parentElement; at; at = at.parentElement) {
+    const {overflowY} = getComputedStyle(at);
+    if (
+      (overflowY === 'auto' || overflowY === 'scroll') &&
+      at.scrollHeight > at.clientHeight
+    ) {
+      return at;
+    }
+  }
+  return null;
+}
+
+/**
+ * The browser's find in page (Ctrl+F) unfolds a folded topic that holds
+ * the match; it never folds one again. So a topic it unfolds folds the
+ * one it unfolded before, and only the match's topic stays open (user
+ * request, 2026-12-04). A topic the user opened, by a click or a key on
+ * its summary, is left alone. The list is held still where the new topic
+ * is, so the match does not slide away as a topic above it folds.
+ * @param topics
+ */
+function followFind(topics: HTMLDetailsElement[]): void {
+  // A summary pressed: its next toggle is the user's (the event comes
+  // after the change, as a task).
+  const pressed = new Set<HTMLDetailsElement>();
+  const found = new Set<HTMLDetailsElement>();
+  for (const details of topics) {
+    details
+      .querySelector('summary')
+      ?.addEventListener('click', () => pressed.add(details));
+    details.addEventListener('toggle', () => {
+      const byUser = pressed.delete(details);
+      if (!details.open) {
+        found.delete(details);
+        return;
+      }
+      if (byUser) return;
+      const others = [...found].filter(other => other !== details);
+      found.add(details);
+      if (!others.length) return;
+      const before = details.getBoundingClientRect().top;
+      for (const other of others) other.open = false;
+      const scroller = scrollerOf(details);
+      if (scroller) {
+        scroller.scrollTop += details.getBoundingClientRect().top - before;
+      }
+    });
+  }
+}
 
 /**
  * The list page's Help & Settings (user request, 2026-12-03), two tabs:
@@ -25,19 +139,26 @@ export type HelpTab = 'help' | 'settings';
  *   them, and the README has the rest.
  * - Settings: every switch, in one place, never folded away.
  * Built from text nodes like everything else (no HTML strings).
- * @param options `tab` is the one shown first.
+ * @param options `tab` is the one shown first; `toSync` puts the focus on
+ *     the sync row, for a sync window's Cancel coming back here.
  */
 export async function openHelpDialog({
   tab = 'help',
-}: {tab?: HelpTab} = {}): Promise<void> {
+  toSync = false,
+}: {tab?: HelpTab; toSync?: boolean} = {}): Promise<void> {
   if (isOverlayOpen()) return;
   await app.settingsReady;
   const item = (...parts: (Node | string)[]) => makeElement('li', {}, parts);
-  const section = (title: string, items: HTMLElement[]) =>
-    makeElement('details', {className: 'pfp-help-section'}, [
-      makeElement('summary', {text: title}),
-      makeElement('ul', {}, items),
+  const section = (title: string, items: HTMLElement[]) => {
+    const summary = makeElement('summary', {text: title});
+    const body = makeElement('ul', {}, items);
+    const details = makeElement('details', {className: 'pfp-help-section'}, [
+      summary,
+      body,
     ]);
+    foldSmoothly(details, summary, body);
+    return details;
+  };
   const limit = ENTRY_LIMIT.toLocaleString('en');
   const helpPanel = makeElement('div', {className: 'pfp-help'}, [
     makeElement('div', {className: 'pfp-help-topics'}, [
@@ -76,6 +197,14 @@ export async function openHelpDialog({
           '), sort it, and turn its pages.',
         ),
         item('On a saved page, the panel starts at that page.'),
+        item(
+          'Where Danbooru has a key of its own (the upload page docks ' +
+            'its window with ',
+          ...hotkeyKeys(SAVE_HOTKEY),
+          ' and ',
+          ...hotkeyKeys(LIST_HOTKEY),
+          "), the key is Danbooru's: use the navbar buttons there.",
+        ),
       ]),
       section('Arranging the list', [
         item(
@@ -83,12 +212,19 @@ export async function openHelpDialog({
             'the pinned ones.',
         ),
         item(
-          'In Custom order, drag ≡ to move a page; ⋯ moves it to ' +
-            'another list page or to either end.',
+          'In Custom order, drag ≡ to move a page (with a finger, rest ' +
+            'it on ≡ until the page pops out with a ring round it); ⋯ ' +
+            'moves it one place up or down, to another list page, or to ' +
+            'either end.',
         ),
         item(
           'Tick pages to remove several at once. After ticking a ' +
             'whole page, "Select all" takes every match, on every page.',
+        ),
+        item(
+          'Removing a page asks first; "Don\'t ask again" stops that ' +
+            'for single pages, and Settings turns it back on. Undo on ' +
+            'the message that follows puts back what was removed.',
         ),
       ]),
       section('Memos', [
@@ -119,8 +255,9 @@ export async function openHelpDialog({
         item(
           'Once a day, this page asks Danbooru about the posts, pools, ' +
             'forum topics and posts, comments, artists, BURs and wiki ' +
-            'tags you saved. A page you have just saved is asked about ' +
-            'the next time you open this list.',
+            'tags you saved. A page you have just saved, or one a sync ' +
+            'brings in, is asked about the next time you open this list ' +
+            'or the panel.',
         ),
         item(
           'A label says what changed. Deleted, Banned, Locked and ' +
@@ -140,8 +277,9 @@ export async function openHelpDialog({
             'asks the same.',
         ),
         item(
-          '"Stale only" lists just the pages that need a look. After a ' +
-            'check, a message names those that newly do.',
+          'The Stale filter lists just the pages that need a look. ' +
+            'After a check, a line above the list names those that ' +
+            'newly do.',
         ),
       ]),
       section('New items and unread topics', [
@@ -149,7 +287,8 @@ export async function openHelpDialog({
           'The bell watches a post search, a list Danbooru shows newest ' +
             "first (notes, comments, forum posts, aliases…), or a tag's " +
             'wiki or artist page, which watches the posts with its tag. ' +
-            'A faint bell says why a page cannot be watched.',
+            'A faint bell says what to change to watch a page; a page ' +
+            'that can never be watched has no bell.',
         ),
         item(
           'When this list or the panel opens, Danbooru is asked about ' +
@@ -166,17 +305,29 @@ export async function openHelpDialog({
             'them as unread for you, and goes when you open the topic.',
         ),
         item(
-          '"New only" lists the pages marked NEW; the panel shows them ' +
-            'first, and a dot on its button says there are some.',
+          'The New items filter lists the pages marked NEW; the panel ' +
+            'shows them first (Settings can leave them in place), and a ' +
+            'dot on its button says there are some.',
         ),
       ]),
       section('Other devices and backups', [
         item(
+          'Sync through GitHub (Settings tab) keeps the list the same on ' +
+            'your devices, through two secret Gists in your own GitHub ' +
+            'account. Each device connects once; Settings shows the last ' +
+            'sync and can sync now or turn it off.',
+        ),
+        item(
+          'Even with sync on, take a Backup now and then: it is your own ' +
+            'copy, whatever happens to the Gists.',
+        ),
+        item(
           'Export (',
           ...hotkeyKeys(EXPORT_HOTKEY),
-          '): Sync / Backup ' +
-            'takes everything, for your other devices or a backup; Share ' +
-            'takes the saved pages only, for another user.',
+          '): Backup ' +
+            'takes everything, to keep a copy or carry the list by hand; ' +
+            "Share takes the saved pages' addresses and titles, for " +
+            'another user.',
         ),
         item(
           'Download the file, or Copy it and paste it into Import on ' +
@@ -189,16 +340,17 @@ export async function openHelpDialog({
             'file, drop it on this page, or paste the text. A preview ' +
             'shows what would change before you Apply.',
         ),
+        item("On a phone, New, Export and Import are in Danbooru's menu (☰)."),
         item(
-          'Your own Sync export merges (the newer change wins), watches ' +
+          'Your own Backup merges (the newer change wins), watches ' +
             'included; any other file only adds pages.',
         ),
       ]),
       section('Where your list is kept', [
         item(
-          'In this browser only, for each Danbooru account. Other ' +
-            'browsers and devices have lists of their own: use Export ' +
-            'and Import to carry it over.',
+          'In this browser, for each Danbooru account. Other browsers ' +
+            'and devices have lists of their own: sync through GitHub, ' +
+            'or use Export and Import to carry it over.',
         ),
         item(`Up to ${limit} pages.`),
         item(
@@ -218,9 +370,14 @@ export async function openHelpDialog({
       }),
     ]),
   ]);
+  followFind([...helpPanel.querySelectorAll<HTMLDetailsElement>('details')]);
   const panels: Record<HelpTab, HTMLElement> = {
     help: helpPanel,
-    settings: makeSettingsPanel(),
+    settings: makeSettingsPanel({
+      // A sync window opened from here goes back here on Cancel.
+      back: () => void openHelpDialog({tab: 'settings', toSync: true}),
+      focusSync: toSync,
+    }),
   };
   const names: Record<HelpTab, string> = {help: 'Help', settings: 'Settings'};
   const order: HelpTab[] = ['help', 'settings'];

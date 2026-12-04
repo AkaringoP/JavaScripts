@@ -15,7 +15,7 @@ import {flagLabel} from '../features/tag-memo/parse';
 import {flagMeta, makeMemoPanel} from '../features/tag-memo/panel';
 import type {PanelFlag} from '../features/tag-memo/panel';
 import type {UserId} from '../model/user';
-import {makeElement, prefersReducedMotion} from '../ui/dom';
+import {keepTouches, makeElement, prefersReducedMotion} from '../ui/dom';
 import {makeIcon} from '../ui/icons';
 
 /** A tap moves no further and lasts no longer (DanbooruInsights' tap). */
@@ -146,6 +146,9 @@ export function createFlagRow(
       ]),
     ],
   );
+  // A scrub, or the row scrolled sideways, is no swipe to another post
+  // (posts#show's edit form; final review R23).
+  keepTouches(element);
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   const motionMs = () => (prefersReducedMotion() ? 0 : FLAG_MOTION_MS);
   /** The flags that are staying (not on their way out). */
@@ -491,9 +494,15 @@ export function createFlagRow(
     element,
     render(next) {
       // Redrawn only when something shown changed, so a flag being
-      // pressed or hovered is not replaced under the pointer.
+      // pressed or hovered is not replaced under the pointer. A page's
+      // updatedAt moves with its memo and title, whoever changed them
+      // (final review R18: an edited memo stayed old in an open panel).
       const key = JSON.stringify(
-        next.map(f => [f.tag, f.category, f.memos.map(m => m.page.id)]),
+        next.map(f => [
+          f.tag,
+          f.category,
+          f.memos.map(m => [m.page.id, m.page.updatedAt]),
+        ]),
       );
       if (key === drawn) return;
       drawn = key;

@@ -66,11 +66,13 @@ function watchDownloads(pfp) {
   return names;
 }
 
-test('Sync / Backup is the default and the summary counts pages', async () => {
+test('Backup is the default and the summary counts pages', async () => {
   const pfp = await openExport();
   assert.equal(pfp.$('input[value="sync"]').checked, true);
+  assert.equal(pfp.$('input[value="sync"]').closest('label')
+      .querySelector('strong').textContent, 'Backup');
   assert.equal(pfp.$('input[name="memos"]').closest('label').hidden, true);
-  assert.equal(summary(pfp), '2 pages and 1 removal.');
+  assert.equal(summary(pfp), '2 saved pages and 1 removal.');
   assert.equal(button(pfp, 'Download').disabled, false);
 });
 
@@ -86,14 +88,14 @@ test('Share shows the memo box and a summary that follows it', async () => {
   choose(pfp, 'share');
   const box = pfp.$('input[name="memos"]');
   assert.equal(box.closest('label').hidden, false);
-  assert.equal(summary(pfp), '2 pages, without memos.');
+  assert.equal(summary(pfp), '2 saved pages, without memos.');
   box.click();
-  assert.equal(summary(pfp), '2 pages, with memos.');
+  assert.equal(summary(pfp), '2 saved pages, with memos.');
 });
 
 test('with nothing saved the buttons are disabled', async () => {
   const pfp = await openExport({}, []);
-  assert.equal(summary(pfp), '0 pages.');
+  assert.equal(summary(pfp), '0 saved pages.');
   assert.equal(button(pfp, 'Download').disabled, true);
   assert.equal(button(pfp, 'Copy').disabled, true);
 });
@@ -137,8 +139,10 @@ test('Download of a Share export leaves out removals and memos', async () => {
   assert.equal(data.kind, 'share');
   assert.deepEqual(data.pages.map((page) => page.title),
       ['Cats', 'Help home']);
-  assert.deepEqual(data.pages.map((page) => page.memo), ['', '']);
-  assert.equal(data.pages.every((page) => page.deletedAt === null), true);
+  // An address and a title each, nothing more (final review R12).
+  assert.deepEqual(data.pages.map((page) => Object.keys(page)),
+      [['url', 'title'], ['url', 'title']]);
+  assert.equal('user_id' in data, false);
   assert.deepEqual(names,
       [pfp.probe('exportFileName')({name: 'tester'}, 'share')]);
 });

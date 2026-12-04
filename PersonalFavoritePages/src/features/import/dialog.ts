@@ -1,6 +1,7 @@
 // Import: the dialog and the drop zone (phase 2, T2.4 #7; PLAN D10).
 import {
   ENTRY_LIMIT,
+  IMPORT_ADD_CHUNK,
   IMPORT_LIST_MAX,
   IMPORT_PASTE_DELAY_MS,
   IMPORT_REASONS,
@@ -9,15 +10,63 @@ import {
 import {isActive, PageRecord} from '../../model/record';
 import {toSitePath} from '../../model/url';
 import type {User} from '../../model/user';
-import {notifyPagesChanged} from '../../registry';
+import {notifyPagesChanged, overlays} from '../../registry';
 import {listAllRecords} from '../../storage/pages';
+import {dismissSyncHint, isSyncHintDismissed} from '../../storage/settings';
 import {describeError, isOverlayOpen, makeElement} from '../../ui/dom';
 import {openModal} from '../../ui/modal';
 import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
+import {isSyncAllowed, syncTokenFor} from '../sync/connection';
+import {openSyncDialog} from '../sync/onboarding';
 import {applyImport} from './apply';
 import {parseImport, readImportFile, ReadImport} from './parse';
 import {ImportPlan, planAdd, planSync, savedAfter, SyncPlan} from './plan';
+
+/**
+ * Draws a preview's items a chunk at a time, `first` and then
+ * IMPORT_ADD_CHUNK on each "Show N more", so every item can be seen
+ * (final review R12: a Sync preview's first twenty could hide the rest)
+ * and a long list is not drawn at once (R40).
+ * @param list The `<ul>` to fill.
+ * @param items
+ * @param draw One item's `<li>`.
+ * @param first How many to draw at once.
+ */
+function drawInChunks<T>(
+  list: HTMLElement,
+  items: readonly T[],
+  draw: (item: T) => HTMLElement,
+  first: number,
+): void {
+  let drawn = 0;
+  const button = makeElement('button', {
+    type: 'button',
+    className: 'pfp-link-button',
+    onclick: () => drawNext(IMPORT_ADD_CHUNK),
+  });
+  const more = makeElement('li', {className: 'pfp-import-more'}, [button]);
+  const drawNext = (count: number) => {
+    const next = items.slice(drawn, drawn + count);
+    drawn += next.length;
+    const left = items.length - drawn;
+    // Before the button, which keeps the focus while more are left.
+    if (more.isConnected) {
+      more.before(...next.map(draw));
+    } else {
+      list.append(...next.map(draw));
+    }
+    if (!left) {
+      more.remove();
+      return;
+    }
+    button.textContent =
+      `Show ${Math.min(left, IMPORT_ADD_CHUNK).toLocaleString('en')} ` +
+      `more (${left.toLocaleString('en')} not shown)`;
+    if (!more.isConnected) list.append(more);
+  };
+  drawNext(first);
+}
 
 /** Hands a file dropped on the page to the open Import dialog. */
 let importFileHandler: ((file: File) => void) | null = null;
@@ -109,6 +158,56 @@ export function openImportDialog(user: User, file: File | null = null) {
     checked: true,
     onchange: update,
   });
+  // Importing this account's own Backup by hand is what sync does (feature
+  // E, E.6): said with the preview until it is dismissed for the account.
+  let hintDismissed = true;
+  const syncHint = makeElement(
+    'div',
+    {className: 'pfp-sync-hint', role: 'note', hidden: true},
+    [
+      makeElement('p', {
+        text:
+          'Sync through GitHub keeps this list the same on your devices, ' +
+          'with no exporting and importing.',
+      }),
+      makeElement('span', {className: 'pfp-sync-hint-buttons'}, [
+        makeElement('button', {
+          type: 'button',
+          text: 'Turn on sync…',
+          onclick: () => {
+            overlays.dialogClose?.();
+            openSyncDialog(user);
+          },
+        }),
+        makeElement('button', {
+          type: 'button',
+          className: 'pfp-link-button',
+          text: "Don't show again",
+          onclick: () => {
+            hintDismissed = true;
+            syncHint.hidden = true;
+            dismissSyncHint(user.id).catch(err =>
+              console.warn(LOG_PREFIX, err),
+            );
+          },
+        }),
+      ]),
+    ],
+  );
+  const showHint = () => {
+    syncHint.hidden =
+      hintDismissed ||
+      parsed?.mode !== 'sync' ||
+      !isSyncAllowed() ||
+      Boolean(syncTokenFor(user.id));
+  };
+  isSyncHintDismissed(user.id).then(
+    dismissed => {
+      hintDismissed = dismissed;
+      showHint();
+    },
+    err => console.warn(LOG_PREFIX, err),
+  );
   const applyButton = makeElement('button', {
     type: 'button',
     className: 'button-primary',
@@ -172,6 +271,47 @@ export function openImportDialog(user: User, file: File | null = null) {
         });
   }
 
+  /**
+   * A Sync preview's list: a heading with the count, then every page, a
+   * title over an address, IMPORT_LIST_MAX at first (`drawInChunks`).
+   * @param heading e.g. 'It adds'.
+   * @param items
+   * @param describe The title line and the address line of one item.
+   * @param className For the heading.
+   * @return Nothing when there are no items.
+   */
+  function changeList<T>(
+    heading: string,
+    items: T[],
+    describe: (item: T) => [string, string],
+    className = '',
+  ): HTMLElement[] {
+    if (!items.length) return [];
+    const list = makeElement('ul', {className: 'pfp-import-changes'});
+    drawInChunks(
+      list,
+      items,
+      item => {
+        const [title, address] = describe(item);
+        return makeElement('li', {}, [
+          makeElement('span', {text: title}),
+          makeElement('span', {
+            className: 'pfp-import-item-url',
+            text: address,
+          }),
+        ]);
+      },
+      IMPORT_LIST_MAX,
+    );
+    return [
+      makeElement('p', {
+        className,
+        text: `${heading} ${countOf(items.length, 'saved page')}:`,
+      }),
+      list,
+    ];
+  }
+
   /** Builds the preview for a newly read export. */
   function show() {
     if (!parsed) {
@@ -184,11 +324,11 @@ export function openImportDialog(user: User, file: File | null = null) {
       makeElement('p', {className, text});
     const nodes = [];
     if (parsed.mode === 'sync') {
-      // Sync mode here, so the plan lists what it removes.
-      const {removed} = plan() as SyncPlan;
+      // Sync mode here, so the plan lists the pages it touches.
+      const {added, changed, removed} = plan() as SyncPlan;
       nodes.push(
         line(
-          `From ${from}: a Sync / Backup export of this ` +
+          `From ${from}: a Backup of this ` +
             'account. It is merged into this list; the newer change wins.',
         ),
       );
@@ -206,23 +346,31 @@ export function openImportDialog(user: User, file: File | null = null) {
           ),
         );
       }
-      nodes.push(countsLine, limitLine);
-      if (removed.length) {
-        nodes.push(
-          line(
-            `It removes ${countOf(removed.length, 'page')}:`,
-            'pfp-import-warning',
-          ),
-        );
-        const shown = removed.slice(0, IMPORT_LIST_MAX);
-        const more = removed.length - shown.length;
-        nodes.push(
-          makeElement('ul', {className: 'pfp-import-removed'}, [
-            ...shown.map(title => makeElement('li', {text: title})),
-            more ? makeElement('li', {text: `…and ${more} more`}) : null,
-          ]),
-        );
-      }
+      nodes.push(countsLine, limitLine, syncHint);
+      // Every page it touches, by title and address (final review R12):
+      // the account id in a file can be typed by anyone, so the counts
+      // alone could hide a page sent somewhere else.
+      nodes.push(
+        ...changeList('It adds', added, page => [
+          page.title,
+          toSitePath(page.url),
+        ]),
+        ...changeList('It changes', changed, ({before, after, fields}) => [
+          before.title === after.title
+            ? after.title
+            : `${before.title} → ${after.title}`,
+          (before.url === after.url
+            ? toSitePath(after.url)
+            : `${toSitePath(before.url)} → ${toSitePath(after.url)}`) +
+            (fields.length ? ` · ${fields.join(', ')}` : ''),
+        ]),
+        ...changeList(
+          'It removes',
+          removed,
+          page => [page.title, toSitePath(page.url)],
+          'pfp-import-warning',
+        ),
+      );
     } else {
       nodes.push(
         line(
@@ -240,44 +388,76 @@ export function openImportDialog(user: User, file: File | null = null) {
           ]),
         );
       }
-      nodes.push(
-        makeElement(
-          'ul',
-          {className: 'pfp-import-list'},
-          parsed.pages.map(page => {
-            const already = saved.has(page.url);
-            const tick = makeElement('input', {
-              type: 'checkbox',
-              checked: !already,
-              disabled: already,
-              onchange: () => {
-                if (tick.checked) {
-                  skip.delete(page.url);
-                } else {
-                  skip.add(page.url);
-                }
-                update();
-              },
-            });
-            return makeElement('li', {}, [
-              makeElement('label', {className: 'pfp-check pfp-import-item'}, [
-                tick,
-                makeElement('span', {}, [
-                  makeElement('span', {text: page.title}),
-                  makeElement('span', {
-                    className: 'pfp-import-item-url',
-                    text: already
-                      ? `${toSitePath(page.url)} · saved`
-                      : toSitePath(page.url),
-                  }),
-                ]),
-              ]),
-            ]);
-          }),
-        ),
-      );
+      const pages = parsed.pages;
+      const tickOf = (page: (typeof pages)[number]) => {
+        const already = saved.has(page.url);
+        const tick = makeElement('input', {
+          type: 'checkbox',
+          checked: !already && !skip.has(page.url),
+          disabled: already,
+          onchange: () => {
+            if (tick.checked) {
+              skip.delete(page.url);
+            } else {
+              skip.add(page.url);
+            }
+            update();
+          },
+        });
+        return makeElement('li', {}, [
+          makeElement('label', {className: 'pfp-check pfp-import-item'}, [
+            tick,
+            makeElement('span', {}, [
+              makeElement('span', {text: page.title}),
+              makeElement('span', {
+                className: 'pfp-import-item-url',
+                text: already
+                  ? `${toSitePath(page.url)} · saved`
+                  : toSitePath(page.url),
+              }),
+            ]),
+          ]),
+        ]);
+      };
+      // The ticks a chunk at a time; a page not drawn yet stays ticked.
+      const list = makeElement('ul', {className: 'pfp-import-list'});
+      drawInChunks(list, pages, tickOf, IMPORT_ADD_CHUNK);
+      // Every page at once, drawn or not (final review R52).
+      const addable = pages.filter(page => !saved.has(page.url));
+      const tickAll = (on: boolean) => {
+        for (const {url} of addable) {
+          if (on) {
+            skip.delete(url);
+          } else {
+            skip.add(url);
+          }
+        }
+        const boxes = list.querySelectorAll<HTMLInputElement>(
+          'input[type="checkbox"]:not(:disabled)',
+        );
+        for (const box of boxes) box.checked = on;
+        update();
+      };
+      const choice = (text: string, on: boolean) =>
+        makeElement('button', {
+          type: 'button',
+          className: 'pfp-link-button',
+          text,
+          onclick: () => tickAll(on),
+        });
+      if (addable.length > 1) {
+        nodes.push(
+          makeElement('p', {className: 'pfp-import-select'}, [
+            choice('Select all', true),
+            ' · ',
+            choice('Select none', false),
+          ]),
+        );
+      }
+      nodes.push(list);
     }
     preview.replaceChildren(...nodes);
+    showHint();
     update();
   }
 
@@ -296,7 +476,6 @@ export function openImportDialog(user: User, file: File | null = null) {
             [counts.updated, 'updated'],
             [counts.removed, 'removed'],
             [counts.unchanged, 'unchanged'],
-            [counts.conflicts, 'left out: URL saved under another page'],
           ]
         : [
             [counts.added, 'to add'],
@@ -341,7 +520,7 @@ export function openImportDialog(user: User, file: File | null = null) {
         parsed.mode === 'sync'
           ? `Imported: ${counts.added} new, ${counts.updated} updated, ` +
               `${counts.removed} removed.`
-          : `Added ${countOf(counts.added, 'page')}.`,
+          : `Added ${countOf(counts.added, 'saved page')}.`,
         {long: true},
       );
       notifyPagesChanged();

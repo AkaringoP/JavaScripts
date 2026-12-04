@@ -18,11 +18,10 @@ import {
   SEARCH_LIST_MAX,
   TAG_CATEGORY,
   TITLE_MAX,
-  WIKI_PAGE_PATH,
 } from '../config';
 import {clampText} from '../model/title';
-import {wikiTagOf} from '../model/target';
-import type {PageState} from '../model/page-state';
+import {wikiPathOf, wikiTagOf} from '../model/target';
+import type {CheckScope, PageState} from '../model/page-state';
 import type {PageRecord} from '../model/record';
 import {queryLength, sanitizeUrl, type SanitizedUrl} from '../model/url';
 import type {UserId} from '../model/user';
@@ -110,7 +109,7 @@ async function movePage(
  * @return The address of the tag's wiki page, as it is saved.
  */
 export function wikiPageUrl(tag: string): SanitizedUrl | null {
-  const checked = sanitizeUrl(`${WIKI_PAGE_PATH}${encodeURIComponent(tag)}`);
+  const checked = sanitizeUrl(wikiPathOf(tag));
   return checked.ok ? checked.url : null;
 }
 
@@ -131,12 +130,10 @@ export function moveAliasedWiki(
   oldTag: string,
   newTag: string,
 ): Promise<boolean> {
-  return movePage(
-    userId,
-    saved,
-    `${WIKI_PAGE_PATH}${encodeURIComponent(newTag)}`,
-    [wikiTitleFor(oldTag), wikiTitleFor(newTag)],
-  );
+  return movePage(userId, saved, wikiPathOf(newTag), [
+    wikiTitleFor(oldTag),
+    wikiTitleFor(newTag),
+  ]);
 }
 
 /**
@@ -148,15 +145,17 @@ export function moveAliasedWiki(
  * nothing saved is a wiki page; a failed check is tried again the next
  * time the list opens. On other days only the wiki pages never checked
  * are asked about, so a new one does not show EMPTY for a day instead of
- * its alias.
+ * its alias; so too in the `unchecked` scope, which claims no day.
  * @param userId
  * @param saved The account's saved pages.
  * @param states Their states: which were never checked.
+ * @param scope The day's round, or only the pages never checked.
  */
 export async function checkWikiAliases(
   userId: UserId,
   saved: readonly PageRecord[],
   states: ReadonlyMap<string, PageState>,
+  scope: CheckScope = 'daily',
 ): Promise<StepOutcome> {
   const done: StepOutcome = {changed: false, notes: []};
   /** Saved wiki pages and their tags. */
@@ -164,11 +163,13 @@ export async function checkWikiAliases(
     .map(page => ({page, tag: wikiTagOf(page.url)}))
     .filter(({tag}) => tag);
   if (!wikis.length) return done;
-  let last;
+  let last: number | null = null;
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
     // does not check too (and report the moves as "saved already").
-    last = await claimDailyCheck(userId, 'alias', Date.now());
+    if (scope === 'daily') {
+      last = await claimDailyCheck(userId, 'alias', Date.now());
+    }
   } catch (err) {
     console.warn(LOG_PREFIX, 'wiki alias check unavailable', err);
     return done;

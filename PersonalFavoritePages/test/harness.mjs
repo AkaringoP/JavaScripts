@@ -18,6 +18,8 @@
  * app/views/static/not_found.html.erb, app/views/layouts/default.html.erb.
  */
 import {readFileSync} from 'node:fs';
+import {webcrypto} from 'node:crypto';
+import {CompressionStream, DecompressionStream} from 'node:stream/web';
 import {after} from 'node:test';
 import {JSDOM, VirtualConsole} from 'jsdom';
 import {IDBFactory, IDBKeyRange} from 'fake-indexeddb';
@@ -128,26 +130,39 @@ export function jsonResponse(data, status = 200) {
  *
  * Stubs, all recorded on the returned object: `fetch` (none by default:
  * every request fails), `confirm` and `prompt` (answers; messages go to
- * `dialogs`), the clipboard (`clipboard.text`; `clipboardFails` rejects
+ * `dialogs`; `confirm` also answers the script's own question window,
+ * `.pfp-confirm`, by its Remove or Cancel, unless it is 'manual'), the
+ * clipboard (`clipboard.text`; `clipboardFails` rejects
  * writes), `navigator.storage` (only when `storage` is given), blob URLs
  * (`blobs`), `window.open` (`opened`) and navigation (`navigations`).
+ * The userscript manager's APIs the header grants (feature E):
+ * `GM_getValue` / `GM_setValue` / `GM_deleteValue` over `gmValues` (a
+ * Map; pass the same one to two loads for two tabs of one browser), and
+ * `GM_xmlhttpRequest`, recorded in `gmRequests` and answered by `github`
+ * (none by default: every request fails with `onerror`).
  *
  * @param {{url?: string, userId?: ?number, userName?: string,
+ *     userData?: !Object<string, string>,
  *     title?: string, body?: string, indexedDB?: !IDBFactory,
  *     phone?: boolean, reducedMotion?: boolean, contentType?: string,
  *     fetch?: function(string, !Object=): *,
- *     confirm?: (boolean|function(string): boolean),
+ *     confirm?: (boolean|string|function(string): boolean),
  *     prompt?: (?string|function(string): ?string),
  *     clipboardFails?: boolean,
  *     storage?: {persisted: boolean, grant?: (boolean|string)},
+ *     gmValues?: !Map<string, *>,
+ *     github?: function(!GmRequest): (!GmAnswer|!Promise<!GmAnswer>),
  *     before?: function(!Window): void, source?: string}=} options
  *     `body` is the markup inside <body> (see danbooruBody). Pass the same
  *     `indexedDB` to two loads for another tab or a reload of the same
  *     browser. `phone` makes Danbooru's phone layout query match.
  *     `contentType` other than HTML stands for a JSON document. A
  *     `storage.grant` of 'throw' makes persist() fail. `before` runs on
- *     the window before the script, for extra stubs. `source` runs another
+ *     the window before the script, for extra stubs. `userData` adds the
+ *     account's other body attributes (`{'is-approver': 'true'}` is
+ *     `data-current-user-is-approver="true"`). `source` runs another
  *     script in place of the test bundle (an older release; no `probe`).
+ *     `github` answers a GM request; a throw is a network error.
  * @return {!Loaded}
  */
 export function loadScript(options = {}) {
@@ -155,6 +170,7 @@ export function loadScript(options = {}) {
     url = `${SITE}/posts`,
     userId = 1,
     userName = 'tester',
+    userData = {},
     title = 'Danbooru',
     body,
     indexedDB = new IDBFactory(),
@@ -166,12 +182,17 @@ export function loadScript(options = {}) {
     prompt = null,
     clipboardFails = false,
     storage,
+    gmValues = new Map(),
+    github,
     before,
     source = bundleSource(),
   } = options;
   const userAttrs = userId === null ? 'data-current-user-id="null"' :
       `data-current-user-id="${userId}" ` +
-      `data-current-user-name="${userName}"`;
+      `data-current-user-name="${userName}"` +
+      Object.entries(userData)
+          .map(([name, value]) => ` data-current-user-${name}="${value}"`)
+          .join('');
   const warnings = [];
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('warn', (...args) => warnings.push(args.join(' ')));
@@ -195,6 +216,8 @@ export function loadScript(options = {}) {
     probe: null,
     warnings,
     requests: [],
+    gmRequests: [],
+    gmValues,
     dialogs: [],
     navigations: [],
     opened: [],
@@ -210,6 +233,12 @@ export function loadScript(options = {}) {
 
   window.indexedDB = indexedDB;
   window.IDBKeyRange = IDBKeyRange;
+  // What the browsers have and jsdom lacks: Web Crypto's subtle, the
+  // (de)compression streams and the text codecs (sync, feature E).
+  Object.defineProperty(window, 'crypto', {value: webcrypto,
+    configurable: true});
+  Object.assign(window, {CompressionStream, DecompressionStream,
+    TextEncoder, TextDecoder});
   window.matchMedia = (query) => ({
     media: query,
     matches: (phone && query.includes('max-width: 660px')) ||
@@ -225,10 +254,69 @@ export function loadScript(options = {}) {
     if (!fetch) throw new Error('network is disabled in tests');
     return fetch(href, init);
   };
+  // The manager's storage: values copied in and out, as a manager keeps
+  // them (JSON), and shared by the loads given the same Map.
+  window.GM_getValue = (key, fallback) => gmValues.has(key) ?
+    JSON.parse(gmValues.get(key)) : fallback;
+  window.GM_setValue = (key, value) => {
+    gmValues.set(key, JSON.stringify(value));
+  };
+  window.GM_deleteValue = (key) => {
+    gmValues.delete(key);
+  };
+  window.GM_xmlhttpRequest = (details) => {
+    const request = {
+      method: details.method ?? 'GET',
+      url: String(details.url),
+      headers: {...details.headers},
+      data: details.data,
+      nocache: Boolean(details.nocache),
+      anonymous: Boolean(details.anonymous),
+      redirect: details.redirect,
+    };
+    loaded.gmRequests.push(request);
+    let aborted = false;
+    (async () => {
+      if (!github) throw new Error('network is disabled in tests');
+      return github(request);
+    })().then((answer) => {
+      if (aborted) return;
+      const body = answer.body ?? '';
+      details.onload?.({
+        status: answer.status ?? 200,
+        responseText: typeof body === 'string' ? body : JSON.stringify(body),
+        responseHeaders: Object.entries(answer.headers ?? {})
+            .map(([name, value]) => `${name}: ${value}\r\n`).join(''),
+        // Where a manager that followed a redirect ended up.
+        finalUrl: answer.finalUrl ?? request.url,
+      });
+    }, () => {
+      if (!aborted) details.onerror?.({error: 'network'});
+    });
+    return {abort: () => {
+      aborted = true;
+    }};
+  };
   window.confirm = (message) => {
     loaded.dialogs.push({type: 'confirm', message: String(message)});
     return typeof confirm === 'function' ? confirm(message) : confirm;
   };
+  // The script's own question window (ui/confirm.ts) is answered the
+  // same way, as it opens.
+  if (confirm !== 'manual') {
+    new window.MutationObserver(() => {
+      for (const form of window.document.querySelectorAll(
+          '.pfp-confirm:not([data-answered])')) {
+        form.dataset.answered = '';
+        const message = form.querySelector('.pfp-confirm-text').textContent;
+        loaded.dialogs.push({type: 'confirm', message});
+        const yes = typeof confirm === 'function' ?
+          confirm(message) : confirm;
+        const buttons = form.querySelectorAll('.pfp-dialog-buttons button');
+        buttons[yes ? 0 : buttons.length - 1].click();
+      }
+    }).observe(window.document, {childList: true, subtree: true});
+  }
   window.prompt = (message) => {
     loaded.dialogs.push({type: 'prompt', message: String(message)});
     return typeof prompt === 'function' ? prompt(message) : prompt;
@@ -302,6 +390,7 @@ export function loadScript(options = {}) {
  *   window: !Window, document: !Document,
  *   probe: function(string): *,
  *   warnings: !Array<string>, requests: !Array<string>,
+ *   gmRequests: !Array<!GmRequest>, gmValues: !Map<string, string>,
  *   dialogs: !Array<{type: string, message: string}>,
  *   navigations: !Array<{method: string, url: string}>,
  *   opened: !Array<{url: string, target: string, features: string}>,
@@ -310,6 +399,19 @@ export function loadScript(options = {}) {
  *   $$: function(string): !Array<!Element>,
  *   close: function(): void,
  * }} Loaded
+ */
+
+/**
+ * A GM_xmlhttpRequest as the harness records it.
+ * @typedef {{method: string, url: string, headers: !Object<string, string>,
+ *     data: (string|undefined), nocache: boolean, anonymous: boolean}}
+ *     GmRequest
+ */
+
+/**
+ * The answer a `github` function gives: `body` is text or JSON.
+ * @typedef {{status?: number, body?: *, headers?: !Object<string, string>}}
+ *     GmAnswer
  */
 
 /**

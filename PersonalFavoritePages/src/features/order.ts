@@ -4,6 +4,7 @@ import {LOG_PREFIX, SAVE_HOTKEY, SORT_MODES} from '../config';
 import type {SortDir, SortMode} from '../config';
 import {app} from '../registry';
 import {saveSettings} from '../storage/settings';
+import {isMobileLayout} from '../ui/dom';
 import {formatHotkey} from '../ui/keys';
 
 /**
@@ -31,10 +32,15 @@ export function rememberOrder(mode: SortMode, dir: SortDir): void {
   );
 }
 
-/** @return What an account with no saved pages is told. */
+/**
+ * @return What an account with no saved pages is told: a phone has no
+ *     keys to press, and its save button is in the menu (final review
+ *     R43).
+ */
 export function emptyListMessage(): string {
-  return (
-    'No favorite pages yet. Press ' +
-    `${formatHotkey(SAVE_HOTKEY)} on any page to save it.`
-  );
+  return isMobileLayout()
+    ? 'No favorite pages yet. On any page, open the menu and tap the ' +
+        'bookmark beside Favorite Pages to save it.'
+    : `No favorite pages yet. Press ${formatHotkey(SAVE_HOTKEY)} on any ` +
+        'page, or click the bookmark in the navbar, to save it.';
 }

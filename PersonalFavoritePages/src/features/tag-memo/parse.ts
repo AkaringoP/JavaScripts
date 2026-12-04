@@ -3,8 +3,9 @@
 // ordered. No DOM, no storage. The tag box is read as Danbooru's
 // post_edit.rb reads it at danbooru/danbooru 8980b0a, the code
 // danbooru.donmai.us ran on 2026-12-03 (tag_category.rb too); routes.rb
-// as of bbd9f40.
+// as of bbd9f40; all unchanged at 03c4210 (checked 2026-12-04).
 import {TAG_CATEGORY as CATEGORY} from '../../config';
+import {wikiTagOf} from '../../model/target';
 
 /**
  * Category prefixes (TagCategory.mapping). Each adds the tag after it
@@ -84,47 +85,56 @@ const LABEL_CHARS = 4;
  * @return Every word that is a tag or a metatag, groups' first.
  */
 function groupedWords(text: string): string[] {
+  // Each bracket is looked at once, and each `[` matched to its `]` in the
+  // same pass (final review R15: looking again from every `[` took
+  // seconds on a tag box with a few hundred of them).
+  const isBracket = (j: number, bracket: string) =>
+    text[j] === bracket && text[j - 1] !== '\\';
+  const closes = new Map<number, number>();
+  const opens: number[] = [];
+  const order: number[] = [];
+  for (let j = 0; j < text.length; j++) {
+    if (isBracket(j, '[')) {
+      opens.push(j);
+      order.push(j);
+    } else if (isBracket(j, ']') && opens.length) {
+      closes.set(opens.pop()!, j);
+    }
+  }
   const groups: string[] = [];
   const ranges: Array<{start: number; end: number}> = [];
   let i = 0;
-  while (i < text.length) {
-    const open = text.indexOf('[', i);
-    if (open === -1) break;
-    if (open > 0 && text[open - 1] === '\\') {
-      i = open + 1;
-      continue;
-    }
-    const name = /([a-zA-Z0-9_-]+)\s*$/.exec(text.slice(0, open));
-    if (!name) {
-      i = open + 1;
-      continue;
-    }
-    let depth = 1;
-    let close = -1;
-    for (let j = open + 1; j < text.length; j++) {
-      if (text[j] === '[' && text[j - 1] !== '\\') depth++;
-      else if (text[j] === ']' && text[j - 1] !== '\\') depth--;
-      if (depth === 0) {
-        close = j;
-        break;
-      }
-    }
-    if (close === -1) {
-      i = open + 1;
-      continue;
-    }
+  for (const open of order) {
+    if (open < i) continue;
+    const start = nameBefore(text, open);
+    const close = closes.get(open);
+    if (start === -1 || close === undefined) continue;
     groups.push(...splitWords(text.slice(open + 1, close)));
-    ranges.push({start: name.index, end: close + 1});
+    ranges.push({start, end: close + 1});
     i = close + 1;
   }
   let loose = '';
   let cursor = 0;
-  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+  for (const range of ranges) {
     loose += `${text.slice(cursor, range.start)} `;
     cursor = range.end;
   }
   loose += text.slice(cursor);
   return [...groups, ...splitWords(loose)];
+}
+
+/**
+ * @param text
+ * @param open Where a `[` is.
+ * @return Where the group name before it starts (letters, digits, `_`
+ *     and `-`, then any whitespace up to the `[`); -1 for none.
+ */
+function nameBefore(text: string, open: number): number {
+  let j = open;
+  while (j > 0 && /\s/.test(text[j - 1])) j--;
+  const end = j;
+  while (j > 0 && /[a-zA-Z0-9_-]/.test(text[j - 1])) j--;
+  return j < end ? j : -1;
 }
 
 /**
@@ -257,15 +267,7 @@ export function tagFromSavedUrl(url: string): SavedTag | null {
   if (/\.(json|xml|html)$/.test(path)) return null;
   const artist = /^\/artists\/(\d+)$/.exec(path);
   if (artist) return {kind: 'artist', id: Number(artist[1])};
-  const wiki = /^\/wiki_pages\/([^/]+)$/.exec(path);
-  if (!wiki || /^\d+$/.test(wiki[1])) return null;
-  let title: string;
-  try {
-    title = decodeURIComponent(wiki[1]);
-  } catch {
-    return null;
-  }
-  const tag = title.trim().toLowerCase().replace(/\s+/g, '_');
+  const tag = wikiTagOf(url);
   return tag ? {kind: 'wiki', tag} : null;
 }
 

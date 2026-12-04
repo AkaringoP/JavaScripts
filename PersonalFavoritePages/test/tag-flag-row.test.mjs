@@ -271,6 +271,28 @@ test('Copy memo failing says so', async () => {
   assert.match(pfp.$('#pfp-toast').textContent, /^Could not copy/);
 });
 
+test('a memo edited meanwhile shows in the open panel and is what Copy ' +
+    'copies', async () => {
+  // Edited in the save dialog, another tab or a sync: the flags stay the
+  // same, the memo does not (final review R18).
+  const pfp = await postPage();
+  mouseClick(pfp, flag(pfp, 'touhou'));
+  const memoText = () =>
+    panel(pfp).querySelector('.pfp-flag-memo-text').textContent;
+  assert.equal(memoText(), 'series memo');
+  const button = flag(pfp, 'touhou');
+  const record = (await storedRecords(pfp))
+      .find((r) => r.url === `${SITE}/wiki_pages/touhou`);
+  await pfp.probe('updatePage')(1, record.id, {memo: 'series memo, edited'});
+  pfp.probe('notifyPagesChanged')();
+  await waitFor(() => memoText() === 'series memo, edited');
+  assert.equal(flag(pfp, 'touhou'), button, 'the flag itself stays');
+  assert.equal(states(pfp).touhou, 'open');
+  [...panel(pfp).querySelectorAll('button')]
+      .find((b) => b.textContent === 'Copy memo').click();
+  await waitFor(() => pfp.clipboard.text === 'series memo, edited');
+});
+
 test('Edit memo opens the save dialog on that page', async () => {
   const pfp = await postPage();
   mouseClick(pfp, flag(pfp, 'touhou'));
@@ -312,7 +334,7 @@ test('Remove page removes it, the flag goes, the caret comes back',
           .deletedAt !== null);
       assert.equal(pfp.document.activeElement, field);
       assert.deepEqual([field.selectionStart, field.selectionEnd], [3, 5]);
-      assert.equal(pfp.$('#pfp-toast').textContent,
+      assert.equal(pfp.$('#pfp-toast .pfp-toast-text').textContent,
           'Removed from Favorite Pages.');
     });
 

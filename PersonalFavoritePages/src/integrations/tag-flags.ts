@@ -1,8 +1,8 @@
 // Tag memo flags (A2.6, A2.7): on Danbooru's upload page and post edit
 // form, every tag in the tag box that has a memo (a saved wiki or artist
 // page) gets an index flag in a row just before the related tags. Danbooru
-// markup from danbooru/danbooru bbd9f40, unchanged at 8980b0a (the
-// site's code on 2026-12-03): the tag box `#post_tag_string`,
+// markup from danbooru/danbooru bbd9f40, unchanged at 03c4210 (checked
+// 2026-12-04): the tag box `#post_tag_string`,
 // `#related-tags-container` (_container.html.erb, upload_post_component),
 // the tag counter `[data-tag-counter]` (tag_counter.js), and the edit
 // dialog `#edit-dialog`, which takes the same `form#form` node and gives
@@ -24,6 +24,12 @@ const TAG_FIELD = '#post_tag_string';
 const RELATED_TAGS = '#related-tags-container';
 const TAG_COUNTER = `[data-tag-counter][data-for="${TAG_FIELD}"]`;
 const EDIT_DIALOG = '#edit-dialog';
+/**
+ * A post search's hidden quick edit form: a tag box with no related tags
+ * (posts/index.html.erb, danbooru/danbooru 03c4210). No flags there, and
+ * no warning (final review R31).
+ */
+const QUICK_EDIT_FORM = '#quick-edit-form';
 /** Typing settles for this long before the flags follow. */
 const INPUT_DELAY_MS = 150;
 /**
@@ -50,6 +56,20 @@ function categoriesOnPage(root: ParentNode): Map<string, number> {
 }
 
 /**
+ * @param element
+ * @return Whether it is shown: neither it nor anything around it is
+ *     hidden. A post's edit form is in every post page, hidden until the
+ *     Edit tab or Shift+E (posts/show.html.erb `#edit`, posts.js).
+ */
+function isShown(element: Element): boolean {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if ((node as HTMLElement).hidden) return false;
+    if (getComputedStyle(node).display === 'none') return false;
+  }
+  return true;
+}
+
+/**
  * Puts the row where it belongs: just before the related tags; in the
  * edit dialog, between the "Tags" line and the tag box, as the dialog's
  * top part is what stays in view.
@@ -71,7 +91,7 @@ function placeRow(row: HTMLElement, field: HTMLElement): void {
  */
 export async function initTagFlags(user: User): Promise<void> {
   const field = document.querySelector<HTMLTextAreaElement>(TAG_FIELD);
-  if (!field) return;
+  if (!field || field.closest(QUICK_EDIT_FORM)) return;
   // Settings can turn every flag off (each page has its own switch too).
   await app.settingsReady;
   if (!app.settings.showTagFlags) return;
@@ -131,9 +151,23 @@ export async function initTagFlags(user: User): Promise<void> {
     }
     refresh(true);
   };
-  // A memo saved, edited or removed (here or in another tab) redraws.
-  stateRefreshers.add(reload);
-  void reload();
+  // The memos are read once the tag box shows: a post page holds its
+  // edit form hidden, and most post pages are only looked at (final
+  // review R33). Then a memo saved, edited or removed (here or in
+  // another tab) redraws.
+  let started = false;
+  const start = () => {
+    if (started || !isShown(field)) return;
+    started = true;
+    shown.disconnect();
+    stateRefreshers.add(reload);
+    void reload();
+  };
+  const shown = new MutationObserver(start);
+  for (let node = field.parentElement; node; node = node.parentElement) {
+    shown.observe(node, {attributeFilter: ['style', 'class', 'hidden']});
+  }
+  start();
 
   // Typing (a native input event), and everything else that changes the
   // box through Danbooru's own code: the related tags and autocomplete
@@ -158,7 +192,10 @@ export async function initTagFlags(user: User): Promise<void> {
   // The edit dialog: opening adds jQuery UI's wrapper to <body>; closing
   // hands the form back to its place. Either way the row moves with it.
   const home = field.form?.parentElement;
-  const onMove = () => placeRow(row.element, field);
+  const onMove = () => {
+    placeRow(row.element, field);
+    start();
+  };
   new MutationObserver(onMove).observe(document.body, {childList: true});
   if (home) new MutationObserver(onMove).observe(home, {childList: true});
 }

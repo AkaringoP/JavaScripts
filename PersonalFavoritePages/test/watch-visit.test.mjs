@@ -42,8 +42,8 @@ async function database(pages, watches = {}, artists = {}) {
 }
 
 /**
- * Danbooru answering `/x.json?…&limit=1&only=id` with the ids listed for
- * the path and decoded query without `limit` and `only`.
+ * Danbooru answering `/x.json?…&limit=N&only=…` with the first N ids
+ * listed for the path and decoded query without `limit` and `only`.
  */
 function danbooru(lists) {
   return async (href) => {
@@ -54,7 +54,8 @@ function danbooru(lists) {
     const answer = lists[url.pathname + (query ? `?${query}` : '')];
     if (!answer) throw new Error(`unexpected request ${href}`);
     if (typeof answer === 'function') return answer();
-    return jsonResponse(answer.map((id) => ({id})).slice(0, 1));
+    return jsonResponse(answer.map((id) => ({id}))
+        .slice(0, Number(url.searchParams.get('limit'))));
   };
 }
 
@@ -83,7 +84,12 @@ function untimed(watch) {
   return rest;
 }
 
-const checkUrl = (path) => at(`${path}&limit=1&only=id`);
+/**
+ * A visit's request: a post search's newest 20 posts with whether each is
+ * deleted or banned (final review R27), a list's newest item.
+ */
+const checkUrl = (path) => at(path + (path.startsWith('/posts.json') ?
+  '&limit=20&only=id%2Cis_deleted%2Cis_banned' : '&limit=1&only=id'));
 
 test('which post searches are a tag\'s posts', () => {
   const pfp = blank();
@@ -96,6 +102,7 @@ test('which post searches are a tag\'s posts', () => {
     ['/posts?tags=touhou&limit=100', 'touhou'],
     ['/posts?tags=re:zero', 're:zero'],
     ['/posts?tags=+touhou+', 'touhou'],
+    ['/posts?post[tags]=touhou', 'touhou'],
     ['/posts?tags=touhou&page=2', ''],
     ['/posts?tags=touhou&page=a5', ''],
     ['/posts?tags=touhou+rating:g', ''],
@@ -148,6 +155,25 @@ test('opening a watched search or list reads it', async () => {
   assert.deepEqual(untimed(await watchOf(two, notes.id)),
       {seenId: 7, topId: 7}, 'no starting point: this is it');
   two.close();
+});
+
+test('a visit reads the newest post the search shows', async () => {
+  // Final review R27: the JSON lists deleted and banned posts the gallery
+  // hides (watch-check.test.mjs has the rule).
+  const {indexedDB, records: [search]} = await database([
+    {url: '/posts?tags=touhou', watch: true},
+  ], {0: {seenId: 100, topId: 120, checkedAt: 1}});
+  const one = await visit('/posts?tags=touhou', indexedDB, {
+    '/posts.json?tags=touhou': () => jsonResponse([
+      {id: 140, is_deleted: true, is_banned: false},
+      {id: 135, is_deleted: false, is_banned: true},
+      {id: 130, is_deleted: false, is_banned: false},
+    ]),
+  });
+  await waitFor(async () => (await watchOf(one, search.id)).seenId === 130);
+  assert.deepEqual(untimed(await watchOf(one, search.id)),
+      {seenId: 130, topId: 130});
+  one.close();
 });
 
 test('the last seen only grows', async () => {

@@ -4,7 +4,9 @@
  * danbooru.donmai.us (anonymous) by record-danbooru.mjs. Each page's
  * watch is turned on (its newest 20 items, which must come newest first),
  * set back a few items, checked (its newest item), and its "new only"
- * address, the one the NEW label opens, asked for as JSON. The other
+ * address, the one the NEW label opens, asked for as JSON. A post search
+ * asks whether each post is deleted or banned, and the newest shown is
+ * taken: the JSON lists them, the gallery hides them. The other
  * watch tests answer from a Danbooru written to its source; this one
  * shows the real answers have the shapes they read, and that `id:>N` and
  * `search[id_gt]=N` list exactly the items after N. A request the
@@ -74,20 +76,28 @@ test('the recorded answers start, check and open each watched page',
             .body.map((row) => row.id);
         assert.deepEqual(fresh, sample.filter((id) => id > watch.seenId),
             `${record.title}: only the items after the last seen, all`);
-        assert.equal(fresh[0], watch.topId, record.title);
+        // The newest the gallery shows: the JSON also lists deleted and
+        // banned posts (final review R27).
+        const shown = RECORDING.responses[href].body
+            .filter((row) => !row.is_deleted && !row.is_banned);
+        assert.equal(shown[0].id, watch.topId, record.title);
       }
       assert.deepEqual(plain(table), {
         // [start, starting point, set back to, newest found, NEW]
         'post search':
-          ['watching', 12683344, 12683227, 12683344, true],
+          ['watching', 12688541, 12688407, 12688541, true],
+        // The newest two are deleted and banned: the starting point is the
+        // newest of all, the newest found the newest shown.
+        'post search with hidden posts':
+          ['watching', 12686442, 12686438, 12686440, true],
         'post search by score': ['unwatchable'],
-        'tag wiki': ['watching', 12683272, 12682150, 12683272, true],
+        'tag wiki': ['watching', 12688473, 12687784, 12688473, true],
         'artist (gumugusi)':
           ['watching', 12296495, 4793165, 12296495, true],
-        'notes': ['watching', 4557128, 4557124, 4557128, true],
-        'comments': ['watching', 2650446, 2650442, 2650446, true],
-        'forum posts': ['watching', 487727, 487723, 487727, true],
-        'tag aliases': ['watching', 248680, 248676, 248680, true],
+        'notes': ['watching', 4557732, 4557728, 4557732, true],
+        'comments': ['watching', 2650594, 2650590, 2650594, true],
+        'forum posts': ['watching', 487890, 487886, 487890, true],
+        'tag aliases': ['watching', 248743, 248739, 248743, true],
         'pool': ['unwatchable'],
       });
       assert.deepEqual([...asked].sort(),

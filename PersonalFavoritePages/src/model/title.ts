@@ -1,15 +1,23 @@
 // Suggested titles for the open page (phase 2, T2.4).
-import {SITE_ORIGIN, TITLE_MAX, TITLE_SUFFIX_PATTERN} from '../config';
+import {
+  MEMO_MAX,
+  SITE_ORIGIN,
+  TEXT_READ_FACTOR,
+  TITLE_MAX,
+  TITLE_SUFFIX_PATTERN,
+  UNSAFE_TEXT,
+} from '../config';
 
 /**
  * Trims and cuts text to `max` characters without splitting surrogate
- * pairs.
+ * pairs. Cut text is trimmed at its end again, so text that went through
+ * here once comes out the same a second time.
  */
 export function clampText(value: unknown, max: number): string {
   const chars = Array.from(
     String(value === null || value === undefined ? '' : value).trim(),
   );
-  return chars.slice(0, max).join('');
+  return chars.slice(0, max).join('').trimEnd();
 }
 
 /**
@@ -29,6 +37,41 @@ export function clampMemo(value: unknown, max: number): string {
 }
 
 /**
+ * Text as it is kept, whoever it came from (a field, the page's title, a
+ * file): no hidden or direction-changing characters, a single line where
+ * it must be, within its limit. Saving and importing share it, so a
+ * record reads the same here as in a file made from it; cleaning what
+ * was cleaned changes nothing.
+ * @param value
+ * @param max
+ * @param multiline Keeps newlines and tabs (memos).
+ */
+export function cleanText(
+  value: unknown,
+  max: number,
+  multiline: boolean,
+): string {
+  // Only as much as could ever be kept is read (TEXT_READ_FACTOR).
+  const text = String(value === null || value === undefined ? '' : value)
+    .slice(0, max * TEXT_READ_FACTOR)
+    .replace(UNSAFE_TEXT, '');
+  // A memo keeps its lines and one space at its end.
+  return multiline
+    ? clampMemo(text.replace(/\r\n?/g, '\n'), max)
+    : clampText(text.replace(/\s+/g, ' '), max);
+}
+
+/** @return A title as records keep it; may be empty. */
+export function cleanTitle(value: unknown): string {
+  return cleanText(value, TITLE_MAX, false);
+}
+
+/** @return A memo as records keep it. */
+export function cleanMemo(value: unknown): string {
+  return cleanText(value, MEMO_MAX, true);
+}
+
+/**
  * Readable title built from the URL itself, for pages without a usable
  * document title (Add URL, API addresses).
  */
@@ -41,10 +84,8 @@ export function fallbackTitle(url: string): string {
       return text;
     }
   };
-  return clampText(
-    decode(pathname) + decode(search.replace(/\+/g, ' ')),
-    TITLE_MAX,
-  );
+  // Decoding can bring out line breaks and hidden characters.
+  return cleanTitle(decode(pathname) + decode(search.replace(/\+/g, ' ')));
 }
 
 /**

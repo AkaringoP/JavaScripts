@@ -1,5 +1,5 @@
 // How a saved page's state shows (feature B, B.6): its chips, whether it
-// is dimmed or struck through, and whether "Stale only" keeps it. The
+// is dimmed or struck through, and whether the Stale filter keeps it. The
 // same for the list page's rows and the panel's options.
 import type {PageState} from './page-state';
 
@@ -20,7 +20,7 @@ export interface PageStatus {
   dim: boolean;
   /** A wiki page of a tag no longer in use: its title struck through. */
   strike: boolean;
-  /** Kept by "Stale only": dimmed, struck through or asking about an alias. */
+  /** Kept by the Stale filter: dimmed, struck through or asking about an alias. */
   stale: boolean;
   /** The tag a wiki page's tag was aliased to, while no answer is given. */
   alias: string | null;

@@ -1,22 +1,29 @@
 // The list page's view: filter, sort and the table of rows (phase 2,
 // T2.4 #10; PLAN D5, D8). The selection, paginator, row menu and pointer
 // drag are modules of their own around a shared state object (task L).
-import {LOG_PREFIX, SORT_MODES, WATCH_LIMIT} from '../../config';
+import {
+  FILTER_DELAY_FROM,
+  FILTER_DELAY_MS,
+  LOG_PREFIX,
+  SORT_MODES,
+  WATCH_LIMIT,
+} from '../../config';
 import type {SortMode} from '../../config';
 import {openableUrl} from '../../model/latest';
 import {filterPages, sortPages, splitWatched} from '../../model/order';
 import {isPinned, isWatched} from '../../model/record';
 import type {ActiveRecord} from '../../model/record';
 import {classify, toSitePath} from '../../model/url';
-import type {PageState} from '../../model/page-state';
+import type {ListRead, PageState} from '../../model/page-state';
 import {describeStatus} from '../../model/status';
 import type {User} from '../../model/user';
-import {WATCH_PROBLEMS, watchedNoun, watchProblem} from '../../model/watch';
+import {isLastingProblem, watchedNoun, watchProblem} from '../../model/watch';
 import {listPageStates} from '../../storage/page-state';
 import {listPages, setPagePinned} from '../../storage/pages';
 import {describeError, isMobileLayout, makeElement} from '../../ui/dom';
 import {makeIcon} from '../../ui/icons';
 import {makeNewChip, makeStatusChips, makeUncheckedChip} from '../../ui/status';
+import {countOf} from '../../ui/text';
 import {showToast} from '../../ui/toast';
 import {keepAliased, removeAliased, replaceAliased} from '../alias-choice';
 import {emptyListMessage, rememberOrder} from '../order';
@@ -31,7 +38,8 @@ import {
 import {wikiPageUrl} from '../wiki-alias';
 import {listPageHref, pageNumberFromUrl} from './address';
 import {createRowDrag} from './drag';
-import {movePage, partBounds} from './move';
+import {movePage, placeMove} from './move';
+import type {MoveRequest} from './move';
 import {makePager} from './pager';
 import {createRowMenu, moveActions} from './row-menu';
 import type {RowAction} from './row-menu';
@@ -63,17 +71,50 @@ function makeDate(ms: number): HTMLElement {
 export interface ListView {
   element: HTMLElement;
   reload: () => Promise<void>;
+  /** What the last reload read. */
+  read: () => ListRead;
   focusFilter: () => void;
   showPageFromUrl: () => void;
   closeMenu: (options?: {restoreFocus?: boolean}) => void;
+  /** Puts what the day's checks did in the line above the list. */
+  showNotes: (notes: readonly string[]) => void;
+}
+
+/** One of the list page's actions (New, Export, Import, Help). */
+export interface PageAction {
+  text: string;
+  title: string;
+  run: () => void;
+  /** Offered by an empty list too. */
+  whenEmpty?: boolean;
+}
+
+/**
+ * @param action
+ * @param className
+ * @return The action as a button.
+ */
+function actionButton(action: PageAction, className = ''): HTMLElement {
+  return makeElement('button', {
+    type: 'button',
+    className,
+    title: action.title,
+    text: action.text,
+    onclick: action.run,
+  });
 }
 
 /**
  * Builds the list page: view settings, selection bar, table, paginator
  * and the drag-to-reorder logic.
  * @param user
+ * @param actions The subnav's actions: an empty list offers some of
+ *     them.
  */
-export function createListView(user: User): ListView {
+export function createListView(
+  user: User,
+  actions: readonly PageAction[] = [],
+): ListView {
   const state = createListState(user);
   const selection = createSelection(state);
   const drag = createRowDrag(state, commitMove);
@@ -84,6 +125,7 @@ export function createListView(user: User): ListView {
     {
       id: 'pfp-sort',
       className: 'pfp-sort',
+      'aria-label': 'Order',
       onchange: () => {
         // The options are SORT_MODES' values.
         state.mode = sortSelect.value as SortMode;
@@ -97,25 +139,44 @@ export function createListView(user: User): ListView {
     ),
   );
   sortSelect.value = state.mode;
-  const dirButton = makeElement('button', {
-    type: 'button',
-    className: 'pfp-sort-dir',
-    onclick: () => {
-      state.dir = state.dir === 'asc' ? 'desc' : 'asc';
-      rememberOrder(state.mode, state.dir);
-      resetPage();
-    },
+  // What the order chip shows; the select lies unseen over it. Set now
+  // too, so the chips have their size before the list has loaded.
+  const modeLabel = () =>
+    SORT_MODES.find(({value}) => value === state.mode)!.label;
+  const sortLabel = makeElement('span', {
+    className: 'pfp-sort-label',
+    text: modeLabel(),
   });
+  const dirButton = makeElement(
+    'button',
+    {
+      type: 'button',
+      className: 'pfp-sort-dir',
+      disabled: state.mode === 'custom',
+      onclick: () => {
+        state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+        rememberOrder(state.mode, state.dir);
+        resetPage();
+      },
+    },
+    [makeIcon('up')],
+  );
   const filterInput = makeElement('input', {
     type: 'search',
     id: 'pfp-filter',
     className: 'pfp-filter',
-    placeholder: 'Title, memo or URL',
+    'aria-label': 'Filter',
+    placeholder: 'Filter by title, memo or URL',
     // Danbooru's wording for its own shortcut tooltips.
     title: 'Shortcut is q',
     oninput: () => {
-      state.query = filterInput.value;
-      resetPage();
+      clearTimeout(filterTimer);
+      const apply = () => {
+        state.query = filterInput.value;
+        resetPage();
+      };
+      if (state.pages.length <= FILTER_DELAY_FROM) apply();
+      else filterTimer = setTimeout(apply, FILTER_DELAY_MS);
     },
   });
   // Feature B: only what the daily checks marked (dimmed, struck
@@ -139,16 +200,78 @@ export function createListView(user: User): ListView {
     },
   });
   const newCount = makeElement('span', {className: 'pfp-new-count'});
+  /**
+   * A filter chip: its checkbox, unseen but in the tab order, then what
+   * shows, a tick when on and the count.
+   * @param className
+   * @param box
+   * @param text
+   * @param count
+   * @param title
+   */
+  const filterChip = (
+    className: string,
+    box: HTMLInputElement,
+    text: string,
+    count: HTMLElement,
+    title: string,
+  ) =>
+    makeElement('label', {className: `pfp-chip-toggle ${className}`, title}, [
+      box,
+      makeElement('span', {className: 'pfp-view-chip'}, [
+        makeIcon('check'),
+        text,
+        count,
+      ]),
+    ]);
+  let filterTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The pages in the order shown, kept until the list or the order
+   * changes: sorting 10,000 pages on every key of the filter was most of
+   * its cost (final review R36).
+   */
+  let sorted: {
+    pages: readonly ActiveRecord[];
+    mode: string;
+    dir: string;
+    list: ActiveRecord[];
+  } | null = null;
+  const sortedPages = (): ActiveRecord[] => {
+    const {pages, mode, dir} = state;
+    if (sorted?.pages !== pages || sorted.mode !== mode || sorted.dir !== dir) {
+      sorted = {pages, mode, dir, list: sortPages(pages, mode, dir)};
+    }
+    return sorted.list;
+  };
   /** Pages whose watch is being turned on or off. */
   const watchBusy = new Set<string>();
   /** The last reload, for what waits on the list being redrawn. */
   let reloading: Promise<void> = Promise.resolve();
-  const controlLabel = (control: HTMLElement, text: string) =>
-    makeElement('label', {
-      className: 'pfp-control-label',
-      for: control.id,
-      text,
-    });
+
+  // The day's checks: what they moved and what went stale, until put
+  // away (final review R42: a toast went before it was read).
+  const noticeText = makeElement('span', {className: 'pfp-list-notice-text'});
+  const notice = makeElement(
+    'div',
+    {className: 'pfp-list-notice', role: 'status', hidden: true},
+    [
+      noticeText,
+      makeElement('button', {
+        type: 'button',
+        className: 'pfp-link-button',
+        text: 'Dismiss',
+        onclick: () => {
+          notice.hidden = true;
+        },
+      }),
+    ],
+  );
+
+  function showNotes(notes: readonly string[]) {
+    if (!notes.length) return;
+    noticeText.textContent = notes.join(' ');
+    notice.hidden = false;
+  }
 
   const element = makeElement('div', {className: 'pfp-page'}, [
     makeElement('h1', {text: 'Favorite Pages'}),
@@ -156,28 +279,55 @@ export function createListView(user: User): ListView {
       className: 'pfp-page-owner',
       text: `Saved by ${user.name}`,
     }),
-    // View settings, laid out like Danbooru's search forms: bold labels
-    // in a column, one control per line. Page actions ("New") are in
-    // the subnav instead (Resolved 32).
+    // View settings (user request, 2026-12-04): the filter; the order
+    // and its direction as chips; then New items and Stale as filter
+    // chips. Page actions are in the subnav (Resolved 32), which a phone
+    // folds into Danbooru's menu: New is not repeated beside the filter
+    // there (user request, 2026-12-04).
     makeElement('div', {className: 'pfp-view-controls'}, [
-      controlLabel(filterInput, 'Filter'),
-      filterInput,
-      controlLabel(sortSelect, 'Order'),
-      makeElement('div', {className: 'pfp-sort-row'}, [sortSelect, dirButton]),
-      controlLabel(staleBox, 'Status'),
-      makeElement('div', {className: 'pfp-status-filters'}, [
-        makeElement('label', {className: 'pfp-stale-only'}, [
-          staleBox,
-          'Stale only',
-          staleCount,
-        ]),
-        makeElement('label', {className: 'pfp-new-only'}, [
-          newBox,
-          'New only',
-          newCount,
-        ]),
+      makeElement('span', {className: 'pfp-search'}, [
+        makeIcon('search'),
+        filterInput,
       ]),
+      makeElement('div', {className: 'pfp-sort-row'}, [
+        makeElement('span', {className: 'pfp-sort-chip'}, [
+          sortSelect,
+          makeElement('span', {className: 'pfp-view-chip'}, [
+            makeIcon('sort'),
+            sortLabel,
+            makeIcon('chevron'),
+          ]),
+        ]),
+        dirButton,
+      ]),
+      makeElement(
+        'div',
+        {
+          className: 'pfp-status-filters',
+          role: 'group',
+          'aria-label': 'Status',
+        },
+        [
+          // Not "New": that is the subnav's, which adds a page (user
+          // decision, 2026-12-04).
+          filterChip(
+            'pfp-new-only',
+            newBox,
+            'New items',
+            newCount,
+            'Only the pages marked NEW',
+          ),
+          filterChip(
+            'pfp-stale-only',
+            staleBox,
+            'Stale',
+            staleCount,
+            'Only the pages that need a look',
+          ),
+        ],
+      ),
     ]),
+    notice,
     selection.summary,
     selection.banner,
     state.content,
@@ -260,17 +410,18 @@ export function createListView(user: User): ListView {
     rowMenu.close();
     const draggable = canMoveRows(state);
     const isStale = (page: ActiveRecord) => statusOf(state, page.id).stale;
-    const filtered = filterPages(
-      sortPages(state.pages, state.mode, state.dir),
-      state.query,
-    );
+    const filtered = filterPages(sortedPages(), state.query);
     const isNew = (page: ActiveRecord) => hasNews(state, page);
     const matches = filtered.filter(
       page =>
         (!state.staleOnly || isStale(page)) && (!state.newOnly || isNew(page)),
     );
-    staleCount.textContent = `(${state.pages.filter(isStale).length})`;
-    newCount.textContent = `(${state.pages.filter(isNew).length})`;
+    staleCount.textContent = state.pages
+      .filter(isStale)
+      .length.toLocaleString('en');
+    newCount.textContent = state.pages
+      .filter(isNew)
+      .length.toLocaleString('en');
     const size = pageSize();
     const lastPage = Math.max(1, Math.ceil(matches.length / size));
     // Past the end (an old address, or rows removed meanwhile): show the
@@ -282,25 +433,28 @@ export function createListView(user: User): ListView {
     }
     const offset = (state.pageNumber - 1) * size;
     const shown = matches.slice(offset, offset + size);
+    sortLabel.textContent = modeLabel();
     dirButton.disabled = state.mode === 'custom';
-    dirButton.textContent = state.dir === 'asc' ? '↑' : '↓';
+    dirButton.classList.toggle('pfp-sort-desc', state.dir === 'desc');
     dirButton.setAttribute(
       'aria-label',
       state.dir === 'asc' ? 'Ascending order' : 'Descending order',
     );
-    // "items", not "pages": the paginator below has pages of its own.
-    const total = `${state.pages.length} ${
-      state.pages.length === 1 ? 'item' : 'items'
-    }`;
+    // "saved pages", as everywhere; the paginator's are "list pages"
+    // (final review R51).
+    const total = countOf(state.pages.length, 'saved page');
     selection.setMatches(
       matches.length === state.pages.length
         ? total
-        : `${matches.length} of ${total}`,
+        : `${matches.length.toLocaleString('en')} of ${total}`,
       matches.map(page => page.id),
       shown.map(page => page.id),
     );
 
     if (!shown.length) {
+      const offered = state.pages.length
+        ? []
+        : actions.filter(action => action.whenEmpty);
       state.content.replaceChildren(
         makeElement('p', {
           className: 'pfp-page-message',
@@ -308,6 +462,18 @@ export function createListView(user: User): ListView {
             ? 'No pages match the filter.'
             : emptyListMessage(),
         }),
+        // Something to do from here (final review R43).
+        ...(offered.length
+          ? [
+              makeElement(
+                'p',
+                {className: 'pfp-empty-actions'},
+                offered.map((action, i) =>
+                  actionButton(action, i === 0 ? 'button-primary' : ''),
+                ),
+              ),
+            ]
+          : []),
       );
       selection.sync();
       return;
@@ -590,37 +756,46 @@ export function createListView(user: User): ListView {
 
   /**
    * The bell of a page that can be watched (feature C), filled while it
-   * is. A post search, list or wiki page that cannot be watched gets a
-   * faint one that says why; other kinds of page get none.
+   * is. A page that could be watched at another address (another order,
+   * no random pick…) gets a faint one that says what to change; any other
+   * gets none (`isLastingProblem`).
    * @param page
    */
   function makeWatchButton(page: ActiveRecord): HTMLElement | null {
     const problem = watchProblem(page.url);
-    if (problem === WATCH_PROBLEMS.notList) return null;
-    const noun = watchedNoun(page.url);
     const on = isWatched(page);
+    // A watch kept from before a rule, or brought by another device's
+    // version, at an address that cannot be watched now: never checked,
+    // it still takes one of the WATCH_LIMIT places, so its bell turns it
+    // off (pre-release check P10).
+    const blocked = problem !== null && !on;
+    if (blocked && isLastingProblem(problem)) return null;
+    const noun = watchedNoun(page.url);
     const busy = watchBusy.has(page.id);
     return makeElement(
       'button',
       {
         type: 'button',
         className: 'pfp-icon-button pfp-watch',
-        title: problem
+        title: blocked
           ? `Cannot be watched: ${problem}`
-          : on
-            ? state.unchecked.has(page.id)
-              ? `Watched for new ${noun}, but not checked: more than ` +
-                `${WATCH_LIMIT} pages are watched`
-              : `Watching for new ${noun}`
-            : `Watch for new ${noun}`,
-        'aria-label': problem
+          : problem
+            ? `Watched, but never checked: ${problem} Click to stop ` +
+              'watching it.'
+            : on
+              ? state.unchecked.has(page.id)
+                ? `Watched for new ${noun}, but not checked: more than ` +
+                  `${WATCH_LIMIT} pages are watched`
+                : `Watching for new ${noun}`
+              : `Watch for new ${noun}`,
+        'aria-label': blocked
           ? `Cannot watch "${page.title}": ${problem}`
           : `Watch "${page.title}" for new ${noun}`,
-        'aria-pressed': problem ? null : String(on),
-        'aria-disabled': problem ? 'true' : null,
+        'aria-pressed': blocked ? null : String(on),
+        'aria-disabled': blocked ? 'true' : null,
         'aria-busy': busy ? 'true' : null,
         onclick: () => {
-          if (problem) {
+          if (blocked) {
             showToast(problem);
           } else {
             void toggleRowWatch(page);
@@ -665,27 +840,25 @@ export function createListView(user: User): ListView {
   }
 
   /**
-   * Saves a new position, then re-reads the list (also on failure, which
-   * puts the rows back where the stored order has them). Positions count
-   * across all list pages. A row stays within its part, pinned or not
-   * (Resolved 52): `to` past the part's end stops at it.
-   * @param from Position in the whole custom order.
-   * @param to
+   * Saves a move on the list as it is now, then re-reads the list (also
+   * when nothing was saved, which puts the rows back where the stored
+   * order has them). A row stays within its part, pinned or not
+   * (Resolved 52). The move names its page and where it goes by id: a
+   * list read again meanwhile moves that page or none (final review R19).
+   * @param request
    * @return Whether the move was saved.
    */
-  async function commitMove(from: number, to: number): Promise<boolean> {
+  async function commitMove(request: MoveRequest): Promise<boolean> {
     state.committing = true;
     let saved = true;
     try {
-      const ordered = sortPages(state.pages, 'custom', 'asc');
-      const {start, end} = partBounds(ordered, from);
-      const group = ordered.slice(start, end + 1);
-      await movePage(
-        user.id,
-        group,
-        from - start,
-        Math.min(Math.max(to, start), end) - start,
-      );
+      const place = placeMove(sortPages(state.pages, 'custom', 'asc'), request);
+      if (place) {
+        await movePage(user.id, place.group, place.from, place.to);
+      } else {
+        saved = false;
+        showToast('The list changed meanwhile, so the page was not moved.');
+      }
     } catch (err) {
       saved = false;
       console.error(LOG_PREFIX, err);
@@ -771,7 +944,7 @@ export function createListView(user: User): ListView {
             if (done === 'taken') showToast(`${to} is saved already.`);
           }),
       answer('Keep as it is', async () => {
-        if (await keepAliased(user.id, aliased)) {
+        if ((await keepAliased(user.id, aliased)) === 'kept') {
           showToast('Kept. Not asked again unless the alias changes.');
         }
       }),
@@ -782,19 +955,23 @@ export function createListView(user: User): ListView {
   }
 
   /**
-   * Runs a menu move, then hands the keyboard to the row that took the
-   * moved row's place on this page.
-   * @param from
-   * @param to
+   * Runs a menu move, then hands the keyboard back to the moved row, so a
+   * second Move up goes on up (pre-release check P13: it went to the row
+   * that took its place, and a second press undid the first); to the row
+   * in its place when it left this page.
+   * @param request
+   * @param from The row's position in the whole custom order.
    * @param done Toast text.
    */
-  async function sendRow(from: number, to: number, done: string) {
+  async function sendRow(request: MoveRequest, from: number, done: string) {
     const place = from - pageOffset(state);
     rowMenu.close();
     if (drag.isMoving() || state.committing) return;
-    if (await commitMove(from, to)) showToast(done);
+    if (await commitMove(request)) showToast(done);
     const rows = tableRows(state);
-    const row = rows[Math.min(place, rows.length - 1)];
+    const row =
+      rows.find(each => each.dataset.id === request.id) ??
+      rows[Math.min(place, rows.length - 1)];
     const next = row && row.querySelector<HTMLElement>('.pfp-row-menu-button');
     if (next) next.focus({preventScroll: true});
   }
@@ -803,8 +980,10 @@ export function createListView(user: User): ListView {
   return {
     element,
     reload,
+    read: () => ({pages: state.pages, states: state.pageStates}),
     focusFilter,
     showPageFromUrl,
     closeMenu: rowMenu.close,
+    showNotes,
   };
 }

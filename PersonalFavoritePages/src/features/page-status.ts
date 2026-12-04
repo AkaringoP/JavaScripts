@@ -2,8 +2,10 @@
 // Each kind at most once a day per browser and account (claimDailyCheck),
 // in batches (danbooru-api.ts), the answers kept in page_state
 // (recordChecks). A page never checked at its address (saved, edited or
-// moved since its kind's check) is asked about the next time the list
-// opens, whatever the day. Danbooru's behaviour is from danbooru/danbooru
+// moved since its kind's check, or brought in by a sync: the labels are
+// this device's own) is asked about the next time the list or the panel
+// opens, whatever the day, and at once when a sync brings it in while
+// either is open (user request, 2026-12-04). Danbooru's behaviour is from danbooru/danbooru
 // 317f586 (TASK B.1): posts, pools, comments, forum topics and artists
 // come back deleted with is_deleted; a deleted forum post, a topic above
 // the account's level and a BUR whose post was deleted are left out for
@@ -26,8 +28,8 @@ import type {TargetState} from '../model/page-state';
 import {targetOf, type Target} from '../model/target';
 import {queryLength} from '../model/url';
 import type {User, UserId} from '../model/user';
-import type {PageState} from '../model/page-state';
-import type {PageRecord} from '../model/record';
+import type {CheckScope, ListRead, PageState} from '../model/page-state';
+import type {ActiveRecord, PageRecord} from '../model/record';
 import {sortPages} from '../model/order';
 import {describeStatus} from '../model/status';
 import {notifyPagesChanged} from '../registry';
@@ -39,7 +41,6 @@ import {
   writeTagCache,
   type TagCacheUpdate,
 } from '../storage/tag-cache';
-import {showToast} from '../ui/toast';
 import {countOf} from '../ui/text';
 import {batches, getRows} from './danbooru-api';
 import {
@@ -389,14 +390,33 @@ async function followMergedArtists(
     const from = answer.artists?.get(page.target.key as number);
     return to && from ? [{page, from, to}] : [];
   });
-  const moved = await moveMergedArtists(userId, merged);
+  return moveMergedArtists(userId, merged);
+}
+
+/**
+ * @param moved What followMergedArtists moved.
+ * @return The note on them, if any.
+ */
+function mergedNotes(moved: readonly string[]): string[] {
   return moved.length
     ? [
         `Moved ${countOf(moved.length, 'artist page')} to ` +
           `${moved.length === 1 ? 'the artist it was' : 'the artists they were'} ` +
-          `merged into: ${listSome(moved)}.`,
+          `merged into: ${listSome([...moved])}.`,
       ]
     : [];
+}
+
+/**
+ * The most targets a kind's check asks about before it stores what it
+ * found: about one request's worth (its batch), so a page left while a
+ * long check runs keeps what was answered, and the next run asks about
+ * the rest only (pre-release check P4: 1,000 pages a panel opened checked
+ * nothing to the end, visit after visit).
+ */
+function recordChunk(kind: TargetKind): number {
+  if (kind === 'post') return POST_QUERY_LIMIT;
+  return kind === 'tag' ? SEARCH_LIST_MAX : QUERY_LIMIT;
 }
 
 /**
@@ -412,7 +432,9 @@ async function refreshTagCache(
   if (!answer.artists?.size && !answer.categories?.size) return;
   const cache = await readTagCache(userId, now);
   const artists = new Map(
-    [...(answer.artists || [])].filter(([id]) => cache.artists.has(id)),
+    [...(answer.artists || [])].filter(
+      ([id]) => cache.artists.has(id) || cache.unnamedArtists.has(id),
+    ),
   );
   const categories = new Map(
     [...(answer.categories || [])].filter(([tag]) => cache.categories.has(tag)),
@@ -433,56 +455,69 @@ async function checkKind(
   userId: UserId,
   kind: TargetKind,
   pages: readonly Checked[],
+  scope: CheckScope,
 ): Promise<StepOutcome> {
   const none: StepOutcome = {changed: false, notes: []};
-  let last: number | null;
+  let last: number | null = null;
   try {
     // Claimed before asking, so a second tab opening the list meanwhile
     // does not ask too.
-    last = await claimDailyCheck(userId, kind, Date.now());
+    if (scope === 'daily') {
+      last = await claimDailyCheck(userId, kind, Date.now());
+    }
   } catch (err) {
     console.warn(LOG_PREFIX, `${kind} check unavailable`, err);
     return none;
   }
-  // Not its day: only the pages never checked. Two tabs opening the list
-  // together may both ask about those; the day's check stays one tab's.
+  // Not its day, or only those wanted: the pages never checked. Two tabs
+  // opening the list together may both ask about those; the day's check
+  // stays one tab's.
   const asked = last === null ? pages.filter(page => page.unchecked) : pages;
   if (!asked.length) return none;
-  let answer: Answer;
-  let notes: string[] = [];
-  let changed: string[];
-  const now = Date.now();
-  try {
-    answer = await CHECKS[kind]([...new Set(asked.map(p => p.target.key))]);
-    // Before the findings are stored: a page that moved keeps none of its
-    // old target's (recordChecks skips a changed address).
-    if (kind === 'artist') {
-      notes = await followMergedArtists(userId, asked, answer);
+  const keys = [...new Set(asked.map(page => page.target.key))];
+  const size = recordChunk(kind);
+  const moved: string[] = [];
+  let changed = false;
+  for (let start = 0; start < keys.length; start += size) {
+    const part = new Set(keys.slice(start, start + size));
+    const partPages = asked.filter(page => part.has(page.target.key));
+    const now = Date.now();
+    let answer: Answer;
+    try {
+      answer = await CHECKS[kind]([...part]);
+      // Before the findings are stored: a page that moved keeps none of
+      // its old target's (recordChecks skips a changed address).
+      if (kind === 'artist') {
+        moved.push(...(await followMergedArtists(userId, partPages, answer)));
+      }
+      const recorded = await recordChecks(
+        userId,
+        partPages.map(({id, url, target}) => ({
+          id,
+          url,
+          check: {
+            checkedAt: now,
+            ...(answer.findings.get(target.key) ||
+              (kind === 'tag' ? {} : {missing: true})),
+          },
+        })),
+      );
+      changed ||= recorded.length > 0;
+    } catch (err) {
+      console.warn(LOG_PREFIX, `${kind} check failed`, err);
+      // The day's check is tried again the next time the list opens;
+      // the parts stored so far stay.
+      if (last !== null) {
+        restoreDailyCheckTime(userId, kind, last).catch(() => {});
+      }
+      break;
     }
-    changed = await recordChecks(
-      userId,
-      asked.map(({id, url, target}) => ({
-        id,
-        url,
-        check: {
-          checkedAt: now,
-          ...(answer.findings.get(target.key) ||
-            (kind === 'tag' ? {} : {missing: true})),
-        },
-      })),
+    await refreshTagCache(userId, answer, now).catch(err =>
+      console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
     );
-  } catch (err) {
-    console.warn(LOG_PREFIX, `${kind} check failed`, err);
-    // Nothing was stored: try again the next time the list opens.
-    if (last !== null) {
-      restoreDailyCheckTime(userId, kind, last).catch(() => {});
-    }
-    return none;
   }
-  await refreshTagCache(userId, answer, now).catch(err =>
-    console.warn(LOG_PREFIX, 'tag cache refresh failed', err),
-  );
-  return {changed: changed.length > 0 || notes.length > 0, notes};
+  const notes = mergedNotes(moved);
+  return {changed: changed || notes.length > 0, notes};
 }
 
 /** Characters of a title a toast quotes. */
@@ -493,16 +528,15 @@ const TITLE_IN_TOAST = 40;
  * Danbooru or checked for the first time: once, as the next run finds
  * them stale already.
  * @param userId
+ * @param saved The pages checked (the checks change states only).
  * @param before The states before the run.
  */
 async function newlyStale(
   userId: UserId,
+  saved: readonly ActiveRecord[],
   before: ReadonlyMap<string, PageState>,
 ): Promise<StepOutcome> {
-  const [saved, after] = await Promise.all([
-    listPages(userId),
-    listPageStates(userId),
-  ]);
+  const after = await listPageStates(userId);
   // As the list shows them: pinned first, then the custom order.
   const stale = sortPages(saved, 'custom', 'asc').filter(
     ({id}) =>
@@ -521,7 +555,7 @@ async function newlyStale(
     notes: [
       `${countOf(stale.length, 'saved page')} ` +
         `${stale.length === 1 ? 'needs' : 'need'} a look: ` +
-        `${listSome(titles)}. "Stale only" lists them.`,
+        `${listSome(titles)}. The Stale filter lists them.`,
     ],
   };
 }
@@ -533,15 +567,58 @@ async function newlyStale(
  * are asked about whatever the day, so a page saved, edited or moved
  * since its kind's check shows its state the next time the list opens.
  * A failed kind is tried again the next time the list opens; the others
- * keep their answers. Pages that went stale are named in the toast.
+ * keep their answers. A tab's runs go one after another, so two of them
+ * (the list page's and the panel's, say) never ask about the same page.
  * @param user
+ * @param read The list as the caller read it just before, if it did.
+ * @param scope The day's round, or only the pages never checked.
+ * @return `read`: the pages and states the checks started from, after
+ *     any alias moves, for the watch checks that follow (their watches
+ *     are as stored), null when the list could not be read. `notes`:
+ *     what the run did on its own (pages moved to their new address) and
+ *     the pages that went stale, for the line above the list (final
+ *     review R42: a toast went before it was read).
  */
-export async function checkPageStates(user: User): Promise<void> {
+export function checkPageStates(
+  user: User,
+  read?: ListRead,
+  scope: CheckScope = 'daily',
+): Promise<{read: ListRead | null; notes: string[]}> {
+  // Behind another run, what the caller read is out of date by the time
+  // this one starts.
+  const fresh = queued ? undefined : read;
+  queued++;
+  const run = queue
+    .then(() => runChecks(user, fresh, scope))
+    .finally(() => {
+      queued--;
+    });
+  queue = run.catch(() => {});
+  return run;
+}
+
+/** This tab's runs of the checks, one after another. */
+let queue: Promise<unknown> = Promise.resolve();
+/** Runs waiting or running. */
+let queued = 0;
+
+/**
+ * One run of checkPageStates.
+ * @param user
+ * @param read
+ * @param scope
+ */
+async function runChecks(
+  user: User,
+  read: ListRead | undefined,
+  scope: CheckScope,
+): Promise<{read: ListRead | null; notes: string[]}> {
   const outcomes: StepOutcome[] = [];
+  let checked: ListRead | null = null;
   try {
-    const before = await listPageStates(user.id);
-    let saved = await listPages(user.id);
-    const aliases = await checkWikiAliases(user.id, saved, before);
+    const before = read ? read.states : await listPageStates(user.id);
+    let saved = read ? read.pages : await listPages(user.id);
+    const aliases = await checkWikiAliases(user.id, saved, before, scope);
     outcomes.push(aliases);
     // A wiki page moved on has lost its state: it is checked as new.
     let states = before;
@@ -549,6 +626,7 @@ export async function checkPageStates(user: User): Promise<void> {
       saved = await listPages(user.id);
       states = await listPageStates(user.id);
     }
+    checked = {pages: saved, states};
     const byKind = new Map<TargetKind, Checked[]>();
     for (const {id, url, title} of saved) {
       const target = targetOf(url);
@@ -559,15 +637,14 @@ export async function checkPageStates(user: User): Promise<void> {
     }
     for (const kind of ORDER) {
       const pages = byKind.get(kind);
-      if (pages) outcomes.push(await checkKind(user.id, kind, pages));
+      if (pages) outcomes.push(await checkKind(user.id, kind, pages, scope));
     }
     if (outcomes.some(outcome => outcome.changed)) {
-      outcomes.push(await newlyStale(user.id, before));
+      outcomes.push(await newlyStale(user.id, saved, before));
     }
   } catch (err) {
     console.warn(LOG_PREFIX, 'page checks unavailable', err);
   }
   if (outcomes.some(outcome => outcome.changed)) notifyPagesChanged();
-  const notes = outcomes.flatMap(outcome => outcome.notes);
-  if (notes.length) showToast(notes.join(' '), {long: true});
+  return {read: checked, notes: outcomes.flatMap(outcome => outcome.notes)};
 }
