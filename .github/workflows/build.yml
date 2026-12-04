@@ -81,51 +81,9 @@ jobs:
       - name: Scenarios
         run: npx vitest run --config vitest.e2e.config.ts
 
-  build-personalfavoritepages:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: PersonalFavoritePages
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Use Node.js
-        uses: actions/setup-node@v4
-        with:
-          # 22: node --test expands the test file glob itself.
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: PersonalFavoritePages/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Type check
-        run: npm run typecheck
-
-      # pretest builds the test bundle and the release bundle first.
-      - name: Run Tests
-        run: npm test
-
-      - name: Build
-        run: npm run build
-
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: personalfavoritepages-dist
-          path: PersonalFavoritePages/dist/PersonalFavoritePages.user.js
-          if-no-files-found: error
-
   deploy:
     runs-on: ubuntu-latest
-    # Both: the build branch is replaced as a whole (force_orphan), so
-    # deploying one alone would delete the other's file.
-    needs: [ build-groupingtags, build-personalfavoritepages ]
+    needs: [ build-groupingtags ]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
 
     steps:
@@ -141,11 +99,21 @@ jobs:
           name: groupingtags-dist
           path: deploy/
 
-      - name: Download PersonalFavoritePages dist
-        uses: actions/download-artifact@v4
+      # PersonalFavoritePages moved to AkaringoP/Danbooru-Personal-Favorite-Pages
+      # (v2.4.1). The build branch is replaced as a whole (force_orphan), so
+      # every deploy puts back its 2.4.1 release, kept on main byte for byte
+      # as that repository published it: installs from here (2.0-2.4.0, and
+      # 1.x through the 1.1.1 file at the old path) update to it and then
+      # follow its update URL there.
+      - name: Checkout the PersonalFavoritePages transition release
+        uses: actions/checkout@v4
         with:
-          name: personalfavoritepages-dist
-          path: deploy/
+          path: source
+          sparse-checkout: PersonalFavoritePages/transition
+          sparse-checkout-cone-mode: false
+
+      - name: Keep the PersonalFavoritePages transition release
+        run: cp source/PersonalFavoritePages/transition/PersonalFavoritePages.user.js deploy/
 
       - name: Preserve DanbooruInsights transition build
         run: |
