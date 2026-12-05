@@ -12,10 +12,8 @@ A collection of UserScripts developed by **AkaringoP** (with Claude Code).
 
 | Script Name | Description | Install |
 | :--- | :--- | :--- |
-| **[Danbooru Insights](https://github.com/AkaringoP/Danbooru-Insights)** *(moved)* | Injects a GitHub-style contribution graph and advanced analytics dashboard into Danbooru profile pages. Now lives in its own dedicated repository. | [Install](https://github.com/AkaringoP/Danbooru-Insights/raw/build/danbooruinsights.user.js) |
 | **[Danbooru Next Random Post](./NextRandomPost)** | Navigates to a random post while preserving search query. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/NextRandomPost/NextRandomPost.user.js) |
-| **[Danbooru Locate in Gallery](./LocateInGallery)** | Finds the gallery page of the current post using O(1) calculation or parallel search. | [Install](https://github.com/AkaringoP/JavaScripts/raw/main/LocateInGallery/LocateInGallery.user.js) |
-| **[Danbooru Mobile Note Assist](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist)** *(moved)* | Assist creating notes on mobile with accurate scaling and touch-friendly controls. Now lives in its own dedicated repository. | [Install](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist/raw/main/MobileNoteAssist.user.js) |
+| **[Danbooru Locate in Gallery](./LocateInGallery)** | Finds the gallery page of the current post using O(1) calculation or parallel search. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/LocateInGallery/LocateInGallery.user.js) |
 | **[Danbooru Grouping Tags](./GroupingTags)** | Advanced tag management system featuring visual grouping, character-first sorting, and Gist synchronization. | [Install](https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js) |
 | **[Danbooru Post Timeline](./PostTimeline)** | Displays the upload timeline of a post — source platform publish date, media asset upload, and post creation — in Danbooru's Information section. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PostTimeline/PostTimeline.user.js) |
 | **[Danbooru Bottom-Up Tag Removal](./BottomUpTagRemoval)** | When you remove a tag on submit, offers to also remove its implied parent tags via a confirmation popover. Walks transitive implication chains. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/BottomUpTagRemoval/BottomUpTagRemoval.user.js) |
@@ -23,7 +21,18 @@ A collection of UserScripts developed by **AkaringoP** (with Claude Code).
 | **[Pixiv Danbooru Search and Upload](./PixivSearchAndUpload)** | Runs on pixiv's mobile pages. Shows a Danbooru-presence bar on every thumbnail and artwork and adds a one-tap Danbooru upload button; on Danbooru's upload page, tells when someone else posts the picture first. For phones. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) |
 | **[Danbooru Upload Bounty Helper](./UploadBountyHelper)** | Surfaces the Upload Bounty forum thread on the pages where it matters — Danbooru upload form, Pixiv artist pages, and X (Twitter) profiles / timelines — plus a sortable popover on the thread itself. Powered by a GitHub Actions cron that pre-builds a JSON index every 8 hours. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js) |
 | **[Danbooru Highlight Important Tags](./HighlightImportantTags)** | Lets users mark the few tags a post really needs — 3 marks for the uploader, 7 for everyone else — and shows them highlighted to everyone running the script. Marks are shared through a small server; verification is a DMail to yourself. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js) |
-| **[Danbooru Personal Favorite Pages](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages)** *(moved)* | Keeps your own list of Danbooru pages — searches, wiki pages, forum topics, reports — per account, with memos, pins, a custom order, a quick panel (`Shift+L`), export / import and optional sync between devices. Now lives in its own dedicated repository; installs from here move there on their next update. | [Install](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages/raw/refs/heads/build/PersonalFavoritePages.user.js) |
+
+### Moved to their own repositories
+
+These scripts now live, and are built, in repositories of their own. The links below point there.
+
+| Script Name | Description | Install |
+| :--- | :--- | :--- |
+| **[Danbooru Insights](https://github.com/AkaringoP/Danbooru-Insights)** | Injects a GitHub-style contribution graph and advanced analytics dashboard into Danbooru profile pages. | [Install](https://github.com/AkaringoP/Danbooru-Insights/raw/build/danbooruinsights.user.js) |
+| **[Danbooru Mobile Note Assist](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist)** | Assist creating notes on mobile with accurate scaling and touch-friendly controls. | [Install](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist/raw/main/MobileNoteAssist.user.js) |
+| **[Danbooru Personal Favorite Pages](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages)** | Keeps your own list of Danbooru pages — searches, wiki pages, forum topics, reports — per account, with memos, pins, a custom order, a quick panel (`Shift+L`), export / import and optional sync between devices. | [Install](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages/raw/refs/heads/build/PersonalFavoritePages.user.js) |
+
+Installs from this repository's old addresses move to the new ones on their next update. What Personal Favorite Pages left here for older installs is listed in [PersonalFavoritePages/README.md](./PersonalFavoritePages/README.md).
 
 ## How to Install
 
@@ -35,7 +44,11 @@ A collection of UserScripts developed by **AkaringoP** (with Claude Code).
 
 ## Build Instructions (for contributors)
 
-Scripts with a build step (**GroupingTags**) require Node.js:
+Most scripts are a single `.user.js` file with no build step. These have one:
+
+### GroupingTags
+
+Needs Node.js:
 
 ```bash
 cd GroupingTags
@@ -43,9 +56,11 @@ npm install
 npm run build         # runs vitest + tsc + vite build
 ```
 
-The compiled UserScript is output to `dist/*.user.js`.
+The compiled UserScript is output to `dist/*.user.js`, and published to the `build` branch, which its Install link points at.
 
-**PixivSearchAndUpload** needs Node.js 22 or later:
+### PixivSearchAndUpload
+
+Needs Node.js 22 or later:
 
 ```bash
 cd PixivSearchAndUpload
@@ -56,7 +71,9 @@ npm run test:e2e      # the scenarios in Chromium
 
 Its bundle is also copied to `PixivSearchAndUpload/PixivSearchAndUpload.user.js` and committed with the sources, so the Install link above is that file.
 
-**HighlightImportantTags** has no build step for the userscript; its server in `HighlightImportantTags/server` is a Cloudflare Worker (Node.js 22 or later):
+### HighlightImportantTags server
+
+The userscript has no build step; its server in `HighlightImportantTags/server` is a Cloudflare Worker (Node.js 22 or later):
 
 ```bash
 cd HighlightImportantTags/server
@@ -66,11 +83,6 @@ npm run check        # lint, type check, tests in the Workers runtime
 
 Deploying it is described in [HighlightImportantTags/README.md](./HighlightImportantTags/README.md#for-the-operator).
 
-> **Danbooru Insights** has its own repository with its own build setup.
-> See [AkaringoP/Danbooru-Insights](https://github.com/AkaringoP/Danbooru-Insights) for instructions.
+## License
 
-> **Danbooru Mobile Note Assist** has its own repository.
-> See [AkaringoP/Danbooru-Mobile-Note-Assist](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist).
-
-> **Danbooru Personal Favorite Pages** has its own repository with its own build setup.
-> See [AkaringoP/Danbooru-Personal-Favorite-Pages](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages). What it left here for older installs is listed in [PersonalFavoritePages/README.md](./PersonalFavoritePages/README.md).
+MIT. See [LICENSE](./LICENSE).
