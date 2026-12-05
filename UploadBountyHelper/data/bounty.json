@@ -162,6 +162,23 @@
       "completed": false,
       "post_count_at_build": 15,
       "post_count_30d_delta": 0
+    },
+    "ahad": {
+      "post_ids": [
+        393615
+      ],
+      "approvers": [
+        "VeryActiveDuringTheNight"
+      ],
+      "aliased_from": [],
+      "pixiv_user_ids": [],
+      "x_handles": [
+        "wiresandtrees"
+      ],
+      "registered_at_utc": "2025-10-17T14:22:39.616Z",
+      "completed": false,
+      "post_count_at_build": 15,
+      "post_count_30d_delta": 0
     }
   },
   "by_pixiv": {
@@ -190,6 +207,7 @@
     "uku3h": "0_ebj",
     "ukumxd": "0_ebj",
     "ver2268581": "789illust",
+    "wiresandtrees": "ahad",
     "z_we3n": "0_ebj",
     "z_we6n": "0_ebj"
   }
