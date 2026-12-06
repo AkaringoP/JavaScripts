@@ -498,7 +498,8 @@ describe('the synced Gist', () => {
     await mtf.writeSyncGist(TOKEN, id, 'new');
     assert.deepEqual([...github.gists.get(id).files],
         [[FILE, 'new'], ['other.md', 'x']]);
-    assert.equal((await mtf.readSyncGist(TOKEN, id, OWNER_ID, gist.etag)).text, 'new');
+    const again = await mtf.readSyncGist(TOKEN, id, OWNER_ID, gist.etag);
+    assert.equal(again.text, 'new');
     const write = github.seen.find((seen) => seen.method === 'PATCH');
     assert.equal(write.headers['If-Match'], undefined);
     assert.deepEqual(JSON.parse(write.data),
@@ -583,8 +584,8 @@ describe('the synced Gist', () => {
   test('without an id is not one', async () => {
     globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
       ({status: 200, body: {public: false, files: {}}}));
-    assert.equal((await rejection(mtf.readSyncGist(TOKEN, 'g1', OWNER_ID))).failure,
-        'invalid');
+    assert.equal((await rejection(
+        mtf.readSyncGist(TOKEN, 'g1', OWNER_ID))).failure, 'invalid');
     globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
       ({status: 201, body: {id: ''}}));
     assert.equal((await rejection(mtf.createSyncGist(TOKEN, 'x'))).failure,
@@ -678,5 +679,519 @@ describe('the synced Gist', () => {
       ({status: 200, body: {}}));
     assert.equal((await rejection(mtf.listSyncGists(TOKEN, OWNER_ID)))
         .failure, 'invalid');
+  });
+});
+
+/** The Web Storage API over a Map, as a browser's localStorage. */
+class MemoryStorage {
+  constructor() {
+    this.items = new Map();
+    /** @type {!Set<string>} Keys whose writes fail (a full storage). */
+    this.refused = new Set();
+  }
+
+  /** @return {?string} */
+  getItem(key) {
+    return this.items.has(key) ? this.items.get(key) : null;
+  }
+
+  /** Stores a value as text. */
+  setItem(key, value) {
+    if (this.refused.has(key)) throw new Error('QuotaExceededError');
+    this.items.set(key, String(value));
+  }
+
+  /** Removes a value. */
+  removeItem(key) {
+    this.items.delete(key);
+  }
+}
+
+/**
+ * One browser: its site storage and its manager's storage. `use` puts its
+ * manager's storage behind the GM_* functions.
+ */
+class Browser {
+  constructor(name) {
+    this.name = name;
+    this.storage = new MemoryStorage();
+    /** @type {!Map<string, *>} */
+    this.gmValues = new Map();
+    this.time = Date.parse('2026-12-01T00:00:00Z');
+  }
+
+  /** Makes the GM_* functions this browser's. */
+  use() {
+    globalThis.GM_getValue = (key, fallback) =>
+      this.gmValues.has(key) ?
+        structuredClone(this.gmValues.get(key)) : fallback;
+    globalThis.GM_setValue = (key, value) =>
+      this.gmValues.set(key, structuredClone(value));
+    globalThis.GM_deleteValue = (key) => this.gmValues.delete(key);
+  }
+
+  /** @return {!Object} The stored list. */
+  list() {
+    return mtf.loadDict(this.storage);
+  }
+
+  /**
+   * Changes the stored list.
+   * @param {function(!Object, number)} change
+   */
+  change(change) {
+    this.time += 1000;
+    mtf.updateDict(this.storage, (dict) => change(dict, this.time));
+  }
+
+  /** Connects this browser to the fake GitHub's account. */
+  connect() {
+    this.gmValues.set('mtf:sync', {token: TOKEN, login: OWNER,
+      gitHubId: OWNER_ID, gistId: '', etag: ''});
+  }
+
+  /**
+   * @param {string=} reason
+   * @return {!Promise<!Object>} runSync's outcome, in this browser.
+   */
+  sync(reason = 'now') {
+    this.use();
+    this.time += 1000;
+    return mtf.runSync(reason, {storage: this.storage, id: this.name,
+      now: () => this.time});
+  }
+
+  /** @return {!Object} The sync state. */
+  state() {
+    return mtf.readSyncState(this.storage);
+  }
+}
+
+/** @return {!Object} The synced Gist of the fake: the only one. */
+function syncedGist() {
+  const gists = [...github.gists.values()];
+  assert.equal(gists.length, 1);
+  return gists[0];
+}
+
+/** @return {!Object} The list in the synced file. */
+function syncedList() {
+  return JSON.parse(syncedGist().files.get('mtf-sync.json')).dict;
+}
+
+describe('a sync', () => {
+  test('does nothing while sync is off', async () => {
+    const browser = new Browser('a');
+    browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+    for (const reason of ['now', 'auto', 'change', 'connect']) {
+      assert.equal((await browser.sync(reason)).status, 'off');
+    }
+    assert.equal(github.seen.length, 0);
+    assert.equal(browser.storage.getItem('mtf:sync-state'), null);
+  });
+
+  test('of a stored connection that is not one does nothing', async () => {
+    const browser = new Browser('a');
+    for (const value of [null, 'x', {token: 'hunter2', gitHubId: 7},
+      {token: TOKEN}, {token: TOKEN, gitHubId: -1}]) {
+      browser.gmValues.set('mtf:sync', value);
+      assert.equal((await browser.sync()).status, 'off');
+    }
+    assert.equal(github.seen.length, 0);
+  });
+
+  test('makes the Gist with the list, the first time', async () => {
+    const browser = new Browser('a');
+    browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+    browser.connect();
+    const outcome = await browser.sync();
+    assert.deepEqual(outcome,
+        {status: 'done', changed: false, wrote: true, error: ''});
+    assert.deepEqual(syncedList().ignored, {kog: browser.time - 1000});
+    assert.equal(browser.gmValues.get('mtf:sync').gistId, syncedGist().id);
+    const state = browser.state();
+    assert.equal(state.syncedAt, browser.time);
+    assert.equal(state.error, '');
+    assert.equal(state.hash, await mtf.listHash(browser.list(),
+        browser.time));
+  });
+
+  test('of an unchanged list costs one request and no download',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        await browser.sync();
+        await browser.sync();
+        github.seen.length = 0;
+        const outcome = await browser.sync();
+        assert.equal(outcome.status, 'done');
+        assert.equal(outcome.wrote, false);
+        assert.equal(github.seen.length, 1);
+        assert.equal(github.seen[0].method, 'GET');
+        assert.ok(github.seen[0].headers['If-None-Match']);
+      });
+
+  test('carries a change from one browser to another', async () => {
+    const a = new Browser('a');
+    const b = new Browser('b');
+    a.connect();
+    b.connect();
+    a.change((dict, now) => mtf.addTypo(dict, 'logn_hair', 'long_hair',
+        now, 0));
+    await a.sync();
+    const outcome = await b.sync();
+    assert.equal(outcome.changed, true);
+    assert.equal(outcome.wrote, false);
+    assert.equal(b.list().typos.logn_hair.to, 'long_hair');
+    b.time = a.time + 10_000;
+    b.change((dict, now) => mtf.removeTypo(dict, 'logn_hair', now));
+    assert.equal((await b.sync()).wrote, true);
+    a.time = b.time + 10_000;
+    const back = await a.sync();
+    assert.equal(back.changed, true);
+    assert.equal(a.list().typos.logn_hair, undefined);
+    assert.ok(a.list().removed.typos.logn_hair);
+    assert.deepEqual(syncedList().typos, {});
+  });
+
+  test('writes the file only when it lacks something', async () => {
+    const a = new Browser('a');
+    const b = new Browser('b');
+    a.connect();
+    b.connect();
+    a.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+    b.change((dict, now) => mtf.ignoreTag(dict, 'pob', now));
+    await a.sync();
+    assert.equal((await b.sync()).wrote, true);
+    assert.deepEqual(Object.keys(syncedList().ignored).sort(),
+        ['kog', 'pob']);
+    const writes = () =>
+      github.seen.filter((seen) => seen.method === 'PATCH').length;
+    const before = writes();
+    assert.equal((await a.sync()).wrote, false);
+    assert.equal((await b.sync()).wrote, false);
+    assert.equal((await a.sync()).wrote, false);
+    assert.equal(writes(), before);
+    assert.deepEqual(mtf.syncForm(a.list(), a.time),
+        mtf.syncForm(b.list(), a.time));
+  });
+
+  test('of two browsers making the Gist at once keeps the oldest',
+      async () => {
+        const a = new Browser('a');
+        const b = new Browser('b');
+        a.connect();
+        b.connect();
+        a.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+        b.change((dict, now) => mtf.ignoreTag(dict, 'pob', now));
+        const [first, second] = await Promise.all([a.sync(), b.sync()]);
+        assert.equal(first.status, 'done');
+        assert.equal(second.status, 'done');
+        // Interleaved, both made one; the later one was deleted.
+        assert.equal(github.gists.size, 1);
+        await a.sync();
+        await b.sync();
+        assert.deepEqual(Object.keys(syncedList().ignored).sort(),
+            ['kog', 'pob']);
+        assert.equal(a.gmValues.get('mtf:sync').gistId, syncedGist().id);
+        assert.equal(b.gmValues.get('mtf:sync').gistId, syncedGist().id);
+      });
+
+  test('finds the Gist another browser made', async () => {
+    const id = github.seed({files: {'mtf-sync.json': mtf.syncFileText(
+        mtf.sanitizeDict(listOf({ignored: {kog: 5}})))}});
+    const browser = new Browser('a');
+    browser.connect();
+    const outcome = await browser.sync();
+    assert.equal(outcome.changed, true);
+    assert.equal(browser.list().ignored.kog, 5);
+    assert.equal(browser.gmValues.get('mtf:sync').gistId, id);
+    assert.equal(github.gists.size, 1);
+  });
+
+  test('makes the Gist again when it was deleted', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+    await browser.sync();
+    const old = syncedGist().id;
+    github.gists.delete(old);
+    assert.equal((await browser.sync()).wrote, true);
+    assert.notEqual(syncedGist().id, old);
+    assert.ok(syncedList().ignored.kog);
+  });
+
+  test('passes over a Gist that is no longer the user\'s own secret one',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        await browser.sync();
+        const gist = syncedGist();
+        gist.public = true;
+        await browser.sync();
+        assert.equal(github.gists.size, 2);
+        assert.notEqual(browser.gmValues.get('mtf:sync').gistId, gist.id);
+        assert.equal(gist.files.get('mtf-sync.json'),
+            mtf.syncFileText(mtf.emptyDict()));
+      });
+
+  test('never writes over a file that is not a synced list', async () => {
+    for (const [text, error] of [['not json', 'format'],
+      ['{"format":"mtf-sync","version":9,"dict":{}}', 'version']]) {
+      github = new FakeGitHub();
+      globalThis.GM_xmlhttpRequest = gmRequestOver(github.handle);
+      github.seed({files: {'mtf-sync.json': text}});
+      const browser = new Browser('a');
+      browser.connect();
+      browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+      const outcome = await browser.sync();
+      assert.deepEqual(outcome,
+          {status: 'failed', changed: false, wrote: false, error});
+      assert.equal(syncedGist().files.get('mtf-sync.json'), text);
+      assert.equal(github.seen.filter((seen) =>
+        seen.method !== 'GET').length, 0);
+      // It waits for the user.
+      browser.time += 2 * 60 * 60 * 1000;
+      assert.equal((await browser.sync('auto')).status, 'waiting');
+      assert.equal((await browser.sync('now')).status, 'failed');
+      assert.ok(browser.list().ignored.kog);
+    }
+  });
+
+  test('waits longer after each failure in a row', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    const waits = [];
+    for (let i = 0; i < 9; i++) {
+      github.failNext(500);
+      const outcome = await browser.sync('now');
+      assert.equal(outcome.error, 'server');
+      waits.push(browser.state().retryAt - browser.time);
+    }
+    assert.deepEqual(waits.map((ms) => ms / 60000),
+        [1, 2, 4, 8, 16, 32, 60, 60, 60]);
+    assert.equal(browser.state().fails, 9);
+    await browser.sync('now');
+    assert.equal(browser.state().fails, 0);
+    assert.equal(browser.state().error, '');
+  });
+
+  test('by itself waits after a failure, the user\'s does not',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        github.failNext(503);
+        await browser.sync('auto');
+        github.seen.length = 0;
+        browser.time += 30 * 1000;
+        assert.equal((await browser.sync('auto')).status, 'waiting');
+        browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+        assert.equal((await browser.sync('change')).status, 'waiting');
+        assert.equal(github.seen.length, 0);
+        browser.time += 60 * 1000;
+        assert.equal((await browser.sync('auto')).status, 'done');
+        browser.time += mtf.SYNC_INTERVAL_MS;
+        github.failNext(503);
+        assert.equal((await browser.sync('auto')).status, 'failed');
+        assert.equal((await browser.sync('now')).status, 'done');
+      });
+
+  test('keeps GitHub\'s rate limit, even for the user', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    github.failNext(403, {'Retry-After': '600'});
+    const outcome = await browser.sync('now');
+    assert.equal(outcome.error, 'rate');
+    assert.ok(browser.state().retryAt >= browser.time + 600 * 1000 - 2000);
+    github.seen.length = 0;
+    assert.deepEqual(await browser.sync('now'),
+        {status: 'waiting', changed: false, wrote: false, error: 'rate'});
+    assert.equal(github.seen.length, 0);
+  });
+
+  test('waits for the user after a refused token', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    github.failNext(401);
+    assert.equal((await browser.sync('auto')).error, 'auth');
+    browser.time += 2 * 60 * 60 * 1000;
+    github.seen.length = 0;
+    assert.equal((await browser.sync('auto')).status, 'waiting');
+    assert.equal(github.seen.length, 0);
+    assert.equal((await browser.sync('now')).status, 'done');
+  });
+
+  test('by itself runs when the list changed or 5 minutes went by',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        await browser.sync();
+        github.seen.length = 0;
+        assert.equal((await browser.sync('auto')).status, 'waiting');
+        browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+        assert.equal((await browser.sync('change')).status, 'done');
+        assert.equal((await browser.sync('auto')).status, 'waiting');
+        browser.time += mtf.SYNC_INTERVAL_MS;
+        assert.equal((await browser.sync('auto')).status, 'done');
+      });
+
+  test('runs in one tab at a time', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    browser.use();
+    assert.ok(mtf.claimSync(browser.storage, 'other', browser.time + 1000));
+    assert.equal((await browser.sync()).status, 'busy');
+    assert.equal(github.seen.length, 0);
+    browser.time += mtf.SYNC_LEASE_MS;
+    assert.equal((await browser.sync()).status, 'done');
+    assert.equal(browser.storage.getItem('mtf:sync-lease'), null);
+  });
+
+  test('takes a lease set far ahead (a clock set back)', () => {
+    const storage = new MemoryStorage();
+    storage.setItem('mtf:sync-lease',
+        JSON.stringify({id: 'x', until: 10 ** 15}));
+    assert.ok(mtf.claimSync(storage, 'y', 1000));
+    assert.ok(!mtf.claimSync(storage, 'z', 1000));
+    mtf.releaseSync(storage, 'z');
+    assert.ok(storage.getItem('mtf:sync-lease'));
+    mtf.releaseSync(storage, 'y');
+    assert.equal(storage.getItem('mtf:sync-lease'), null);
+  });
+
+  test('turned off on the way does nothing more and keeps nothing',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+        const handle = github.handle;
+        globalThis.GM_xmlhttpRequest = gmRequestOver((request) => {
+          if (request.url.includes('/gists?')) {
+            browser.gmValues.delete('mtf:sync');
+          }
+          return handle(request);
+        });
+        const outcome = await browser.sync();
+        assert.equal(outcome.status, 'off');
+        assert.equal(github.gists.size, 0);
+        assert.equal(browser.storage.getItem('mtf:sync-state'), null);
+        assert.equal(browser.gmValues.has('mtf:sync'), false);
+      });
+
+  test('says so when the merged list could not be stored', async () => {
+    github.seed({files: {'mtf-sync.json': mtf.syncFileText(
+        mtf.sanitizeDict(listOf({ignored: {kog: 5}})))}});
+    const browser = new Browser('a');
+    browser.connect();
+    browser.storage.refused.add('mtf:v1');
+    const outcome = await browser.sync();
+    assert.equal(outcome.error, 'storage');
+    assert.equal(github.seen.filter((seen) =>
+      seen.method === 'PATCH').length, 0);
+  });
+
+  test('keeps the token out of the site\'s storage', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    github.failNext(422, {}, {message: `token ${TOKEN}`});
+    await browser.sync();
+    await browser.sync();
+    for (const value of browser.storage.items.values()) {
+      assert.doesNotMatch(value, /gho_|g\d/);
+    }
+  });
+});
+
+describe('turning sync on and off', () => {
+  test('on: checks the token, then syncs', async () => {
+    const browser = new Browser('a');
+    browser.use();
+    browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+    const outcome = await mtf.connectSync(TOKEN,
+        {storage: browser.storage, id: 'a', now: () => browser.time});
+    assert.equal(outcome.status, 'done');
+    assert.deepEqual(browser.gmValues.get('mtf:sync'), {token: TOKEN,
+      login: OWNER, gitHubId: OWNER_ID, gistId: syncedGist().id, etag: ''});
+    assert.ok(syncedList().ignored.kog);
+  });
+
+  test('on with a refused token stores nothing', async () => {
+    const browser = new Browser('a');
+    browser.use();
+    const error = await rejection(mtf.connectSync('gho_wrong',
+        {storage: browser.storage, id: 'a'}));
+    assert.equal(error.failure, 'auth');
+    assert.equal(browser.gmValues.size, 0);
+    assert.equal(github.gists.size, 0);
+  });
+
+  test('on, when the first sync fails, is off again', async () => {
+    const browser = new Browser('a');
+    browser.use();
+    const handle = github.handle;
+    globalThis.GM_xmlhttpRequest = gmRequestOver((request) =>
+      request.url.includes('/gists') ? {status: 502, body: {}} :
+        handle(request));
+    const outcome = await mtf.connectSync(TOKEN,
+        {storage: browser.storage, id: 'a'});
+    assert.equal(outcome.error, 'server');
+    assert.equal(browser.gmValues.has('mtf:sync'), false);
+    assert.equal(browser.storage.getItem('mtf:sync-state'), null);
+  });
+
+  test('on again puts the connection before back on failure', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    browser.use();
+    await browser.sync();
+    const before = structuredClone(browser.gmValues.get('mtf:sync'));
+    const state = browser.storage.getItem('mtf:sync-state');
+    github.failNext(200, {}, {login: OWNER, id: OWNER_ID});
+    github.failNext(500);
+    const outcome = await mtf.connectSync(TOKEN,
+        {storage: browser.storage, id: 'a'});
+    assert.equal(outcome.status, 'failed');
+    assert.deepEqual(browser.gmValues.get('mtf:sync'), before);
+    assert.equal(browser.storage.getItem('mtf:sync-state'), state);
+  });
+
+  test('off forgets the token and keeps the list and the Gist',
+      async () => {
+        const browser = new Browser('a');
+        browser.connect();
+        browser.change((dict, now) => mtf.ignoreTag(dict, 'kog', now));
+        await browser.sync();
+        await mtf.turnOffSync(false, browser.storage);
+        assert.equal(browser.gmValues.size, 0);
+        assert.equal(browser.storage.getItem('mtf:sync-state'), null);
+        assert.ok(browser.list().ignored.kog);
+        assert.equal(github.gists.size, 1);
+      });
+
+  test('off can delete the synced Gists, and only those', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    await browser.sync();
+    const fork = github.seed({files: {'mtf-sync.json': 'x'},
+      forkOf: {id: 'y'}});
+    const other = github.seed({files: {'other.md': 'x'}});
+    github.seed({files: {'mtf-sync.json': 'second'}});
+    await mtf.turnOffSync(true, browser.storage);
+    assert.deepEqual([...github.gists.keys()].sort(), [fork, other].sort());
+    assert.equal(browser.gmValues.size, 0);
+  });
+
+  test('off stays on when GitHub refuses the delete', async () => {
+    const browser = new Browser('a');
+    browser.connect();
+    await browser.sync();
+    const handle = github.handle;
+    globalThis.GM_xmlhttpRequest = gmRequestOver((request) =>
+      request.method === 'DELETE' ? {status: 403, body: {}} :
+        handle(request));
+    const error = await rejection(mtf.turnOffSync(true, browser.storage));
+    assert.equal(error.failure, 'permission');
+    assert.equal(browser.gmValues.has('mtf:sync'), true);
+    assert.equal(github.gists.size, 1);
   });
 });

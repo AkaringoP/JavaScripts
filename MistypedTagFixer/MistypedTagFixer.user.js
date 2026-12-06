@@ -182,6 +182,42 @@
    */
   const MAX_SYNC_CHARS = 16 * 1024 * 1024;
 
+  /**
+   * @const {string} The connection to GitHub (token, account, the Gist's
+   *     id), in the manager's storage only.
+   */
+  const SYNC_CONNECTION_KEY = 'mtf:sync';
+
+  /** @const {string} This browser's sync times and errors (localStorage). */
+  const SYNC_STATE_KEY = 'mtf:sync-state';
+
+  /** @const {string} Which tab is syncing (localStorage). */
+  const SYNC_LEASE_KEY = 'mtf:sync-lease';
+
+  /** @const {number} A tab's hold on sync ends after this at most. */
+  const SYNC_LEASE_MS = 5 * 60 * 1000;
+
+  /** @const {number} Sync runs by itself this often. */
+  const SYNC_INTERVAL_MS = 5 * 60 * 1000;
+
+  /** @const {number} Sync follows a change here after this pause. */
+  const SYNC_DEBOUNCE_MS = 5 * 1000;
+
+  /**
+   * @const {number} The first wait after a failed sync, twice as long
+   *     after each further failure in a row, SYNC_RETRY_MAX_MS at most.
+   */
+  const SYNC_RETRY_MS = 60 * 1000;
+
+  /** @const {number} */
+  const SYNC_RETRY_MAX_MS = 60 * 60 * 1000;
+
+  /**
+   * @const {!Array<string>} Errors only the user can set right: sync waits
+   *     for Sync now or connecting again.
+   */
+  const SYNC_USER_ERRORS = ['auth', 'permission', 'version', 'format'];
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -1126,8 +1162,20 @@ dialog.mtf-dialog::backdrop {
     const dict = loadDict(storage);
     const result = change(dict);
     forgetOldRemovals(dict, Date.now());
-    return {dict, result, saved: saveDict(storage, dict)};
+    const saved = saveDict(storage, dict);
+    if (saved) {
+      for (const listener of dictSaveListeners) {
+        listener();
+      }
+    }
+    return {dict, result, saved};
   }
+
+  /**
+   * @type {!Set<function()>} Told after updateDict stored a change (sync,
+   *     to follow it).
+   */
+  const dictSaveListeners = new Set();
 
   /**
    * Forgets the removals older than REMOVED_KEEP_MS.
@@ -4412,6 +4460,514 @@ dialog.mtf-dialog::backdrop {
     return JSON.stringify(form);
   }
 
+  // --- SYNC ---
+
+  // Sync keeps the list the same in every browser connected to one GitHub
+  // account. Off until turned on; then it runs by itself: when a page
+  // opens, when the tab comes back into view, every SYNC_INTERVAL_MS while
+  // it is in view, and SYNC_DEBOUNCE_MS after this tab changes the list.
+  // The token and the Gist's id live only in the manager's storage, which
+  // Danbooru's own pages cannot read; this browser's sync times and errors
+  // live in the site's storage beside the list.
+
+  /**
+   * @return {?{token: string, login: string, gitHubId: number,
+   *     gistId: string, etag: string}} The connection to GitHub, or null
+   *     when sync is off (or what is stored is not one).
+   */
+  function readConnection() {
+    let raw;
+    try {
+      raw = GM_getValue(SYNC_CONNECTION_KEY, null);
+    } catch (error) {
+      return null;
+    }
+    if (!isRecord(raw) || typeof raw.token !== 'string' ||
+        !isTokenShaped(raw.token) || accountId({id: raw.gitHubId}) === 0) {
+      return null;
+    }
+    const text = (value, max) =>
+      typeof value === 'string' ? value.slice(0, max) : '';
+    return {
+      token: raw.token,
+      login: text(raw.login, 100),
+      gitHubId: raw.gitHubId,
+      gistId: /^[\w-]{1,100}$/.test(raw.gistId) ? raw.gistId : '',
+      etag: text(raw.etag, 200),
+    };
+  }
+
+  /**
+   * Stores the connection whole.
+   * @param {{token: string, login: string, gitHubId: number,
+   *     gistId: string, etag: string}} connection
+   */
+  function saveConnection(connection) {
+    GM_setValue(SYNC_CONNECTION_KEY, {...connection});
+  }
+
+  /**
+   * Changes the connection, if it is still the one with this token: sync
+   * turned off (or connected anew) meanwhile is left as it is.
+   * @param {string} token
+   * @param {!Object} change Fields to set.
+   * @return {boolean} Whether it was changed.
+   */
+  function updateConnection(token, change) {
+    const connection = readConnection();
+    if (!connection || connection.token !== token) return false;
+    saveConnection({...connection, ...change});
+    return true;
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @return {{syncedAt: number, triedAt: number, hash: string,
+   *     error: string, permission: string, retryAt: number,
+   *     fails: number}} This browser's sync as it last went: when it last
+   *     worked and was tried, the list as it left it (a hash of its
+   *     syncForm), the last error and its wait.
+   */
+  function readSyncState(storage) {
+    let raw = null;
+    try {
+      raw = JSON.parse(storage?.getItem(SYNC_STATE_KEY) ?? 'null');
+    } catch (error) {
+      // Read as none.
+    }
+    const state = isRecord(raw) ? raw : {};
+    const text = (value) =>
+      typeof value === 'string' ? value.slice(0, 100) : '';
+    return {
+      syncedAt: wholeNumber(state.syncedAt),
+      triedAt: wholeNumber(state.triedAt),
+      hash: text(state.hash),
+      error: text(state.error),
+      permission: text(state.permission),
+      retryAt: wholeNumber(state.retryAt),
+      fails: Math.min(wholeNumber(state.fails), 100),
+    };
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @param {!Object} change Fields to set.
+   */
+  function writeSyncState(storage, change) {
+    try {
+      storage?.setItem(SYNC_STATE_KEY,
+          JSON.stringify({...readSyncState(storage), ...change}));
+    } catch (error) {
+      // The next sync tries again.
+    }
+  }
+
+  /**
+   * Takes this browser's sync for one tab, so that two tabs never sync at
+   * once. The lease ends when the sync does, or after SYNC_LEASE_MS when
+   * the tab was closed on the way.
+   * @param {?Storage} storage
+   * @param {string} id This tab's.
+   * @param {number} now
+   * @return {boolean} Whether this tab has it.
+   */
+  function claimSync(storage, id, now) {
+    try {
+      const held = JSON.parse(storage.getItem(SYNC_LEASE_KEY) ?? 'null');
+      if (isRecord(held) && held.id !== id &&
+          wholeNumber(held.until) > now &&
+          wholeNumber(held.until) <= now + SYNC_LEASE_MS) {
+        return false;
+      }
+      storage.setItem(SYNC_LEASE_KEY,
+          JSON.stringify({id, until: now + SYNC_LEASE_MS}));
+      return JSON.parse(storage.getItem(SYNC_LEASE_KEY)).id === id;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @param {string} id
+   */
+  function releaseSync(storage, id) {
+    try {
+      const held = JSON.parse(storage.getItem(SYNC_LEASE_KEY) ?? 'null');
+      if (isRecord(held) && held.id === id) {
+        storage.removeItem(SYNC_LEASE_KEY);
+      }
+    } catch (error) {
+      // It ends by itself.
+    }
+  }
+
+  /**
+   * @param {number} fails Failures in a row, this one included.
+   * @return {number} How long to wait before trying again by itself.
+   */
+  function retryDelay(fails) {
+    return Math.min(SYNC_RETRY_MS * 2 ** Math.max(fails - 1, 0),
+        SYNC_RETRY_MAX_MS);
+  }
+
+  /**
+   * @param {*} error What a sync threw.
+   * @return {{error: string, permission: string, retryAt: number}} Its
+   *     name for the sync's state, and GitHub's own wait, if any.
+   */
+  function syncFailureOf(error) {
+    if (error instanceof GitHubError) {
+      return {error: error.failure,
+        permission: error.extra.permission ?? '',
+        retryAt: error.extra.retryAt ?? 0};
+    }
+    if (error instanceof SyncFileError) {
+      return {error: error.reason === 'version' ? 'version' : 'format',
+        permission: '', retryAt: 0};
+    }
+    if (error instanceof SyncStorageError) {
+      return {error: 'storage', permission: '', retryAt: 0};
+    }
+    return {error: 'failed', permission: '', retryAt: 0};
+  }
+
+  /** The browser refused to store the merged list. */
+  class SyncStorageError extends Error {
+    constructor() {
+      super('The list could not be stored');
+      this.name = 'SyncStorageError';
+    }
+  }
+
+  /** Sync was turned off while it ran: nothing more is done or kept. */
+  class SyncOffError extends Error {
+    constructor() {
+      super('Sync was turned off');
+      this.name = 'SyncOffError';
+    }
+  }
+
+  /**
+   * @param {string} text
+   * @return {!Promise<string>} Its SHA-256, in hex.
+   */
+  async function hashText(text) {
+    const digest = await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode(text));
+    return [...new Uint8Array(digest)]
+        .map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  /**
+   * @param {!Dict} dict
+   * @param {number} now
+   * @return {!Promise<string>} The hash a sync keeps of the list.
+   */
+  function listHash(dict, now) {
+    return hashText(syncForm(dict, now));
+  }
+
+  /**
+   * Whether sync should run by itself now.
+   * @param {!Object} state As readSyncState gives it.
+   * @param {boolean} changed The list changed since the last sync.
+   * @param {number} now
+   * @return {boolean} Not while a wait runs, nor after an error only the
+   *     user can set right; then when the list changed, or the last try
+   *     is SYNC_INTERVAL_MS old.
+   */
+  function isSyncDue(state, changed, now) {
+    if (SYNC_USER_ERRORS.includes(state.error)) return false;
+    if (state.error && now < state.retryAt) return false;
+    return changed || now - state.triedAt >= SYNC_INTERVAL_MS;
+  }
+
+  /**
+   * Puts the file's list together with the one stored here (mergeSync),
+   * and stores the result, reading the stored list just before.
+   * @param {?Storage} storage
+   * @param {!Dict} there The file's list.
+   * @param {number} now
+   * @return {{before: !Dict, merged: !Dict}} The list here before, and
+   *     as it now is; SyncStorageError when it could not be stored.
+   */
+  function mergeIntoStorage(storage, there, now) {
+    const before = loadDict(storage);
+    const merged = mergeSync(before, there);
+    forgetOldRemovals(merged, now);
+    if (!saveDict(storage, merged)) throw new SyncStorageError();
+    return {before, merged};
+  }
+
+  /**
+   * One sync, the connection in hand: finds the Gist (or makes one),
+   * merges its list into the one here, and writes the file back when it
+   * lacks anything. A file that is not a synced list is never written
+   * over.
+   * @param {!Object} connection As readConnection gives it.
+   * @param {?Storage} storage
+   * @param {string} lastHash The list's hash as the last sync left it.
+   * @param {number} now
+   * @return {!Promise<{changed: boolean, wrote: boolean, made: boolean,
+   *     hash: string}>} Whether the list here changed, whether the file
+   *     was written or the Gist made, and the list's hash now.
+   */
+  async function syncWith(connection, storage, lastHash, now) {
+    const {token, gitHubId: ownerId} = connection;
+    const mustBeOn = () => {
+      if (readConnection()?.token !== token) throw new SyncOffError();
+    };
+    let gistId = connection.gistId;
+    let gist = null;
+    if (gistId) {
+      try {
+        gist = await readSyncGist(token, gistId, ownerId, connection.etag);
+        if (gist === null) {
+          // The file is as the last sync left it.
+          const hash = await listHash(loadDict(storage), now);
+          if (hash === lastHash) {
+            return {changed: false, wrote: false, made: false, hash};
+          }
+          gist = await readSyncGist(token, gistId, ownerId);
+        }
+      } catch (error) {
+        if (!(error instanceof GitHubError && error.failure === 'missing')) {
+          throw error;
+        }
+        gist = null;
+      }
+      if (!gist || !isOwnSecret(gist, ownerId) || gist.text === null) {
+        gist = null;
+        gistId = '';
+      }
+    }
+    if (!gist) {
+      mustBeOn();
+      gist = await findSyncGist(token, ownerId);
+    }
+    if (!gist) {
+      const local = loadDict(storage);
+      mustBeOn();
+      const made = await createSyncGist(token, syncFileText(local));
+      // Another browser may have made one at the same moment: the oldest
+      // is kept, and the list here goes into it.
+      const oldest = await findSyncGist(token, ownerId);
+      if (oldest && oldest.id !== made.id) {
+        await deleteGist(token, made.id);
+        gist = oldest;
+      } else {
+        mustBeOn();
+        updateConnection(token, {gistId: made.id, etag: ''});
+        return {changed: false, wrote: true, made: true,
+          hash: await listHash(local, now)};
+      }
+    }
+    const there = readSyncFile(gist.text, now);
+    mustBeOn();
+    const {before, merged} = mergeIntoStorage(storage, there, now);
+    const form = syncForm(merged, now);
+    let wrote = false;
+    if (form !== syncForm(there, now)) {
+      mustBeOn();
+      await writeSyncGist(token, gist.id, syncFileText(merged));
+      wrote = true;
+    }
+    updateConnection(token, {gistId: gist.id, etag: wrote ? '' : gist.etag});
+    return {
+      changed: syncForm(before, now) !== form,
+      wrote,
+      made: false,
+      hash: await hashText(form),
+    };
+  }
+
+  /**
+   * Syncs this browser's list, if sync is on and this is the time.
+   * @param {string} reason 'now' (the user asked: goes through any wait
+   *     but GitHub's own rate limit), 'connect' (the first sync), or
+   *     anything else (by itself).
+   * @param {{storage: (?Storage|undefined), id: (string|undefined),
+   *     now: (function(): number|undefined)}=} options The site's storage
+   *     and this tab's id (for tests).
+   * @return {!Promise<{status: string, changed: boolean, wrote: boolean,
+   *     error: string}>} `status`: 'off', 'waiting' (not the time),
+   *     'busy' (another tab is syncing), 'done' or 'failed'.
+   */
+  async function runSync(reason, options = {}) {
+    const storage = options.storage ?? storageOf('localStorage');
+    const now = options.now ?? Date.now;
+    const id = options.id ?? syncTabId;
+    const result = (status, extra = {}) =>
+      ({status, changed: false, wrote: false, error: '', ...extra});
+    const connection = readConnection();
+    if (!connection) return result('off');
+    const state = readSyncState(storage);
+    const byUser = reason === 'now' || reason === 'connect';
+    if (byUser) {
+      if (state.error === 'rate' && now() < state.retryAt) {
+        return result('waiting', {error: 'rate'});
+      }
+    } else {
+      const changed = await listHash(loadDict(storage), now()) !== state.hash;
+      if (!isSyncDue(state, changed, now())) return result('waiting');
+    }
+    if (!claimSync(storage, id, now())) return result('busy');
+    syncing = true;
+    notifySync();
+    try {
+      const done = await syncWith(connection, storage, state.hash, now());
+      if (readConnection()?.token !== connection.token) {
+        return result('off');
+      }
+      writeSyncState(storage, {syncedAt: now(), triedAt: now(),
+        hash: done.hash, error: '', permission: '', retryAt: 0, fails: 0});
+      return result('done', {changed: done.changed, wrote: done.wrote});
+    } catch (error) {
+      if (error instanceof SyncOffError ||
+          readConnection()?.token !== connection.token) {
+        return result('off');
+      }
+      const failure = syncFailureOf(error);
+      const fails = state.fails + 1;
+      writeSyncState(storage, {triedAt: now(), error: failure.error,
+        permission: failure.permission, fails,
+        retryAt: Math.max(failure.retryAt, now() + retryDelay(fails))});
+      if (failure.error === 'failed') {
+        console.warn('[MTF] sync failed:', error);
+      }
+      return result('failed', {error: failure.error});
+    } finally {
+      releaseSync(storage, id);
+      syncing = false;
+      notifySync();
+    }
+  }
+
+  /** @type {string} This tab's id for the sync lease. */
+  const syncTabId = Math.random().toString(36).slice(2) +
+      Date.now().toString(36);
+
+  /** @type {boolean} A sync of this tab is running. */
+  let syncing = false;
+
+  /**
+   * @type {!Set<function()>} Told when a sync of this tab starts or ends
+   *     (the typo list window's sync row).
+   */
+  const syncListeners = new Set();
+
+  /** Tells the listeners. */
+  function notifySync() {
+    for (const listener of syncListeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.warn('[MTF] sync listener:', error);
+      }
+    }
+  }
+
+  /** @type {number} The timer of a sync after a change here. */
+  let syncDebounce = 0;
+
+  /**
+   * A change to the list here: a sync follows SYNC_DEBOUNCE_MS later (a
+   * sync's own merge is not one).
+   */
+  function noteListChange() {
+    if (!readConnection()) return;
+    clearTimeout(syncDebounce);
+    syncDebounce = setTimeout(() => runSync('change'), SYNC_DEBOUNCE_MS);
+  }
+
+  /** Runs sync by itself while sync is on: see this section's top. */
+  function startSync() {
+    if (location.protocol !== 'https:') return;
+    const tryNow = () => {
+      if (document.visibilityState === 'visible') runSync('auto');
+    };
+    tryNow();
+    document.addEventListener('visibilitychange', tryNow);
+    window.addEventListener('pageshow', (event) => {
+      if (event.persisted) tryNow();
+    });
+    setInterval(tryNow, SYNC_INTERVAL_MS);
+    dictSaveListeners.add(noteListChange);
+  }
+
+  /**
+   * Turns sync on with a token: checks it on GitHub, stores the
+   * connection, then syncs. When the first sync fails, the connection is
+   * forgotten again (the one before, if any, put back), so sync is either
+   * on and working or off.
+   * @param {string} token
+   * @param {!Object=} options As runSync takes them.
+   * @return {!Promise<{status: string, changed: boolean, wrote: boolean,
+   *     error: string}>} The first sync's outcome; GitHubError when the
+   *     token does not work.
+   */
+  async function connectSync(token, options = {}) {
+    const storage = options.storage ?? storageOf('localStorage');
+    const user = await readGitHubUser(token);
+    const previous = readConnection();
+    const previousState = storage?.getItem(SYNC_STATE_KEY) ?? null;
+    saveConnection({token, login: user.login, gitHubId: user.id,
+      gistId: previous?.gitHubId === user.id ? previous.gistId : '',
+      etag: ''});
+    storage?.removeItem(SYNC_STATE_KEY);
+    const outcome = await runSync('connect', options);
+    if (outcome.status !== 'done' && readConnection()?.token === token) {
+      if (previous) {
+        saveConnection(previous);
+      } else {
+        GM_deleteValue(SYNC_CONNECTION_KEY);
+      }
+      if (previousState === null) {
+        storage?.removeItem(SYNC_STATE_KEY);
+      } else {
+        storage?.setItem(SYNC_STATE_KEY, previousState);
+      }
+    }
+    return outcome;
+  }
+
+  /**
+   * Turns sync off in this browser: the token and the Gist's id are
+   * forgotten; the list here stays.
+   * @param {boolean} alsoDelete Also delete the synced Gists on GitHub
+   *     (the user's own secret ones that are no fork). When GitHub
+   *     refuses, sync stays on and the GitHubError is thrown.
+   * @param {?Storage=} storage
+   * @return {!Promise<void>}
+   */
+  async function turnOffSync(alsoDelete,
+      storage = storageOf('localStorage')) {
+    const connection = readConnection();
+    if (connection && alsoDelete) {
+      const {token, gitHubId: ownerId} = connection;
+      for (const {id} of await listSyncGists(token, ownerId)) {
+        let gist;
+        try {
+          gist = await readSyncGist(token, id, ownerId);
+        } catch (error) {
+          if (error instanceof GitHubError && error.failure === 'missing') {
+            continue;
+          }
+          throw error;
+        }
+        if (isOwnSecret(gist, ownerId)) await deleteGist(token, id);
+      }
+    }
+    GM_deleteValue(SYNC_CONNECTION_KEY);
+    try {
+      storage?.removeItem(SYNC_STATE_KEY);
+    } catch (error) {
+      // Read as no state when sync is turned on again.
+    }
+    notifySync();
+  }
+
   // --- INIT ---
 
   /** Starts the script on a Danbooru page. */
@@ -4429,6 +4985,11 @@ dialog.mtf-dialog::backdrop {
       detectOnLoad();
     } catch (error) {
       console.warn('[MTF] detection failed:', error);
+    }
+    try {
+      startSync();
+    } catch (error) {
+      console.warn('[MTF] sync failed to start:', error);
     }
   }
 
@@ -4451,8 +5012,16 @@ dialog.mtf-dialog::backdrop {
       MAX_TAG_LENGTH,
       PENDING_KEY,
       STORAGE_KEY,
+      SYNC_CONNECTION_KEY,
+      SYNC_DEBOUNCE_MS,
       SYNC_FILE_NAME,
       SYNC_GIST_DESCRIPTION,
+      SYNC_INTERVAL_MS,
+      SYNC_LEASE_KEY,
+      SYNC_LEASE_MS,
+      SYNC_RETRY_MAX_MS,
+      SYNC_RETRY_MS,
+      SYNC_STATE_KEY,
       SYNC_VERSION,
       SyncFileError,
       UPLOAD_WINDOW_MS,
@@ -4463,7 +5032,9 @@ dialog.mtf-dialog::backdrop {
       callApi,
       checkedTag,
       createSyncGist,
+      claimSync,
       clampTimes,
+      connectSync,
       deleteGist,
       editDistance,
       emptyDict,
@@ -4478,12 +5049,14 @@ dialog.mtf-dialog::backdrop {
       forgetOldRemovals,
       ignoreTag,
       isOwnSecret,
+      isSyncDue,
       isTagName,
       isTokenShaped,
       jsonOf,
       keepPick,
       largeTagsIn,
       largeTagsPath,
+      listHash,
       listSyncGists,
       loadDict,
       makePending,
@@ -4497,15 +5070,20 @@ dialog.mtf-dialog::backdrop {
       pickSuggestions,
       postCountIn,
       postIdOfPath,
+      readConnection,
       readGitHubUser,
       readSyncFile,
       readSyncGist,
+      readSyncState,
+      releaseSync,
       removePick,
       requestDeviceCode,
       removeTypo,
       removeWatch,
       replaceTypos,
       resolveTypo,
+      retryDelay,
+      runSync,
       sameTags,
       sanitizeDict,
       sanitizePending,
@@ -4518,6 +5096,7 @@ dialog.mtf-dialog::backdrop {
       tagCheckPath,
       typedToCheck,
       tidyMerged,
+      turnOffSync,
       typoPairProblem,
       unignoreTag,
       updateDict,
