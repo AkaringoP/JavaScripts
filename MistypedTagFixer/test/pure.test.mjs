@@ -1390,14 +1390,18 @@ describe('export and import', () => {
       ignored: {g: 4},
       picks: {'i j': 6},
     });
-    // What the import does not hold is not made up.
+    // What the import does not hold is not made up, not even as a name
+    // with nothing under it.
+    const madeUp = mtf.pickEntries(incoming, [
+      {part: 'typos', name: 'zzz'}, {part: 'version', name: 'x'},
+      {part: 'constructor', name: 'name'},
+      {part: 'ignored', name: 'toString'},
+    ]);
+    assert.deepEqual(plain(madeUp), plain(mtf.emptyDict()));
     assert.deepEqual(
-        plain(mtf.pickEntries(incoming, [
-          {part: 'typos', name: 'zzz'}, {part: 'version', name: 'x'},
-          {part: 'constructor', name: 'name'},
-          {part: 'ignored', name: 'toString'},
-        ])),
-        plain(mtf.emptyDict()));
+        ['typos', 'watches', 'ignored', 'picks'].map(
+            part => Object.keys(madeUp[part]).length),
+        [0, 0, 0, 0]);
     assert.deepEqual(plain(mtf.pickEntries(incoming, [])),
         plain(mtf.emptyDict()));
   });
