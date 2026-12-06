@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.4.0
+// @version      0.5.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -55,6 +55,15 @@
   /** @const {number} Most similar tags a card names. */
   const MAX_SUGGESTIONS = 3;
 
+  /** @const {number} How many tags one post count request names. */
+  const COUNT_BATCH_NAMES = 100;
+
+  /** @const {number} How long one such request's names are together. */
+  const COUNT_BATCH_CHARS = 1500;
+
+  /** @const {number} How many tags an import's message names. */
+  const MAX_NAMED = 5;
+
   /** @const {number} */
   const REQUEST_TIMEOUT_MS = 8000;
 
@@ -98,6 +107,15 @@
 
   /** @const {string} The words of Danbooru's notice at the top of the page. */
   const NOTICE_SELECTOR = '#notice .prose';
+
+  /**
+   * @const {string} The tag counter over the tag box of the edit and
+   *     upload forms (posts/partials/show/_edit.html.erb,
+   *     upload_post_component.html.erb). TagCounter rewrites only its
+   *     `.tag-count`, so a link put beside that stays.
+   */
+  const TAG_COUNTER_SELECTOR =
+      '[data-tag-counter][data-for="#post_tag_string"]';
 
   /** @const {string} The token Rails wants with every request that writes. */
   const CSRF_SELECTOR = 'meta[name="csrf-token"]';
@@ -170,9 +188,9 @@
   color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
 }
 
-.mtf-card button.mtf-close,
-.mtf-card button.mtf-close:hover,
-.mtf-card button.mtf-close:active {
+:is(.mtf-card, .mtf-dialog) button.mtf-close,
+:is(.mtf-card, .mtf-dialog) button.mtf-close:hover,
+:is(.mtf-card, .mtf-dialog) button.mtf-close:active {
   flex: none;
   margin: -0.25rem -0.5rem 0 0;
   border: 0;
@@ -184,7 +202,7 @@
   line-height: 1;
 }
 
-.mtf-card button.mtf-close:hover {
+:is(.mtf-card, .mtf-dialog) button.mtf-close:hover {
   color: var(--text-color);
 }
 
@@ -233,10 +251,135 @@
   display: none;
 }
 
+.mtf-card-foot {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
 .mtf-card-actions {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mtf-card .mtf-open {
+  flex: none;
+  font-size: 0.85em;
+}
+
+dialog.mtf-dialog {
+  box-sizing: border-box;
+  width: 40rem;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  /* The autocomplete menus hang out of it; its body scrolls. */
+  overflow: visible;
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.5rem;
+  padding: 0;
+  background: var(--card-background-color);
+  color: var(--text-color);
+  box-shadow: var(--shadow-lg);
+}
+
+dialog.mtf-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.mtf-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.mtf-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--default-border-color);
+  padding: 0.5rem 0.75rem;
+}
+
+.mtf-dialog .mtf-dialog-title {
+  flex: 1;
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: bold;
+}
+
+.mtf-dialog-body {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.75rem;
+}
+
+.mtf-section + .mtf-section {
+  margin-top: 1.25rem;
+}
+
+.mtf-dialog .mtf-section-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: bold;
+}
+
+.mtf-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.mtf-dialog .mtf-add input {
+  box-sizing: border-box;
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 0;
+}
+
+.mtf-dialog.mtf-busy .mtf-add,
+.mtf-dialog.mtf-busy .mtf-data-actions {
+  opacity: 0.6;
+}
+
+.mtf-dialog .mtf-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mtf-dialog .mtf-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  border-top: 1px solid var(--default-border-color);
+  padding: 0.25rem 0;
+}
+
+.mtf-pair {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mtf-dialog textarea.mtf-data {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: 6rem;
+  margin: 0.5rem 0;
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+.mtf-data-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
+  margin-bottom: 0.5rem;
 }
 
 @media (max-width: 660px) {
@@ -256,8 +399,28 @@
     min-height: 44px;
   }
 
+  .mtf-card .mtf-open {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  dialog.mtf-dialog {
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100vh - 1rem);
+  }
+
+  .mtf-dialog button,
+  .mtf-dialog button.mtf-close,
+  .mtf-dialog .mtf-add input {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   /* Smaller text makes a phone's browser zoom in on a focused input. */
-  .mtf-card input.mtf-input {
+  .mtf-card input.mtf-input,
+  .mtf-dialog .mtf-add input,
+  .mtf-dialog textarea.mtf-data {
     font-size: 16px;
   }
 }
@@ -821,7 +984,8 @@
   /**
    * Adds a typo pair. A correct tag that is itself a typo is followed to
    * its end, pairs that led to this typo now lead to the same end, and
-   * the typo is no longer ignored.
+   * the typo is no longer ignored or watched (it is replaced before it
+   * gets onto a post).
    *
    * @param {!Dict} dict
    * @param {string} typo
@@ -843,6 +1007,7 @@
     }
     dict.typos[typo] = {to: correct, addedAt: now, uses: 0, lastUsedAt: 0};
     delete dict.ignored[typo];
+    delete dict.watches[typo];
     return '';
   }
 
@@ -854,7 +1019,8 @@
    * @param {string} tag
    * @param {string} to
    * @param {number} now
-   * @return {string} '' when added, else `invalid`, `same` or `full`.
+   * @return {string} '' when added, else `invalid`, `same`, `typo` (the
+   *     tag is a saved typo: it never gets onto a post) or `full`.
    */
   function addWatch(dict, tag, to, now) {
     if (!isTagName(tag) || !isTagName(to)) {
@@ -862,6 +1028,9 @@
     }
     if (tag === to) {
       return 'same';
+    }
+    if (Object.hasOwn(dict.typos, tag)) {
+      return 'typo';
     }
     if (!hasRoomFor(dict.watches, tag)) {
       return 'full';
@@ -927,6 +1096,203 @@
         dict.typos[typo].lastUsedAt = now;
       }
     }
+  }
+
+  /**
+   * @param {!Dict} dict
+   * @return {string} The lists as text, to carry to another browser.
+   */
+  function exportText(dict) {
+    return JSON.stringify(dict, null, 2);
+  }
+
+  /**
+   * @param {string} text
+   * @return {?Dict} What exportText wrote, read as untrusted input; null
+   *     when the text is nothing of the kind.
+   */
+  function readExport(text) {
+    let raw;
+    try {
+      raw = JSON.parse(text);
+    } catch (error) {
+      return null;
+    }
+    const isExport = isRecord(raw) && raw.version === 1 &&
+        ['typos', 'watches', 'ignored'].some(part => isRecord(raw[part]));
+    return isExport ? sanitizeDict(raw) : null;
+  }
+
+  /**
+   * What an import did.
+   *   - `typos`, `watches`, `ignored`: how many of each were added.
+   *   - `leftOut`: how many entries were not: the tag is here already
+   *     with another meaning, or the entry cannot be added.
+   *   - `realTags`: the typos among those that Danbooru has as tags on
+   *     more than LOW_COUNT_MAX posts.
+   *
+   * @typedef {{
+   *   typos: number,
+   *   watches: number,
+   *   ignored: number,
+   *   leftOut: number,
+   *   realTags: !Array<string>,
+   * }}
+   */
+  let ImportResult;
+
+  /**
+   * Adds an import's entries to the dictionary. Only adds: an entry
+   * whose tag is here already, in any of the lists, is left as it is
+   * here. Typo pairs pass the same checks as one added by hand.
+   *
+   * @param {!Dict} dict Changed in place.
+   * @param {!Dict} incoming
+   * @param {function(string): ?number} countOf A typo's post count on
+   *     Danbooru; null when it was not asked about.
+   * @return {!ImportResult}
+   */
+  function mergeDicts(dict, incoming, countOf) {
+    const result =
+        {typos: 0, watches: 0, ignored: 0, leftOut: 0, realTags: []};
+    const isHere = tag => Object.hasOwn(dict.typos, tag) ||
+        Object.hasOwn(dict.watches, tag) || Object.hasOwn(dict.ignored, tag);
+    for (const [typo, entry] of Object.entries(incoming.typos)) {
+      if (Object.hasOwn(dict.typos, typo) &&
+          dict.typos[typo].to === entry.to) {
+        continue;
+      }
+      const count = isHere(typo) ? null : countOf(typo);
+      const problem = count === null ?
+        'here' : addTypo(dict, typo, entry.to, entry.addedAt, count);
+      if (problem === '') {
+        result.typos++;
+      } else {
+        result.leftOut++;
+        if (problem === 'real-tag') {
+          result.realTags.push(typo);
+        }
+      }
+    }
+    for (const [tag, entry] of Object.entries(incoming.watches)) {
+      if (Object.hasOwn(dict.watches, tag) &&
+          dict.watches[tag].to === entry.to) {
+        continue;
+      }
+      if (!isHere(tag) &&
+          addWatch(dict, tag, entry.to, entry.addedAt) === '') {
+        result.watches++;
+      } else {
+        result.leftOut++;
+      }
+    }
+    for (const [tag, addedAt] of Object.entries(incoming.ignored)) {
+      if (Object.hasOwn(dict.ignored, tag)) {
+        continue;
+      }
+      if (!isHere(tag) && ignoreTag(dict, tag, addedAt) === '') {
+        result.ignored++;
+      } else {
+        result.leftOut++;
+      }
+    }
+    return result;
+  }
+
+  /**
+   * @param {number} count
+   * @param {string} one The word for one of them.
+   * @param {string=} many The word for several.
+   * @return {string} "1 typo pair", "2 typo pairs".
+   */
+  function countWords(count, one, many = `${one}s`) {
+    return `${count} ${count === 1 ? one : many}`;
+  }
+
+  /**
+   * @param {!ImportResult} result
+   * @return {string} What an import did, in words.
+   */
+  function importText(result) {
+    const parts = [
+      `Imported ${countWords(result.typos, 'typo pair')}, ` +
+          `${countWords(result.watches, 'watch pair')} and ` +
+          `${countWords(result.ignored, 'ignored tag')}.`,
+    ];
+    if (result.leftOut > 0) {
+      parts.push(
+          `${countWords(result.leftOut, 'entry', 'entries')} left out: ` +
+          'here already with another meaning, or not usable.');
+    }
+    if (result.realTags.length > 0) {
+      const shown = result.realTags.slice(0, MAX_NAMED);
+      parts.push('Real tags are not taken as typos: ' + shown.join(', ') +
+          (result.realTags.length > shown.length ? '…' : '.'));
+    }
+    return parts.join(' ');
+  }
+
+  /**
+   * @param {!Array<string>} names
+   * @return {!Array<!Array<string>>} The names in groups small enough
+   *     for one request each (a list search takes 500 items at most,
+   *     Searchable::MAX_SEARCH_LIST_ITEMS, and an address has its
+   *     limits).
+   */
+  function nameBatches(names) {
+    const batches = [];
+    let batch = [];
+    let length = 0;
+    for (const name of names) {
+      if (batch.length >= COUNT_BATCH_NAMES ||
+          (batch.length > 0 && length + name.length > COUNT_BATCH_CHARS)) {
+        batches.push(batch);
+        batch = [];
+        length = 0;
+      }
+      batch.push(name);
+      length += name.length + 1;
+    }
+    if (batch.length > 0) {
+      batches.push(batch);
+    }
+    return batches;
+  }
+
+  /**
+   * @param {!Array<string>} names One of nameBatches' groups.
+   * @return {string} The request for those tags' post counts
+   *     (Searchable's `name_space`: the tags of exactly these names;
+   *     checked on the site 2026-12-06).
+   */
+  function countsPath(names) {
+    const params = new URLSearchParams({
+      'search[name_space]': names.join(' '),
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * @param {*} rows Tags as Danbooru answers a tag search.
+   * @param {string} name
+   * @return {number} The post count of the tag of exactly that name; 0
+   *     when it is not among them (no such tag).
+   */
+  function postCountIn(rows, name) {
+    const row = (Array.isArray(rows) ? rows : []).find(
+        row => isRecord(row) && row.name === name);
+    return row ? wholeNumber(row.post_count) : 0;
+  }
+
+  /**
+   * @param {number} uses
+   * @return {string} How often a typo pair was used, in words.
+   */
+  function usesText(uses) {
+    return uses === 0 ? 'not used yet' :
+      uses === 1 ? 'used once' : `used ${uses} times`;
   }
 
   // --- SUBMIT ---
@@ -1220,6 +1586,28 @@
   }
 
   /**
+   * Picks the added tags the user asked to be asked about: the first
+   * tags of the watch pairs. A pair whose other tag is on the post too
+   * is not asked about: both were meant.
+   *
+   * @param {!Array<string>} added
+   * @param {!Array<string>} postTags All the post's tags.
+   * @param {!Dict} dict
+   * @return {!Array<{tag: string, to: string}>}
+   */
+  function findWatched(added, postTags, dict) {
+    const onPost = new Set(postTags);
+    const watched = [];
+    for (const tag of new Set(added)) {
+      if (Object.hasOwn(dict.watches, tag) &&
+          !onPost.has(dict.watches[tag].to)) {
+        watched.push({tag, to: dict.watches[tag].to});
+      }
+    }
+    return watched;
+  }
+
+  /**
    * @param {string} tag
    * @return {string} The request for the tags whose names are close to
    *     `tag`, the closest first (Tag.search's fuzzy_name_matches:
@@ -1416,7 +1804,7 @@
       console.warn('[MTF] the post\'s tag list was not found');
       return;
     }
-    askAbout(page.postId, added, tag => tags.get(tag) ?? null);
+    askAbout(page.postId, added, page.tags, tag => tags.get(tag) ?? null);
   }
 
   // --- CARDS ---
@@ -1480,24 +1868,33 @@
   let menuLayer = null;
 
   /**
-   * @const {!Array<{suspect: !Suspect, postId: number}>} The suspects
-   * whose cards are not shown yet.
+   * @const {!Array<function(): !HTMLElement>} The makers of the cards
+   * that are not shown yet.
    */
   const waiting = [];
 
   /**
-   * Asks about the tags a submit added: a card for each that may be a
-   * typo. The one way in for detection, wherever the tags come from.
+   * Asks about the tags a submit added: a card for each watched tag,
+   * then one for each tag that may be a typo. The one way in for
+   * detection, wherever the tags come from.
    *
    * @param {number} postId The post the tags were added to.
    * @param {!Array<string>} added
+   * @param {!Array<string>} postTags All the post's tags.
    * @param {function(string): ?{category: number, postCount: number}}
    *     infoOf
    */
-  function askAbout(postId, added, infoOf) {
+  function askAbout(postId, added, postTags, infoOf) {
     const dict = loadDict(storageOf('localStorage'));
-    for (const suspect of findSuspects(added, infoOf, dict)) {
-      waiting.push({suspect, postId});
+    const watched = findWatched(added, postTags, dict);
+    for (const watch of watched) {
+      waiting.push(() => makeWatchCard(watch, postId));
+    }
+    // A watched tag has its own question.
+    const asked = new Set(watched.map(watch => watch.tag));
+    const rest = added.filter(tag => !asked.has(tag));
+    for (const suspect of findSuspects(rest, infoOf, dict)) {
+      waiting.push(() => makeTypoCard(suspect, postId));
     }
     showWaiting();
   }
@@ -1539,8 +1936,7 @@
         }
         followViewport();
       }
-      const {suspect, postId} = waiting.shift();
-      toasts.append(makeTypoCard(suspect, postId));
+      toasts.append(waiting.shift()());
     }
   }
 
@@ -1573,12 +1969,14 @@
 
   /**
    * Gives an input Danbooru's own tag autocomplete, when the page has
-   * it; the input works without. The menu opens upwards, as the cards
-   * sit at the bottom of the window.
+   * it; the input works without.
    *
    * @param {!HTMLInputElement} input
+   * @param {?HTMLElement} layer Where the menu goes.
+   * @param {boolean} upwards Whether the menu opens above the input, as
+   *     for the cards at the bottom of the window.
    */
-  function attachAutocomplete(input) {
+  function attachAutocomplete(input, layer, upwards) {
     try {
       const Autocomplete = window.Danbooru && window.Danbooru.Autocomplete;
       const jQuery = window.jQuery;
@@ -1587,8 +1985,10 @@
       }
       new Autocomplete(input, 'tag');
       jQuery(input).autocomplete('option', {
-        appendTo: menuLayer,
-        position: {my: 'left bottom', at: 'left top', collision: 'flipfit'},
+        appendTo: layer,
+        position: upwards ?
+          {my: 'left bottom', at: 'left top', collision: 'flipfit'} :
+          {my: 'left top', at: 'left bottom', collision: 'flipfit'},
       });
     } catch (error) {
       console.warn('[MTF] no autocomplete for the input:', error);
@@ -1596,8 +1996,9 @@
   }
 
   /**
-   * Takes the autocomplete off the inputs in a part of a card that is
-   * going away, and with it the menu it keeps in the menu layer.
+   * Takes the autocomplete off the inputs in a part of a card or a
+   * window that is going away, and with it the menu it keeps in its
+   * layer.
    *
    * @param {!HTMLElement} part
    */
@@ -1764,25 +2165,77 @@
   }
 
   /**
-   * @param {!Suspect} suspect
-   * @param {number} postId The post the tag was added to.
-   * @return {!HTMLElement} The card that asks whether the tag is a typo,
-   *     takes the correct tag, remembers the pair and offers to fix the
-   *     post. It stays until it is answered or closed.
+   * @param {string} problem Why addTypo refused a pair.
+   * @param {string} typo
+   * @param {string} correct
+   * @return {string} The reason in words.
    */
-  function makeTypoCard(suspect, postId) {
-    const {tag, postCount} = suspect;
+  function pairProblemText(problem, typo, correct) {
+    return {
+      'same': 'That is the same tag.',
+      'cycle': `${correct} is itself saved as a typo of ${typo}.`,
+      'full': 'The typo list is full.',
+    }[problem] ?? 'Could not save this.';
+  }
+
+  /** @return {!HTMLElement} A link that opens the typo list. */
+  function makeListLink() {
+    const link = makeElement(
+        'a', {'class': 'mtf-open', 'href': '#', 'text': 'Typo list'});
+    link.addEventListener('click', event => {
+      event.preventDefault();
+      openDictWindow();
+    });
+    return link;
+  }
+
+  /**
+   * What the cards share: the frame, and the controls of its steps.
+   *   - `close`: closes the card.
+   *   - `say`: shows a line over the buttons; an error unless told
+   *     otherwise.
+   *   - `show`: shows a step: its name, the body's content, the buttons
+   *     and what to focus (the first button otherwise). The focus
+   *     follows only when it was in the card, so a card that just
+   *     appears takes it from nowhere.
+   *   - `step`: the name of the step shown.
+   *   - `setBusy`, `isBusy`: while the card waits for Danbooru its
+   *     controls do nothing. They are not disabled: that would drop the
+   *     focus.
+   *   - `button`: makes a button of this card.
+   *
+   * @typedef {{
+   *   card: !HTMLElement,
+   *   actions: !HTMLElement,
+   *   close: function(),
+   *   say: function(string, boolean=),
+   *   show: function(string, !Array<!Node|string>, !Array<!HTMLElement>,
+   *       ?HTMLElement=),
+   *   step: function(): string,
+   *   setBusy: function(boolean),
+   *   isBusy: function(): boolean,
+   *   button: function(string, function(), boolean=): !HTMLButtonElement,
+   * }}
+   */
+  let CardFrame;
+
+  /**
+   * @param {string} label The card's name for a screen reader.
+   * @param {string} tag The tag the card is about: its title.
+   * @param {string} about What the title says after the tag.
+   * @return {!CardFrame} A card with nothing in it yet. It stays until
+   *     it is answered or closed.
+   */
+  function makeCardFrame(label, tag, about) {
     const body = makeElement('div', {'class': 'mtf-card-body'});
     const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
     const actions = makeElement('div', {'class': 'mtf-card-actions'});
-    const close = makeElement(
+    const closeButton = makeElement(
         'button',
         {'type': 'button', 'class': 'mtf-close', 'aria-label': 'Close'},
         ['×']);
     const card = makeElement(
-        'div',
-        {'class': 'mtf-card', 'role': 'group', 'aria-label': `Typo? ${tag}`},
-        [
+        'div', {'class': 'mtf-card', 'role': 'group', 'aria-label': label}, [
           makeElement('div', {'class': 'mtf-card-head'}, [
             makeElement('span', {'class': 'mtf-card-title'}, [
               makeElement('a', {
@@ -1790,43 +2243,23 @@
                 'href': `/posts?tags=${encodeURIComponent(tag)}`,
                 'text': tag,
               }),
-              makeElement('span', {
-                'class': 'mtf-muted',
-                'text': ` · ${countText(postCount)}`,
-              }),
+              makeElement(
+                  'span', {'class': 'mtf-muted', 'text': ` · ${about}`}),
             ]),
-            close,
+            closeButton,
           ]),
           body,
           note,
-          actions,
+          makeElement(
+              'div', {'class': 'mtf-card-foot'}, [actions, makeListLink()]),
         ]);
-    close.addEventListener('click', () => closeCard(card));
-
-    /** @type {!Array<string>} The similar tags, once Danbooru answered. */
-    let similar = [];
-    /** @type {string} The step the card shows. */
     let step = '';
-
-    /**
-     * @param {string} text
-     * @param {boolean=} isError
-     */
+    let busy = false;
+    const close = () => closeCard(card);
     const say = (text, isError = true) => {
       note.textContent = text;
       note.classList.toggle('mtf-note-plain', !isError);
     };
-
-    /**
-     * Shows a step. The focus follows when it was in the card, so a
-     * card that only appears takes it from nowhere.
-     *
-     * @param {string} name
-     * @param {!Array<!Node|string>} content
-     * @param {!Array<!HTMLElement>} buttons
-     * @param {?HTMLElement=} focus What to focus; the first button
-     *     otherwise.
-     */
     const show = (name, content, buttons, focus = null) => {
       const hadFocus = card.contains(document.activeElement);
       step = name;
@@ -1835,37 +2268,114 @@
       body.replaceChildren(...content);
       actions.replaceChildren(...buttons);
       if (hadFocus) {
-        (focus ?? buttons[0] ?? close).focus();
+        (focus ?? buttons[0] ?? closeButton).focus();
       }
     };
-
-    /** @type {boolean} Whether the card waits for Danbooru. */
-    let busy = false;
-
-    /**
-     * While the card waits, its controls do nothing. They are not
-     * disabled: that would drop the focus.
-     *
-     * @param {boolean} value
-     */
     const setBusy = value => {
       busy = value;
       card.classList.toggle('mtf-busy', value);
       card.setAttribute('aria-busy', String(value));
     };
-
-    /**
-     * @param {string} text
-     * @param {function()} onClick
-     * @param {boolean=} primary
-     * @return {!HTMLButtonElement} A button of this card.
-     */
     const button = (text, onClick, primary = false) =>
       makeButton(text, () => {
         if (!busy) {
           onClick();
         }
       }, primary);
+    closeButton.addEventListener('click', close);
+    return {
+      card,
+      actions,
+      close,
+      say,
+      show,
+      step: () => step,
+      setBusy,
+      isBusy: () => busy,
+      button,
+    };
+  }
+
+  /**
+   * From a card: takes one tag off the post, puts another on, and shows
+   * how it went.
+   *
+   * @param {!CardFrame} frame
+   * @param {number} postId
+   * @param {string} wrong The tag to take off.
+   * @param {string} right The tag to put on.
+   */
+  async function runFix(frame, postId, wrong, right) {
+    frame.setBusy(true);
+    frame.say('Fixing…', false);
+    const {problem, tagString} = await fixPost(postId, wrong, right);
+    if (problem !== '') {
+      frame.setBusy(false);
+      frame.say(problem);
+      const retry = frame.button(
+          'Retry', () => runFix(frame, postId, wrong, right), true);
+      frame.actions.replaceChildren(
+          retry, frame.button('Not now', frame.close));
+      if (frame.card.contains(document.activeElement)) {
+        retry.focus();
+      }
+    } else if (showFixed(postId, wrong, right, tagString)) {
+      frame.setBusy(false);
+      frame.show('fixed', ['Fixed. Reload to refresh the tag list.'], [
+        frame.button('Reload', () => location.reload(), true),
+        frame.button('Close', frame.close),
+      ]);
+    } else {
+      frame.say('Fixed. Reloading…', false);
+    }
+  }
+
+  /**
+   * @param {{tag: string, to: string}} watch A watch pair whose first
+   *     tag was added.
+   * @param {number} postId The post it was added to.
+   * @return {!HTMLElement} The card that asks whether the other tag was
+   *     meant, and swaps the two on the post when it was. Nothing is
+   *     remembered: the next time is asked about again.
+   */
+  function makeWatchCard(watch, postId) {
+    const {tag, to} = watch;
+    const frame = makeCardFrame(`Did you mean ${to}? ${tag}`, tag, 'added');
+    const stop = () => {
+      const {saved} = updateDict(storageOf('localStorage'), dict => {
+        // Only the pair the card asked about: it may be another by now.
+        if (Object.hasOwn(dict.watches, tag) && dict.watches[tag].to === to) {
+          removeWatch(dict, tag);
+        }
+      });
+      if (saved) {
+        frame.close();
+      } else {
+        frame.say('Could not save this.');
+      }
+    };
+    frame.show('ask', ['Did you mean ', makeTagName(to), '?'], [
+      frame.button('Swap', () => runFix(frame, postId, tag, to), true),
+      frame.button('Keep', frame.close),
+      frame.button('Stop asking', stop),
+    ]);
+    return frame.card;
+  }
+
+  /**
+   * @param {!Suspect} suspect
+   * @param {number} postId The post the tag was added to.
+   * @return {!HTMLElement} The card that asks whether the tag is a typo,
+   *     takes the correct tag, remembers the pair and offers to fix the
+   *     post.
+   */
+  function makeTypoCard(suspect, postId) {
+    const {tag, postCount} = suspect;
+    const frame = makeCardFrame(`Typo? ${tag}`, tag, countText(postCount));
+    const {card, actions, say, show, setBusy, button} = frame;
+
+    /** @type {!Array<string>} The similar tags, once Danbooru answered. */
+    let similar = [];
 
     /** The first step: is it a typo? */
     const showAsk = () => {
@@ -1925,14 +2435,16 @@
           say('That cannot be a tag\'s name.');
         } else if (name === tag) {
           say('That is the same tag.');
-        } else if (anyway) {
+        } else if (anyway || Object.hasOwn(
+            loadDict(storageOf('localStorage')).typos, name)) {
+          // A saved typo is followed to its correct tag, not looked up.
           savePair(name);
         } else {
           setBusy(true);
           say('Checking…', false);
           const {status, data} = await requestJson(tagCheckPath(name));
           setBusy(false);
-          if (step !== 'input' || !card.isConnected) {
+          if (frame.step() !== 'input' || !card.isConnected) {
             return;
           }
           const checked =
@@ -1958,11 +2470,11 @@
         button('OK', () => take(false), true),
         button('Back', showAsk),
       ];
-      attachAutocomplete(input);
+      attachAutocomplete(input, menuLayer, true);
       // After the autocomplete's own listener: Enter on a menu item
       // picks the item there, and is cancelled by the time it gets here.
       input.addEventListener('keydown', event => {
-        if (busy || event.defaultPrevented || event.isComposing) {
+        if (frame.isBusy() || event.defaultPrevented || event.isComposing) {
           return;
         }
         if (event.key === 'Enter') {
@@ -1975,7 +2487,7 @@
       });
       // What is typed after "Use it anyway?" was asked is another tag.
       input.addEventListener('input', () => {
-        if (!busy && actions.firstChild !== normal[0]) {
+        if (!frame.isBusy() && actions.firstChild !== normal[0]) {
           say('');
           actions.replaceChildren(...normal);
         }
@@ -1994,11 +2506,7 @@
           storageOf('localStorage'),
           dict => addTypo(dict, tag, correct, Date.now(), postCount));
       if (result !== '' || !saved) {
-        say({
-          'same': 'That is the same tag.',
-          'cycle': `${correct} is itself saved as a typo of ${tag}.`,
-          'full': 'The typo list is full.',
-        }[result] ?? 'Could not save this.');
+        say(pairProblemText(result, tag, correct));
         return;
       }
       showConfirm(dict.typos[tag].to);
@@ -2026,43 +2534,475 @@
         ]));
       }
       content.push(makeElement('div', {'text': 'Fix this post now?'}));
-      const fix = async () => {
-        setBusy(true);
-        say('Fixing…', false);
-        const {problem, tagString} = await fixPost(postId, tag, correct);
-        if (problem !== '') {
-          setBusy(false);
-          say(problem);
-          const retry = button('Retry', fix, true);
-          actions.replaceChildren(
-              retry, button('Not now', () => closeCard(card)));
-          if (card.contains(document.activeElement)) {
-            retry.focus();
-          }
-        } else if (showFixed(postId, tag, correct, tagString)) {
-          setBusy(false);
-          show('fixed', ['Fixed. Reload to refresh the tag list.'], [
-            button('Reload', () => location.reload(), true),
-            button('Close', () => closeCard(card)),
-          ]);
-        } else {
-          say('Fixed. Reloading…', false);
-        }
-      };
+      const fix = () => runFix(frame, postId, tag, correct);
       show('confirm', content, [
         button('Fix now', fix, true),
-        button('Not now', () => closeCard(card)),
+        button('Not now', frame.close),
       ]);
     };
 
     showAsk();
     fetchSuggestions(tag).then(names => {
       similar = names;
-      if (step === 'ask' && names.length > 0) {
+      if (frame.step() === 'ask' && names.length > 0) {
         showAsk();
       }
     });
     return card;
+  }
+
+  // --- TYPO LIST ---
+
+  /** @type {?HTMLDialogElement} The typo list's window, while it is open. */
+  let dictWindow = null;
+
+  /**
+   * Looks tags up on Danbooru.
+   *
+   * @param {!Array<string>} names
+   * @return {!Promise<!Array<{
+   *   ok: boolean,
+   *   postCount: number,
+   *   checked: {name: string, known: boolean},
+   * }>>} For each name: whether Danbooru answered, the post count of
+   *     the tag of that name, and checkedTag's reading.
+   */
+  async function checkTags(names) {
+    const answers = await Promise.all(
+        names.map(name => requestJson(tagCheckPath(name))));
+    return answers.map(({status, data}, index) => ({
+      ok: status === 200,
+      postCount: postCountIn(data, names[index]),
+      checked: status === 200 ?
+        checkedTag(data, names[index]) : {name: names[index], known: false},
+    }));
+  }
+
+  /**
+   * @param {!Array<string>} names
+   * @return {!Promise<?Map<string, number>>} Each name's post count on
+   *     Danbooru (0 for what is no tag); null when a request failed.
+   */
+  async function fetchCounts(names) {
+    const counts = new Map(names.map(name => [name, 0]));
+    for (const batch of nameBatches(names)) {
+      const {status, data} = await requestJson(countsPath(batch));
+      if (status !== 200 || !Array.isArray(data)) {
+        return null;
+      }
+      for (const name of batch) {
+        counts.set(name, postCountIn(data, name));
+      }
+    }
+    return counts;
+  }
+
+  /**
+   * Opens the typo list: the typo pairs, the watch pairs and the
+   * ignored tags, each with a way to remove an entry, the pairs with a
+   * way to add one, and Export / Import.
+   */
+  function openDictWindow() {
+    if (dictWindow) {
+      return;
+    }
+    const storage = () => storageOf('localStorage');
+    const closeButton = makeElement(
+        'button',
+        {'type': 'button', 'class': 'mtf-close', 'aria-label': 'Close'},
+        ['×']);
+    const body = makeElement('div', {'class': 'mtf-dialog-body'});
+    const dialog = makeElement(
+        'dialog', {'class': 'mtf-dialog', 'aria-label': 'Typo list'}, [
+          makeElement('div', {'class': 'mtf-dialog-head'}, [
+            makeElement(
+                'h2', {'class': 'mtf-dialog-title', 'text': 'Typo list'}),
+            closeButton,
+          ]),
+          body,
+        ]);
+
+    /** @type {boolean} Whether the window waits for Danbooru. */
+    let busy = false;
+    const setBusy = value => {
+      busy = value;
+      dialog.classList.toggle('mtf-busy', value);
+      dialog.setAttribute('aria-busy', String(value));
+    };
+    const button = (text, onClick, primary = false) =>
+      makeButton(text, () => {
+        if (!busy) {
+          onClick();
+        }
+      }, primary);
+
+    /** @const {!Array<function(!Dict)>} Draws each list again. */
+    const drawers = [];
+    const render = () => {
+      const dict = loadDict(storage());
+      for (const draw of drawers) {
+        draw(dict);
+      }
+    };
+
+    /**
+     * A list with its heading, and a line for what went wrong.
+     *
+     * @param {string} title
+     * @param {string} about What the list does, in a sentence.
+     * @param {function(!Dict): !Array<{
+     *   name: string,
+     *   content: !Array<!Node|string>,
+     * }>} entriesOf The list's entries: the tag each goes by and what
+     *     its row shows.
+     * @param {function(!Dict, string)} remove Takes an entry out.
+     * @return {{
+     *   section: !HTMLElement,
+     *   list: !HTMLElement,
+     *   say: function(string, boolean=),
+     * }}
+     */
+    const makeSection = (title, about, entriesOf, remove) => {
+      const count = makeElement('span', {'class': 'mtf-muted'});
+      const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+      const list = makeElement('ul', {'class': 'mtf-list'});
+      const section = makeElement('section', {'class': 'mtf-section'}, [
+        makeElement('h3', {'class': 'mtf-section-title'}, [title, ' ', count]),
+        makeElement('div', {'class': 'mtf-muted', 'text': about}),
+        note,
+        list,
+      ]);
+      const say = (text, isError = true) => {
+        note.textContent = text;
+        note.classList.toggle('mtf-note-plain', !isError);
+      };
+      drawers.push(dict => {
+        const entries = entriesOf(dict)
+            .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+        count.textContent = `(${entries.length})`;
+        list.replaceChildren(...entries.map(({name, content}, index) => {
+          const removeButton = button('Remove', () => {
+            const {saved} = updateDict(storage(), dict => remove(dict, name));
+            say(saved ? '' : 'Could not save this.');
+            render();
+            // The focus stays in the list: on the row that took the
+            // removed one's place.
+            const buttons = list.querySelectorAll('button');
+            (buttons[Math.min(index, buttons.length - 1)] ?? closeButton)
+                .focus();
+          });
+          removeButton.setAttribute('aria-label', `Remove ${name}`);
+          return makeElement('li', {}, [
+            makeElement('span', {'class': 'mtf-pair'}, content),
+            removeButton,
+          ]);
+        }));
+        if (entries.length === 0) {
+          list.append(makeElement(
+              'li', {'class': 'mtf-muted', 'text': 'None yet.'}));
+        }
+      });
+      return {section, list, say};
+    };
+
+    /**
+     * The row that adds a pair to a list: two tags and Add. The tags
+     * are looked up on Danbooru first; one that has no posts is asked
+     * about once (the button turns into "Add anyway").
+     *
+     * @param {{say: function(string, boolean=), list: !HTMLElement}}
+     *     section
+     * @param {string} first What the first input is for.
+     * @param {string} second What the second input is for.
+     * @param {function(string, string, boolean): !Promise<{
+     *   error: (string|undefined),
+     *   ask: (string|undefined),
+     *   done: (string|undefined),
+     * }>} add Adds the pair of the two names; its third argument says
+     *     the user asked for it anyway. `error`: why not. `ask`: what to
+     *     ask before adding it anyway. `done`: what was added.
+     */
+    const addPairRow = (section, first, second, add) => {
+      const input = label => makeElement('input', {
+        'type': 'text',
+        'aria-label': label,
+        'placeholder': label,
+        'autocomplete': 'off',
+        'autocapitalize': 'off',
+        'spellcheck': 'false',
+      });
+      const inputs = [input(first), input(second)];
+      /** @type {string} The pair the user was asked about, if any. */
+      let asked = '';
+      const submit = async () => {
+        const [a, b] = inputs.map(field => normalizeTagName(field.value));
+        const bad = [a, b].find(name => name !== '' && !isTagName(name));
+        if (a === '' || b === '') {
+          section.say('Enter both tags.');
+        } else if (bad !== undefined) {
+          section.say(`${bad} cannot be a tag's name.`);
+        } else if (a === b) {
+          section.say('Those are the same tag.');
+        } else {
+          setBusy(true);
+          section.say('Checking…', false);
+          const result = await add(a, b, asked === `${a} ${b}`);
+          setBusy(false);
+          if (result.ask !== undefined) {
+            asked = `${a} ${b}`;
+            addButton.textContent = 'Add anyway';
+            section.say(result.ask);
+          } else if (result.error !== undefined) {
+            section.say(result.error);
+          } else {
+            reset();
+            for (const field of inputs) {
+              field.value = '';
+            }
+            render();
+            section.say(result.done, false);
+            inputs[0].focus();
+          }
+        }
+      };
+      const reset = () => {
+        asked = '';
+        addButton.textContent = 'Add';
+      };
+      const addButton = button('Add', submit, true);
+      for (const field of inputs) {
+        attachAutocomplete(field, dialog, false);
+        // After the autocomplete's own listener, as in the cards.
+        field.addEventListener('keydown', event => {
+          if (event.key === 'Enter' && !busy &&
+              !event.defaultPrevented && !event.isComposing) {
+            event.preventDefault();
+            submit();
+          }
+        });
+        // Another tag is another question.
+        field.addEventListener('input', () => {
+          if (!busy && asked !== '') {
+            reset();
+            section.say('');
+          }
+        });
+      }
+      section.list.before(makeElement(
+          'div', {'class': 'mtf-add'},
+          [inputs[0], '→', inputs[1], addButton]));
+    };
+
+    const pairContent = (from, to) =>
+      [makeTagName(from), ' → ', makeTagName(to)];
+
+    const typoSection = makeSection(
+        'Typo pairs', 'Replaced without asking when you submit.',
+        dict => Object.entries(dict.typos).map(([name, entry]) => ({
+          name,
+          content: [
+            ...pairContent(name, entry.to),
+            makeElement(
+                'span',
+                {'class': 'mtf-muted', 'text': ` · ${usesText(entry.uses)}`}),
+          ],
+        })),
+        removeTypo);
+    addPairRow(typoSection, 'Typo', 'Correct tag', async (typo, to, anyway) => {
+      // A saved typo given as the correct tag is followed to its own
+      // correct tag (addTypo), not looked up.
+      const isSaved = Object.hasOwn(loadDict(storage()).typos, to);
+      const [typed, meant] = await checkTags(isSaved ? [typo] : [typo, to]);
+      if (!typed.ok) {
+        return {error: `Could not check ${typo} with Danbooru. Try again.`};
+      }
+      if (typed.postCount > LOW_COUNT_MAX) {
+        return {
+          error: `${typo} is a real tag with ${typed.postCount} posts. ` +
+              'Add it as a watch pair instead.',
+        };
+      }
+      if (!isSaved && !meant.checked.known && !anyway) {
+        return {
+          ask: meant.ok ? `${to} has no posts.` : `Could not check ${to}.`,
+        };
+      }
+      const correct = isSaved ? to : meant.checked.name;
+      const {dict, result, saved} = updateDict(
+          storage(),
+          dict => addTypo(dict, typo, correct, Date.now(), typed.postCount));
+      if (result !== '' || !saved) {
+        return {error: pairProblemText(result, typo, correct)};
+      }
+      return {done: `Added: ${typo} → ${dict.typos[typo].to}`};
+    });
+
+    const watchSection = makeSection(
+        'Watch pairs',
+        'When you add the first tag, a card asks whether you meant the ' +
+            'second. Nothing is replaced.',
+        dict => Object.entries(dict.watches).map(([name, entry]) => ({
+          name,
+          content: pairContent(name, entry.to),
+        })),
+        removeWatch);
+    addPairRow(
+        watchSection, 'Tag', 'Tag you may have meant',
+        async (tag, to, anyway) => {
+          const checks = await checkTags([tag, to]);
+          if (!anyway) {
+            if (checks.some(check => !check.ok)) {
+              return {ask: 'Could not check the tags with Danbooru.'};
+            }
+            const unknown = [tag, to].filter(
+                (name, index) => !checks[index].checked.known);
+            if (unknown.length > 0) {
+              return {
+                ask: unknown.length === 1 ?
+                  `${unknown[0]} has no posts.` :
+                  `${unknown.join(' and ')} have no posts.`,
+              };
+            }
+          }
+          const [from, meant] = checks.map(check => check.checked.name);
+          const {dict, result, saved} = updateDict(
+              storage(), dict => addWatch(dict, from, meant, Date.now()));
+          if (result !== '' || !saved) {
+            return {
+              error: {
+                'same': 'Those are the same tag.',
+                'typo': `${from} is saved as a typo of ` +
+                    `${dict.typos[from]?.to}. Remove that pair first.`,
+                'full': 'The watch list is full.',
+              }[result] ?? 'Could not save this.',
+            };
+          }
+          return {done: `Added: ${from} → ${meant}`};
+        });
+
+    const ignoredSection = makeSection(
+        'Ignored tags', 'Never asked about. Remove one to be asked again.',
+        dict => Object.keys(dict.ignored).map(
+            name => ({name, content: [makeTagName(name)]})),
+        unignoreTag);
+
+    const data = makeElement('textarea', {
+      'class': 'mtf-data',
+      'aria-label': 'Exported lists',
+      'autocomplete': 'off',
+      'autocapitalize': 'off',
+      'spellcheck': 'false',
+    });
+    const dataNote =
+        makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const dataSay = (text, isError = true) => {
+      dataNote.textContent = text;
+      dataNote.classList.toggle('mtf-note-plain', !isError);
+    };
+    const exportLists = async () => {
+      data.value = exportText(loadDict(storage()));
+      data.focus();
+      data.select();
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText(data.value);
+        copied = true;
+      } catch (error) {
+        // No clipboard here: the text is selected for a copy by hand.
+      }
+      dataSay(
+          copied ? 'Copied to the clipboard.' : 'Copy the selected text.',
+          false);
+    };
+    const importLists = async () => {
+      const incoming = readExport(data.value);
+      if (!incoming) {
+        dataSay(data.value.trim() === '' ?
+          'Paste an export into the box first.' :
+          'That is not an export of this script.');
+        return;
+      }
+      const here = loadDict(storage());
+      const names = Object.keys(incoming.typos)
+          .filter(name => !Object.hasOwn(here.typos, name));
+      setBusy(true);
+      dataSay('Checking…', false);
+      const counts = await fetchCounts(names);
+      setBusy(false);
+      if (!counts) {
+        dataSay('Could not check the typo pairs with Danbooru. ' +
+            'Nothing was imported.');
+        return;
+      }
+      const {result, saved} = updateDict(
+          storage(),
+          dict => mergeDicts(dict, incoming, name => counts.get(name) ?? null));
+      render();
+      dataSay(saved ? importText(result) : 'Could not save this.', !saved);
+    };
+    const dataSection = makeElement('section', {'class': 'mtf-section'}, [
+      makeElement(
+          'h3', {'class': 'mtf-section-title', 'text': 'Export / Import'}),
+      makeElement('div', {
+        'class': 'mtf-muted',
+        'text': 'Carries the lists to another browser. Import adds what ' +
+            'is not here yet.',
+      }),
+      data,
+      makeElement('div', {'class': 'mtf-data-actions'}, [
+        button('Export', exportLists),
+        button('Import', importLists),
+      ]),
+      dataNote,
+    ]);
+
+    body.append(
+        typoSection.section, watchSection.section, ignoredSection.section,
+        dataSection);
+    render();
+
+    // Keys typed in the window are the window's: Danbooru's shortcuts
+    // listen on document.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      dialog.addEventListener(type, event => event.stopPropagation());
+    }
+    closeButton.addEventListener('click', () => dialog.close());
+    // A press on the backdrop lands on the dialog itself.
+    let pressedOutside = false;
+    dialog.addEventListener('pointerdown', event => {
+      pressedOutside = event.target === dialog;
+    });
+    dialog.addEventListener('click', event => {
+      if (event.target === dialog && pressedOutside) {
+        dialog.close();
+      }
+    });
+    dialog.addEventListener('close', () => {
+      detachAutocomplete(dialog);
+      dialog.remove();
+      dictWindow = null;
+    });
+    document.body.append(dialog);
+    dictWindow = dialog;
+    try {
+      dialog.showModal();
+    } catch (error) {
+      console.warn('[MTF] the typo list did not open:', error);
+      dialog.remove();
+      dictWindow = null;
+    }
+  }
+
+  /**
+   * Puts a link to the typo list by the tag counter of the edit and
+   * upload forms.
+   */
+  function addListLinks() {
+    for (const counter of document.querySelectorAll(TAG_COUNTER_SELECTOR)) {
+      if (!counter.querySelector('.mtf-open')) {
+        counter.prepend(makeListLink(), ' · ');
+      }
+    }
   }
 
   // --- INIT ---
@@ -2072,6 +3012,11 @@
     injectStyles();
     document.addEventListener('submit', onSubmit, true);
     document.addEventListener('click', onClick, true);
+    try {
+      addListLinks();
+    } catch (error) {
+      console.warn('[MTF] no link to the typo list:', error);
+    }
     try {
       detectOnLoad();
     } catch (error) {
@@ -2093,21 +3038,29 @@
       UPLOAD_WINDOW_MS,
       addTypo,
       addedTags,
-      checkedTag,
       addWatch,
+      checkedTag,
+      countsPath,
       emptyDict,
       explicitNames,
+      exportText,
       findSuspects,
+      findWatched,
       fixProblem,
       fixTagString,
       ignoreTag,
+      importText,
       isTagName,
       loadDict,
       makePending,
+      mergeDicts,
+      nameBatches,
       normalizeTagName,
       noteUses,
       pickSuggestions,
+      postCountIn,
       postIdOfPath,
+      readExport,
       removeTypo,
       removeWatch,
       replaceTypos,
@@ -2123,6 +3076,7 @@
       typoPairProblem,
       unignoreTag,
       updateDict,
+      usesText,
     };
     return;
   }

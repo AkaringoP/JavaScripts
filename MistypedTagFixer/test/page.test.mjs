@@ -50,6 +50,8 @@ const UPLOAD_PAGE = `<!doctype html><title>upload</title>
     accept-charset="UTF-8" method="post">
   <input type="hidden" name="media_asset_id" value="7">
   <input type="hidden" name="upload_media_asset_id" value="9">
+  <span data-tag-counter data-for="#post_tag_string"
+      class="text-muted text-sm"><span class="tag-count"></span></span>
   <textarea name="post[tag_string]" id="post_tag_string"></textarea>
   <input type="submit" name="commit" value="Post">
 </form>
@@ -111,6 +113,8 @@ function postPage({tags, uploaderId = 7, notice = ''}) {
     accept-charset="UTF-8" method="post">
   <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
       value="${names}">
+  <span data-tag-counter data-for="#post_tag_string"
+      class="text-muted text-sm"><span class="tag-count"></span></span>
   <input type="radio" name="post[rating]" value="g" checked>
   <input type="radio" name="post[rating]" value="s">
   <input type="text" name="post[source]" id="post_source" value="">
@@ -437,6 +441,9 @@ describe('submit', {skip: SKIP}, () => {
 });
 
 describe('detection', {skip: SKIP}, () => {
+  const PLAIN_CARD =
+      'logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask againTypo list';
+
   const TAGS = [
     ['1girl', 0, 7000000],
     ['logn_hair', 0, 1],
@@ -469,7 +476,7 @@ describe('detection', {skip: SKIP}, () => {
     await page.waitForSelector('.mtf-chip');
     assert.deepEqual(await cardTexts(page), [
       'logn_hair · new tag (1 post)×Typo? Did you mean long_hairleg_hair' +
-          'Fix…Don\'t ask again',
+          'Fix…Don\'t ask againTypo list',
     ]);
     assert.equal(
         await page.getAttribute('.mtf-tag', 'href'),
@@ -517,7 +524,7 @@ describe('detection', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             await cardTexts(page),
-            ['few_posts · 3 posts×Typo? Fix…Don\'t ask again']);
+            ['few_posts · 3 posts×Typo? Fix…Don\'t ask againTypo list']);
         assert.equal(asked.length, 1);
         await close();
       });
@@ -615,7 +622,7 @@ describe('detection', {skip: SKIP}, () => {
     });
     assert.deepEqual(
         await cardTexts(own.page),
-        ['logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again']);
+        [PLAIN_CARD]);
     await own.close();
 
     for (const post of [
@@ -643,7 +650,7 @@ describe('detection', {skip: SKIP}, () => {
         assert.equal(asked.length, 1);
         assert.deepEqual(
             await cardTexts(page),
-            ['logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again']);
+            [PLAIN_CARD]);
         // The browser itself logs the failed request.
         assert.deepEqual(
             problems.filter(text => !text.includes('500')), []);
@@ -761,7 +768,7 @@ describe('fixing', {skip: SKIP}, () => {
         assert.equal(
             await cardText(page),
             'logn_hair · new tag (1 post)×Saved: logn_hair → long_hair' +
-                'Fix this post now?Fix nowNot now');
+                'Fix this post now?Fix nowNot nowTypo list');
         const dict = await storedDict(page);
         assert.equal(dict.typos.logn_hair.to, 'long_hair');
         assert.ok(dict.typos.logn_hair.addedAt >= started);
@@ -807,7 +814,7 @@ describe('fixing', {skip: SKIP}, () => {
     assert.equal(
         await cardText(page),
         'logn_hair · new tag (1 post)×Fixed. Reload to refresh the tag ' +
-            'list.ReloadClose');
+            'list.ReloadCloseTypo list');
     assert.deepEqual(await page.evaluate(() => ({
       box: document.querySelector('#post_tag_string').value,
       old: document.querySelector('#post_old_tag_string').value,
@@ -955,6 +962,21 @@ describe('fixing', {skip: SKIP}, () => {
     }
   });
 
+  test('a saved typo typed as the correct tag is followed', async () => {
+    const dict = {...NO_TYPOS, typos: {
+      lnog_hair: {to: 'long_hair', addedAt: 1, uses: 0, lastUsedAt: 0},
+    }};
+    const {page, asked, close} = await openPost({...danbooru(), dict});
+    await press(page, 'Fix…');
+    await page.fill('.mtf-input', 'lnog_hair');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mtf-card button:text-is("Fix now")');
+    assert.equal((await storedDict(page)).typos.logn_hair.to, 'long_hair');
+    // It is not looked up: only the similar tags were asked for.
+    assert.equal(asked.length, 1);
+    await close();
+  });
+
   test('Change and typing go back to the input', async () => {
     const {page, close} = await openPost(danbooru());
     const buttons = () => page.locator('.mtf-card-actions button')
@@ -1073,6 +1095,708 @@ describe('fixing', {skip: SKIP}, () => {
         release();
         await reloaded(page);
         assert.equal(asked.filter(text => text.startsWith('PUT')).length, 1);
+        await close();
+      });
+});
+
+describe('watch pairs', {skip: SKIP}, () => {
+  const TAGS = [
+    ['1girl', 0, 7000000],
+    ['tatara_kogasa', 4, 30000],
+    ['kogla', 0, 1],
+    ['solo', 0, 5000000],
+  ];
+  const WATCHING = {
+    version: 1,
+    typos: {},
+    watches: {
+      tatara_kogasa: {to: 'kogal', addedAt: 1},
+      kogla: {to: 'kogal', addedAt: 2},
+    },
+    ignored: {},
+  };
+  const WATCH_CARD = 'tatara_kogasa · added×Did you mean kogal?' +
+      'SwapKeepStop askingTypo list';
+
+  /**
+   * @param {!Object=} options open's, over a post that just got a
+   *     watched tag.
+   * @param {!Array=} tags
+   * @param {!Array<string>=} added
+   * @return {!Promise<!Object>} What open gives.
+   */
+  const openPost = (options = {}, tags = TAGS, added = ['tatara_kogasa']) =>
+    open('/posts/123', {
+      html: postPage({tags}),
+      pending: {
+        kind: 'edit',
+        postId: 123,
+        oldTags: tags.map(tag => tag[0]).filter(tag => !added.includes(tag)),
+        explicit: [],
+        at: Date.now(),
+      },
+      dict: WATCHING,
+      ...options,
+    });
+  const cardTexts = page => page.locator('.mtf-card').evaluateAll(
+      cards => cards.map(card => card.textContent.replace(/\s+/g, ' ')));
+  const storedDict = page => page.evaluate(
+      key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
+  const press = (page, text) =>
+    page.click(`.mtf-card button:text-is("${text}")`);
+
+  test('a watched tag that was added is asked about', async () => {
+    const {page, asked, problems, close} = await openPost();
+    assert.deepEqual(await cardTexts(page), [WATCH_CARD]);
+    assert.equal(
+        await page.getAttribute('.mtf-card', 'aria-label'),
+        'Did you mean kogal? tatara_kogasa');
+    // No similar tags are looked up for it.
+    assert.deepEqual(asked, []);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a watched tag is not also asked about as a typo', async () => {
+    const {page, close} = await openPost(
+        {}, TAGS, ['tatara_kogasa', 'kogla']);
+    assert.deepEqual(await cardTexts(page), [
+      WATCH_CARD,
+      'kogla · added×Did you mean kogal?SwapKeepStop askingTypo list',
+    ]);
+    await close();
+  });
+
+  test('watch cards come before typo cards', async () => {
+    const tags = [['logn_hair', 0, 1], ...TAGS];
+    const {page, close} = await openPost(
+        {}, tags, ['logn_hair', 'tatara_kogasa']);
+    assert.deepEqual(
+        (await cardTexts(page)).map(text => text.split(' · ')[0]),
+        ['tatara_kogasa', 'logn_hair']);
+    await close();
+  });
+
+  test('nothing is asked when the other tag is on the post too',
+      async () => {
+        const {page, close} = await openPost(
+            {}, [...TAGS, ['kogal', 0, 90000]]);
+        assert.deepEqual(await cardTexts(page), []);
+        await close();
+      });
+
+  test('a watched tag the post had before is not asked about',
+      async () => {
+        const {page, close} = await openPost({}, TAGS, ['solo']);
+        assert.deepEqual(await cardTexts(page), []);
+        await close();
+      });
+
+  test('Keep closes the card and keeps the pair', async () => {
+    const {page, asked, close} = await openPost();
+    await press(page, 'Keep');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.deepEqual(await storedDict(page), WATCHING);
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('Stop asking removes the pair', async () => {
+    const {page, close} = await openPost();
+    await press(page, 'Stop asking');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.deepEqual(
+        Object.keys((await storedDict(page)).watches), ['kogla']);
+    await close();
+  });
+
+  test('Stop asking leaves a pair that was changed meanwhile',
+      async () => {
+        const {page, close} = await openPost();
+        const changed = {...WATCHING, watches: {
+          tatara_kogasa: {to: 'karakasa', addedAt: 9},
+        }};
+        await page.evaluate(([key, value]) => {
+          localStorage.setItem(key, JSON.stringify(value));
+        }, [STORAGE_KEY, changed]);
+        await press(page, 'Stop asking');
+        assert.deepEqual(await storedDict(page), changed);
+        await close();
+      });
+
+  test('Swap puts the other tag on the post and remembers nothing',
+      async () => {
+        const fixed = '1girl kogal kogla solo';
+        const {page, asked, close} = await openPost({
+          api: (method, url) => method === 'PUT' ? {} :
+            url.pathname === '/posts/123.json' ?
+              {id: 123, tag_string: fixed} : undefined,
+        });
+        await page.evaluate(() => {
+          window.notReloaded = true;
+        });
+        await press(page, 'Swap');
+        await page.waitForFunction(() => !window.notReloaded);
+        assert.deepEqual(asked, [
+          'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+              '&post%5Btag_string%5D=-tatara_kogasa+kogal',
+          '/posts/123.json?only=id,tag_string',
+        ]);
+        assert.deepEqual(await storedDict(page), WATCHING);
+        await close();
+      });
+
+  test('a swap that fails can be tried again', async () => {
+    const reads = [
+      {id: 123, tag_string: '1girl kogla solo tatara_kogasa'},
+      {id: 123, tag_string: '1girl kogal kogla solo'},
+    ];
+    const {page, close} = await openPost({
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ? reads.shift() : undefined,
+    });
+    await page.evaluate(() => {
+      window.notReloaded = true;
+    });
+    await press(page, 'Swap');
+    await page.waitForSelector('.mtf-card button:text-is("Retry")');
+    assert.equal(
+        await page.textContent('.mtf-note'),
+        'tatara_kogasa is still on the post. Its tags may be locked, or ' +
+            'you may have reached an edit limit.');
+    await press(page, 'Retry');
+    await page.waitForFunction(() => !window.notReloaded);
+    await close();
+  });
+});
+
+describe('typo list', {skip: SKIP}, () => {
+  const LISTS = {
+    version: 1,
+    typos: {
+      logn_hair: {to: 'long_hair', addedAt: 10, uses: 3, lastUsedAt: 20},
+      bleu_eyes: {to: 'blue_eyes', addedAt: 11, uses: 0, lastUsedAt: 0},
+      smlie: {to: 'smile', addedAt: 12, uses: 1, lastUsedAt: 30},
+    },
+    watches: {tatara_kogasa: {to: 'kogal', addedAt: 13}},
+    ignored: {rare_tag: 14, another_rare_tag: 15},
+  };
+  const TAGS = [['1girl', 0, 7000000], ['solo', 0, 5000000]];
+  /** Danbooru's tags: name → post count; `alias` → the tag it is one of. */
+  const SITE = {
+    'long_hair': 6481879,
+    'blue_eyes': 2000000,
+    'smile': 3000000,
+    'kogal': 5000,
+    'tatara_kogasa': 30000,
+    'few_posts': 3,
+    'four_posts': 4,
+    'old_tag': -9,
+  };
+  const ALIASES = {longhair: 'long_hair'};
+
+  /**
+   * Danbooru's tag searches over SITE and ALIASES. A name that starts
+   * with `down_` gets an error.
+   *
+   * @param {string} method
+   * @param {!URL} url
+   * @return {*}
+   */
+  function tagApi(method, url) {
+    const row = name => ({
+      name,
+      post_count: Math.max(0, SITE[name] ?? 0),
+      is_deprecated: (SITE[name] ?? 0) < 0,
+    });
+    const one = url.searchParams.get('search[name_or_alias_matches]');
+    if (one !== null) {
+      if (one.startsWith('down_')) {
+        return 500;
+      }
+      const rows = one in SITE ? [row(one)] : [];
+      return one in ALIASES ?
+        [{name: one, post_count: 0}, row(ALIASES[one])] : rows;
+    }
+    const many = url.searchParams.get('search[name_space]');
+    if (many !== null) {
+      const names = many.split(' ');
+      return names.some(name => name.startsWith('down_')) ?
+        500 : names.filter(name => name in SITE).map(row);
+    }
+    return undefined;
+  }
+
+  /**
+   * @param {!Object=} options open's, over a post's page with nothing
+   *     to ask about.
+   * @return {!Promise<!Object>} What open gives, with the window open.
+   */
+  async function openList(options = {}) {
+    const opened = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      dict: LISTS,
+      api: tagApi,
+      ...options,
+    });
+    await opened.page.click('[data-tag-counter] .mtf-open');
+    await opened.page.waitForSelector('dialog.mtf-dialog[open]');
+    return opened;
+  }
+
+  const storedDict = page => page.evaluate(
+      key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
+  /** The window is taken off the page a moment after it closes. */
+  const closed = page =>
+    page.waitForSelector('dialog.mtf-dialog', {state: 'detached'});
+  /**
+   * @param {!Object} page
+   * @return {!Promise<!Array<!Array<string>>>} Each section's heading
+   *     and rows.
+   */
+  const sections = page => page.locator('.mtf-section').evaluateAll(
+      list => list.map(section => [
+        section.querySelector('h3').textContent,
+        ...[...section.querySelectorAll('.mtf-list li')]
+            .map(row => row.textContent),
+      ]));
+  const section = (page, index) => page.locator('.mtf-section').nth(index);
+  const noteOf = (page, index) =>
+    section(page, index).locator('.mtf-note').textContent();
+  /**
+   * Types a pair into a section's two inputs and presses Add.
+   *
+   * @param {!Object} page
+   * @param {number} index The section's.
+   * @param {string} first
+   * @param {string} second
+   */
+  async function addPair(page, index, first, second) {
+    const inputs = section(page, index).locator('.mtf-add input');
+    await inputs.nth(0).fill(first);
+    await inputs.nth(1).fill(second);
+    await section(page, index).locator('.mtf-add button').click();
+    await page.waitForFunction(
+        () => !document.querySelector('.mtf-dialog.mtf-busy'));
+  }
+
+  test('the link by the tag counter opens the lists', async () => {
+    const {page, asked, problems, close} = await openList();
+    assert.equal(
+        await page.textContent('[data-tag-counter]'), 'Typo list · ');
+    assert.deepEqual(await sections(page), [
+      ['Typo pairs (3)',
+        'bleu_eyes → blue_eyes · not used yetRemove',
+        'logn_hair → long_hair · used 3 timesRemove',
+        'smlie → smile · used onceRemove'],
+      ['Watch pairs (1)', 'tatara_kogasa → kogalRemove'],
+      ['Ignored tags (2)', 'another_rare_tagRemove', 'rare_tagRemove'],
+      ['Export / Import'],
+    ]);
+    assert.equal(
+        await page.evaluate(() => document.querySelector('.mtf-dialog')
+            .matches(':modal')),
+        true);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('Danbooru\'s counter keeps the link', async () => {
+    const {page, close} = await openList();
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      // TagCounter#update.
+      document.querySelector('[data-tag-counter] .tag-count').textContent =
+          '2 / 20 tags';
+    });
+    assert.equal(
+        await page.textContent('[data-tag-counter]'),
+        'Typo list · 2 / 20 tags');
+    await page.click('[data-tag-counter] .mtf-open');
+    assert.equal(await page.locator('dialog.mtf-dialog[open]').count(), 1);
+    assert.equal(page.url(), `${ORIGIN}/posts/123`);
+    await close();
+  });
+
+  test('the upload form has the link too', async () => {
+    const {page, close} = await open('/uploads/5', {dict: LISTS});
+    await page.click('[data-tag-counter] .mtf-open');
+    assert.equal(await page.locator('dialog.mtf-dialog[open]').count(), 1);
+    await close();
+  });
+
+  test('a card\'s link opens the lists, and they close again', async () => {
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: [['logn_hair', 0, 1], ...TAGS]}),
+      pending: {kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+        explicit: [], at: Date.now()},
+      dict: {...LISTS, typos: {}},
+    });
+    await page.click('.mtf-card .mtf-open');
+    await page.waitForSelector('dialog.mtf-dialog[open]');
+    // A second press opens no second window.
+    await page.evaluate(
+        () => document.querySelector('.mtf-card .mtf-open').click());
+    assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
+    await page.keyboard.press('Escape');
+    await closed(page);
+    assert.equal(
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-open');
+    // The × and a press beside the window close it too.
+    await page.click('.mtf-card .mtf-open');
+    await page.click('.mtf-dialog .mtf-close');
+    await closed(page);
+    await page.click('.mtf-card .mtf-open');
+    await page.click('.mtf-dialog-title');
+    assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
+    // A press that starts in the window and ends beside it is none.
+    await page.mouse.move(500, 300);
+    await page.mouse.down();
+    await page.mouse.move(5, 5);
+    await page.mouse.up();
+    // The window leaves the page a moment after it closes: ask it.
+    assert.equal(
+        await page.evaluate(
+            () => document.querySelector('dialog.mtf-dialog').open),
+        true);
+    await page.mouse.click(5, 5);
+    await closed(page);
+    await close();
+  });
+
+  test('Remove takes an entry out of its list', async () => {
+    const {page, close} = await openList();
+    await page.click('button[aria-label="Remove logn_hair"]');
+    assert.deepEqual((await sections(page))[0], [
+      'Typo pairs (2)',
+      'bleu_eyes → blue_eyes · not used yetRemove',
+      'smlie → smile · used onceRemove',
+    ]);
+    // The focus is on the row that took its place.
+    assert.equal(
+        await page.evaluate(
+            () => document.activeElement.getAttribute('aria-label')),
+        'Remove smlie');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(
+        (await sections(page))[0], ['Typo pairs (0)', 'None yet.']);
+    await page.click('button[aria-label="Remove tatara_kogasa"]');
+    await page.click('button[aria-label="Remove rare_tag"]');
+    assert.deepEqual(await storedDict(page), {
+      version: 1,
+      typos: {},
+      watches: {},
+      ignored: {another_rare_tag: 15},
+    });
+    await close();
+  });
+
+  test('a typo pair is added after a look at Danbooru', async () => {
+    const {page, asked, close} = await openList();
+    const started = Date.now();
+    await addPair(page, 0, ' Few Posts ', 'LongHair');
+    assert.equal(await noteOf(page, 0), 'Added: few_posts → long_hair');
+    assert.deepEqual(asked.sort(), [
+      '/tags.json?search[name_or_alias_matches]=few_posts' +
+          '&only=name,post_count,is_deprecated&limit=10',
+      '/tags.json?search[name_or_alias_matches]=longhair' +
+          '&only=name,post_count,is_deprecated&limit=10',
+    ]);
+    const dict = await storedDict(page);
+    assert.equal(dict.typos.few_posts.to, 'long_hair');
+    assert.ok(dict.typos.few_posts.addedAt >= started);
+    assert.equal((await sections(page))[0][0], 'Typo pairs (4)');
+    assert.deepEqual(await page.evaluate(() => {
+      const inputs = [...document.querySelectorAll('.mtf-add input')];
+      return [inputs[0].value, inputs[1].value,
+        document.activeElement === inputs[0]];
+    }), ['', '', true]);
+    // Enter in an input adds too.
+    await page.keyboard.type('nwe_typo');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('smile');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+        key => 'nwe_typo' in JSON.parse(localStorage.getItem(key)).typos,
+        STORAGE_KEY);
+    await close();
+  });
+
+  test('a typo pair that would do harm is refused', async () => {
+    const {page, asked, close} = await openList();
+    for (const [typo, to, words] of [
+      ['', 'smile', 'Enter both tags.'],
+      ['smlie', '', 'Enter both tags.'],
+      ['a,b', 'smile', 'a,b cannot be a tag\'s name.'],
+      ['smlie', '-smile', '-smile cannot be a tag\'s name.'],
+      ['Smile', 'smile', 'Those are the same tag.'],
+    ]) {
+      await addPair(page, 0, typo, to);
+      assert.equal(await noteOf(page, 0), words);
+    }
+    assert.deepEqual(asked, []);
+    for (const [typo, to, words] of [
+      ['four_posts', 'smile', 'four_posts is a real tag with 4 posts. ' +
+          'Add it as a watch pair instead.'],
+      ['down_tag', 'smile',
+        'Could not check down_tag with Danbooru. Try again.'],
+      ['long_hair', 'logn_hair', 'long_hair is a real tag with 6481879 ' +
+          'posts. Add it as a watch pair instead.'],
+    ]) {
+      await addPair(page, 0, typo, to);
+      assert.equal(await noteOf(page, 0), words);
+    }
+    assert.deepEqual(await storedDict(page), LISTS);
+    await close();
+  });
+
+  test('a saved typo given as the correct tag is followed', async () => {
+    const dict = {...LISTS, typos: {
+      ...LISTS.typos,
+      nwe_typo: {to: 'few_posts', addedAt: 1, uses: 0, lastUsedAt: 0},
+    }};
+    const {page, asked, close} = await openList({dict});
+    await addPair(page, 0, 'smile_x', 'smlie');
+    assert.equal(await noteOf(page, 0), 'Added: smile_x → smile');
+    // Only the typo is looked up.
+    assert.equal(asked.length, 1);
+    // A pair that would lead back to its own typo is refused.
+    await addPair(page, 0, 'few_posts', 'nwe_typo');
+    assert.equal(
+        await noteOf(page, 0),
+        'nwe_typo is itself saved as a typo of few_posts.');
+    assert.equal((await storedDict(page)).typos.few_posts, undefined);
+    await close();
+  });
+
+  test('a correct tag with no posts is asked about once', async () => {
+    for (const [to, words] of [
+      ['no_such_tag', 'no_such_tag has no posts.'],
+      ['old_tag', 'old_tag has no posts.'],
+      ['down_there', 'Could not check down_there.'],
+    ]) {
+      const {page, close} = await openList();
+      const add = section(page, 0).locator('.mtf-add button');
+      await addPair(page, 0, 'nwe_typo', to);
+      assert.equal(await noteOf(page, 0), words);
+      assert.equal(await add.textContent(), 'Add anyway');
+      assert.deepEqual(await storedDict(page), LISTS);
+      // Another tag is another question.
+      await section(page, 0).locator('.mtf-add input').nth(1).type('x');
+      assert.equal(await add.textContent(), 'Add');
+      assert.equal(await noteOf(page, 0), '');
+      await addPair(page, 0, 'nwe_typo', to);
+      assert.equal(await add.textContent(), 'Add anyway');
+      await add.click();
+      await page.waitForFunction(
+          () => document.querySelector('.mtf-note').textContent
+              .startsWith('Added'));
+      assert.equal(await noteOf(page, 0), `Added: nwe_typo → ${to}`);
+      assert.equal(await add.textContent(), 'Add');
+      assert.equal((await storedDict(page)).typos.nwe_typo.to, to);
+      await close();
+    }
+  });
+
+  test('a watch pair is added by the tags Danbooru has', async () => {
+    const {page, close} = await openList();
+    await addPair(page, 1, 'LongHair', 'Blue Eyes');
+    assert.equal(await noteOf(page, 1), 'Added: long_hair → blue_eyes');
+    assert.deepEqual((await sections(page))[1], [
+      'Watch pairs (2)',
+      'long_hair → blue_eyesRemove',
+      'tatara_kogasa → kogalRemove',
+    ]);
+    assert.deepEqual(
+        (await storedDict(page)).watches.long_hair.to, 'blue_eyes');
+    await close();
+  });
+
+  test('a watch pair that cannot work is refused or asked about',
+      async () => {
+        const {page, close} = await openList();
+        const add = section(page, 1).locator('.mtf-add button');
+        for (const [tag, to, words, label] of [
+          ['longhair', 'long_hair', 'Those are the same tag.', 'Add'],
+          ['logn_hair', 'kogal', 'logn_hair has no posts.', 'Add anyway'],
+          ['no_tag', 'none_too', 'no_tag and none_too have no posts.',
+            'Add anyway'],
+          ['down_tag', 'kogal', 'Could not check the tags with Danbooru.',
+            'Add anyway'],
+        ]) {
+          await addPair(page, 1, tag, to);
+          assert.equal(await noteOf(page, 1), words);
+          assert.equal(await add.textContent(), label);
+        }
+        // A saved typo never gets onto a post.
+        await addPair(page, 1, 'logn_hair', 'kogal');
+        await add.click();
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-note')[1].textContent
+                .includes('Remove that pair'));
+        assert.equal(
+            await noteOf(page, 1),
+            'logn_hair is saved as a typo of long_hair. Remove that pair ' +
+                'first.');
+        assert.deepEqual(await storedDict(page), LISTS);
+        // A tag nobody uses can be watched all the same.
+        await addPair(page, 1, 'no_tag', 'kogal');
+        await add.click();
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-note')[1].textContent
+                .startsWith('Added'));
+        assert.equal((await storedDict(page)).watches.no_tag.to, 'kogal');
+        await close();
+      });
+
+  test('Export writes the lists out', async () => {
+    const {page, close} = await openList();
+    await page.context().grantPermissions(
+        ['clipboard-read', 'clipboard-write']);
+    await page.click('.mtf-dialog button:text-is("Export")');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-note')[3].textContent !== '');
+    assert.equal(await noteOf(page, 3), 'Copied to the clipboard.');
+    const text = await page.inputValue('.mtf-data');
+    assert.deepEqual(JSON.parse(text), LISTS);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
+        text);
+    assert.deepEqual(await page.evaluate(() => {
+      const box = document.querySelector('.mtf-data');
+      return [document.activeElement === box,
+        box.selectionStart, box.selectionEnd === box.value.length];
+    }), [true, 0, true]);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
+    });
+    await page.click('.mtf-dialog button:text-is("Export")');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-note')[3].textContent
+            .startsWith('Copy the'));
+    assert.equal(await noteOf(page, 3), 'Copy the selected text.');
+    await close();
+  });
+
+  test('Import adds what is not here yet', async () => {
+    const {page, asked, close} = await openList();
+    const incoming = {
+      version: 1,
+      typos: {
+        logn_hair: {to: 'long_hair', addedAt: 1, uses: 9, lastUsedAt: 9},
+        smlie: {to: 'smirk', addedAt: 1, uses: 0, lastUsedAt: 0},
+        few_posts: {to: 'smile', addedAt: 40, uses: 2, lastUsedAt: 50},
+        four_posts: {to: 'smile', addedAt: 41, uses: 0, lastUsedAt: 0},
+        brand_new: {to: 'kogal', addedAt: 42, uses: 0, lastUsedAt: 0},
+      },
+      watches: {smile: {to: 'smirk', addedAt: 43}},
+      ignored: {rare_tag: 1, third_rare_tag: 44},
+    };
+    await page.fill('.mtf-data', JSON.stringify(incoming));
+    await page.click('.mtf-dialog button:text-is("Import")');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-note')[3].textContent
+            .startsWith('Imported'));
+    assert.equal(
+        await noteOf(page, 3),
+        'Imported 2 typo pairs, 1 watch pair and 1 ignored tag. ' +
+            '2 entries left out: here already with another meaning, or ' +
+            'not usable. Real tags are not taken as typos: four_posts.');
+    // Only the typos that are not here are looked up, in one request.
+    assert.deepEqual(asked, [
+      '/tags.json?search[name_space]=few_posts+four_posts+brand_new' +
+          '&only=name,post_count&limit=1000',
+    ]);
+    assert.deepEqual(await storedDict(page), {
+      version: 1,
+      typos: {
+        ...LISTS.typos,
+        few_posts: {to: 'smile', addedAt: 40, uses: 0, lastUsedAt: 0},
+        brand_new: {to: 'kogal', addedAt: 42, uses: 0, lastUsedAt: 0},
+      },
+      watches: {...LISTS.watches, smile: {to: 'smirk', addedAt: 43}},
+      ignored: {...LISTS.ignored, third_rare_tag: 44},
+    });
+    assert.deepEqual(
+        (await sections(page)).map(rows => rows[0]),
+        ['Typo pairs (5)', 'Watch pairs (2)', 'Ignored tags (3)',
+          'Export / Import']);
+    await close();
+  });
+
+  test('Import refuses what it cannot take', async () => {
+    const {page, asked, close} = await openList();
+    const importing = async (text, words) => {
+      await page.fill('.mtf-data', text);
+      await page.click('.mtf-dialog button:text-is("Import")');
+      await page.waitForFunction(
+          start => document.querySelectorAll('.mtf-note')[3].textContent
+              .startsWith(start),
+          words.slice(0, 12));
+      assert.equal(await noteOf(page, 3), words);
+    };
+    await importing(' ', 'Paste an export into the box first.');
+    await importing('logn_hair long_hair',
+        'That is not an export of this script.');
+    await importing('{"version":3,"typos":{}}',
+        'That is not an export of this script.');
+    assert.deepEqual(asked, []);
+    await importing(
+        JSON.stringify({version: 1, typos: {
+          down_tag: {to: 'smile'}, brand_new: {to: 'kogal'},
+        }, watches: {cat: {to: 'dog'}}}),
+        'Could not check the typo pairs with Danbooru. Nothing was ' +
+            'imported.');
+    assert.deepEqual(await storedDict(page), LISTS);
+    // An import with no new typo asks Danbooru nothing.
+    asked.length = 0;
+    await importing(
+        JSON.stringify({version: 1, watches: {cat: {to: 'dog'}}}),
+        'Imported 0 typo pairs, 1 watch pair and 0 ignored tags.');
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('names are shown as text, and keys stay in the window',
+      async () => {
+        const dict = {...LISTS, typos: {
+          '<b>x</b>': {to: '<i>y</i>', addedAt: 1, uses: 0, lastUsedAt: 0},
+        }, ignored: {'<img/src=x>': 1}};
+        const {page, posted, close} = await openList({dict});
+        assert.deepEqual((await sections(page))[0], [
+          'Typo pairs (1)', '<b>x</b> → <i>y</i> · not used yetRemove',
+        ]);
+        assert.equal(
+            await page.locator('.mtf-dialog :is(b, i, img)').count(), 0);
+        await page.evaluate(() => {
+          window.heard = [];
+          for (const type of ['keydown', 'keypress', 'keyup']) {
+            document.addEventListener(type, () => window.heard.push(type));
+          }
+        });
+        await page.focus('.mtf-add input');
+        await page.keyboard.type('ea');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.keyboard.type('f');
+        assert.deepEqual(await page.evaluate(() => window.heard), []);
+        assert.deepEqual(posted, []);
+        await close();
+      });
+
+  test('a pair added in the window is used on the next submit',
+      async () => {
+        const {page, posted, close} = await openList({dict: {
+          version: 1, typos: {}, watches: {}, ignored: {},
+        }});
+        await addPair(page, 0, 'few_posts', 'smile');
+        await page.keyboard.press('Escape');
+        await page.fill('#post_tag_string', '1girl few_posts solo');
+        await page.click('#form input[type="submit"]');
+        await page.waitForURL(url => true, {waitUntil: 'load'});
+        assert.deepEqual(posted, ['1girl smile solo']);
         await close();
       });
 });

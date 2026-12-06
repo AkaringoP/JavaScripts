@@ -832,3 +832,287 @@ describe('fixing a post', () => {
     assert.equal(mtf.sameTags(' \n', ''), true);
   });
 });
+
+describe('watch pairs', () => {
+  /**
+   * @param {!Object<string, string>} pairs tag → the tag maybe meant.
+   * @return {!Object} A dictionary with those watch pairs.
+   */
+  function watching(pairs) {
+    const dict = mtf.emptyDict();
+    for (const [tag, to] of Object.entries(pairs)) {
+      assert.equal(mtf.addWatch(dict, tag, to, 5), '');
+    }
+    return dict;
+  }
+
+  test('findWatched picks the added tags that are watched', () => {
+    const dict = watching({tatara_kogasa: 'kogal', blue_eyes: 'blue_hair'});
+    assert.deepEqual(
+        mtf.findWatched(
+            ['1girl', 'tatara_kogasa', 'tatara_kogasa', 'constructor'],
+            ['1girl', 'tatara_kogasa', 'constructor', 'solo'], dict),
+        [{tag: 'tatara_kogasa', to: 'kogal'}]);
+    assert.deepEqual(mtf.findWatched([], ['1girl'], dict), []);
+    // Only an added tag: one the post had before is not asked about.
+    assert.deepEqual(
+        mtf.findWatched(['1girl'], ['1girl', 'blue_eyes'], dict), []);
+  });
+
+  test('findWatched leaves a pair alone when both tags are on the post',
+      () => {
+        const dict = watching({tatara_kogasa: 'kogal'});
+        assert.deepEqual(
+            mtf.findWatched(
+                ['tatara_kogasa'], ['kogal', 'tatara_kogasa'], dict),
+            []);
+      });
+
+  test('a saved typo cannot be watched', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.addTypo(dict, 'logn_hair', 'long_hair', 1, 1), '');
+    assert.equal(mtf.addWatch(dict, 'logn_hair', 'log', 2), 'typo');
+    assert.deepEqual(Object.keys(dict.watches), []);
+    // The correct tag of a pair can be.
+    assert.equal(mtf.addWatch(dict, 'long_hair', 'very_long_hair', 2), '');
+  });
+
+  test('a watched tag saved as a typo is no longer watched', () => {
+    const dict = watching({kogla: 'kogal', other: 'tag'});
+    assert.equal(mtf.addTypo(dict, 'kogla', 'kogal', 9, 1), '');
+    assert.deepEqual(Object.keys(dict.watches), ['other']);
+  });
+});
+
+describe('export and import', () => {
+  /** @return {!Object} A dictionary with one of each. */
+  function sample() {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'logn_hair', 'long_hair', 10, 1);
+    mtf.noteUses(dict, ['logn_hair'], 20);
+    mtf.addWatch(dict, 'tatara_kogasa', 'kogal', 11);
+    mtf.ignoreTag(dict, 'rare_tag', 12);
+    return dict;
+  }
+
+  /** @return {!Object} The dictionary as plain data. */
+  const plain = dict => JSON.parse(JSON.stringify(dict));
+
+  test('an export is read back as it was', () => {
+    const dict = sample();
+    const text = mtf.exportText(dict);
+    assert.match(text, /\n {2}"typos": \{\n/);
+    assert.deepEqual(plain(mtf.readExport(text)), plain(dict));
+    assert.deepEqual(
+        plain(mtf.readExport(mtf.exportText(mtf.emptyDict()))),
+        plain(mtf.emptyDict()));
+  });
+
+  test('readExport refuses what is no export', () => {
+    for (const text of [
+      '', ' ', 'logn_hair long_hair', 'null', '[]', '"x"', '5', '{}',
+      '{"version":1}',
+      '{"version":2,"typos":{}}',
+      '{"typos":{"logn_hair":{"to":"long_hair"}}}',
+      '{"version":1,"typos":[]}',
+      '{"version":1,"typos":{"a":{"to":"b"}}',
+    ]) {
+      assert.equal(mtf.readExport(text), null, text);
+    }
+  });
+
+  test('readExport keeps only what has the right shape', () => {
+    const dict = mtf.readExport(JSON.stringify({
+      version: 1,
+      typos: {
+        'logn_hair': {to: 'long_hair', addedAt: 3, uses: 2, lastUsedAt: 4},
+        'Bad Name': {to: 'long_hair'},
+        'same': {to: 'same'},
+        '__proto__x': 5,
+      },
+      watches: 'no',
+      ignored: {'rare_tag': 'yesterday', 'a,b': 1},
+      extra: {x: 1},
+    }));
+    assert.deepEqual(plain(dict), {
+      version: 1,
+      typos: {
+        logn_hair: {to: 'long_hair', addedAt: 3, uses: 2, lastUsedAt: 4},
+      },
+      watches: {},
+      ignored: {rare_tag: 0},
+    });
+  });
+
+  test('mergeDicts adds what is not here yet', () => {
+    const dict = sample();
+    const incoming = mtf.emptyDict();
+    incoming.typos.logn_hair = {to: 'long_hair', addedAt: 1, uses: 9,
+      lastUsedAt: 9};
+    incoming.typos.bleu_eyes = {to: 'blue_eyes', addedAt: 30, uses: 4,
+      lastUsedAt: 40};
+    incoming.watches.tatara_kogasa = {to: 'kogal', addedAt: 1};
+    incoming.watches.cat = {to: 'cat_ears', addedAt: 31};
+    incoming.ignored.rare_tag = 1;
+    incoming.ignored.other_rare_tag = 32;
+    const before = plain(dict);
+    const result = mtf.mergeDicts(dict, incoming, () => 1);
+    assert.deepEqual(result, {
+      typos: 1, watches: 1, ignored: 1, leftOut: 0, realTags: [],
+    });
+    assert.deepEqual(plain(dict), {
+      version: 1,
+      typos: {
+        ...before.typos,
+        // Uses are this browser's: an imported pair starts at none.
+        bleu_eyes: {to: 'blue_eyes', addedAt: 30, uses: 0, lastUsedAt: 0},
+      },
+      watches: {...before.watches, cat: {to: 'cat_ears', addedAt: 31}},
+      ignored: {...before.ignored, other_rare_tag: 32},
+    });
+  });
+
+  test('mergeDicts changes nothing that is here', () => {
+    const dict = sample();
+    const before = plain(dict);
+    const incoming = mtf.emptyDict();
+    // Each tag is here already, with another meaning.
+    incoming.typos.logn_hair = {to: 'lion_hair', addedAt: 99, uses: 0,
+      lastUsedAt: 0};
+    incoming.typos.tatara_kogasa = {to: 'kogal', addedAt: 99, uses: 0,
+      lastUsedAt: 0};
+    incoming.typos.rare_tag = {to: 'real_tag', addedAt: 99, uses: 0,
+      lastUsedAt: 0};
+    incoming.watches.tatara_kogasa = {to: 'karakasa', addedAt: 99};
+    incoming.watches.logn_hair = {to: 'long_hair', addedAt: 99};
+    incoming.watches.rare_tag = {to: 'real_tag', addedAt: 99};
+    incoming.ignored.logn_hair = 99;
+    incoming.ignored.tatara_kogasa = 99;
+    const result = mtf.mergeDicts(dict, incoming, () => 0);
+    assert.deepEqual(result, {
+      typos: 0, watches: 0, ignored: 0, leftOut: 8, realTags: [],
+    });
+    assert.deepEqual(plain(dict), before);
+  });
+
+  test('mergeDicts takes no real tag as a typo', () => {
+    const dict = mtf.emptyDict();
+    const incoming = mtf.emptyDict();
+    for (const typo of ['long_hair', 'few', 'unasked', 'solo']) {
+      incoming.typos[typo] = {to: 'x', addedAt: 1, uses: 0, lastUsedAt: 0};
+    }
+    const counts = {long_hair: 6481879, few: 3, solo: 4};
+    const result = mtf.mergeDicts(
+        dict, incoming, name => counts[name] ?? null);
+    assert.deepEqual(result, {
+      typos: 1, watches: 0, ignored: 0, leftOut: 3,
+      realTags: ['long_hair', 'solo'],
+    });
+    assert.deepEqual(Object.keys(dict.typos), ['few']);
+  });
+
+  test('mergeDicts keeps the pairs from going round', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'b', 'c', 1, 0);
+    const incoming = mtf.emptyDict();
+    incoming.typos.a = {to: 'b', addedAt: 2, uses: 0, lastUsedAt: 0};
+    incoming.typos.c = {to: 'a', addedAt: 2, uses: 0, lastUsedAt: 0};
+    const result = mtf.mergeDicts(dict, incoming, () => 0);
+    assert.equal(result.typos, 1);
+    assert.equal(result.leftOut, 1);
+    assert.deepEqual(
+        Object.entries(dict.typos).map(([typo, entry]) => [typo, entry.to]),
+        [['b', 'c'], ['a', 'c']]);
+    // Typos, watch pairs and ignored tags of one import do not overlap.
+    const mixed = mtf.emptyDict();
+    mixed.typos.x = {to: 'y', addedAt: 1, uses: 0, lastUsedAt: 0};
+    mixed.watches.x = {to: 'z', addedAt: 1};
+    mixed.ignored.x = 1;
+    assert.deepEqual(mtf.mergeDicts(mtf.emptyDict(), mixed, () => 0), {
+      typos: 1, watches: 0, ignored: 0, leftOut: 2, realTags: [],
+    });
+  });
+
+  test('mergeDicts stops at a full list', () => {
+    const dict = mtf.emptyDict();
+    for (let i = 0; i < mtf.MAX_ENTRIES; i++) {
+      dict.ignored[`tag_${i}`] = 1;
+    }
+    const incoming = mtf.emptyDict();
+    incoming.ignored.one_more = 1;
+    incoming.ignored.tag_5 = 7;
+    assert.deepEqual(mtf.mergeDicts(dict, incoming, () => 0), {
+      typos: 0, watches: 0, ignored: 0, leftOut: 1, realTags: [],
+    });
+    assert.equal(Object.keys(dict.ignored).length, mtf.MAX_ENTRIES);
+  });
+
+  test('importText says what an import did', () => {
+    assert.equal(
+        mtf.importText(
+            {typos: 1, watches: 2, ignored: 0, leftOut: 0, realTags: []}),
+        'Imported 1 typo pair, 2 watch pairs and 0 ignored tags.');
+    assert.equal(
+        mtf.importText(
+            {typos: 0, watches: 1, ignored: 1, leftOut: 1, realTags: []}),
+        'Imported 0 typo pairs, 1 watch pair and 1 ignored tag. 1 entry ' +
+            'left out: here already with another meaning, or not usable.');
+    assert.equal(
+        mtf.importText({typos: 0, watches: 0, ignored: 0, leftOut: 7,
+          realTags: ['a', 'b']}),
+        'Imported 0 typo pairs, 0 watch pairs and 0 ignored tags. ' +
+            '7 entries left out: here already with another meaning, or ' +
+            'not usable. Real tags are not taken as typos: a, b.');
+    assert.match(
+        mtf.importText({typos: 0, watches: 0, ignored: 0, leftOut: 6,
+          realTags: ['a', 'b', 'c', 'd', 'e', 'f']}),
+        /as typos: a, b, c, d, e…$/);
+  });
+
+  test('nameBatches keeps each request small', () => {
+    assert.deepEqual(mtf.nameBatches([]), []);
+    assert.deepEqual(mtf.nameBatches(['a', 'b']), [['a', 'b']]);
+    const many = Array.from({length: 250}, (unused, i) => `tag_${i}`);
+    const batches = mtf.nameBatches(many);
+    assert.deepEqual(batches.map(batch => batch.length), [100, 100, 50]);
+    assert.deepEqual(batches.flat(), many);
+    const long = Array.from(
+        {length: 30}, (unused, i) => `${i}`.padEnd(170, 'x'));
+    const longBatches = mtf.nameBatches(long);
+    assert.deepEqual(longBatches.flat(), long);
+    assert.ok(longBatches.length > 1);
+    for (const batch of longBatches) {
+      assert.ok(batch.join(' ').length <= 1500 + 170, batch.length);
+    }
+  });
+
+  test('countsPath asks for the tags by name', () => {
+    const [path, query] = mtf.countsPath(['a&b', 'c_(d)']).split('?');
+    assert.equal(path, '/tags.json');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {
+      'search[name_space]': 'a&b c_(d)',
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+  });
+
+  test('postCountIn reads one tag\'s count', () => {
+    const rows = [
+      {name: 'long_hair_between_eyes', post_count: 5},
+      {name: 'long_hair', post_count: 6481879},
+      {name: 'odd', post_count: -1},
+      null,
+    ];
+    assert.equal(mtf.postCountIn(rows, 'long_hair'), 6481879);
+    assert.equal(mtf.postCountIn(rows, 'long'), 0);
+    assert.equal(mtf.postCountIn(rows, 'odd'), 0);
+    assert.equal(mtf.postCountIn(null, 'long_hair'), 0);
+    assert.equal(mtf.postCountIn({name: 'long_hair'}, 'long_hair'), 0);
+  });
+
+  test('usesText counts a pair\'s uses', () => {
+    assert.equal(mtf.usesText(0), 'not used yet');
+    assert.equal(mtf.usesText(1), 'used once');
+    assert.equal(mtf.usesText(12), 'used 12 times');
+  });
+});
