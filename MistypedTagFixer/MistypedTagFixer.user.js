@@ -113,6 +113,47 @@
   /** @const {number} */
   const REQUEST_TIMEOUT_MS = 8000;
 
+  /**
+   * @const {string} The OAuth app "Mistyped Tag Fixer Sync": its public
+   *     client id, for GitHub's device flow. There is no client secret.
+   */
+  const GITHUB_CLIENT_ID = 'Ov23libXEmxRQb2KWlj5';
+
+  /** @const {string} GitHub's REST API. */
+  const GITHUB_API = 'https://api.github.com';
+
+  /** @const {string} The REST API version asked for. */
+  const GITHUB_API_VERSION = '2022-11-28';
+
+  /** @const {string} Where the device flow asks for a code. */
+  const GITHUB_DEVICE_CODE_URL = 'https://github.com/login/device/code';
+
+  /** @const {string} Where the device flow asks for the token. */
+  const GITHUB_ACCESS_TOKEN_URL =
+      'https://github.com/login/oauth/access_token';
+
+  /** @const {string} Where the person enters the code. */
+  const GITHUB_DEVICE_PAGE = 'https://github.com/login/device';
+
+  /** @const {number} Requests to GitHub give up after this long. */
+  const GITHUB_TIMEOUT_MS = 30 * 1000;
+
+  /** @const {number} The device flow is waited on this long at most. */
+  const DEVICE_FLOW_MAX_MS = 15 * 60 * 1000;
+
+  /**
+   * @const {!RegExp} GitHub's token formats (ghp_, gho_, ghu_, ghs_, ghr_,
+   *     github_pat_), masked wherever GitHub's own words are shown.
+   */
+  const TOKEN_PATTERN = /\b(?:gh[oprsu]_|github_pat_)\w+/g;
+
+  /**
+   * @const {!RegExp} A pasted token: the prefix, then letters, digits and
+   *     underscores. Anything else is never sent to GitHub: a password
+   *     manager may fill the token field with the Danbooru password.
+   */
+  const TOKEN_SHAPE = /^(?:gh[oprsu]_|github_pat_)\w{4,244}$/;
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -3678,6 +3719,359 @@ dialog.mtf-dialog::backdrop {
     }
   }
 
+  // --- GITHUB ---
+
+  // Sync's requests to GitHub. Danbooru's CSP allows only same-origin
+  // requests, so they go through the manager's GM_xmlhttpRequest
+  // (@connect in the header). The token goes in the Authorization header
+  // to api.github.com only, and never into an error, a log or a message.
+
+  /**
+   * A failed request to GitHub. Its message holds nothing secret.
+   * `failure` says what to do about it:
+   * - 'network': no answer (offline, timed out, blocked); try again later.
+   * - 'auth': the token is wrong or was revoked (401); connect again.
+   * - 'permission': the token lacks a permission (403).
+   * - 'rate': too many requests; `extra.retryAt` says when to try again.
+   * - 'missing': not there (404): deleted, or not this token's.
+   * - 'invalid': GitHub refused what was sent, or answered nonsense.
+   * - 'server': GitHub's own trouble (5xx); try again later.
+   */
+  class GitHubError extends Error {
+    /**
+     * @param {string} failure
+     * @param {number} status The HTTP status; 0 for no answer.
+     * @param {string=} detail GitHub's own message, when it gave one.
+     * @param {{retryAt: (number|undefined),
+     *     permission: (string|undefined)}=} extra
+     */
+    constructor(failure, status, detail = '', extra = {}) {
+      super(`GitHub ${failure}${status ? ` (${status})` : ''}` +
+          `${detail ? `: ${detail}` : ''}`);
+      this.name = 'GitHubError';
+      this.failure = failure;
+      this.status = status;
+      this.extra = extra;
+    }
+  }
+
+  /**
+   * Why waiting for the device flow ended without a token: 'denied' on
+   * GitHub, 'expired' (the code ran out) or 'cancelled' (the window was
+   * closed).
+   */
+  class DeviceFlowError extends Error {
+    /** @param {string} end */
+    constructor(end) {
+      super(`Device flow: ${end}`);
+      this.name = 'DeviceFlowError';
+      this.end = end;
+    }
+  }
+
+  /**
+   * @param {string} block The raw header block.
+   * @return {!Map<string, string>} Its headers, names in lower case.
+   */
+  function parseHeaders(block) {
+    const headers = new Map();
+    for (const line of block.split(/\r?\n/)) {
+      const at = line.indexOf(':');
+      if (at > 0) {
+        headers.set(line.slice(0, at).trim().toLowerCase(),
+            line.slice(at + 1).trim());
+      }
+    }
+    return headers;
+  }
+
+  /**
+   * @param {string} a
+   * @param {string} b
+   * @return {boolean} Whether the two addresses are on one origin.
+   */
+  function sameOrigin(a, b) {
+    try {
+      return new URL(a).origin === new URL(b).origin;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * One request through the manager. Never with the browser's cookies for
+   * GitHub (`anonymous`), and never from the browser's cache: GitHub lets
+   * an answer be kept 60 s, and Firefox for Android gave a read right
+   * after a write from before it. Never along a redirect: none of these
+   * addresses redirects, and one that did would take the token with it.
+   * A manager that follows one anyway names the address it ended at, and
+   * an answer from another host counts as none.
+   * @param {string} method
+   * @param {string} url
+   * @param {!Object<string, string>=} headers
+   * @param {string=} body
+   * @return {!Promise<{status: number, text: string,
+   *     headers: !Map<string, string>}>} The answer, whatever its status;
+   *     GitHubError 'network' when there is none.
+   */
+  function gitHubRequest(method, url, headers = {}, body = undefined) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method,
+        url,
+        headers: {'Cache-Control': 'no-cache', ...headers},
+        data: body,
+        anonymous: true,
+        nocache: true,
+        redirect: 'error',
+        timeout: GITHUB_TIMEOUT_MS,
+        onload: (response) => {
+          if (response.finalUrl && !sameOrigin(response.finalUrl, url)) {
+            reject(new GitHubError('network', 0, 'redirected'));
+            return;
+          }
+          resolve({
+            status: response.status,
+            text: response.responseText ?? '',
+            headers: parseHeaders(response.responseHeaders ?? ''),
+          });
+        },
+        onerror: () => reject(new GitHubError('network', 0)),
+        ontimeout: () => reject(new GitHubError('network', 0, 'timed out')),
+        onabort: () => reject(new GitHubError('network', 0, 'aborted')),
+      });
+    });
+  }
+
+  /**
+   * @param {string} text
+   * @return {string} The text with anything shaped like a token masked.
+   */
+  function maskTokens(text) {
+    return text.replace(TOKEN_PATTERN, '[token]');
+  }
+
+  /**
+   * @param {{text: string}} answer
+   * @return {string} GitHub's message in an error answer, if any, cut short
+   *     and with anything shaped like a token masked.
+   */
+  function messageOf(answer) {
+    try {
+      const body = JSON.parse(answer.text);
+      return body && typeof body.message === 'string' ?
+          maskTokens(body.message.slice(0, 200)) : '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /**
+   * What an answer of 300 or more means (GitHub's REST documentation,
+   * "Rate limits" and "Troubleshooting"): a 403 or 429 with no requests
+   * left or a Retry-After is a rate limit, and so is one whose message
+   * names a rate limit (a secondary one, which asks for a minute's wait);
+   * any other 403 is a missing permission, which a fine-grained token's
+   * answer names in X-Accepted-GitHub-Permissions.
+   * @param {{status: number, text: string,
+   *     headers: !Map<string, string>}} answer
+   * @param {number=} now
+   * @return {!GitHubError}
+   */
+  function failureOf(answer, now = Date.now()) {
+    const {status, headers} = answer;
+    const detail = messageOf(answer);
+    if (status === 403 || status === 429) {
+      const retryAfter = Number(headers.get('retry-after'));
+      if (retryAfter > 0) {
+        return new GitHubError('rate', status, detail,
+            {retryAt: now + retryAfter * 1000});
+      }
+      if (headers.get('x-ratelimit-remaining') === '0') {
+        const reset = Number(headers.get('x-ratelimit-reset'));
+        return new GitHubError('rate', status, detail,
+            {retryAt: reset > 0 ? reset * 1000 : now + 60 * 1000});
+      }
+      if (status === 429 || /rate limit/i.test(detail)) {
+        return new GitHubError('rate', status, detail,
+            {retryAt: now + 60 * 1000});
+      }
+      const permission = headers.get('x-accepted-github-permissions');
+      return new GitHubError('permission', status, detail,
+          permission ? {permission} : {});
+    }
+    if (status === 401) return new GitHubError('auth', status, detail);
+    if (status === 404) return new GitHubError('missing', status, detail);
+    if (status >= 500) return new GitHubError('server', status, detail);
+    return new GitHubError('invalid', status, detail);
+  }
+
+  /**
+   * A request to GitHub's REST API with the token.
+   * @param {string} token
+   * @param {string} method
+   * @param {string} path From the API's root (`/gists/…`).
+   * @param {*=} body Sent as JSON.
+   * @param {!Object<string, string>=} headers More headers
+   *     (If-None-Match).
+   * @return {!Promise<{status: number, text: string,
+   *     headers: !Map<string, string>}>} The answer when its status is
+   *     below 300, or 304; GitHubError otherwise.
+   */
+  async function callApi(token, method, path, body = undefined,
+      headers = {}) {
+    const answer = await gitHubRequest(method, `${GITHUB_API}${path}`, {
+      'Accept': 'application/vnd.github+json',
+      'Authorization': `Bearer ${token}`,
+      'X-GitHub-Api-Version': GITHUB_API_VERSION,
+      ...(body === undefined ? {} : {'Content-Type': 'application/json'}),
+      ...headers,
+    }, body === undefined ? undefined : JSON.stringify(body));
+    if (answer.status < 300 || answer.status === 304) return answer;
+    throw failureOf(answer);
+  }
+
+  /**
+   * @param {{status: number, text: string}} answer
+   * @return {*} Its body as JSON; GitHubError 'invalid' when it is not.
+   */
+  function jsonOf(answer) {
+    try {
+      return JSON.parse(answer.text);
+    } catch (error) {
+      throw new GitHubError('invalid', answer.status, 'not JSON');
+    }
+  }
+
+  /**
+   * @param {string} text
+   * @return {boolean} Whether the text can be a GitHub token, and so be
+   *     sent in a header.
+   */
+  function isTokenShaped(text) {
+    return TOKEN_SHAPE.test(text);
+  }
+
+  /**
+   * Checks a token on GitHub (GET /user): it works, and a classic one has
+   * the `gist` scope (a fine-grained one shows its Gists permission only
+   * when it is used).
+   * @param {string} token
+   * @return {!Promise<{login: string, id: number}>} Whose it is; its
+   *     Gists are told by the id, which a renamed login keeps.
+   */
+  async function readGitHubUser(token) {
+    const answer = await callApi(token, 'GET', '/user');
+    const scopes = answer.headers.get('x-oauth-scopes');
+    if (scopes !== undefined &&
+        !scopes.split(',').some((scope) => scope.trim() === 'gist')) {
+      throw new GitHubError('permission', answer.status, 'no gist scope',
+          {permission: 'gist'});
+    }
+    const body = jsonOf(answer);
+    const id = body?.id;
+    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+      throw new GitHubError('invalid', answer.status, 'no account id');
+    }
+    return {
+      login: typeof body.login === 'string' ? body.login.slice(0, 100) : '',
+      id,
+    };
+  }
+
+  // GitHub's device flow: the OAuth app's client id alone (no secret),
+  // scope `gist`, a token that does not expire and no refresh token. The
+  // person enters the code on github.com/login/device; the window asks
+  // every `interval` seconds meanwhile, and only while it is open.
+
+  /**
+   * A form POST to github.com, answered as JSON.
+   * @param {string} url
+   * @param {!Object<string, string>} form
+   * @return {!Promise<!Object>}
+   */
+  async function postForm(url, form) {
+    const answer = await gitHubRequest('POST', url, {
+      'Accept': 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    }, new URLSearchParams(form).toString());
+    if (answer.status >= 300) throw failureOf(answer);
+    const body = jsonOf(answer);
+    return isRecord(body) ? body : {};
+  }
+
+  /**
+   * @param {number=} now
+   * @return {!Promise<{userCode: string, page: string, deviceCode: string,
+   *     interval: number, expiresAt: number}>} A new code for the person
+   *     to enter on GitHub's page (that page, whatever the answer says),
+   *     what to ask with, seconds between asks, and when it runs out.
+   */
+  async function requestDeviceCode(now = Date.now()) {
+    const body = await postForm(GITHUB_DEVICE_CODE_URL,
+        {client_id: GITHUB_CLIENT_ID, scope: 'gist'});
+    if (typeof body.device_code !== 'string' || !body.device_code ||
+        typeof body.user_code !== 'string' ||
+        !/^[A-Z0-9-]{4,20}$/.test(body.user_code)) {
+      throw new GitHubError('invalid', 200, 'no device code');
+    }
+    const seconds = Number(body.expires_in);
+    const life = seconds > 0 ?
+        Math.min(seconds * 1000, DEVICE_FLOW_MAX_MS) : DEVICE_FLOW_MAX_MS;
+    return {
+      userCode: body.user_code,
+      page: GITHUB_DEVICE_PAGE,
+      deviceCode: body.device_code,
+      interval: Math.max(Number(body.interval) || 5, 5),
+      expiresAt: now + life,
+    };
+  }
+
+  /**
+   * Asks GitHub every `interval` seconds until the person approves the
+   * code, then gives the token. Slower when GitHub says `slow_down`.
+   * @param {{deviceCode: string, interval: number, expiresAt: number}}
+   *     grant
+   * @param {function(): boolean} isCancelled Asked around each request.
+   * @param {function(number): !Promise=} sleep Waits that many ms.
+   * @return {!Promise<string>} The token; DeviceFlowError 'denied',
+   *     'expired' or 'cancelled'; GitHubError for a failed request.
+   */
+  async function waitForToken(grant, isCancelled,
+      sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
+    let interval = grant.interval;
+    for (;;) {
+      await sleep(interval * 1000);
+      if (isCancelled()) throw new DeviceFlowError('cancelled');
+      if (Date.now() >= grant.expiresAt) {
+        throw new DeviceFlowError('expired');
+      }
+      const body = await postForm(GITHUB_ACCESS_TOKEN_URL, {
+        client_id: GITHUB_CLIENT_ID,
+        device_code: grant.deviceCode,
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      });
+      if (isCancelled()) throw new DeviceFlowError('cancelled');
+      if (typeof body.access_token === 'string' && body.access_token) {
+        return body.access_token;
+      }
+      switch (body.error) {
+        case 'authorization_pending':
+          break;
+        case 'slow_down':
+          interval = Math.max(Number(body.interval) || 0, interval + 5);
+          break;
+        case 'access_denied':
+          throw new DeviceFlowError('denied');
+        case 'expired_token':
+          throw new DeviceFlowError('expired');
+        default:
+          throw new GitHubError('invalid', 200,
+              typeof body.error === 'string' ? body.error.slice(0, 50) : '');
+      }
+    }
+  }
+
   // --- INIT ---
 
   /** Starts the script on a Danbooru page. */
@@ -3705,6 +4099,9 @@ dialog.mtf-dialog::backdrop {
   if (typeof document === 'undefined') {
     module.exports = {
       CLOCK_SLACK_MS,
+      DeviceFlowError,
+      GITHUB_CLIENT_ID,
+      GitHubError,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
       MAX_ENTRIES,
@@ -3718,11 +4115,13 @@ dialog.mtf-dialog::backdrop {
       addedTags,
       addWatch,
       blindPick,
+      callApi,
       checkedTag,
       clampTimes,
       editDistance,
       emptyDict,
       explicitNames,
+      failureOf,
       findPicked,
       findSuspects,
       findWatched,
@@ -3731,11 +4130,14 @@ dialog.mtf-dialog::backdrop {
       forgetOldRemovals,
       ignoreTag,
       isTagName,
+      isTokenShaped,
+      jsonOf,
       keepPick,
       largeTagsIn,
       largeTagsPath,
       loadDict,
       makePending,
+      maskTokens,
       mergeSync,
       nearbyPath,
       normalizeTagName,
@@ -3745,7 +4147,9 @@ dialog.mtf-dialog::backdrop {
       pickSuggestions,
       postCountIn,
       postIdOfPath,
+      readGitHubUser,
       removePick,
+      requestDeviceCode,
       removeTypo,
       removeWatch,
       replaceTypos,
@@ -3764,6 +4168,7 @@ dialog.mtf-dialog::backdrop {
       unignoreTag,
       updateDict,
       usesText,
+      waitForToken,
     };
     return;
   }
