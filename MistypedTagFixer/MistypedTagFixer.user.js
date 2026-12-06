@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.9.0
+// @version      0.10.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -153,6 +153,20 @@
    *     manager may fill the token field with the Danbooru password.
    */
   const TOKEN_SHAPE = /^(?:gh[oprsu]_|github_pat_)\w{4,244}$/;
+
+  /**
+   * @const {string} GitHub's page for a new fine-grained token, with the
+   *     Gists permission filled in.
+   */
+  const GITHUB_TOKEN_PAGE =
+      'https://github.com/settings/personal-access-tokens/new' +
+      '?name=Mistyped+Tag+Fixer+sync' +
+      '&description=Sync+for+the+Mistyped+Tag+Fixer+userscript&gists=write';
+
+  /** @const {string} GitHub's page for a new classic token with `gist`. */
+  const GITHUB_CLASSIC_TOKEN_PAGE =
+      'https://github.com/settings/tokens/new?scopes=gist' +
+      '&description=Mistyped+Tag+Fixer+sync';
 
   /** @const {string} GitHub's host for a Gist's files as they are. */
   const GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com';
@@ -539,6 +553,43 @@ dialog.mtf-dialog::backdrop {
   align-items: center;
   gap: 0.5rem;
   margin: 0.5rem 0;
+}
+
+.mtf-dialog .mtf-section p {
+  margin: 0.25rem 0;
+}
+
+.mtf-error {
+  color: var(--error-color);
+}
+
+.mtf-code {
+  margin: 0.5rem 0;
+  font-family: monospace;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  user-select: all;
+}
+
+.mtf-code:empty {
+  display: none;
+}
+
+.mtf-check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.mtf-dialog details {
+  margin: 0.5rem 0;
+}
+
+.mtf-dialog summary {
+  cursor: pointer;
 }
 
 /* The rules above give these boxes a display of their own. */
@@ -3446,6 +3497,347 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {string} error A sync's error, as its state names it.
+   * @param {{permission: (string|undefined),
+   *     retryAt: (number|undefined)}=} extra
+   * @return {string} What happened and what to do, in a sentence or two.
+   */
+  function syncErrorText(error, extra = {}) {
+    switch (error) {
+      case 'network':
+        return 'GitHub could not be reached. Sync tries again by itself.';
+      case 'server':
+        return 'GitHub had trouble answering. Sync tries again by itself.';
+      case 'auth':
+        return 'GitHub did not accept the token: it was revoked or has ' +
+            'expired. Connect again.';
+      case 'permission':
+        return extra.permission === 'gist' ?
+          'The token lacks the "gist" scope. Connect again with GitHub, ' +
+              'or make a token with it ticked.' :
+          'The token cannot use your Gists. Connect again with GitHub, or ' +
+              'give the token the Gists permission (Read and write).';
+      case 'rate': {
+        const when = extra.retryAt ? ` until ${new Date(extra.retryAt)
+            .toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})}` :
+            ' a while';
+        return `GitHub asks to wait${when} before more requests.`;
+      }
+      case 'version':
+        return 'Your synced lists were written by a newer version of ' +
+            'Mistyped Tag Fixer. Update the script.';
+      case 'format':
+        return 'The file in your synced Gist is not a list this script can ' +
+            'read, so it is left alone. Turn sync off with "Also delete ' +
+            'the synced Gist", then turn it on again.';
+      case 'storage':
+        return 'This browser refused to store the synced lists. Free some ' +
+            'space for danbooru.donmai.us.';
+      case 'busy':
+        return 'Another tab is syncing. Try again in a moment.';
+      case 'missing':
+      case 'invalid':
+        return 'GitHub refused a request. Sync tries again by itself; if ' +
+            'it keeps failing, report it at ' +
+            'github.com/AkaringoP/JavaScripts/issues.';
+      default:
+        return 'Sync failed. It tries again by itself.';
+    }
+  }
+
+  /**
+   * The typo list window's Sync section: off, it says the lists are kept
+   * in this browser only and offers to connect GitHub; on, it shows the
+   * account and the last sync, with Sync now and Turn off.
+   *
+   * @param {function(): boolean} isOpen Whether the window is still open.
+   * @param {function()} onListChanged A sync changed the lists here.
+   * @return {{section: !HTMLElement, dispose: function()}} `dispose`
+   *     stops following sync (the window closed).
+   */
+  function makeSyncSection(isOpen, onListChanged) {
+    const storage = () => storageOf('localStorage');
+    const content = makeElement('div');
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const section = makeElement('section', {'class': 'mtf-section'}, [
+      makeElement('h3', {'class': 'mtf-section-title', 'text': 'Sync'}),
+      note,
+      content,
+    ]);
+    const say = (text, isError = true) => {
+      note.textContent = text;
+      note.classList.toggle('mtf-note-plain', !isError);
+    };
+    /** @type {string} What the section shows: 'view', 'connect', 'off'. */
+    let step = 'view';
+    /** @type {number} Counts connect attempts; an old one stops. */
+    let attempt = 0;
+    /** @type {boolean} A request of this section runs. */
+    let working = false;
+
+    const link = (text, href) => makeElement('a', {
+      'href': href, 'target': '_blank', 'rel': 'noopener noreferrer',
+      'text': text,
+    });
+
+    const drawView = () => {
+      const connection = readConnection();
+      if (!connection) {
+        content.replaceChildren(
+            makeElement('p', {'class': 'mtf-muted', 'text':
+              'Your lists are kept in this browser only. Connect a GitHub ' +
+              'account to keep them the same in every browser you use: ' +
+              'once connected, they sync by themselves.'}),
+            makeElement('div', {'class': 'mtf-actions'}, [
+              makeButton('Turn on sync…', () => startConnect(), true),
+            ]));
+        return;
+      }
+      const state = readSyncState(storage());
+      const status = syncing ? 'Syncing…' : state.syncedAt ?
+        `Last synced ${new Date(state.syncedAt).toLocaleString()}.` :
+        'Not synced yet.';
+      const account = connection.login ?
+        `Synced through GitHub as ${connection.login}. ` :
+        'Synced through GitHub. ';
+      const actions = [makeButton('Sync now', () => syncNow(), true)];
+      if (state.error === 'auth' || state.error === 'permission') {
+        actions.push(makeButton('Connect again…', () => startConnect()));
+      }
+      actions.push(makeButton('Turn off…', () => {
+        step = 'off';
+        say('');
+        draw();
+      }));
+      for (const action of actions) {
+        action.disabled = syncing || working;
+      }
+      const error = state.error ? makeElement('p', {'class': 'mtf-error',
+        'text': syncErrorText(state.error,
+            {permission: state.permission, retryAt: state.retryAt})}) : '';
+      content.replaceChildren(
+          makeElement('p', {'class': 'mtf-muted', 'text':
+            account + status}),
+          error,
+          makeElement('div', {'class': 'mtf-actions'}, actions));
+    };
+
+    const syncNow = async () => {
+      say('');
+      const outcome = await runSync('now');
+      if (!isOpen()) return;
+      if (outcome.status === 'done') {
+        say(outcome.changed ? 'Synced: the lists here changed.' :
+          'Synced: nothing new.', false);
+      } else if (outcome.status === 'busy' || outcome.status === 'waiting') {
+        say(syncErrorText(outcome.status === 'busy' ? 'busy' : 'rate',
+            {retryAt: readSyncState(storage()).retryAt}));
+      }
+      draw();
+    };
+
+    /** The confirmation of turning sync off. */
+    const drawOff = () => {
+      const alsoDelete = makeElement('input', {'type': 'checkbox'});
+      const cancelOff = makeButton('Cancel', () => {
+        step = 'view';
+        say('');
+        draw();
+      });
+      const turnOff = makeElement('button', {'type': 'button',
+        'class': 'button-danger button-sm', 'text': 'Turn off'});
+      turnOff.addEventListener('click', async (event) => {
+        // Only a real press: nothing a page script clicks.
+        if (!event.isTrusted || working) return;
+        working = true;
+        turnOff.disabled = true;
+        say('Turning off…', false);
+        try {
+          await turnOffSync(alsoDelete.checked);
+          step = 'view';
+          say(alsoDelete.checked ? 'Sync is off, and the synced Gist is ' +
+              'deleted.' : 'Sync is off.', false);
+        } catch (error) {
+          say(`Sync is still on. ${error instanceof GitHubError ?
+            syncErrorText(error.failure, error.extra) : 'Try again.'}`);
+        }
+        working = false;
+        if (isOpen()) draw();
+      });
+      content.replaceChildren(
+          makeElement('p', {'text': 'Turn sync off in this browser? Your ' +
+            'lists stay here, and the synced Gist stays on GitHub.'}),
+          makeElement('label', {'class': 'mtf-check'}, [alsoDelete,
+            ' Also delete the synced Gist. Other browsers that still sync ' +
+            'make it again: turn sync off there too.']),
+          makeElement('div', {'class': 'mtf-actions'}, [
+            turnOff,
+            cancelOff,
+          ]));
+      cancelOff.focus();
+    };
+
+    /**
+     * Connects with a token, from GitHub or pasted.
+     * @param {string} token
+     * @param {number} mine The attempt it belongs to.
+     */
+    const connectWith = async (token, mine) => {
+      say('Connecting…', false);
+      working = true;
+      try {
+        const outcome = await connectSync(token);
+        if (mine !== attempt || !isOpen()) return;
+        if (outcome.status === 'done') {
+          step = 'view';
+          say(outcome.changed ? 'Sync is on: the lists here now hold ' +
+              'what was synced before.' : 'Sync is on.', false);
+        } else {
+          step = 'view';
+          say(`Sync could not start. ${syncErrorText(outcome.error)}`);
+        }
+      } catch (error) {
+        if (mine === attempt && isOpen()) {
+          step = 'view';
+          say(`Sync could not start. ${error instanceof GitHubError ?
+            syncErrorText(error.failure, error.extra) : 'Try again.'}`);
+        }
+      } finally {
+        working = false;
+        if (mine === attempt && isOpen()) draw();
+      }
+    };
+
+    /** The device flow's code, and the field for a pasted token. */
+    const startConnect = async () => {
+      const mine = ++attempt;
+      step = 'connect';
+      say('Asking GitHub for a code…', false);
+      const code = makeElement('div', {'class': 'mtf-code'});
+      const tokenField = makeElement('input', {
+        'type': 'password', 'autocomplete': 'new-password',
+        'aria-label': 'GitHub token', 'placeholder': 'GitHub token',
+        'spellcheck': 'false',
+      });
+      const useToken = makeButton('Connect', () => {
+        const token = tokenField.value.trim();
+        if (!isTokenShaped(token)) {
+          say('That is not a GitHub token. It starts with github_pat_ or ' +
+              'ghp_.');
+          return;
+        }
+        attempt++;
+        connectWith(token, attempt);
+      });
+      const cancel = makeButton('Cancel', () => {
+        attempt++;
+        step = 'view';
+        say('');
+        draw();
+      });
+      const openGitHub = makeButton('Open GitHub', () => {}, true);
+      const copyCode = makeButton('Copy code', () => {});
+      openGitHub.disabled = true;
+      copyCode.disabled = true;
+      content.replaceChildren(
+          makeElement('p', {'text': 'Sign in to GitHub and enter this ' +
+            'code. Your lists then sync through a secret Gist in your ' +
+            'account; never share its link.'}),
+          code,
+          makeElement('div', {'class': 'mtf-actions'},
+              [openGitHub, copyCode, cancel]),
+          makeElement('details', {}, [
+            makeElement('summary', {'text': 'Or paste a token'}),
+            makeElement('p', {'class': 'mtf-muted'}, [
+              'Make one on GitHub with the Gists permission: ',
+              link('fine-grained', GITHUB_TOKEN_PAGE), ' or ',
+              link('classic', GITHUB_CLASSIC_TOKEN_PAGE), '.',
+            ]),
+            makeElement('div', {'class': 'mtf-add'}, [tokenField, useToken]),
+          ]));
+      tokenField.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          useToken.click();
+        }
+      });
+      let grant;
+      try {
+        grant = await requestDeviceCode();
+      } catch (error) {
+        if (mine === attempt && isOpen()) {
+          say(`GitHub gave no code. ${error instanceof GitHubError ?
+            syncErrorText(error.failure, error.extra) : 'Try again.'}`);
+        }
+        return;
+      }
+      if (mine !== attempt || !isOpen()) return;
+      code.textContent = grant.userCode;
+      const copy = () => navigator.clipboard?.writeText(grant.userCode)
+          .then(() => true, () => false) ?? Promise.resolve(false);
+      openGitHub.disabled = false;
+      copyCode.disabled = false;
+      openGitHub.addEventListener('click', () => {
+        // The code goes along on the clipboard; it stays shown here too.
+        copy();
+        window.open(grant.page, '_blank', 'noopener,noreferrer');
+      });
+      copyCode.addEventListener('click', async () => {
+        say(await copy() ? 'Copied the code.' : 'Could not copy: type it ' +
+            'in.', false);
+      });
+      openGitHub.focus();
+      say('Waiting for GitHub…', false);
+      let token;
+      try {
+        token = await waitForToken(grant,
+            () => mine !== attempt || !isOpen());
+      } catch (error) {
+        if (mine !== attempt || !isOpen()) return;
+        if (error instanceof DeviceFlowError) {
+          say(error.end === 'denied' ? 'GitHub was not allowed to connect.' :
+            'The code ran out. Try again.');
+        } else {
+          say(`Sync could not start. ${error instanceof GitHubError ?
+            syncErrorText(error.failure, error.extra) : 'Try again.'}`);
+        }
+        step = 'view';
+        draw();
+        return;
+      }
+      connectWith(token, mine);
+    };
+
+    const draw = () => {
+      if (step === 'off') {
+        drawOff();
+      } else if (step === 'view') {
+        drawView();
+      }
+    };
+
+    const listener = (changed) => {
+      if (!isOpen()) return;
+      if (changed) onListChanged();
+      if (step === 'view') drawView();
+    };
+    syncListeners.add(listener);
+    const onStorage = (event) => {
+      if (event.key === SYNC_STATE_KEY) listener();
+    };
+    window.addEventListener('storage', onStorage);
+    draw();
+    return {
+      section,
+      dispose: () => {
+        attempt++;
+        syncListeners.delete(listener);
+        window.removeEventListener('storage', onStorage);
+      },
+    };
+  }
+
+  /**
    * Opens the typo list: the typo pairs, the watch pairs, the ignored
    * tags and the kept autocomplete picks, each with a way to remove an
    * entry, and the pairs with a way to add one.
@@ -3746,9 +4138,11 @@ dialog.mtf-dialog::backdrop {
         }),
         removePick);
 
+    const syncSection =
+        makeSyncSection(() => dictWindow === dialog, render);
     body.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        pickSection.section);
+        pickSection.section, syncSection.section);
     render();
 
     // Keys typed in the window are the window's: Danbooru's shortcuts
@@ -3768,6 +4162,7 @@ dialog.mtf-dialog::backdrop {
       }
     });
     dialog.addEventListener('close', () => {
+      syncSection.dispose();
       detachAutocomplete(dialog);
       dialog.remove();
       dictWindow = null;
@@ -4815,8 +5210,10 @@ dialog.mtf-dialog::backdrop {
     if (!claimSync(storage, id, now())) return result('busy');
     syncing = true;
     notifySync();
+    let changed = false;
     try {
       const done = await syncWith(connection, storage, state.hash, now());
+      changed = done.changed;
       if (readConnection()?.token !== connection.token) {
         return result('off');
       }
@@ -4840,7 +5237,7 @@ dialog.mtf-dialog::backdrop {
     } finally {
       releaseSync(storage, id);
       syncing = false;
-      notifySync();
+      notifySync(changed);
     }
   }
 
@@ -4852,16 +5249,20 @@ dialog.mtf-dialog::backdrop {
   let syncing = false;
 
   /**
-   * @type {!Set<function()>} Told when a sync of this tab starts or ends
-   *     (the typo list window's sync row).
+   * @type {!Set<function(boolean)>} Told when a sync of this tab starts or
+   *     ends, and whether it changed the lists here (the typo list
+   *     window's Sync section).
    */
   const syncListeners = new Set();
 
-  /** Tells the listeners. */
-  function notifySync() {
+  /**
+   * Tells the listeners.
+   * @param {boolean=} changed The sync that ended changed the lists here.
+   */
+  function notifySync(changed = false) {
     for (const listener of syncListeners) {
       try {
-        listener();
+        listener(changed);
       } catch (error) {
         console.warn('[MTF] sync listener:', error);
       }
@@ -4894,6 +5295,9 @@ dialog.mtf-dialog::backdrop {
     });
     setInterval(tryNow, SYNC_INTERVAL_MS);
     dictSaveListeners.add(noteListChange);
+    // A page left while it syncs (a form sent) lets the next page sync.
+    window.addEventListener('pagehide', () =>
+      releaseSync(storageOf('localStorage'), syncTabId));
   }
 
   /**
@@ -5087,6 +5491,7 @@ dialog.mtf-dialog::backdrop {
       sameTags,
       sanitizeDict,
       sanitizePending,
+      syncErrorText,
       saveDict,
       scanTerms,
       splitTags,

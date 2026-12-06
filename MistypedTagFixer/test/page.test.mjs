@@ -12,6 +12,9 @@ import {createRequire} from 'node:module';
 import {after, before, describe, test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 
+import {FakeGitHub, OWNER, OWNER_ID, TOKEN, USER_CODE} from
+  './fake-github.mjs';
+
 const require = createRequire(import.meta.url);
 const SCRIPT_PATH =
     fileURLToPath(new URL('../MistypedTagFixer.user.js', import.meta.url));
@@ -138,6 +141,71 @@ const DICT = {
 
 const SKIP = !chromium && 'Playwright is not installed';
 
+/** Where the stand-in for the manager's storage keeps its values. */
+const GM_KEY = '__mtf_test_gm';
+
+/**
+ * Gives the page what a userscript manager gives the script: GM_getValue,
+ * GM_setValue and GM_deleteValue over the tab's sessionStorage (so they
+ * last across reloads, in this test only), and GM_xmlhttpRequest answered
+ * by a fake GitHub in Node, `delayMs` late when the fake has one.
+ * `window.open` is recorded in `__opened`.
+ *
+ * @param {!Object} page
+ * @param {!FakeGitHub} github
+ * @param {!Object<string, *>} gm The manager's storage at first.
+ */
+async function useFakeGitHub(page, github, gm) {
+  await page.exposeFunction('__mtfGitHub', async (details) => {
+    if (github.delayMs) {
+      await new Promise(resolve => setTimeout(resolve, github.delayMs));
+    }
+    const answer = github.handle(details);
+    if (!answer) {
+      return null;
+    }
+    return {
+      status: answer.status,
+      responseText: answer.body === undefined ? '' :
+        typeof answer.body === 'string' ? answer.body :
+        JSON.stringify(answer.body),
+      responseHeaders: Object.entries(answer.headers ?? {})
+          .map(([name, value]) => `${name}: ${value}`).join('\r\n'),
+      finalUrl: details.url,
+    };
+  });
+  await page.addInitScript(([key, first]) => {
+    if (location.origin !== 'https://danbooru.donmai.us') {
+      return;
+    }
+    if (sessionStorage.getItem(key) === null) {
+      sessionStorage.setItem(key, JSON.stringify(first));
+    }
+    const read = () => JSON.parse(sessionStorage.getItem(key));
+    const write = values => sessionStorage.setItem(key, JSON.stringify(values));
+    window.GM_getValue = (name, fallback) =>
+      Object.hasOwn(read(), name) ? read()[name] : fallback;
+    window.GM_setValue = (name, value) => write({...read(), [name]: value});
+    window.GM_deleteValue = name => {
+      const values = read();
+      delete values[name];
+      write(values);
+    };
+    window.GM_xmlhttpRequest = details => {
+      const {method, url, headers, data, anonymous, nocache, redirect,
+        timeout} = details;
+      window.__mtfGitHub({method, url, headers, data, anonymous, nocache,
+        redirect, timeout}).then(answer => answer ?
+          details.onload(answer) : details.onerror({}));
+    };
+    window.__opened = [];
+    window.open = url => {
+      window.__opened.push(url);
+      return null;
+    };
+  }, [GM_KEY, gm]);
+}
+
 let browser;
 
 before(async () => {
@@ -238,6 +306,9 @@ async function open(path, options = {}) {
     return route.fulfill({contentType: 'text/html', body});
   });
   const page = await context.newPage();
+  if (options.github) {
+    await useFakeGitHub(page, options.github, options.gm ?? {});
+  }
   page.on('pageerror', error => problems.push(String(error)));
   page.on('console', message => {
     if (message.type() === 'warning' || message.type() === 'error') {
@@ -1467,6 +1538,7 @@ describe('typo list', {skip: SKIP}, () => {
       ['Watch pairs (1)', 'tatara_kogasa → kogalRemove'],
       ['Ignored tags (2)', 'another_rare_tagRemove', 'rare_tagRemove'],
       ['Kept picks (1)', 'kog → tatara_kogasaRemove'],
+      ['Sync'],
     ]);
     assert.equal(
         await page.evaluate(() => document.querySelector('.mtf-dialog')
@@ -1782,6 +1854,302 @@ describe('typo list', {skip: SKIP}, () => {
         assert.deepEqual(posted, ['1girl smile solo']);
         await close();
       });
+});
+
+describe('sync', {skip: SKIP}, () => {
+  const CONNECTED = {'mtf:sync': {token: TOKEN, login: OWNER,
+    gitHubId: OWNER_ID, gistId: '', etag: ''}};
+  const ONE_TYPO = {
+    version: 1,
+    typos: {
+      logn_hair:
+          {to: 'long_hair', addedAt: 10, uses: 3, lastUsedAt: 20, at: 10},
+    },
+    watches: {},
+    ignored: {},
+    picks: {},
+    removed: NO_REMOVALS,
+  };
+
+  /**
+   * @param {!FakeGitHub} github
+   * @param {!Object=} options open's.
+   * @return {!Promise<!Object>} What open gives, with the typo list open.
+   */
+  async function openList(github, options = {}) {
+    const opened = await open('/posts/123', {
+      html: postPage({tags: [['1girl', 0, 7000000]]}),
+      dict: ONE_TYPO,
+      github,
+      ...options,
+    });
+    await opened.page.click('[data-tag-counter] .mtf-open');
+    await opened.page.waitForSelector('dialog.mtf-dialog[open]');
+    return opened;
+  }
+
+  const syncSection = page => page.locator('.mtf-section').last();
+  const syncText = page => syncSection(page).textContent();
+  const gmValues = page => page.evaluate(
+      key => JSON.parse(sessionStorage.getItem(key)), GM_KEY);
+  /** @return {!Object} The list in the only synced Gist's file. */
+  const syncedList = github => {
+    assert.equal(github.gists.size, 1);
+    const [gist] = github.gists.values();
+    return JSON.parse(gist.files.get('mtf-sync.json')).dict;
+  };
+  /** Waits for the sync of this tab to end, and its row to be drawn. */
+  const settled = page => page.waitForFunction(() =>
+    !document.querySelector('.mtf-dialog .mtf-section:last-child')
+        ?.textContent.includes('Syncing…') &&
+    localStorage.getItem('mtf:sync-lease') === null);
+
+  test('off, the lists are kept here and nothing asks GitHub',
+      async () => {
+        const github = new FakeGitHub();
+        const {page, problems, close} = await openList(github);
+        assert.equal(await syncText(page),
+            'SyncYour lists are kept in this browser only. Connect a ' +
+            'GitHub account to keep them the same in every browser you ' +
+            'use: once connected, they sync by themselves.Turn on sync…');
+        await page.locator('.mtf-section').first()
+            .locator('button', {hasText: 'Remove'}).click();
+        await page.keyboard.press('Escape');
+        await page.fill('#post_tag_string', 'logn_hair kog');
+        await page.click('#form input[type=submit]');
+        await page.waitForFunction(() => document.title === 'saved');
+        await page.waitForTimeout(6000);
+        assert.deepEqual(github.seen, []);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('turns on with GitHub\'s code and syncs at once', async () => {
+    const github = new FakeGitHub();
+    github.polls = [];
+    const {page, problems, close} = await openList(github);
+    await page.evaluate(() => {
+      window.__copied = [];
+      navigator.clipboard.writeText = async text => {
+        window.__copied.push(text);
+      };
+    });
+    await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).click();
+    await page.waitForSelector('.mtf-code:not(:empty)');
+    assert.equal(await page.textContent('.mtf-code'), USER_CODE);
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),
+        'Open GitHub');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await page.evaluate(() => window.__opened),
+        ['https://github.com/login/device']);
+    assert.deepEqual(await page.evaluate(() => window.__copied), [USER_CODE]);
+    // GitHub is asked again after 5 s; the token comes then.
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child').textContent
+        .includes('Sync is on.'), null, {timeout: 15000});
+    await settled(page);
+    const text = await syncText(page);
+    assert.match(text, new RegExp('^SyncSync is on\\.Synced through ' +
+        'GitHub as tester\\. Last synced .+\\.Sync nowTurn off…$'));
+    assert.deepEqual(syncedList(github).typos.logn_hair.to, 'long_hair');
+    const gm = await gmValues(page);
+    assert.equal(gm['mtf:sync'].token, TOKEN);
+    assert.equal(gm['mtf:sync'].gistId, [...github.gists.keys()][0]);
+    const site = await page.evaluate(() => JSON.stringify({...localStorage}));
+    assert.ok(!site.includes(TOKEN));
+    assert.ok(!site.includes(gm['mtf:sync'].gistId));
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a pasted token is taken only when it is one', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github);
+    await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).click();
+    await page.waitForSelector('.mtf-code:not(:empty)');
+    await page.click('.mtf-dialog summary');
+    const field = syncSection(page).locator('input[type=password]');
+    assert.equal(await field.getAttribute('autocomplete'), 'new-password');
+    const links = await syncSection(page).locator('details a').evaluateAll(
+        list => list.map(link => [link.href, link.target, link.rel]));
+    assert.equal(links.length, 2);
+    for (const [href, target, rel] of links) {
+      assert.match(href, /^https:\/\/github\.com\/settings\//);
+      assert.equal(target, '_blank');
+      assert.equal(rel, 'noopener noreferrer');
+    }
+    const before = github.seen.length;
+    await field.fill('my danbooru password');
+    await field.press('Enter');
+    assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
+        'That is not a GitHub token. It starts with github_pat_ or ghp_.');
+    assert.equal(github.seen.length, before);
+    await field.fill(TOKEN);
+    await syncSection(page).locator('button', {hasText: 'Connect'}).click();
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child').textContent
+        .includes('Sync is on.'));
+    assert.equal(github.gists.size, 1);
+    await close();
+  });
+
+  test('a refused token leaves sync off and says why', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github);
+    await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).click();
+    await page.waitForSelector('.mtf-code:not(:empty)');
+    await page.click('.mtf-dialog summary');
+    await syncSection(page).locator('input[type=password]')
+        .fill('gho_somebodyelse');
+    await syncSection(page).locator('button', {hasText: 'Connect'}).click();
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent
+        .startsWith('Sync could not start.'));
+    assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
+        'Sync could not start. GitHub did not accept the token: it was ' +
+        'revoked or has expired. Connect again.');
+    assert.ok(await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).isVisible());
+    assert.deepEqual(await gmValues(page), {});
+    await close();
+  });
+
+  test('connected, a page syncs by itself as it opens', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: [['1girl', 0, 7000000]]}),
+      dict: ONE_TYPO, github, gm: CONNECTED,
+    });
+    await page.waitForFunction(() =>
+      JSON.parse(localStorage.getItem('mtf:sync-state') ?? '{}').syncedAt);
+    assert.equal(syncedList(github).typos.logn_hair.to, 'long_hair');
+    await close();
+  });
+
+  test('a page left while it syncs lets the next one sync', async () => {
+    const github = new FakeGitHub();
+    github.delayMs = 2000;
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: [['1girl', 0, 7000000]]}),
+      dict: ONE_TYPO, github, gm: CONNECTED,
+    });
+    await page.waitForFunction(() =>
+      localStorage.getItem('mtf:sync-lease') !== null);
+    github.delayMs = 0;
+    await reload();
+    await page.waitForFunction(() =>
+      JSON.parse(localStorage.getItem('mtf:sync-state') ?? '{}').syncedAt,
+    null, {timeout: 10000});
+    await close();
+  });
+
+  test('Sync now brings in another browser\'s change', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github, {gm: CONNECTED});
+    await settled(page);
+    const [gist] = github.gists.values();
+    const there = JSON.parse(gist.files.get('mtf-sync.json'));
+    there.dict.ignored.rare_tag = Date.now();
+    gist.files.set('mtf-sync.json', JSON.stringify(there));
+    gist.revision++;
+    await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent
+        .startsWith('Synced'));
+    assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
+        'Synced: the lists here changed.');
+    assert.deepEqual(await page.locator('.mtf-section').nth(2)
+        .locator('.mtf-list li').allTextContents(), ['rare_tagRemove']);
+    await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent ===
+        'Synced: nothing new.');
+    await close();
+  });
+
+  test('a change in the window is synced a moment later', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github, {gm: CONNECTED});
+    await settled(page);
+    const writes = () =>
+      github.seen.filter(seen => seen.method === 'PATCH').length;
+    assert.equal(writes(), 0);
+    await page.locator('.mtf-section').first()
+        .locator('button', {hasText: 'Remove'}).click();
+    for (let waited = 0; writes() === 0 && waited < 15000; waited += 100) {
+      await page.waitForTimeout(100);
+    }
+    await settled(page);
+    const list = syncedList(github);
+    assert.deepEqual(list.typos, {});
+    assert.ok(list.removed.typos.logn_hair);
+    await close();
+  });
+
+  test('a refused token asks to connect again', async () => {
+    const github = new FakeGitHub();
+    github.failNext(401);
+    const {page, close} = await openList(github, {gm: CONNECTED});
+    await settled(page);
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child .mtf-error'));
+    assert.equal(await syncSection(page).locator('.mtf-error').textContent(),
+        'GitHub did not accept the token: it was revoked or has expired. ' +
+        'Connect again.');
+    assert.deepEqual(await syncSection(page).locator('button')
+        .allTextContents(), ['Sync now', 'Connect again…', 'Turn off…']);
+    await close();
+  });
+
+  test('turns off, and can delete the synced Gist', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github, {gm: CONNECTED});
+    await settled(page);
+    assert.equal(github.gists.size, 1);
+    await syncSection(page).locator('button', {hasText: 'Turn off…'})
+        .click();
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),
+        'Cancel');
+    await page.keyboard.press('Enter');
+    assert.ok(await syncSection(page).locator('button',
+        {hasText: 'Sync now'}).isVisible());
+    await syncSection(page).locator('button', {hasText: 'Turn off…'})
+        .click();
+    // A click made up by a page's script does nothing.
+    await page.evaluate(() => [...document.querySelectorAll(
+        '.mtf-dialog button')].find(button =>
+      button.textContent === 'Turn off').click());
+    assert.equal((await gmValues(page))['mtf:sync'].token, TOKEN);
+    await syncSection(page).locator('input[type=checkbox]').check();
+    await syncSection(page).locator('button', {hasText: /^Turn off$/})
+        .click();
+    await page.waitForFunction(() => document.querySelector(
+        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent ===
+        'Sync is off, and the synced Gist is deleted.');
+    assert.equal(github.gists.size, 0);
+    assert.deepEqual(await gmValues(page), {});
+    assert.ok(await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).isVisible());
+    await close();
+  });
+
+  test('closing the window stops waiting for GitHub', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github);
+    await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).click();
+    await page.waitForSelector('.mtf-code:not(:empty)');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('dialog.mtf-dialog', {state: 'detached'});
+    await page.waitForTimeout(6000);
+    assert.deepEqual(github.forms.map(form => form.path),
+        ['/login/device/code']);
+    assert.deepEqual(await gmValues(page), {});
+    await close();
+  });
 });
 
 describe('autocomplete picks', {skip: SKIP}, () => {
