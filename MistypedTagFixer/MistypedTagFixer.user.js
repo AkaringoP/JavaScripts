@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.6.0
+// @version      0.7.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -11,7 +11,14 @@
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/MistypedTagFixer/MistypedTagFixer.user.js
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/MistypedTagFixer/MistypedTagFixer.user.js
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_deleteValue
+// @connect      github.com
+// @connect      api.github.com
+// @connect      gist.githubusercontent.com
+// @sandbox      JavaScript
 // ==/UserScript==
 
 (() => {
@@ -1584,6 +1591,32 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @return {!Window} The page's own window, where Danbooru keeps its
+   *     scripts (`Danbooru`, `jQuery`). The manager runs this script
+   *     apart from the page and hands that window over as
+   *     `unsafeWindow`.
+   */
+  function pageWindow() {
+    /* global unsafeWindow */
+    return typeof unsafeWindow === 'object' && unsafeWindow ?
+      unsafeWindow : window;
+  }
+
+  /**
+   * @return {function(string, !Object): !Promise<!Response>} The fetch
+   *     that sends a request as the page does. In Firefox a userscript's
+   *     own fetch goes out as the extension, which Danbooru's CSRF check
+   *     refuses; `content.fetch` is the page's (as HighlightImportantTags
+   *     found).
+   */
+  function pageFetch() {
+    /* global content */
+    return typeof content === 'object' && content &&
+        typeof content.fetch === 'function' ?
+      content.fetch.bind(content) : fetch;
+  }
+
+  /**
    * @param {string} name `localStorage` or `sessionStorage`.
    * @return {?Storage} Null where the browser refuses access to it.
    */
@@ -2506,18 +2539,21 @@ dialog.mtf-dialog::backdrop {
    */
   function attachAutocomplete(input, layer, upwards) {
     try {
-      const Autocomplete = window.Danbooru && window.Danbooru.Autocomplete;
-      const jQuery = window.jQuery;
+      const page = pageWindow();
+      const Autocomplete = page.Danbooru && page.Danbooru.Autocomplete;
+      const jQuery = page.jQuery;
       if (!Autocomplete || !jQuery || !jQuery.fn.autocomplete) {
         return;
       }
       new Autocomplete(input, 'tag');
-      jQuery(input).autocomplete('option', {
-        appendTo: layer,
-        position: upwards ?
-          {my: 'left bottom', at: 'left top', collision: 'flipfit'} :
-          {my: 'left top', at: 'left bottom', collision: 'flipfit'},
-      });
+      // Made by the page's own JSON, so the page can read it where the
+      // script runs apart from it (Firefox lets a page read no object
+      // of a userscript's).
+      const position = page.JSON.parse(JSON.stringify(upwards ?
+        {my: 'left bottom', at: 'left top', collision: 'flipfit'} :
+        {my: 'left top', at: 'left bottom', collision: 'flipfit'}));
+      jQuery(input).autocomplete('option', 'appendTo', layer);
+      jQuery(input).autocomplete('option', 'position', position);
     } catch (error) {
       console.warn('[MTF] no autocomplete for the input:', error);
     }
@@ -2531,7 +2567,7 @@ dialog.mtf-dialog::backdrop {
    * @param {!HTMLElement} part
    */
   function detachAutocomplete(part) {
-    const jQuery = window.jQuery;
+    const jQuery = pageWindow().jQuery;
     for (const input of part.querySelectorAll('input')) {
       try {
         if (jQuery && jQuery(input).autocomplete('instance')) {
@@ -2605,22 +2641,49 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * @param {string} url
-   * @param {!Object=} options fetch's.
+   * @param {string} url A path on Danbooru.
+   * @param {{
+   *   method: (string|undefined),
+   *   headers: (!Object<string, string>|undefined),
+   *   form: (!Object<string, string>|undefined),
+   *   cache: (string|undefined),
+   * }=} options `form`: fields sent as a form.
    * @return {!Promise<{status: number, data: *}>} The answer's status
-   *     (0 when there was none) and its JSON (null when it is none).
+   *     (0 when there was none in REQUEST_TIMEOUT_MS) and its JSON (null
+   *     when it is none). Sent as the page sends it (pageFetch), with
+   *     plain values only, and read as text.
    */
   async function requestJson(url, options = {}) {
+    const {form, ...rest} = options;
+    const headers = {'Accept': 'application/json', ...rest.headers};
+    const init = {...rest, headers, credentials: 'same-origin'};
+    if (form) {
+      headers['Content-Type'] =
+          'application/x-www-form-urlencoded;charset=UTF-8';
+      init.body = String(new URLSearchParams(form));
+    }
+    let timer = 0;
+    const late = new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), REQUEST_TIMEOUT_MS);
+    });
     try {
-      const response = await fetch(url, {
-        ...options,
-        headers: {'Accept': 'application/json', ...options.headers},
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      const data = await response.json().catch(() => null);
-      return {status: response.status, data};
+      const answer = (async () => {
+        const response =
+            await pageFetch()(new URL(url, location.origin).href, init);
+        const text = await response.text();
+        let data = null;
+        try {
+          data = JSON.parse(text);
+        } catch (error) {
+          // Not JSON.
+        }
+        return {status: response.status, data};
+      })();
+      return await Promise.race([answer, late]) ?? {status: 0, data: null};
     } catch (error) {
       return {status: 0, data: null};
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -2668,10 +2731,10 @@ dialog.mtf-dialog::backdrop {
     const put = await requestJson(`/posts/${postId}.json`, {
       method: 'PUT',
       headers: {'X-CSRF-Token': token ? token.content : ''},
-      body: new URLSearchParams({
+      form: {
         'post[old_tag_string]': '',
         'post[tag_string]': edit,
-      }),
+      },
     });
     if (put.status === 0) {
       return failed('Could not reach Danbooru.');

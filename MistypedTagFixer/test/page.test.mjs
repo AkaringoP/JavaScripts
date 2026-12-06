@@ -2418,3 +2418,130 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 });
+
+describe('in the manager\'s sandbox', {skip: SKIP}, () => {
+  const fs = require('node:fs');
+  const TAGS = [
+    ['1girl', 0, 7000000],
+    ['tatara_kogasa', 4, 30000],
+    ['solo', 0, 5000000],
+  ];
+
+  /**
+   * Runs the script as a manager with grants runs it: apart from the
+   * page, which it reaches as `unsafeWindow`, and with Firefox's
+   * `content` whose fetch goes out as the page. The stand-ins count
+   * what goes through them.
+   *
+   * @param {!Object} page
+   */
+  async function runSandboxed(page) {
+    const source = fs.readFileSync(SCRIPT_PATH, 'utf8');
+    await page.evaluate(source => {
+      window.viaContent = [];
+      window.viaUnsafe = [];
+      const unsafeWindow = new Proxy(window, {
+        get(target, name) {
+          if (name === 'Danbooru' || name === 'jQuery' || name === 'JSON') {
+            window.viaUnsafe.push(String(name));
+          }
+          const value = Reflect.get(target, name);
+          return typeof value === 'function' && name !== 'Danbooru' &&
+              name !== 'jQuery' ? value.bind(target) : value;
+        },
+      });
+      const content = {
+        fetch: (url, init) => {
+          window.viaContent.push(`${init.method ?? 'GET'} ${url}`);
+          return window.fetch(url, init);
+        },
+      };
+      // A page's own fetch must not be used.
+      const fetch = () => Promise.reject(new Error('not the page\'s fetch'));
+      new Function('unsafeWindow', 'content', 'fetch', source)(
+          unsafeWindow, content, fetch);
+    }, source);
+  }
+
+  test('Danbooru is asked as the page, with plain values', async () => {
+    const fixed = '1girl kogal solo';
+    const {page, asked, problems, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      dict: {...DICT, watches: {tatara_kogasa: {to: 'kogal', addedAt: 1}}},
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: fixed} : undefined,
+    });
+    // The page as it is right after a save, and the script run apart.
+    await page.evaluate(([key, value]) => {
+      sessionStorage.setItem(key, JSON.stringify(value));
+      document.querySelectorAll('.mtf-toasts, .mtf-menu-layer')
+          .forEach(node => node.remove());
+    }, [PENDING_KEY, {
+      kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'], explicit: [],
+      picks: [], at: Date.now(),
+    }]);
+    await runSandboxed(page);
+    // A change not saved yet keeps the page from reloading.
+    await page.fill('#post_tag_string', '1girl solo tatara_kogasa new_one');
+    await page.click('.mtf-card button:text-is("Swap")');
+    await page.waitForSelector('.mtf-card button:text-is("Reload")');
+    assert.deepEqual(await page.evaluate(() => window.viaContent), [
+      'PUT https://danbooru.donmai.us/posts/123.json',
+      'GET https://danbooru.donmai.us/posts/123.json?only=id,tag_string',
+    ]);
+    assert.deepEqual(asked.slice(-2), [
+      'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+          '&post%5Btag_string%5D=-tatara_kogasa+kogal',
+      '/posts/123.json?only=id,tag_string',
+    ]);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('the autocomplete is the page\'s', async () => {
+    const {page, problems, close} = await open('/uploads/5', {
+      dict: {...DICT, typos: {}},
+    });
+    await page.evaluate(() => {
+      document.querySelector('.mtf-open')?.remove();
+      document.querySelector('[data-tag-counter]').textContent = '';
+      // Danbooru's Autocomplete and jQuery UI, as far as the script
+      // uses them.
+      window.attached = [];
+      window.Danbooru = {
+        Autocomplete: class {
+          constructor(input, type) {
+            window.attached.push(`${input.getAttribute('aria-label')} ${type}`);
+          }
+        },
+      };
+      const jQuery = input => ({
+        autocomplete: (...args) => {
+          if (args[0] === 'option') {
+            window.attached.push(
+                `${args[1]} ${args[1] === 'position' ?
+                  `${args[2].my}|${Object.getPrototypeOf(args[2]) ===
+                      Object.prototype}` :
+                  args[2].className}`);
+          }
+          return args[0] === 'instance' ? null : undefined;
+        },
+      });
+      jQuery.fn = {autocomplete: true};
+      window.jQuery = jQuery;
+    });
+    await runSandboxed(page);
+    await page.click('.mtf-open');
+    const attached = await page.evaluate(() => window.attached);
+    assert.deepEqual(attached.slice(0, 3), [
+      'Typo tag',
+      'appendTo mtf-dialog',
+      'position left top|true',
+    ]);
+    assert.ok((await page.evaluate(() => window.viaUnsafe))
+        .includes('JSON'));
+    assert.deepEqual(problems, []);
+    await close();
+  });
+});
