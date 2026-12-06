@@ -414,7 +414,7 @@ describe('dictionary', () => {
     mtf.removeWatch(dict, 'c');
     assert.deepEqual(
         JSON.parse(JSON.stringify(dict)),
-        {version: 1, typos: {}, watches: {}, ignored: {}});
+        {version: 1, typos: {}, watches: {}, ignored: {}, picks: {}});
   });
 
   test('noteUses counts on the pairs that exist', () => {
@@ -443,7 +443,7 @@ describe('storage', () => {
   test('nothing stored reads as an empty dictionary', () => {
     assert.deepEqual(
         JSON.parse(JSON.stringify(mtf.loadDict(fakeStorage()))),
-        {version: 1, typos: {}, watches: {}, ignored: {}});
+        {version: 1, typos: {}, watches: {}, ignored: {}, picks: {}});
   });
 
   test('text that is no JSON reads as an empty dictionary', () => {
@@ -479,6 +479,14 @@ describe('storage', () => {
       },
       watches: {good: {to: 'fine', addedAt: 3}, bad: {to: 5}},
       ignored: {good: 4, 'bad name': 4, odd_time: 'x'},
+      picks: {
+        'kog tatara_kogasa': 7,
+        'hair long_hair': 'x',
+        'no_second_half': 7,
+        'three halves here': 7,
+        'kog Not_A_Tag': 7,
+        'Kog kogal': 7,
+      },
       extra: true,
     });
     assert.deepEqual(JSON.parse(JSON.stringify(dict)), {
@@ -490,15 +498,16 @@ describe('storage', () => {
       },
       watches: {good: {to: 'fine', addedAt: 3}},
       ignored: {good: 4, odd_time: 0},
+      picks: {'kog tatara_kogasa': 7, 'hair long_hair': 0},
     });
   });
 
   test('sanitizeDict takes anything without throwing', () => {
     for (const raw of [null, undefined, 5, 'x', [], {typos: []},
-      {typos: null, watches: 5, ignored: 'x'}]) {
+      {typos: null, watches: 5, ignored: 'x', picks: [1]}]) {
       assert.deepEqual(
           JSON.parse(JSON.stringify(mtf.sanitizeDict(raw))),
-          {version: 1, typos: {}, watches: {}, ignored: {}});
+          {version: 1, typos: {}, watches: {}, ignored: {}, picks: {}});
     }
   });
 
@@ -552,14 +561,15 @@ describe('pending note', () => {
           text: 'char:chen 1girl',
         }, 77),
         {kind: 'edit', postId: 5, oldTags: ['1girl', 'solo'],
-          explicit: ['chen'], at: 77});
+          explicit: ['chen'], picks: [], at: 77});
   });
 
   test('makePending notes an edit of a post with no tags', () => {
     assert.deepEqual(
         mtf.makePending(
             {isUpload: false, postId: 5, oldTagString: '', text: ''}, 1),
-        {kind: 'edit', postId: 5, oldTags: [], explicit: [], at: 1});
+        {kind: 'edit', postId: 5, oldTags: [], explicit: [], picks: [],
+          at: 1});
   });
 
   test('makePending notes an upload whatever else the form has', () => {
@@ -570,7 +580,7 @@ describe('pending note', () => {
           oldTagString: null,
           text: 'gen:a b',
         }, 3),
-        {kind: 'upload', explicit: ['a'], at: 3});
+        {kind: 'upload', explicit: ['a'], picks: [], at: 3});
   });
 
   test('makePending notes nothing for any other form', () => {
@@ -599,9 +609,11 @@ describe('detection', () => {
     postId: 123,
     oldTags: ['1girl', 'solo'],
     explicit: ['new_thing'],
+    picks: [],
     at: 1000,
   };
-  const upload = {kind: 'upload', explicit: ['new_thing'], at: 1000};
+  const upload =
+      {kind: 'upload', explicit: ['new_thing'], picks: [], at: 1000};
 
   test('sanitizePending keeps a note of the right shape', () => {
     assert.deepEqual(mtf.sanitizePending(edit), edit);
@@ -609,7 +621,8 @@ describe('detection', () => {
     assert.deepEqual(
         mtf.sanitizePending({kind: 'edit', postId: 5, at: 1,
           oldTags: ['a', 5, null], explicit: 'x', extra: true}),
-        {kind: 'edit', postId: 5, oldTags: ['a'], explicit: [], at: 1});
+        {kind: 'edit', postId: 5, oldTags: ['a'], explicit: [], picks: [],
+          at: 1});
   });
 
   test('sanitizePending refuses anything else', () => {
@@ -1017,6 +1030,7 @@ describe('export and import', () => {
       '{"version":2,"typos":{}}',
       '{"typos":{"logn_hair":{"to":"long_hair"}}}',
       '{"version":1,"typos":[]}',
+      '{"version":1,"picks":"kog tatara_kogasa"}',
       '{"version":1,"typos":{"a":{"to":"b"}}',
     ]) {
       assert.equal(mtf.readExport(text), null, text);
@@ -1034,6 +1048,7 @@ describe('export and import', () => {
       },
       watches: 'no',
       ignored: {'rare_tag': 'yesterday', 'a,b': 1},
+      picks: {'kog tatara_kogasa': 9, 'kog': 9},
       extra: {x: 1},
     }));
     assert.deepEqual(plain(dict), {
@@ -1043,6 +1058,7 @@ describe('export and import', () => {
       },
       watches: {},
       ignored: {rare_tag: 0},
+      picks: {'kog tatara_kogasa': 9},
     });
   });
 
@@ -1057,10 +1073,13 @@ describe('export and import', () => {
     incoming.watches.cat = {to: 'cat_ears', addedAt: 31};
     incoming.ignored.rare_tag = 1;
     incoming.ignored.other_rare_tag = 32;
+    mtf.keepPick(dict, 'hair', 'long_hair', 5);
+    mtf.keepPick(incoming, 'hair', 'long_hair', 33);
+    mtf.keepPick(incoming, 'kog', 'tatara_kogasa', 34);
     const before = plain(dict);
     const result = mtf.mergeDicts(dict, incoming, () => 1);
     assert.deepEqual(result, {
-      typos: 1, watches: 1, ignored: 1, leftOut: 0, realTags: [],
+      typos: 1, watches: 1, ignored: 1, picks: 1, leftOut: 0, realTags: [],
     });
     assert.deepEqual(plain(dict), {
       version: 1,
@@ -1071,6 +1090,8 @@ describe('export and import', () => {
       },
       watches: {...before.watches, cat: {to: 'cat_ears', addedAt: 31}},
       ignored: {...before.ignored, other_rare_tag: 32},
+      // A pick kept here keeps its time.
+      picks: {'hair long_hair': 5, 'kog tatara_kogasa': 34},
     });
   });
 
@@ -1092,7 +1113,7 @@ describe('export and import', () => {
     incoming.ignored.tatara_kogasa = 99;
     const result = mtf.mergeDicts(dict, incoming, () => 0);
     assert.deepEqual(result, {
-      typos: 0, watches: 0, ignored: 0, leftOut: 8, realTags: [],
+      typos: 0, watches: 0, ignored: 0, picks: 0, leftOut: 8, realTags: [],
     });
     assert.deepEqual(plain(dict), before);
   });
@@ -1107,7 +1128,7 @@ describe('export and import', () => {
     const result = mtf.mergeDicts(
         dict, incoming, name => counts[name] ?? null);
     assert.deepEqual(result, {
-      typos: 1, watches: 0, ignored: 0, leftOut: 3,
+      typos: 1, watches: 0, ignored: 0, picks: 0, leftOut: 3,
       realTags: ['long_hair', 'solo'],
     });
     assert.deepEqual(Object.keys(dict.typos), ['few']);
@@ -1131,7 +1152,7 @@ describe('export and import', () => {
     mixed.watches.x = {to: 'z', addedAt: 1};
     mixed.ignored.x = 1;
     assert.deepEqual(mtf.mergeDicts(mtf.emptyDict(), mixed, () => 0), {
-      typos: 1, watches: 0, ignored: 0, leftOut: 2, realTags: [],
+      typos: 1, watches: 0, ignored: 0, picks: 0, leftOut: 2, realTags: [],
     });
   });
 
@@ -1144,30 +1165,33 @@ describe('export and import', () => {
     incoming.ignored.one_more = 1;
     incoming.ignored.tag_5 = 7;
     assert.deepEqual(mtf.mergeDicts(dict, incoming, () => 0), {
-      typos: 0, watches: 0, ignored: 0, leftOut: 1, realTags: [],
+      typos: 0, watches: 0, ignored: 0, picks: 0, leftOut: 1, realTags: [],
     });
     assert.equal(Object.keys(dict.ignored).length, mtf.MAX_ENTRIES);
   });
 
   test('importText says what an import did', () => {
     assert.equal(
-        mtf.importText(
-            {typos: 1, watches: 2, ignored: 0, leftOut: 0, realTags: []}),
-        'Imported 1 typo pair, 2 watch pairs and 0 ignored tags.');
+        mtf.importText({typos: 1, watches: 2, ignored: 0, picks: 3,
+          leftOut: 0, realTags: []}),
+        'Imported 1 typo pair, 2 watch pairs, 0 ignored tags and ' +
+            '3 kept picks.');
     assert.equal(
-        mtf.importText(
-            {typos: 0, watches: 1, ignored: 1, leftOut: 1, realTags: []}),
-        'Imported 0 typo pairs, 1 watch pair and 1 ignored tag. 1 entry ' +
-            'left out: here already with another meaning, or not usable.');
+        mtf.importText({typos: 0, watches: 1, ignored: 1, picks: 1,
+          leftOut: 1, realTags: []}),
+        'Imported 0 typo pairs, 1 watch pair, 1 ignored tag and ' +
+            '1 kept pick. 1 entry left out: here already with another ' +
+            'meaning, or not usable.');
     assert.equal(
-        mtf.importText({typos: 0, watches: 0, ignored: 0, leftOut: 7,
-          realTags: ['a', 'b']}),
-        'Imported 0 typo pairs, 0 watch pairs and 0 ignored tags. ' +
-            '7 entries left out: here already with another meaning, or ' +
-            'not usable. Real tags are not taken as typos: a, b.');
+        mtf.importText({typos: 0, watches: 0, ignored: 0, picks: 0,
+          leftOut: 7, realTags: ['a', 'b']}),
+        'Imported 0 typo pairs, 0 watch pairs, 0 ignored tags and ' +
+            '0 kept picks. 7 entries left out: here already with another ' +
+            'meaning, or not usable. Real tags are not taken as typos: ' +
+            'a, b.');
     assert.match(
-        mtf.importText({typos: 0, watches: 0, ignored: 0, leftOut: 6,
-          realTags: ['a', 'b', 'c', 'd', 'e', 'f']}),
+        mtf.importText({typos: 0, watches: 0, ignored: 0, picks: 0,
+          leftOut: 6, realTags: ['a', 'b', 'c', 'd', 'e', 'f']}),
         /as typos: a, b, c, d, e…$/);
   });
 
@@ -1216,5 +1240,287 @@ describe('export and import', () => {
     assert.equal(mtf.usesText(0), 'not used yet');
     assert.equal(mtf.usesText(1), 'used once');
     assert.equal(mtf.usesText(12), 'used 12 times');
+  });
+});
+
+describe('autocomplete picks', () => {
+  const plain = value => JSON.parse(JSON.stringify(value));
+
+  /**
+   * @param {string} value
+   * @param {!Object=} more
+   * @return {!Object} A menu item: a tag found by one of its words.
+   */
+  const item = (value, more = {}) =>
+    ({value, type: 'tag-word', antecedent: '', deprecated: false, ...more});
+
+  // What the site listed for `kog` on 2026-12-06.
+  const KOG_MENU = [
+    'tatara_kogasa', 'kogal', 'tsukioka_kogane', 'koga_mitsuki',
+    'kogitsunemaru', 'koganei_niko', 'kogure_ruka', 'koga_koharu',
+    'kogami_akira', 'kogatarou',
+  ].map(name => item(name));
+
+  const KOG_PICK = {
+    typed: 'kog',
+    chosen: 'tatara_kogasa',
+    others: [
+      'kogal', 'koga_mitsuki', 'kogitsunemaru', 'koganei_niko',
+      'kogure_ruka', 'koga_koharu', 'kogami_akira', 'kogatarou',
+    ],
+  };
+
+  test('blindPick notes a first item the text does not start', () => {
+    assert.deepEqual(mtf.blindPick('kog', KOG_MENU), KOG_PICK);
+  });
+
+  test('blindPick notes a whole tag that an older menu replaced', () => {
+    // The menu is still the one for `kog`.
+    assert.deepEqual(
+        mtf.blindPick('kogal', KOG_MENU),
+        {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']});
+    // The typed tag is not in the menu at all: it is looked up later.
+    assert.deepEqual(
+        mtf.blindPick('shirt', [item('tatara_kogasa'), item('kogal')]),
+        {typed: 'shirt', chosen: 'tatara_kogasa', others: []});
+  });
+
+  test('blindPick leaves a completed start alone', () => {
+    assert.equal(
+        mtf.blindPick(
+            'long_h', [item('long_hair'), item('long_hair_between_eyes')]),
+        null);
+    assert.equal(mtf.blindPick('kogal', [item('kogal')]), null);
+    assert.equal(mtf.blindPick('kog', []), null);
+  });
+
+  test('blindPick takes an alias or a misspelling as the start', () => {
+    assert.equal(
+        mtf.blindPick('sakura', [
+          item('cherry_blossoms', {antecedent: 'sakura'}),
+          item('sakura_miko'),
+        ]),
+        null);
+    assert.equal(
+        mtf.blindPick('logn_hair', [
+          item('long_hair',
+              {type: 'tag-autocorrect', antecedent: 'logn_hair'}),
+        ]),
+        null);
+  });
+
+  test('blindPick leaves alone what is no tag or can lead nowhere', () => {
+    // A user's name, a pool's.
+    assert.equal(
+        mtf.blindPick('kog', [
+          item('tatara_kogasa', {type: 'user'}), item('kogal'),
+        ]),
+        null);
+    // Nothing else starts with the text, which is no tag's name.
+    assert.equal(mtf.blindPick('/lh', [item('long_hair')]), null);
+    assert.equal(mtf.blindPick('kog*', [item('tatara_kogasa')]), null);
+    assert.equal(mtf.blindPick('', KOG_MENU), null);
+    assert.equal(mtf.blindPick('Kog', KOG_MENU), null);
+    assert.equal(mtf.blindPick('한글', KOG_MENU), null);
+  });
+
+  test('blindPick keeps only usable other tags, each once', () => {
+    const pick = mtf.blindPick('ko', [
+      item('tatara_kogasa'),
+      item('kogal'),
+      item('kogal'),
+      item('tatara_kogasa'),
+      item('kousaka', {type: 'user'}),
+      item('kodomo', {deprecated: true}),
+      item('Ko Bad'),
+      item('long_hair'),
+      ...Array.from({length: 20}, (unused, index) => item(`ko_${index}`)),
+    ]);
+    assert.equal(pick.others.length, 10);
+    assert.deepEqual(pick.others.slice(0, 3), ['kogal', 'ko_0', 'ko_1']);
+  });
+
+  test('makePending carries the picks whose tags are still there', () => {
+    const picks = [
+      KOG_PICK,
+      {typed: 'ha', chosen: 'long_hair', others: ['hat']},
+      {typed: 'x', chosen: 'Not A Tag', others: []},
+    ];
+    assert.deepEqual(
+        mtf.makePending({
+          isUpload: false, postId: 5, oldTagString: '1girl',
+          text: '1girl Tatara_Kogasa solo ', picks,
+        }, 9).picks,
+        [KOG_PICK]);
+    assert.deepEqual(
+        mtf.makePending({
+          isUpload: true, postId: null, oldTagString: null,
+          text: 'long_hair', picks,
+        }, 9).picks,
+        [{typed: 'ha', chosen: 'long_hair', others: ['hat']}]);
+  });
+
+  test('sanitizePending keeps only picks of the right shape', () => {
+    const many = Array.from(
+        {length: 30},
+        (unused, index) => ({typed: 'a', chosen: `tag_${index}`, others: []}));
+    const pending = mtf.sanitizePending({
+      kind: 'upload',
+      at: 1,
+      picks: [
+        {typed: 'kog', chosen: 'tatara_kogasa', others: ['kogal', 5, 'A B']},
+        {typed: 'kog', chosen: 'tatara_kogasa'},
+        {typed: 5, chosen: 'tatara_kogasa', others: []},
+        {typed: 'kog', chosen: 'Bad Tag', others: []},
+        'kog',
+        null,
+        ...many,
+      ],
+    });
+    assert.equal(pending.picks.length, 20);
+    assert.deepEqual(
+        pending.picks[0],
+        {typed: 'kog', chosen: 'tatara_kogasa', others: ['kogal']});
+    assert.deepEqual(
+        mtf.sanitizePending({kind: 'upload', at: 1, picks: 'x'}).picks, []);
+  });
+
+  test('keepPick and removePick', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.keepPick(dict, 'kog', 'tatara_kogasa', 5), '');
+    assert.equal(mtf.keepPick(dict, 'kog', 'Bad Tag', 5), 'invalid');
+    assert.equal(mtf.keepPick(dict, 'k g', 'kogal', 5), 'invalid');
+    assert.deepEqual(plain(dict.picks), {'kog tatara_kogasa': 5});
+    assert.equal(mtf.pickKey('kog', 'tatara_kogasa'), 'kog tatara_kogasa');
+    mtf.removePick(dict, 'kog tatara_kogasa');
+    assert.deepEqual(plain(dict.picks), {});
+    for (let index = 0; index < mtf.MAX_ENTRIES; index++) {
+      dict.picks[`a tag_${index}`] = 1;
+    }
+    assert.equal(mtf.keepPick(dict, 'kog', 'tatara_kogasa', 5), 'full');
+    assert.equal(mtf.keepPick(dict, 'a', 'tag_0', 6), '');
+  });
+
+  test('openPicks leaves out kept picks and ignored tags', () => {
+    const dict = mtf.emptyDict();
+    const other = {typed: 'ha', chosen: 'long_hair', others: ['hat']};
+    assert.deepEqual(mtf.openPicks([KOG_PICK, other], dict), [KOG_PICK, other]);
+    mtf.keepPick(dict, 'kog', 'tatara_kogasa', 1);
+    mtf.ignoreTag(dict, 'long_hair', 1);
+    assert.deepEqual(mtf.openPicks([KOG_PICK, other], dict), []);
+    // Another text for the same tag is another pick.
+    const again = {...KOG_PICK, typed: 'koga'};
+    assert.deepEqual(mtf.openPicks([again], dict), [again]);
+  });
+
+  test('typedToCheck names the texts that may be tags not in the menu', () => {
+    assert.deepEqual(
+        mtf.typedToCheck([
+          KOG_PICK,
+          {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']},
+          {typed: 'shirt', chosen: 'tatara_kogasa', others: []},
+          {typed: 'shirt', chosen: 'skirt', others: []},
+          {typed: 'long_', chosen: 'very_long_hair', others: ['long_hair']},
+        ]),
+        ['kog', 'shirt']);
+  });
+
+  test('largeTagsPath asks for the large tags among the names', () => {
+    const url = new URL(mtf.largeTagsPath(['kog', 'shirt']), 'https://x');
+    assert.equal(url.pathname, '/tags.json');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      'search[name_space]': 'kog shirt',
+      'search[post_count]': '>100',
+      'search[is_deprecated]': 'false',
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+  });
+
+  test('largeTagsIn reads only what was asked about', () => {
+    assert.deepEqual(
+        [...mtf.largeTagsIn([
+          {name: 'shirt', post_count: 3102324},
+          {name: 'kog', post_count: 100},
+          {name: 'other', post_count: 5000},
+          {name: 'old', post_count: 5000, is_deprecated: true},
+          {name: 'no_count'},
+          null,
+        ], ['shirt', 'kog', 'old', 'no_count'])],
+        ['shirt']);
+    assert.deepEqual([...mtf.largeTagsIn(null, ['shirt'])], []);
+    assert.deepEqual([...mtf.largeTagsIn({name: 'shirt'}, ['shirt'])], []);
+  });
+
+  test('findPicked asks about the added tags with someone to mean', () => {
+    const dict = mtf.emptyDict();
+    assert.deepEqual(
+        mtf.findPicked(
+            ['tatara_kogasa', 'solo'], ['1girl', 'solo', 'tatara_kogasa'],
+            [KOG_PICK], dict, new Set()),
+        [{
+          tag: 'tatara_kogasa',
+          typed: 'kog',
+          candidates: ['kogal', 'koga_mitsuki', 'kogitsunemaru'],
+        }]);
+    // The tag was on the post before, or did not get onto it.
+    assert.deepEqual(
+        mtf.findPicked(['solo'], ['tatara_kogasa'], [KOG_PICK], dict,
+            new Set()),
+        []);
+  });
+
+  test('findPicked puts a typed large tag first', () => {
+    const dict = mtf.emptyDict();
+    const pick = {typed: 'shirt', chosen: 'tatara_kogasa', others: []};
+    assert.deepEqual(
+        mtf.findPicked(['tatara_kogasa'], ['tatara_kogasa'], [pick], dict,
+            new Set(['shirt'])),
+        [{tag: 'tatara_kogasa', typed: 'shirt', candidates: ['shirt']}]);
+    // Not a large tag: nothing could have been meant.
+    assert.deepEqual(
+        mtf.findPicked(['tatara_kogasa'], ['tatara_kogasa'], [pick], dict,
+            new Set()),
+        []);
+    const both = {typed: 'kog', chosen: 'tatara_kogasa', others: ['kogal']};
+    assert.deepEqual(
+        mtf.findPicked(['tatara_kogasa'], ['tatara_kogasa'], [both], dict,
+            new Set(['kog']))[0].candidates,
+        ['kog', 'kogal']);
+  });
+
+  test('findPicked leaves out tags that are on the post', () => {
+    const dict = mtf.emptyDict();
+    const pick = {typed: 'kog', chosen: 'tatara_kogasa', others: ['kogal']};
+    // Both were meant.
+    assert.deepEqual(
+        mtf.findPicked(['tatara_kogasa', 'kogal'],
+            ['kogal', 'tatara_kogasa'], [pick], dict, new Set()),
+        []);
+    assert.deepEqual(
+        mtf.findPicked(['tatara_kogasa'], ['kogal', 'tatara_kogasa'],
+            [KOG_PICK], dict, new Set())[0].candidates,
+        ['koga_mitsuki', 'kogitsunemaru', 'koganei_niko']);
+  });
+
+  test('findPicked follows the dictionary', () => {
+    const added = ['tatara_kogasa'];
+    const kept = mtf.emptyDict();
+    mtf.keepPick(kept, 'kog', 'tatara_kogasa', 1);
+    assert.deepEqual(
+        mtf.findPicked(added, added, [KOG_PICK], kept, new Set()), []);
+    const ignored = mtf.emptyDict();
+    mtf.ignoreTag(ignored, 'tatara_kogasa', 1);
+    assert.deepEqual(
+        mtf.findPicked(added, added, [KOG_PICK], ignored, new Set()), []);
+  });
+
+  test('findPicked asks once about a tag picked twice', () => {
+    const first = {typed: 'ko', chosen: 'tatara_kogasa', others: ['kogal']};
+    const questions = mtf.findPicked(
+        ['tatara_kogasa'], ['tatara_kogasa'], [first, KOG_PICK],
+        mtf.emptyDict(), new Set());
+    assert.equal(questions.length, 1);
+    assert.equal(questions[0].typed, 'kog');
   });
 });

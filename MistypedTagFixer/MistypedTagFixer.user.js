@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.5.1
+// @version      0.6.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -69,6 +69,21 @@
    */
   const EDIT_WEIGHT = 2;
 
+  /**
+   * @const {number} Above this many posts Danbooru's autocomplete lists
+   * a tag first when its whole name is typed
+   * (AutocompleteService#tag_word_matches: `large`, then `exact`). So a
+   * tag this large that was typed in full and not taken was missing
+   * from the menu: the menu was an older one.
+   */
+  const EXACT_FIRST_POSTS = 100;
+
+  /** @const {number} Most autocomplete picks a submit's note carries. */
+  const MAX_PICKS = 20;
+
+  /** @const {number} Most other tags of the menu a pick keeps. */
+  const MAX_PICK_OTHERS = 10;
+
   /** @const {number} How many tags one post count request names. */
   const COUNT_BATCH_NAMES = 100;
 
@@ -130,6 +145,23 @@
    */
   const TAG_COUNTER_SELECTOR =
       '[data-tag-counter][data-for="#post_tag_string"]';
+
+  // Danbooru's autocomplete menu (autocomplete.js, a jQuery UI
+  // autocomplete; autocomplete_component.html.erb): one list for each
+  // input, shown while it has results. Tab takes the first item when
+  // none is active (Autocomplete.onTab).
+
+  /** @const {string} */
+  const MENU_SELECTOR = 'ul.ui-autocomplete';
+
+  /** @const {string} An item: its tag is `data-autocomplete-value`. */
+  const MENU_ITEM_SELECTOR = 'li.ui-menu-item[data-autocomplete-value]';
+
+  /** @const {string} The item the keys or the mouse are on. */
+  const MENU_ACTIVE_SELECTOR = '.ui-state-active';
+
+  /** @const {string} The alias an item was found by, when it was. */
+  const MENU_ALIAS_SELECTOR = '.autocomplete-antecedent';
 
   /** @const {string} The token Rails wants with every request that writes. */
   const CSRF_SELECTOR = 'meta[name="csrf-token"]';
@@ -793,6 +825,17 @@ dialog.mtf-dialog::backdrop {
         !name.endsWith('_') && !name.includes('__');
   }
 
+  /**
+   * @param {*} text
+   * @return {boolean} Whether it can be what was typed for a tag: one
+   *     word in lower case, a whole tag name or not.
+   */
+  function isTypedText(text) {
+    return typeof text === 'string' &&
+        text.length > 0 && text.length <= MAX_TAG_LENGTH &&
+        /^[\x21-\x7e]+$/.test(text) && !/[A-Z]/.test(text);
+  }
+
   // --- DICTIONARY ---
 
   /**
@@ -801,6 +844,8 @@ dialog.mtf-dialog::backdrop {
    *   - `watches`: tag → the tag that may have been meant. Only asked
    *     about, never replaced.
    *   - `ignored`: tags not to ask about again → when that was said.
+   *   - `picks`: autocomplete picks that were meant, as "typed chosen"
+   *     (pickKey) → when that was said. Not asked about again.
    *
    * @typedef {{
    *   version: number,
@@ -812,6 +857,7 @@ dialog.mtf-dialog::backdrop {
    *   }>,
    *   watches: !Object<string, {to: string, addedAt: number}>,
    *   ignored: !Object<string, number>,
+   *   picks: !Object<string, number>,
    * }}
    */
   let Dict;
@@ -826,6 +872,7 @@ dialog.mtf-dialog::backdrop {
       typos: Object.create(null),
       watches: Object.create(null),
       ignored: Object.create(null),
+      picks: Object.create(null),
     };
   }
 
@@ -883,6 +930,11 @@ dialog.mtf-dialog::backdrop {
     for (const [name, addedAt] of entriesOf(raw.ignored)) {
       if (isTagName(name)) {
         dict.ignored[name] = wholeNumber(addedAt);
+      }
+    }
+    for (const [key, addedAt] of entriesOf(raw.picks)) {
+      if (readPickKey(key)) {
+        dict.picks[key] = wholeNumber(addedAt);
       }
     }
     return dict;
@@ -1097,6 +1149,55 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {string} typed What was typed.
+   * @param {string} chosen The tag the autocomplete put in its place.
+   * @return {string} The two as one key of the dictionary's `picks`.
+   */
+  function pickKey(typed, chosen) {
+    return `${typed} ${chosen}`;
+  }
+
+  /**
+   * @param {string} key
+   * @return {?{typed: string, chosen: string}} The two halves of a
+   *     pickKey; null for anything else.
+   */
+  function readPickKey(key) {
+    const [typed, chosen, ...rest] = key.split(' ');
+    return rest.length === 0 && isTypedText(typed) && isTagName(chosen) ?
+      {typed, chosen} : null;
+  }
+
+  /**
+   * Remembers that an autocomplete pick was meant.
+   *
+   * @param {!Dict} dict
+   * @param {string} typed
+   * @param {string} chosen
+   * @param {number} now
+   * @return {string} '' when done, else `invalid` or `full`.
+   */
+  function keepPick(dict, typed, chosen, now) {
+    const key = pickKey(typed, chosen);
+    if (!isTypedText(typed) || !isTagName(chosen)) {
+      return 'invalid';
+    }
+    if (!hasRoomFor(dict.picks, key)) {
+      return 'full';
+    }
+    dict.picks[key] = now;
+    return '';
+  }
+
+  /**
+   * @param {!Dict} dict
+   * @param {string} key A pickKey.
+   */
+  function removePick(dict, key) {
+    delete dict.picks[key];
+  }
+
+  /**
    * Counts a submit's corrections on their pairs.
    *
    * @param {!Dict} dict
@@ -1133,13 +1234,15 @@ dialog.mtf-dialog::backdrop {
       return null;
     }
     const isExport = isRecord(raw) && raw.version === 1 &&
-        ['typos', 'watches', 'ignored'].some(part => isRecord(raw[part]));
+        ['typos', 'watches', 'ignored', 'picks']
+            .some(part => isRecord(raw[part]));
     return isExport ? sanitizeDict(raw) : null;
   }
 
   /**
    * What an import did.
-   *   - `typos`, `watches`, `ignored`: how many of each were added.
+   *   - `typos`, `watches`, `ignored`, `picks`: how many of each were
+   *     added.
    *   - `leftOut`: how many entries were not: the tag is here already
    *     with another meaning, or the entry cannot be added.
    *   - `realTags`: the typos among those that Danbooru has as tags on
@@ -1149,6 +1252,7 @@ dialog.mtf-dialog::backdrop {
    *   typos: number,
    *   watches: number,
    *   ignored: number,
+   *   picks: number,
    *   leftOut: number,
    *   realTags: !Array<string>,
    * }}
@@ -1167,8 +1271,14 @@ dialog.mtf-dialog::backdrop {
    * @return {!ImportResult}
    */
   function mergeDicts(dict, incoming, countOf) {
-    const result =
-        {typos: 0, watches: 0, ignored: 0, leftOut: 0, realTags: []};
+    const result = {
+      typos: 0,
+      watches: 0,
+      ignored: 0,
+      picks: 0,
+      leftOut: 0,
+      realTags: [],
+    };
     const isHere = tag => Object.hasOwn(dict.typos, tag) ||
         Object.hasOwn(dict.watches, tag) || Object.hasOwn(dict.ignored, tag);
     for (const [typo, entry] of Object.entries(incoming.typos)) {
@@ -1210,6 +1320,17 @@ dialog.mtf-dialog::backdrop {
         result.leftOut++;
       }
     }
+    for (const [key, addedAt] of Object.entries(incoming.picks)) {
+      if (Object.hasOwn(dict.picks, key)) {
+        continue;
+      }
+      const {typed, chosen} = readPickKey(key);
+      if (keepPick(dict, typed, chosen, addedAt) === '') {
+        result.picks++;
+      } else {
+        result.leftOut++;
+      }
+    }
     return result;
   }
 
@@ -1230,8 +1351,9 @@ dialog.mtf-dialog::backdrop {
   function importText(result) {
     const parts = [
       `Imported ${countWords(result.typos, 'typo pair')}, ` +
-          `${countWords(result.watches, 'watch pair')} and ` +
-          `${countWords(result.ignored, 'ignored tag')}.`,
+          `${countWords(result.watches, 'watch pair')}, ` +
+          `${countWords(result.ignored, 'ignored tag')} and ` +
+          `${countWords(result.picks, 'kept pick')}.`,
     ];
     if (result.leftOut > 0) {
       parts.push(
@@ -1318,6 +1440,8 @@ dialog.mtf-dialog::backdrop {
    *   - `postId`, `oldTags`: an edit's post and its tags before the edit.
    *   - `explicit`: the tags written with a category prefix (not asked
    *     about).
+   *   - `picks`: the tags in the tag box that the autocomplete put
+   *     there without being pointed at.
    *   - `at`: when the form was submitted.
    *
    * @typedef {{
@@ -1325,10 +1449,92 @@ dialog.mtf-dialog::backdrop {
    *   postId: (number|undefined),
    *   oldTags: (!Array<string>|undefined),
    *   explicit: !Array<string>,
+   *   picks: !Array<!Pick>,
    *   at: number,
    * }}
    */
   let Pending;
+
+  /**
+   * A tag the autocomplete put into the tag box when Tab was pressed
+   * with no item of its menu pointed at, in place of text the tag does
+   * not start with.
+   *   - `typed`: the text it replaced.
+   *   - `chosen`: the tag, the menu's first item.
+   *   - `others`: the menu's other tags that do start with that text.
+   *
+   * @typedef {{typed: string, chosen: string, others: !Array<string>}}
+   */
+  let Pick;
+
+  /**
+   * An item of the autocomplete menu: its tag, its kind (`tag-word`,
+   * `tag-alias`, `tag-autocorrect`…; `user`, `pool`… for what is no
+   * tag), the alias or the misspelling it was found by ('' when by its
+   * own name) and whether the tag is deprecated.
+   *
+   * @typedef {{
+   *   value: string,
+   *   type: string,
+   *   antecedent: string,
+   *   deprecated: boolean,
+   * }}
+   */
+  let MenuItem;
+
+  /**
+   * What taking the first item of the menu for a typed text is worth
+   * noting as. Completing the start of a tag is what the menu is for;
+   * a tag that does not start with the text (it matched another of its
+   * words, or the menu was still an older text's) may not be the one
+   * meant.
+   *
+   * @param {string} typed The text at the caret, in lower case.
+   * @param {!Array<!MenuItem>} items The menu's items, in its order.
+   * @return {?Pick} Null when the first item is no tag, starts with the
+   *     text (or the alias it was found by does), or nothing else could
+   *     have been meant: no other item starts with the text, which is
+   *     no tag's name itself.
+   */
+  function blindPick(typed, items) {
+    const isTag = item => item.type.startsWith('tag') && isTagName(item.value);
+    const first = items[0];
+    if (!first || !isTypedText(typed) || !isTag(first) ||
+        first.value.startsWith(typed) || first.antecedent.startsWith(typed)) {
+      return null;
+    }
+    const others = items.filter(
+        item => isTag(item) && !item.deprecated &&
+            item.value !== first.value && item.value.startsWith(typed));
+    return others.length === 0 && !isTagName(typed) ? null : {
+      typed,
+      chosen: first.value,
+      others: [...new Set(others.map(item => item.value))]
+          .slice(0, MAX_PICK_OTHERS),
+    };
+  }
+
+  /**
+   * Rebuilds a list of picks from untrusted data.
+   *
+   * @param {*} raw
+   * @return {!Array<!Pick>}
+   */
+  function sanitizePicks(raw) {
+    const picks = [];
+    for (const pick of Array.isArray(raw) ? raw : []) {
+      if (picks.length < MAX_PICKS && isRecord(pick) &&
+          isTypedText(pick.typed) && isTagName(pick.chosen) &&
+          Array.isArray(pick.others)) {
+        picks.push({
+          typed: pick.typed,
+          chosen: pick.chosen,
+          others: pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS),
+        });
+      }
+    }
+    return picks;
+  }
 
   /**
    * @param {string} path A form's action, as a path.
@@ -1347,17 +1553,22 @@ dialog.mtf-dialog::backdrop {
    *   postId: ?number,
    *   oldTagString: ?string,
    *   text: string,
+   *   picks: (!Array<!Pick>|undefined),
    * }} submit A submitted form: whether it is the upload form, the post
-   *     its action names, its old tag string (null when it has none) and
-   *     its tag box's text.
+   *     its action names, its old tag string (null when it has none),
+   *     its tag box's text and the autocomplete picks noted in that box
+   *     (those whose tag is no longer in the text are left out).
    * @param {number} now
    * @return {?Pending} Null for a form that is neither an upload nor a
    *     post's edit form.
    */
   function makePending(submit, now) {
     const explicit = explicitNames(submit.text);
+    const words = new Set(splitTags(submit.text));
+    const picks = sanitizePicks(submit.picks)
+        .filter(pick => words.has(pick.chosen));
     if (submit.isUpload) {
-      return {kind: 'upload', explicit, at: now};
+      return {kind: 'upload', explicit, picks, at: now};
     }
     if (submit.postId === null || submit.oldTagString === null) {
       return null;
@@ -1367,6 +1578,7 @@ dialog.mtf-dialog::backdrop {
       postId: submit.postId,
       oldTags: splitTags(submit.oldTagString),
       explicit,
+      picks,
       at: now,
     };
   }
@@ -1416,10 +1628,95 @@ dialog.mtf-dialog::backdrop {
       postId: postIdOfPath(new URL(action, location.href).pathname),
       oldTagString: old ? old.value : null,
       text: box.value,
+      picks: [...picked.values()],
     }, Date.now());
     const storage = storageOf('sessionStorage');
     if (pending && storage) {
       storage.setItem(PENDING_KEY, JSON.stringify(pending));
+    }
+  }
+
+  /**
+   * @const {!Map<string, !Pick>} The picks noted on this page, by their
+   * tags, the oldest first.
+   */
+  const picked = new Map();
+
+  /**
+   * @param {!HTMLTextAreaElement} box
+   * @return {string} The word the caret is in or just after, in lower
+   *     case: what the autocomplete replaces
+   *     (Autocomplete#insertCompletion).
+   */
+  function wordAtCaret(box) {
+    const caret = box.selectionStart;
+    const before = /\S*$/.exec(box.value.slice(0, caret))[0];
+    const after = /^\S*/.exec(box.value.slice(caret))[0];
+    return (before + after).toLowerCase();
+  }
+
+  /**
+   * @param {!Element} menu An autocomplete menu.
+   * @return {!Array<!MenuItem>} Its items, in its order.
+   */
+  function readMenu(menu) {
+    return [...menu.querySelectorAll(MENU_ITEM_SELECTOR)].map(item => {
+      const alias = item.querySelector(MENU_ALIAS_SELECTOR);
+      return {
+        value: item.dataset.autocompleteValue,
+        type: item.dataset.autocompleteType ?? '',
+        antecedent: alias ? normalizeTagName(alias.textContent) : '',
+        deprecated: item.dataset.autocompleteIsDeprecated === 'true',
+      };
+    });
+  }
+
+  /**
+   * A key went down. Notes the pick when it is Tab in a tag box while
+   * the autocomplete menu is open with none of its items pointed at:
+   * Danbooru then takes the first one (Autocomplete.onTab). Runs in the
+   * capture phase on `document`, so before Danbooru's handler on the
+   * box, while the text and the menu are still as the user saw them.
+   * Only reads, and never cancels the key.
+   *
+   * @param {!KeyboardEvent} event
+   */
+  function onKeydown(event) {
+    try {
+      const box = event.target;
+      if (event.key !== 'Tab' || event.isComposing || event.shiftKey ||
+          event.ctrlKey || event.altKey || event.metaKey ||
+          !(box instanceof HTMLTextAreaElement) ||
+          !box.matches(TAG_BOX_SELECTOR)) {
+        return;
+      }
+      const menu = [...document.querySelectorAll(MENU_SELECTOR)]
+          .find(menu => menu.getClientRects().length > 0);
+      if (!menu || menu.querySelector(MENU_ACTIVE_SELECTOR)) {
+        return;
+      }
+      const pick = blindPick(wordAtCaret(box), readMenu(menu));
+      if (!pick) {
+        return;
+      }
+      // Once Danbooru has handled the key: the pick counts when its tag
+      // is now the word before the caret. A word with an operator or a
+      // category prefix keeps that in front of the tag
+      // (`-tag`, `char:tag`) and is not noted.
+      setTimeout(() => {
+        const before = box.value.slice(0, box.selectionStart);
+        const start = before.length - pick.chosen.length - 1;
+        if (before.endsWith(`${pick.chosen} `) &&
+            (start === 0 || WHITESPACE.test(before[start - 1]))) {
+          picked.delete(pick.chosen);
+          picked.set(pick.chosen, pick);
+          if (picked.size > MAX_PICKS) {
+            picked.delete(picked.keys().next().value);
+          }
+        }
+      }, 0);
+    } catch (error) {
+      console.warn('[MTF] autocomplete pick not noted:', error);
     }
   }
 
@@ -1481,8 +1778,9 @@ dialog.mtf-dialog::backdrop {
     const strings = value => Array.isArray(value) ?
       value.filter(item => typeof item === 'string') : [];
     const explicit = strings(raw.explicit);
+    const picks = sanitizePicks(raw.picks);
     if (raw.kind === 'upload') {
-      return {kind: 'upload', explicit, at: raw.at};
+      return {kind: 'upload', explicit, picks, at: raw.at};
     }
     if (raw.kind === 'edit' &&
         Number.isSafeInteger(raw.postId) && raw.postId > 0) {
@@ -1491,6 +1789,7 @@ dialog.mtf-dialog::backdrop {
         postId: raw.postId,
         oldTags: strings(raw.oldTags),
         explicit,
+        picks,
         at: raw.at,
       };
     }
@@ -1619,6 +1918,111 @@ dialog.mtf-dialog::backdrop {
       }
     }
     return watched;
+  }
+
+  /**
+   * An autocomplete pick to ask about: the tag that was added, what was
+   * typed for it, and the tags that may have been meant, the likeliest
+   * first.
+   *
+   * @typedef {{tag: string, typed: string, candidates: !Array<string>}}
+   */
+  let PickQuestion;
+
+  /**
+   * @param {!Array<!Pick>} picks
+   * @param {!Dict} dict
+   * @return {!Array<!Pick>} The picks still to be asked about: neither
+   *     kept before nor of an ignored tag.
+   */
+  function openPicks(picks, dict) {
+    return picks.filter(
+        pick => !Object.hasOwn(dict.ignored, pick.chosen) &&
+            !Object.hasOwn(dict.picks, pickKey(pick.typed, pick.chosen)));
+  }
+
+  /**
+   * @param {!Array<!Pick>} picks
+   * @return {!Array<string>} The typed texts to look up: those that can
+   *     be a tag's name and were not in the menu. One that is a tag in
+   *     wide use should have been the menu's first item.
+   */
+  function typedToCheck(picks) {
+    return [...new Set(picks
+        .filter(pick => isTagName(pick.typed) &&
+            !pick.others.includes(pick.typed))
+        .map(pick => pick.typed))];
+  }
+
+  /**
+   * @param {!Array<string>} names
+   * @return {string} The request for those of the names that are tags
+   *     on more than EXACT_FIRST_POSTS posts and not deprecated
+   *     (Searchable's `name_space`: the tags of exactly these names;
+   *     checked on the site 2026-12-06).
+   */
+  function largeTagsPath(names) {
+    const params = new URLSearchParams({
+      'search[name_space]': names.join(' '),
+      'search[post_count]': `>${EXACT_FIRST_POSTS}`,
+      'search[is_deprecated]': 'false',
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * Reads largeTagsPath's answer.
+   *
+   * @param {*} rows
+   * @param {!Array<string>} names The names asked about.
+   * @return {!Set<string>} Those of them the answer has as large tags.
+   */
+  function largeTagsIn(rows, names) {
+    const asked = new Set(names);
+    return new Set((Array.isArray(rows) ? rows : [])
+        .filter(row => isRecord(row) && asked.has(row.name) &&
+            row.post_count > EXACT_FIRST_POSTS &&
+            row.is_deprecated !== true)
+        .map(row => row.name));
+  }
+
+  /**
+   * Picks the added tags to ask about because of how the autocomplete
+   * put them in. The tags that may have been meant: the typed text
+   * itself when it is a large tag, then the menu's other tags that
+   * start with it. Those on the post already are left out (both were
+   * meant), and with none left there is nothing to ask.
+   *
+   * @param {!Array<string>} added
+   * @param {!Array<string>} postTags All the post's tags.
+   * @param {!Array<!Pick>} picks The submit's picks.
+   * @param {!Dict} dict
+   * @param {!Set<string>} largeTags The typed texts that are large
+   *     tags (largeTagsIn).
+   * @return {!Array<!PickQuestion>}
+   */
+  function findPicked(added, postTags, picks, dict, largeTags) {
+    const isAdded = new Set(added);
+    const onPost = new Set(postTags);
+    const questions = new Map();
+    for (const pick of openPicks(picks, dict)) {
+      const {typed, chosen} = pick;
+      const candidates = [
+        ...(largeTags.has(typed) ? [typed] : []),
+        ...pick.others,
+      ].filter((name, index, all) => name !== chosen && !onPost.has(name) &&
+          all.indexOf(name) === index);
+      if (isAdded.has(chosen) && candidates.length > 0) {
+        questions.set(chosen, {
+          tag: chosen,
+          typed,
+          candidates: candidates.slice(0, MAX_SUGGESTIONS),
+        });
+      }
+    }
+    return [...questions.values()];
   }
 
   /**
@@ -1885,6 +2289,8 @@ dialog.mtf-dialog::backdrop {
   /**
    * On a post's page: asks about the tags the last submit added. The
    * note is taken on every page, so one that is not used here is gone.
+   * When the typed text of an autocomplete pick may be a tag itself,
+   * Danbooru is asked first, and the cards come after its answer.
    */
   function detectOnLoad() {
     const pending = takePending(storageOf('sessionStorage'));
@@ -1901,7 +2307,20 @@ dialog.mtf-dialog::backdrop {
       console.warn('[MTF] the post\'s tag list was not found');
       return;
     }
-    askAbout(page.postId, added, page.tags, tag => tags.get(tag) ?? null);
+    const infoOf = tag => tags.get(tag) ?? null;
+    const picks = openPicks(pending.picks, loadDict(storageOf('localStorage')))
+        .filter(pick => added.includes(pick.chosen));
+    const names = typedToCheck(picks);
+    if (names.length === 0) {
+      askAbout(page.postId, added, page.tags, infoOf, picks);
+      return;
+    }
+    // A failed lookup leaves the menu's own tags to ask about.
+    requestJson(largeTagsPath(names)).then(({status, data}) => {
+      askAbout(
+          page.postId, added, page.tags, infoOf, picks,
+          largeTagsIn(status === 200 ? data : [], names));
+    }).catch(error => console.warn('[MTF] detection failed:', error));
   }
 
   // --- CARDS ---
@@ -1972,6 +2391,7 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * Asks about the tags a submit added: a card for each watched tag,
+   * then one for each tag the autocomplete may have put in by mistake,
    * then one for each tag that may be a typo. The one way in for
    * detection, wherever the tags come from.
    *
@@ -1980,15 +2400,26 @@ dialog.mtf-dialog::backdrop {
    * @param {!Array<string>} postTags All the post's tags.
    * @param {function(string): ?{category: number, postCount: number}}
    *     infoOf
+   * @param {!Array<!Pick>=} picks The submit's autocomplete picks.
+   * @param {!Set<string>=} largeTags Their typed texts that are large
+   *     tags.
    */
-  function askAbout(postId, added, postTags, infoOf) {
+  function askAbout(
+      postId, added, postTags, infoOf, picks = [], largeTags = new Set()) {
     const dict = loadDict(storageOf('localStorage'));
     const watched = findWatched(added, postTags, dict);
     for (const watch of watched) {
       waiting.push(() => makeWatchCard(watch, postId));
     }
-    // A watched tag has its own question.
+    // A tag has one question: a watched tag its pair's, a picked tag
+    // its pick's.
     const asked = new Set(watched.map(watch => watch.tag));
+    const questions = findPicked(added, postTags, picks, dict, largeTags)
+        .filter(question => !asked.has(question.tag));
+    for (const question of questions) {
+      waiting.push(() => makePickCard(question, postId));
+      asked.add(question.tag);
+    }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
       waiting.push(() => makeTypoCard(suspect, postId));
@@ -2466,6 +2897,51 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {!PickQuestion} question
+   * @param {number} postId The post the tag was added to.
+   * @return {!HTMLElement} The card that asks whether another tag was
+   *     meant than the one the autocomplete put in, and swaps the two
+   *     on the post when one was. Keep remembers that this text is
+   *     typed for this tag; Stop asking ignores the tag.
+   */
+  function makePickCard(question, postId) {
+    const {tag, typed, candidates} = question;
+    const frame = makeCardFrame(
+        `Did you mean another tag? ${tag}`, tag, `you typed ${typed}`);
+    const remember = change => () => {
+      const {result, saved} =
+          updateDict(storageOf('localStorage'), change);
+      if (result === '' && saved) {
+        frame.close();
+      } else {
+        frame.say(result === 'full' ?
+          'That list is full.' : 'Could not save this.');
+      }
+    };
+    const keep = frame.button(
+        'Keep', remember(dict => keepPick(dict, typed, tag, Date.now())));
+    const stop = frame.button(
+        'Stop asking', remember(dict => ignoreTag(dict, tag, Date.now())));
+    const swap = name => () => runFix(frame, postId, tag, name);
+    if (candidates.length === 1) {
+      frame.show(
+          'ask', ['Did you mean ', makeTagName(candidates[0]), '?'],
+          [frame.button('Swap', swap(candidates[0]), true), keep, stop]);
+      return frame.card;
+    }
+    const chips = candidates.map(name => {
+      const chip = frame.button(name, swap(name));
+      chip.className = 'mtf-chip';
+      // A chip swaps at once, as Swap does.
+      chip.setAttribute('aria-label', `Swap for ${name}`);
+      chip.title = `Swap for ${name}`;
+      return chip;
+    });
+    frame.show('ask', ['Did you mean one of these? ', ...chips], [keep, stop]);
+    return frame.card;
+  }
+
+  /**
    * @param {!Suspect} suspect
    * @param {number} postId The post the tag was added to.
    * @return {!HTMLElement} The card that asks whether the tag is a typo,
@@ -2701,9 +3177,9 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * Opens the typo list: the typo pairs, the watch pairs and the
-   * ignored tags, each with a way to remove an entry, the pairs with a
-   * way to add one, and Export / Import.
+   * Opens the typo list: the typo pairs, the watch pairs, the ignored
+   * tags and the kept autocomplete picks, each with a way to remove an
+   * entry, the pairs with a way to add one, and Export / Import.
    */
   function openDictWindow() {
     if (dictWindow) {
@@ -2989,6 +3465,16 @@ dialog.mtf-dialog::backdrop {
             name => ({name, content: [makeTagName(name)]})),
         unignoreTag);
 
+    const pickSection = makeSection(
+        'Kept picks',
+        'Typing the first and taking the second from the autocomplete ' +
+            'is not asked about.',
+        dict => Object.keys(dict.picks).map(key => {
+          const {typed, chosen} = readPickKey(key);
+          return {name: key, content: pairContent(typed, chosen)};
+        }),
+        removePick);
+
     const data = makeElement('textarea', {
       'class': 'mtf-data',
       'aria-label': 'Exported lists',
@@ -3061,7 +3547,7 @@ dialog.mtf-dialog::backdrop {
 
     body.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        dataSection);
+        pickSection.section, dataSection);
     render();
 
     // Keys typed in the window are the window's: Danbooru's shortcuts
@@ -3115,6 +3601,7 @@ dialog.mtf-dialog::backdrop {
     injectStyles();
     document.addEventListener('submit', onSubmit, true);
     document.addEventListener('click', onClick, true);
+    document.addEventListener('keydown', onKeydown, true);
     try {
       addListLinks();
     } catch (error) {
@@ -3142,12 +3629,14 @@ dialog.mtf-dialog::backdrop {
       addTypo,
       addedTags,
       addWatch,
+      blindPick,
       checkedTag,
       countsPath,
       editDistance,
       emptyDict,
       explicitNames,
       exportText,
+      findPicked,
       findSuspects,
       findWatched,
       fixProblem,
@@ -3155,6 +3644,9 @@ dialog.mtf-dialog::backdrop {
       ignoreTag,
       importText,
       isTagName,
+      keepPick,
+      largeTagsIn,
+      largeTagsPath,
       loadDict,
       makePending,
       mergeDicts,
@@ -3162,10 +3654,13 @@ dialog.mtf-dialog::backdrop {
       nearbyPath,
       normalizeTagName,
       noteUses,
+      openPicks,
+      pickKey,
       pickSuggestions,
       postCountIn,
       postIdOfPath,
       readExport,
+      removePick,
       removeTypo,
       removeWatch,
       replaceTypos,
@@ -3178,6 +3673,7 @@ dialog.mtf-dialog::backdrop {
       splitTags,
       suggestionsPath,
       tagCheckPath,
+      typedToCheck,
       typoPairProblem,
       unignoreTag,
       updateDict,
