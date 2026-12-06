@@ -1405,3 +1405,332 @@ describe('autocomplete picks', () => {
     assert.equal(questions[0].typed, 'kog');
   });
 });
+
+describe('sync merge', () => {
+  /** @return {!Object} The dictionary as plain data. */
+  const plain = dict => JSON.parse(JSON.stringify(dict));
+  /**
+   * @param {!Object} dict
+   * @return {!Object} The dictionary as storage gives it back.
+   */
+  const stored = dict => mtf.sanitizeDict(plain(dict));
+  const pair = (to, at, more = {}) =>
+    ({to, addedAt: at, uses: 0, lastUsedAt: 0, at, ...more});
+
+  test('each entry comes from the side where it changed last', () => {
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    here.typos.a = pair('b', 10);
+    there.typos.a = pair('c', 20);
+    here.typos.d = pair('e', 30);
+    there.typos.d = pair('f', 20);
+    // Only on one side.
+    here.watches.g = {to: 'h', addedAt: 5, at: 5};
+    there.ignored.i = 6;
+    there.picks['j k'] = 7;
+    // A removal newer than the entry, and an entry newer than the removal.
+    here.ignored.l = 8;
+    there.removed.ignored.l = 9;
+    here.removed.picks['m n'] = 10;
+    there.picks['m n'] = 11;
+    for (const [a, b] of [[here, there], [there, here]]) {
+      assert.deepEqual(plain(mtf.mergeSync(a, b)), {
+        version: 1,
+        typos: {a: pair('c', 20), d: pair('e', 30)},
+        watches: {g: {to: 'h', addedAt: 5, at: 5}},
+        ignored: {i: 6},
+        picks: {'j k': 7, 'm n': 11},
+        removed: {typos: {}, watches: {}, ignored: {l: 9}, picks: {}},
+      });
+    }
+    // Neither side is changed.
+    assert.deepEqual(Object.keys(here.typos), ['a', 'd']);
+    assert.equal(here.typos.a.to, 'b');
+  });
+
+  test('a change at the same moment falls the same way on both sides',
+      () => {
+        const here = mtf.emptyDict();
+        const there = mtf.emptyDict();
+        here.typos.a = pair('b', 10);
+        there.typos.a = pair('c', 10);
+        here.ignored.d = 5;
+        there.removed.ignored.d = 5;
+        const one = plain(mtf.mergeSync(here, there));
+        assert.deepEqual(one, plain(mtf.mergeSync(there, here)));
+        assert.equal(one.typos.a.to, 'c');
+        // A removal wins over an entry of the same moment.
+        assert.deepEqual(one.ignored, {});
+        assert.deepEqual(one.removed.ignored, {d: 5});
+      });
+
+  test('uses are the larger count of the same pair', () => {
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    here.typos.a = pair('b', 10, {uses: 5, lastUsedAt: 50});
+    there.typos.a = pair('b', 10, {uses: 3, lastUsedAt: 60});
+    // Another pair for the same typo starts its own count.
+    here.typos.c = pair('d', 10, {uses: 9, lastUsedAt: 90});
+    there.typos.c = pair('e', 20, {uses: 1, lastUsedAt: 25});
+    for (const [a, b] of [[here, there], [there, here]]) {
+      const merged = mtf.mergeSync(a, b);
+      assert.deepEqual({...merged.typos.a},
+          pair('b', 10, {uses: 5, lastUsedAt: 60}));
+      assert.deepEqual({...merged.typos.c},
+          pair('e', 20, {uses: 1, lastUsedAt: 25}));
+    }
+  });
+
+  test('a typo is neither watched nor ignored', () => {
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    // The typo pair is the newest: the others go.
+    here.typos.a = pair('b', 30);
+    there.watches.a = {to: 'c', addedAt: 20, at: 20};
+    there.ignored.a = 10;
+    // The tag was watched later: the typo pair goes.
+    here.typos.d = pair('e', 10);
+    there.watches.d = {to: 'f', addedAt: 20, at: 20};
+    there.ignored.d = 15;
+    // Ignored later.
+    here.typos.g = pair('h', 10);
+    there.ignored.g = 40;
+    // At the same moment the typo pair stays.
+    here.typos.i = pair('j', 50);
+    there.ignored.i = 50;
+    for (const [a, b] of [[here, there], [there, here]]) {
+      const merged = plain(mtf.mergeSync(a, b));
+      assert.deepEqual(Object.keys(merged.typos).sort(), ['a', 'i']);
+      assert.deepEqual(merged.watches,
+          {d: {to: 'f', addedAt: 20, at: 20}});
+      assert.deepEqual(merged.ignored, {d: 15, g: 40});
+      // Each fix is a removal at the time of what won.
+      assert.deepEqual(merged.removed, {
+        typos: {d: 20, g: 40},
+        watches: {a: 30},
+        ignored: {a: 30, i: 50},
+        picks: {},
+      });
+    }
+  });
+
+  test('typo pairs that go round are cut at the oldest', () => {
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    here.typos.a = pair('b', 10);
+    there.typos.b = pair('c', 30);
+    there.typos.c = pair('a', 20);
+    // A chain longer than MAX_CHAIN.
+    const names = ['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6'];
+    names.slice(0, -1).forEach((name, index) => {
+      (index % 2 ? here : there).typos[name] =
+          pair(names[index + 1], 100 + index);
+    });
+    for (const [a, b] of [[here, there], [there, here]]) {
+      const merged = mtf.mergeSync(a, b);
+      assert.deepEqual(Object.keys(merged.typos).sort(),
+          ['b', 'c', 'n1', 'n2', 'n3', 'n4', 'n5']);
+      assert.deepEqual(plain(merged.removed.typos), {a: 30, n0: 105});
+      for (const typo of Object.keys(merged.typos)) {
+        assert.notEqual(mtf.resolveTypo(typo, merged.typos), null, typo);
+      }
+    }
+  });
+
+  test('each list keeps its newest entries', () => {
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    for (let n = 0; n < mtf.MAX_ENTRIES; n++) {
+      here.ignored[`h${n}`] = 2 * n + 1;
+      there.ignored[`t${n}`] = 2 * n;
+    }
+    for (let n = 0; n < mtf.MAX_REMOVED; n++) {
+      here.removed.picks[`a h${n}`] = 2 * n + 1;
+      there.removed.picks[`a t${n}`] = 2 * n;
+    }
+    const merged = mtf.mergeSync(here, there);
+    assert.equal(Object.keys(merged.ignored).length, mtf.MAX_ENTRIES);
+    assert.equal(merged.ignored[`h${mtf.MAX_ENTRIES - 1}`] > 0, true);
+    assert.equal(Object.hasOwn(merged.ignored, 'h0'), false);
+    assert.equal(Object.hasOwn(merged.ignored, 't999'), false);
+    assert.equal(Object.hasOwn(merged.ignored, 't1000'), true);
+    assert.equal(Object.keys(merged.removed.picks).length, mtf.MAX_REMOVED);
+    assert.deepEqual(
+        plain(merged), plain(mtf.mergeSync(there, here)));
+  });
+
+  test('at the limit, entries of the same time are kept by name', () => {
+    // The same entries, stored in another order on each side.
+    const here = mtf.emptyDict();
+    const there = mtf.emptyDict();
+    const names = [];
+    for (let n = 0; n <= mtf.MAX_ENTRIES; n++) {
+      names.push(`tag_${String(n).padStart(4, '0')}`);
+    }
+    for (const name of names) {
+      here.ignored[name] = 5;
+    }
+    for (const name of [...names].reverse()) {
+      there.ignored[name] = 5;
+    }
+    for (const [a, b] of [[here, there], [there, here]]) {
+      const kept = Object.keys(mtf.mergeSync(a, b).ignored);
+      assert.equal(kept.length, mtf.MAX_ENTRIES);
+      assert.equal(kept.includes(names.at(-1)), false);
+    }
+  });
+
+  test('a time far ahead of the clock is set back', () => {
+    const now = 1000 * mtf.CLOCK_SLACK_MS;
+    const near = now + mtf.CLOCK_SLACK_MS;
+    const far = near + 1;
+    const dict = mtf.emptyDict();
+    dict.typos.a = pair('b', far, {lastUsedAt: far});
+    dict.typos.c = pair('d', near, {lastUsedAt: near});
+    dict.watches.e = {to: 'f', addedAt: far, at: far};
+    dict.ignored.g = far;
+    dict.picks['h i'] = near;
+    dict.removed.typos.j = far;
+    mtf.clampTimes(dict, now);
+    assert.deepEqual(plain(dict), {
+      version: 1,
+      typos: {a: pair('b', now, {lastUsedAt: now}),
+        c: pair('d', near, {lastUsedAt: near})},
+      watches: {e: {to: 'f', addedAt: now, at: now}},
+      ignored: {g: now},
+      picks: {'h i': near},
+      removed: {typos: {j: now}, watches: {}, ignored: {}, picks: {}},
+    });
+  });
+
+  /**
+   * @param {number} seed
+   * @return {function(): number} Numbers in [0, 1), the same for a seed.
+   */
+  function random(seed) {
+    let state = seed >>> 0;
+    return () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 2 ** 32;
+    };
+  }
+
+  /**
+   * @param {!Object} dict
+   * @return {!Array<string>} What breaks the rules a dictionary keeps.
+   */
+  function brokenRules(dict) {
+    const broken = [];
+    for (const typo of Object.keys(dict.typos)) {
+      if (Object.hasOwn(dict.watches, typo) ||
+          Object.hasOwn(dict.ignored, typo)) {
+        broken.push(`typo ${typo} also watched or ignored`);
+      }
+      if (mtf.resolveTypo(typo, dict.typos) === null) {
+        broken.push(`typo ${typo} goes round`);
+      }
+    }
+    for (const part of ['typos', 'watches', 'ignored', 'picks']) {
+      for (const key of Object.keys(dict.removed[part])) {
+        if (Object.hasOwn(dict[part], key)) {
+          broken.push(`${part} ${key} both there and removed`);
+        }
+      }
+    }
+    return broken;
+  }
+
+  /**
+   * Plays a random history on three browsers and one synced file:
+   * changes made through the script's own functions, at times that go
+   * up and sometimes stay, and syncs now and then. Then every browser
+   * syncs twice.
+   *
+   * @param {number} seed
+   * @return {{devices: !Array<!Object>, file: !Object, states:
+   *     !Array<!Object>}} Where they ended, and states met on the way.
+   */
+  function playHistory(seed) {
+    const next = random(seed);
+    const pick = list => list[Math.floor(next() * list.length)];
+    const tags = ['a', 'b', 'c', 'd', 'e'];
+    const devices = [mtf.emptyDict(), mtf.emptyDict(), mtf.emptyDict()];
+    let file = mtf.emptyDict();
+    const states = [];
+    let clock = 100;
+    const sync = index => {
+      const merged = stored(mtf.mergeSync(devices[index], file));
+      devices[index] = merged;
+      file = stored(merged);
+    };
+    for (let step = 0; step < 60; step++) {
+      clock += next() < 0.2 ? 0 : 1 + Math.floor(next() * 3);
+      const index = Math.floor(next() * devices.length);
+      const dict = devices[index];
+      const roll = next();
+      if (roll < 0.25) {
+        sync(index);
+        continue;
+      }
+      if (roll < 0.4) {
+        mtf.addTypo(dict, pick(tags), pick(tags), clock, 0);
+      } else if (roll < 0.5) {
+        mtf.addWatch(dict, pick(tags), pick(tags), clock);
+      } else if (roll < 0.58) {
+        mtf.ignoreTag(dict, pick(tags), clock);
+      } else if (roll < 0.64) {
+        mtf.keepPick(dict, pick(tags), pick(tags), clock);
+      } else if (roll < 0.72) {
+        mtf.noteUses(dict, [pick(tags)], clock);
+      } else {
+        const part = pick(['typos', 'watches', 'ignored', 'picks']);
+        const keys = Object.keys(dict[part]);
+        if (keys.length > 0) {
+          const remove = {
+            typos: mtf.removeTypo, watches: mtf.removeWatch,
+            ignored: mtf.unignoreTag, picks: mtf.removePick,
+          }[part];
+          remove(dict, pick(keys), clock);
+        }
+      }
+      devices[index] = stored(dict);
+      states.push(stored(devices[index]));
+    }
+    for (let round = 0; round < 2; round++) {
+      devices.forEach((_, index) => sync(index));
+    }
+    return {devices, file, states};
+  }
+
+  test('browsers that sync end up with the same lists', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const {devices, file} = playHistory(seed);
+      for (const dict of devices) {
+        assert.deepEqual(plain(dict), plain(file), `seed ${seed}`);
+      }
+      assert.deepEqual(brokenRules(file), [], `seed ${seed}`);
+    }
+  });
+
+  test('a merge is the same either way round, and takes in its sides',
+      () => {
+        for (let seed = 1; seed <= 100; seed++) {
+          const {states} = playHistory(seed);
+          const next = random(seed * 7919);
+          for (let n = 0; n < 10; n++) {
+            const a = states[Math.floor(next() * states.length)];
+            const b = states[Math.floor(next() * states.length)];
+            const merged = mtf.mergeSync(a, b);
+            const label = `seed ${seed}, pair ${n}`;
+            assert.deepEqual(
+                plain(merged), plain(mtf.mergeSync(b, a)), label);
+            assert.deepEqual(brokenRules(merged), [], label);
+            // Merging again with either side changes nothing.
+            for (const side of [a, b, merged]) {
+              assert.deepEqual(
+                  plain(mtf.mergeSync(merged, side)), plain(merged), label);
+            }
+          }
+        }
+      });
+});

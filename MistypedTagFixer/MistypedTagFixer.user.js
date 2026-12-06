@@ -48,6 +48,12 @@
    */
   const REMOVED_KEEP_MS = 365 * 24 * 60 * 60 * 1000;
 
+  /**
+   * @const {number} How far ahead of this browser's clock a time from
+   * another browser may be before it is taken as wrong.
+   */
+  const CLOCK_SLACK_MS = 24 * 60 * 60 * 1000;
+
   /** @const {number} Danbooru's TagNameValidator::MAX_TAG_LENGTH. */
   const MAX_TAG_LENGTH = 170;
 
@@ -1318,32 +1324,206 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * Sets back the times that lie ahead of the clock. A time is only
-   * ever a moment something happened, and what is newer wins when lists
-   * are merged: a time from a file must not win for good.
+   * Sets back the times that lie well ahead of the clock (more than
+   * CLOCK_SLACK_MS). Of two versions of an entry a sync keeps the newer,
+   * so a time far ahead would win for good; a browser whose clock is a
+   * little ahead is left alone, or two browsers would set each other's
+   * times back and write in turn.
    *
    * @param {!Dict} dict Changed in place.
    * @param {number} now
    */
   function clampTimes(dict, now) {
+    const latest = now + CLOCK_SLACK_MS;
+    const clamp = time => time > latest ? now : time;
     for (const entry of Object.values(dict.typos)) {
-      entry.addedAt = Math.min(entry.addedAt, now);
-      entry.lastUsedAt = Math.min(entry.lastUsedAt, now);
-      entry.at = Math.min(entry.at, now);
+      entry.addedAt = clamp(entry.addedAt);
+      entry.lastUsedAt = clamp(entry.lastUsedAt);
+      entry.at = clamp(entry.at);
     }
     for (const entry of Object.values(dict.watches)) {
-      entry.addedAt = Math.min(entry.addedAt, now);
-      entry.at = Math.min(entry.at, now);
+      entry.addedAt = clamp(entry.addedAt);
+      entry.at = clamp(entry.at);
     }
     const timesOnly =
         [dict.ignored, dict.picks, ...Object.values(dict.removed)];
     for (const part of timesOnly) {
-      for (const [key, addedAt] of Object.entries(part)) {
-        part[key] = Math.min(addedAt, now);
+      for (const [key, time] of Object.entries(part)) {
+        part[key] = clamp(time);
       }
     }
   }
 
+  /**
+   * @param {!Dict} dict
+   * @param {string} part One of PARTS.
+   * @param {string} key
+   * @return {?{at: number, removed: boolean, content: string}} The
+   *     entry's version in the dictionary: when it last changed, whether
+   *     that was a removal, and what it holds, as text to compare; null
+   *     when the dictionary knows nothing of it.
+   */
+  function versionOf(dict, part, key) {
+    if (Object.hasOwn(dict[part], key)) {
+      const value = dict[part][key];
+      return typeof value === 'number' ?
+        {at: value, removed: false, content: ''} :
+        {at: value.at, removed: false,
+          content: JSON.stringify([value.to, value.addedAt])};
+    }
+    if (Object.hasOwn(dict.removed[part], key)) {
+      return {at: dict.removed[part][key], removed: true, content: ''};
+    }
+    return null;
+  }
+
+  /**
+   * @param {{at: number, removed: boolean, content: string}} a
+   * @param {{at: number, removed: boolean, content: string}} b
+   * @return {boolean} Whether `a` wins over `b`: it changed later; at the
+   *     same moment a removal wins, then the larger content. The same
+   *     answer on every browser, whichever is `a`.
+   */
+  function isNewer(a, b) {
+    if (a.at !== b.at) {
+      return a.at > b.at;
+    }
+    if (a.removed !== b.removed) {
+      return a.removed;
+    }
+    return a.content > b.content;
+  }
+
+  /**
+   * Puts two browsers' lists together, as a sync does. Each entry is
+   * taken whole from the side where it changed last, a removal
+   * included; a typo pair's uses are the larger count where both sides
+   * hold the same pair. Then what cannot stand together is set right
+   * (tidyMerged). The result is the same whichever side is `here`.
+   *
+   * @param {!Dict} here
+   * @param {!Dict} there
+   * @return {!Dict} The lists put together; `here` and `there` are left
+   *     as they are.
+   */
+  function mergeSync(here, there) {
+    const merged = emptyDict();
+    for (const part of PARTS) {
+      const keys = new Set();
+      for (const side of [here, there]) {
+        for (const key of Object.keys(side[part])) {
+          keys.add(key);
+        }
+        for (const key of Object.keys(side.removed[part])) {
+          keys.add(key);
+        }
+      }
+      for (const key of keys) {
+        const mine = versionOf(here, part, key);
+        const theirs = versionOf(there, part, key);
+        const fromThere = !mine || (theirs && isNewer(theirs, mine));
+        const side = fromThere ? there : here;
+        const won = fromThere ? theirs : mine;
+        if (won.removed) {
+          merged.removed[part][key] = won.at;
+          continue;
+        }
+        const value = side[part][key];
+        if (typeof value === 'number') {
+          merged[part][key] = value;
+          continue;
+        }
+        const copy = {...value};
+        const other = fromThere ? here : there;
+        const same = Object.hasOwn(other[part], key) &&
+            (fromThere ? mine : theirs).content === won.content;
+        if (part === 'typos' && same) {
+          copy.uses = Math.max(copy.uses, other.typos[key].uses);
+          copy.lastUsedAt =
+              Math.max(copy.lastUsedAt, other.typos[key].lastUsedAt);
+        }
+        merged[part][key] = copy;
+      }
+    }
+    tidyMerged(merged);
+    return merged;
+  }
+
+  /**
+   * Sets right what two browsers' lists can hold together but one alone
+   * never does. Each fix is a removal at the time of the change that
+   * wins, so that every browser makes the same fix and passes it on.
+   *   - A typo is replaced before it reaches a post, so it is neither
+   *     watched nor ignored (addTypo): of the typo pair and the tag's
+   *     other entries, the one changed last stays.
+   *   - Typo pairs that go round, or chains longer than MAX_CHAIN, are
+   *     cut at their oldest pair.
+   *   - Each list keeps its newest MAX_ENTRIES entries and MAX_REMOVED
+   *     removals.
+   *
+   * @param {!Dict} dict Changed in place.
+   */
+  function tidyMerged(dict) {
+    const atOf = (part, key) =>
+      part === 'typos' || part === 'watches' ?
+        dict[part][key].at : dict[part][key];
+    for (const typo of Object.keys(dict.typos)) {
+      const others = ['watches', 'ignored']
+          .filter(part => Object.hasOwn(dict[part], typo));
+      if (others.length === 0) {
+        continue;
+      }
+      const typoAt = dict.typos[typo].at;
+      const latest = Math.max(...others.map(part => atOf(part, typo)));
+      if (typoAt >= latest) {
+        for (const part of others) {
+          removeEntry(dict, part, typo, typoAt);
+        }
+      } else {
+        removeEntry(dict, 'typos', typo, latest);
+      }
+    }
+    for (;;) {
+      const broken = Object.keys(dict.typos).sort()
+          .find(typo => resolveTypo(typo, dict.typos) === null);
+      if (broken === undefined) {
+        break;
+      }
+      const chain = [];
+      for (let typo = broken;
+        Object.hasOwn(dict.typos, typo) && !chain.includes(typo) &&
+            chain.length <= MAX_CHAIN;
+        typo = dict.typos[typo].to) {
+        chain.push(typo);
+      }
+      const latest = Math.max(...chain.map(typo => dict.typos[typo].at));
+      const oldest = chain.reduce((a, b) =>
+        dict.typos[b].at < dict.typos[a].at ||
+            (dict.typos[b].at === dict.typos[a].at && b < a) ? b : a);
+      removeEntry(dict, 'typos', oldest, latest);
+    }
+    for (const part of PARTS) {
+      keepNewest(dict[part], key => atOf(part, key), MAX_ENTRIES);
+      keepNewest(
+          dict.removed[part], key => dict.removed[part][key], MAX_REMOVED);
+    }
+  }
+
+  /**
+   * @param {!Object} map Changed in place.
+   * @param {function(string): number} atOf When an entry last changed.
+   * @param {number} limit How many to keep: the newest, then by key.
+   */
+  function keepNewest(map, atOf, limit) {
+    const keys = Object.keys(map);
+    if (keys.length <= limit) {
+      return;
+    }
+    keys.sort((a, b) => atOf(b) - atOf(a) || (a < b ? -1 : 1));
+    for (const key of keys.slice(limit)) {
+      delete map[key];
+    }
+  }
 
   /**
    * @param {*} rows Tags as Danbooru answers a tag search.
@@ -3524,6 +3704,7 @@ dialog.mtf-dialog::backdrop {
   // functions and stop.
   if (typeof document === 'undefined') {
     module.exports = {
+      CLOCK_SLACK_MS,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
       MAX_ENTRIES,
@@ -3555,6 +3736,7 @@ dialog.mtf-dialog::backdrop {
       largeTagsPath,
       loadDict,
       makePending,
+      mergeSync,
       nearbyPath,
       normalizeTagName,
       noteUses,
@@ -3577,6 +3759,7 @@ dialog.mtf-dialog::backdrop {
       suggestionsPath,
       tagCheckPath,
       typedToCheck,
+      tidyMerged,
       typoPairProblem,
       unignoreTag,
       updateDict,
