@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.2.0
+// @version      0.3.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -43,6 +43,24 @@
    */
   const PENDING_KEY = 'mtf:pending';
 
+  /** @const {number} How long after its submit an edit's note counts. */
+  const EDIT_WINDOW_MS = 10 * 60 * 1000;
+
+  /** @const {number} The same for an upload's note. */
+  const UPLOAD_WINDOW_MS = 2 * 60 * 1000;
+
+  /** @const {number} Most cards on the screen; the rest wait their turn. */
+  const MAX_CARDS = 3;
+
+  /** @const {number} Most similar tags a card names. */
+  const MAX_SUGGESTIONS = 3;
+
+  /** @const {number} */
+  const REQUEST_TIMEOUT_MS = 8000;
+
+  /** @const {number} Danbooru's category number of general tags. */
+  const GENERAL_CATEGORY = 0;
+
   /** @const {string} */
   const STYLE_ELEMENT_ID = 'mtf-style';
 
@@ -65,10 +83,134 @@
    */
   const QUICK_EDIT_SUBMIT_SELECTOR = '#quick-edit-form input[type="submit"]';
 
-  /** @const {string} All CSS of the script. The cards come in Phase 3. */
+  // posts/show.html.erb, posts_helper.rb (image_container_data_attributes),
+  // categorized_tag_list_entry_component.html.erb and
+  // notice_component.html.erb.
+
+  /** @const {string} The post on a post's page: its id, tags, uploader. */
+  const POST_SELECTOR = '.image-container[data-id]';
+
+  /** @const {string} A tag in the post's tag list: its name and category. */
+  const TAG_ENTRY_SELECTOR = '#tag-list li[data-tag-name]';
+
+  /** @const {string} A tag list entry's post count; the number is its title. */
+  const POST_COUNT_SELECTOR = '.post-count';
+
+  /** @const {string} The words of Danbooru's notice at the top of the page. */
+  const NOTICE_SELECTOR = '#notice .prose';
+
+  /**
+   * @const {string} All CSS of the script. Colours are Danbooru's theme
+   * variables (040_colors.scss at 3315bd4), so every theme works.
+   */
   const GLOBAL_CSS = `
 .mtf-toasts {
-  --mtf-gap: 0.5rem;
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  /* Under Danbooru's autocomplete menu and dialogs (999, 1000). */
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: 22rem;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  pointer-events: none;
+}
+
+.mtf-card {
+  pointer-events: auto;
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--card-background-color);
+  color: var(--text-color);
+  box-shadow: var(--shadow-lg);
+}
+
+.mtf-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.mtf-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mtf-tag {
+  font-weight: bold;
+}
+
+.mtf-muted {
+  /* Danbooru's muted grey alone reads 3:1 on the light theme's white. */
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+}
+
+.mtf-card button.mtf-close,
+.mtf-card button.mtf-close:hover,
+.mtf-card button.mtf-close:active {
+  flex: none;
+  margin: -0.25rem -0.5rem 0 0;
+  border: 0;
+  padding: 0.25rem 0.5rem;
+  background: none;
+  box-shadow: none;
+  color: var(--muted-text-color);
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.mtf-card button.mtf-close:hover {
+  color: var(--text-color);
+}
+
+.mtf-card-body {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.mtf-chip {
+  display: inline-block;
+  margin: 0.125rem 0.25rem 0.125rem 0;
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.25rem;
+  padding: 0 0.375rem;
+  overflow-wrap: anywhere;
+}
+
+.mtf-note {
+  margin-bottom: 0.5rem;
+  color: var(--error-color);
+}
+
+.mtf-note:empty {
+  display: none;
+}
+
+.mtf-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+@media (max-width: 660px) {
+  .mtf-toasts {
+    right: 0.5rem;
+    bottom: 0.5rem;
+    left: 0.5rem;
+    width: auto;
+    max-width: none;
+  }
+
+  .mtf-card button,
+  .mtf-card button.mtf-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 `;
 
@@ -891,6 +1033,420 @@
     }
   }
 
+  // --- DETECTION ---
+
+  /**
+   * Rebuilds a submit's note from what sessionStorage holds.
+   *
+   * @param {*} raw
+   * @return {?Pending} Null for anything that is no note.
+   */
+  function sanitizePending(raw) {
+    if (!isRecord(raw) || !Number.isSafeInteger(raw.at)) {
+      return null;
+    }
+    const strings = value => Array.isArray(value) ?
+      value.filter(item => typeof item === 'string') : [];
+    const explicit = strings(raw.explicit);
+    if (raw.kind === 'upload') {
+      return {kind: 'upload', explicit, at: raw.at};
+    }
+    if (raw.kind === 'edit' &&
+        Number.isSafeInteger(raw.postId) && raw.postId > 0) {
+      return {
+        kind: 'edit',
+        postId: raw.postId,
+        oldTags: strings(raw.oldTags),
+        explicit,
+        at: raw.at,
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Reads the last submit's note and removes it, so that a reload does
+   * not ask again.
+   *
+   * @param {?Storage} storage
+   * @return {?Pending}
+   */
+  function takePending(storage) {
+    try {
+      const text = storage.getItem(PENDING_KEY);
+      storage.removeItem(PENDING_KEY);
+      return sanitizePending(text ? JSON.parse(text) : null);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * A post's page, as far as detection reads it: the post's id and tags,
+   * who uploaded it, who is logged in (null when no one) and the words
+   * of Danbooru's notice.
+   *
+   * @typedef {{
+   *   postId: number,
+   *   tags: !Array<string>,
+   *   uploaderId: ?number,
+   *   userId: ?number,
+   *   notice: string,
+   * }}
+   */
+  let PostPage;
+
+  /**
+   * The tags the last submit added to the post this page shows.
+   *   - An edit: the post's tags that were not there before, when the
+   *     note is this post's and at most EDIT_WINDOW_MS old.
+   *   - An upload: all its tags, when the note is at most
+   *     UPLOAD_WINDOW_MS old and the post is the user's own upload. An
+   *     upload of a file that is already posted lands on that post with
+   *     "Duplicate of post #…" (PostsController#create); its tags are
+   *     not this upload's.
+   * Tags written with a category prefix are left out either way.
+   *
+   * @param {?Pending} pending
+   * @param {!PostPage} page
+   * @param {number} now
+   * @return {!Array<string>}
+   */
+  function addedTags(pending, page, now) {
+    if (!pending) {
+      return [];
+    }
+    const age = now - pending.at;
+    const skipped = new Set(pending.explicit);
+    if (pending.kind === 'edit') {
+      if (pending.postId !== page.postId ||
+          age < 0 || age > EDIT_WINDOW_MS) {
+        return [];
+      }
+      for (const tag of pending.oldTags) {
+        skipped.add(tag);
+      }
+    } else if (age < 0 || age > UPLOAD_WINDOW_MS ||
+        page.userId === null || page.uploaderId !== page.userId ||
+        page.notice.startsWith('Duplicate of post #')) {
+      return [];
+    }
+    return page.tags.filter(tag => !skipped.has(tag));
+  }
+
+  /**
+   * A tag that may be a typo: added in the last submit, general, and on
+   * few posts.
+   *
+   * @typedef {{tag: string, postCount: number}}
+   */
+  let Suspect;
+
+  /**
+   * Picks the added tags to ask about: general tags on at most
+   * LOW_COUNT_MAX posts (a tag the submit created has 1) that the user
+   * has not said to stop asking about.
+   *
+   * @param {!Array<string>} added
+   * @param {function(string): ?{category: number, postCount: number}}
+   *     infoOf A tag's category and post count; null when unknown.
+   * @param {!Dict} dict
+   * @return {!Array<!Suspect>}
+   */
+  function findSuspects(added, infoOf, dict) {
+    const suspects = [];
+    for (const tag of new Set(added)) {
+      const info = infoOf(tag);
+      if (info && info.category === GENERAL_CATEGORY &&
+          info.postCount <= LOW_COUNT_MAX && isTagName(tag) &&
+          !Object.hasOwn(dict.ignored, tag)) {
+        suspects.push({tag, postCount: info.postCount});
+      }
+    }
+    return suspects;
+  }
+
+  /**
+   * @param {string} tag
+   * @return {string} The request for the tags whose names are close to
+   *     `tag`, the closest first (Tag.search's fuzzy_name_matches:
+   *     trigrams and edit distance).
+   */
+  function suggestionsPath(tag) {
+    const params = new URLSearchParams({
+      'search[fuzzy_name_matches]': tag,
+      'search[order]': 'similarity',
+      'search[hide_empty]': 'true',
+      'only': 'name,post_count,is_deprecated',
+      'limit': '10',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * @param {*} rows The answer to suggestionsPath's request.
+   * @param {string} tag
+   * @return {!Array<string>} The first MAX_SUGGESTIONS tags that could
+   *     have been meant: not the tag itself, not deprecated, and on
+   *     more than LOW_COUNT_MAX posts (another typo is no suggestion).
+   */
+  function pickSuggestions(rows, tag) {
+    const names = [];
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (isRecord(row) && isTagName(row.name) && row.name !== tag &&
+          row.post_count > LOW_COUNT_MAX && row.is_deprecated !== true &&
+          !names.includes(row.name)) {
+        names.push(row.name);
+      }
+    }
+    return names.slice(0, MAX_SUGGESTIONS);
+  }
+
+  /**
+   * @param {number} postCount
+   * @return {string} A suspect's post count in words.
+   */
+  function countText(postCount) {
+    return postCount === 1 ? 'new tag (1 post)' : `${postCount} posts`;
+  }
+
+  /**
+   * @param {string|undefined} value
+   * @return {?number} A record's id from an attribute; null when it is
+   *     none.
+   */
+  function idOf(value) {
+    const id = Number(value);
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  /** @return {?PostPage} Null when this is no post's page. */
+  function readPostPage() {
+    const post = document.querySelector(POST_SELECTOR);
+    const postId = post ? idOf(post.dataset.id) : null;
+    if (postId === null) {
+      return null;
+    }
+    const notice = document.querySelector(NOTICE_SELECTOR);
+    return {
+      postId,
+      tags: splitTags(post.dataset.tags),
+      uploaderId: idOf(post.dataset.uploaderId),
+      userId: idOf(document.body.dataset.currentUserId),
+      notice: notice ? notice.textContent.trim() : '',
+    };
+  }
+
+  /**
+   * @return {!Map<string, {category: number, postCount: number}>} The
+   *     category and post count of each tag in the page's tag list.
+   */
+  function readTagList() {
+    const tags = new Map();
+    for (const entry of document.querySelectorAll(TAG_ENTRY_SELECTOR)) {
+      const name = entry.dataset.tagName;
+      const category =
+          /(?:^|\s)tag-type-(\d+)(?:\s|$)/.exec(entry.className);
+      const count = entry.querySelector(POST_COUNT_SELECTOR);
+      const title = count ? count.getAttribute('title') ?? '' : '';
+      if (name && category && /^\d+$/.test(title) && !tags.has(name)) {
+        tags.set(name, {
+          category: Number(category[1]),
+          postCount: Number(title),
+        });
+      }
+    }
+    return tags;
+  }
+
+  /**
+   * On a post's page: asks about the tags the last submit added. The
+   * note is taken on every page, so one that is not used here is gone.
+   */
+  function detectOnLoad() {
+    const pending = takePending(storageOf('sessionStorage'));
+    const page = pending ? readPostPage() : null;
+    if (!page) {
+      return;
+    }
+    const added = addedTags(pending, page, Date.now());
+    if (added.length === 0) {
+      return;
+    }
+    const tags = readTagList();
+    if (tags.size === 0) {
+      console.warn('[MTF] the post\'s tag list was not found');
+      return;
+    }
+    askAbout(added, tag => tags.get(tag) ?? null);
+  }
+
+  // --- CARDS ---
+
+  /**
+   * Makes an element. Text goes in as text, never as HTML: tag names
+   * come from the page and from Danbooru's answers.
+   *
+   * @param {string} tagName
+   * @param {!Object<string, string>=} attributes `text` is the
+   *     element's text; every other key is an attribute.
+   * @param {!Array<!Node|string>=} children
+   * @return {!HTMLElement}
+   */
+  function makeElement(tagName, attributes = {}, children = []) {
+    const element = document.createElement(tagName);
+    for (const [name, value] of Object.entries(attributes)) {
+      if (name === 'text') {
+        element.textContent = value;
+      } else {
+        element.setAttribute(name, value);
+      }
+    }
+    element.append(...children);
+    return element;
+  }
+
+  /** @type {?HTMLElement} The box the cards stack in, while there is one. */
+  let toasts = null;
+
+  /** @const {!Array<!Suspect>} The suspects whose cards are not shown yet. */
+  const waiting = [];
+
+  /**
+   * Asks about the tags a submit added: a card for each that may be a
+   * typo. The one way in for detection, wherever the tags come from.
+   *
+   * @param {!Array<string>} added
+   * @param {function(string): ?{category: number, postCount: number}}
+   *     infoOf
+   */
+  function askAbout(added, infoOf) {
+    const dict = loadDict(storageOf('localStorage'));
+    waiting.push(...findSuspects(added, infoOf, dict));
+    showWaiting();
+  }
+
+  /** Shows the waiting suspects' cards, as many as fit. */
+  function showWaiting() {
+    while (waiting.length > 0 &&
+        (toasts ? toasts.childElementCount : 0) < MAX_CARDS) {
+      if (!toasts) {
+        toasts = makeElement('div', {
+          'class': 'mtf-toasts',
+          'role': 'region',
+          'aria-label': 'Mistyped Tag Fixer',
+        });
+        document.body.append(toasts);
+      }
+      toasts.append(makeTypoCard(waiting.shift()));
+    }
+  }
+
+  /**
+   * Closes a card and shows the next waiting one. The focus, when it was
+   * in the card, goes to the first card left.
+   *
+   * @param {!HTMLElement} card
+   */
+  function closeCard(card) {
+    const hadFocus = card.contains(document.activeElement);
+    card.remove();
+    showWaiting();
+    if (toasts && toasts.childElementCount === 0) {
+      toasts.remove();
+      toasts = null;
+    }
+    const next = hadFocus && toasts ? toasts.querySelector('button') : null;
+    if (next) {
+      next.focus();
+    }
+  }
+
+  /**
+   * @param {!Suspect} suspect
+   * @return {!HTMLElement} The card that asks whether the tag is a typo.
+   *     It stays until it is answered or closed.
+   */
+  function makeTypoCard(suspect) {
+    const {tag, postCount} = suspect;
+    const close = makeElement(
+        'button',
+        {'type': 'button', 'class': 'mtf-close', 'aria-label': 'Close'},
+        ['×']);
+    const similar = makeElement('span', {'class': 'mtf-similar'});
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const ignore = makeElement('button', {
+      'type': 'button',
+      'class': 'button-outline-primary button-sm',
+      'text': 'Don\'t ask again',
+    });
+    const card = makeElement(
+        'div',
+        {'class': 'mtf-card', 'role': 'group', 'aria-label': `Typo? ${tag}`},
+        [
+          makeElement('div', {'class': 'mtf-card-head'}, [
+            makeElement('span', {'class': 'mtf-card-title'}, [
+              makeElement('a', {
+                'class': 'mtf-tag',
+                'href': `/posts?tags=${encodeURIComponent(tag)}`,
+                'text': tag,
+              }),
+              makeElement('span', {
+                'class': 'mtf-muted',
+                'text': ` · ${countText(postCount)}`,
+              }),
+            ]),
+            close,
+          ]),
+          makeElement('div', {'class': 'mtf-card-body'}, ['Typo? ', similar]),
+          note,
+          makeElement('div', {'class': 'mtf-card-actions'}, [ignore]),
+        ]);
+
+    close.addEventListener('click', () => closeCard(card));
+    ignore.addEventListener('click', () => {
+      const {result, saved} = updateDict(
+          storageOf('localStorage'),
+          dict => ignoreTag(dict, tag, Date.now()));
+      if (result === '' && saved) {
+        closeCard(card);
+      } else {
+        note.textContent = result === 'full' ?
+          'The ignore list is full.' : 'Could not save this.';
+      }
+    });
+    fetchSuggestions(tag).then(names => {
+      if (names.length > 0) {
+        similar.append(
+            makeElement('span', {'class': 'mtf-muted', 'text': 'Similar: '}),
+            ...names.map(name =>
+              makeElement('span', {'class': 'mtf-chip', 'text': name})));
+      }
+    });
+    return card;
+  }
+
+  /**
+   * @param {string} tag
+   * @return {!Promise<!Array<string>>} Tags that could have been meant;
+   *     none when the request fails or the name is too short for a
+   *     trigram search.
+   */
+  async function fetchSuggestions(tag) {
+    if (tag.length < 3) {
+      return [];
+    }
+    try {
+      const response = await fetch(suggestionsPath(tag), {
+        headers: {'Accept': 'application/json'},
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      return response.ok ? pickSuggestions(await response.json(), tag) : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
   // --- INIT ---
 
   /** Starts the script on a Danbooru page. */
@@ -898,6 +1454,11 @@
     injectStyles();
     document.addEventListener('submit', onSubmit, true);
     document.addEventListener('click', onClick, true);
+    try {
+      detectOnLoad();
+    } catch (error) {
+      console.warn('[MTF] detection failed:', error);
+    }
   }
 
   // --- ENTRY POINTS ---
@@ -906,29 +1467,36 @@
   // functions and stop.
   if (typeof document === 'undefined') {
     module.exports = {
+      EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
       MAX_ENTRIES,
       PENDING_KEY,
       STORAGE_KEY,
+      UPLOAD_WINDOW_MS,
       addTypo,
+      addedTags,
       addWatch,
       emptyDict,
       explicitNames,
+      findSuspects,
       ignoreTag,
       isTagName,
       loadDict,
       makePending,
       normalizeTagName,
       noteUses,
+      pickSuggestions,
       postIdOfPath,
       removeTypo,
       removeWatch,
       replaceTypos,
       resolveTypo,
       sanitizeDict,
+      sanitizePending,
       saveDict,
       scanTerms,
       splitTags,
+      suggestionsPath,
       typoPairProblem,
       unignoreTag,
       updateDict,

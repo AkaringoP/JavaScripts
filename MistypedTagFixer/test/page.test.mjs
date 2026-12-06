@@ -76,6 +76,46 @@ const PAGES = {
   '/posts': INDEX_PAGE,
 };
 
+/**
+ * A post's page as posts/show.html.erb draws it: the notice, the tag
+ * list, the post and its edit form.
+ *
+ * @param {{
+ *   tags: !Array<!Array<string|number>>,
+ *   uploaderId: (number|undefined),
+ *   notice: (string|undefined),
+ * }} post `tags` lists each tag as [name, category, post count].
+ * @return {string}
+ */
+function postPage({tags, uploaderId = 7, notice = ''}) {
+  const escape = text => String(text)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const names = escape(tags.map(tag => tag[0]).join(' '));
+  const entries = tags.map(([name, category, count]) => `
+    <li class="flex tag-type-${category}" data-tag-name="${escape(name)}"
+        data-is-deprecated="false">
+      <span class="mr-2"><a class="wiki-link" href="#">?</a></span>
+      <span><a class="search-tag" href="#">${escape(name)}</a>&nbsp;<span
+          class="post-count" title="${count}">${count}</span></span>
+    </li>`).join('');
+  return `<!doctype html><title>post</title>
+<body data-current-user-id="7">
+<div id="notice" class="notice"><span class="prose">${notice}</span></div>
+<section id="tag-list"><div class="tag-list categorized-tag-list">
+  <ul class="general-tag-list">${entries}</ul>
+</div></section>
+<section class="image-container note-container" data-id="123"
+    data-tags="${names}" data-uploader-id="${uploaderId}"></section>
+<form id="form" class="simple_form edit_post" action="/posts/123"
+    accept-charset="UTF-8" method="post">
+  <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
+      value="${names}">
+  <textarea name="post[tag_string]" id="post_tag_string">${names} </textarea>
+  <input type="submit" name="commit" value="Submit">
+</form>
+</body>`;
+}
+
 const DICT = {
   version: 1,
   typos: {
@@ -85,53 +125,110 @@ const DICT = {
   ignored: {},
 };
 
-describe('submit', {skip: !chromium && 'Playwright is not installed'}, () => {
-  let browser;
+const SKIP = !chromium && 'Playwright is not installed';
 
-  before(async () => {
+let browser;
+
+before(async () => {
+  if (chromium) {
     browser = await chromium.launch();
-  });
+  }
+});
 
-  after(async () => {
+after(async () => {
+  if (browser) {
     await browser.close();
-  });
+  }
+});
 
-  /**
-   * Opens one of the pages with the script running and a dictionary
-   * stored.
-   *
-   * @param {string} path
-   * @param {*} dict What localStorage holds; a string is stored as it is.
-   * @return {!Promise<{page: !Object, posted: !Array<string>,
-   *     close: function(): !Promise}>} `posted` collects the tag strings
-   *     of the forms the page sends.
-   */
-  async function open(path, dict = DICT) {
-    const context = await browser.newContext();
-    const posted = [];
-    await context.route(`${ORIGIN}/**`, route => {
-      const request = route.request();
-      if (request.method() !== 'GET') {
-        const body = new URLSearchParams(request.postData() ?? '');
-        posted.push(body.get('post[tag_string]'));
-        return route.fulfill({
-          contentType: 'text/html',
-          body: '<!doctype html><title>saved</title>',
+/**
+ * Opens a page with the script running.
+ *
+ * @param {string} path
+ * @param {{
+ *   dict: (*|undefined),
+ *   pending: (*|undefined),
+ *   html: (string|undefined),
+ *   similar: (*|undefined),
+ * }=} options `dict` is what localStorage holds (a string is stored as
+ *     it is), `pending` the note sessionStorage holds, `html` the page
+ *     in place of the one PAGES has for the path, and `similar` the
+ *     answer to a tag search (a number is an error status).
+ * @return {!Promise<{
+ *   page: !Object,
+ *   posted: !Array<string>,
+ *   asked: !Array<string>,
+ *   problems: !Array<string>,
+ *   reload: function(*=): !Promise,
+ *   close: function(): !Promise,
+ * }>} `posted` collects the tag strings of the forms the page sends,
+ *     `asked` the JSON requests it makes and `problems` its errors and
+ *     console warnings. `reload` loads the page and the script again,
+ *     with a new note when one is given.
+ */
+async function open(path, options = {}) {
+  const {dict = DICT, pending = null, html = null, similar = []} = options;
+  const context = await browser.newContext();
+  const posted = [];
+  const asked = [];
+  const problems = [];
+  await context.route(`${ORIGIN}/**`, route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() !== 'GET') {
+      const body = new URLSearchParams(request.postData() ?? '');
+      posted.push(body.get('post[tag_string]'));
+      return route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><title>saved</title>',
+      });
+    }
+    if (url.pathname.endsWith('.json')) {
+      asked.push(url.pathname + decodeURIComponent(url.search));
+      return typeof similar === 'number' ?
+        route.fulfill({status: similar, body: 'error'}) :
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify(similar),
         });
-      }
-      const url = new URL(request.url());
-      const body = url.search ?
-        '<!doctype html><title>searched</title>' : PAGES[url.pathname];
-      return route.fulfill({contentType: 'text/html', body});
-    });
-    const page = await context.newPage();
+    }
+    const body = url.search ?
+      '<!doctype html><title>searched</title>' :
+      html ?? PAGES[url.pathname];
+    return route.fulfill({contentType: 'text/html', body});
+  });
+  const page = await context.newPage();
+  page.on('pageerror', error => problems.push(String(error)));
+  page.on('console', message => {
+    if (message.type() === 'warning' || message.type() === 'error') {
+      problems.push(message.text());
+    }
+  });
+  const load = async note => {
     await page.goto(ORIGIN + path);
     await page.evaluate(([key, value]) => {
-      localStorage.setItem(key, value);
-    }, [STORAGE_KEY, typeof dict === 'string' ? dict : JSON.stringify(dict)]);
+      if (value !== null) {
+        sessionStorage.setItem(key, JSON.stringify(value));
+      }
+    }, [PENDING_KEY, note]);
     await page.addScriptTag({path: SCRIPT_PATH});
-    return {page, posted, close: () => context.close()};
-  }
+  };
+  await page.goto(ORIGIN + path);
+  await page.evaluate(([key, value]) => {
+    localStorage.setItem(key, value);
+  }, [STORAGE_KEY, typeof dict === 'string' ? dict : JSON.stringify(dict)]);
+  await load(pending);
+  return {
+    page,
+    posted,
+    asked,
+    problems,
+    reload: (note = null) => load(note),
+    close: () => context.close(),
+  };
+}
+
+describe('submit', {skip: SKIP}, () => {
 
   /**
    * @param {!Object} page
@@ -301,7 +398,7 @@ describe('submit', {skip: !chromium && 'Playwright is not installed'}, () => {
   });
 
   test('a dictionary that cannot be read changes nothing', async () => {
-    const {page, posted, close} = await open('/posts/123', '{not json');
+    const {page, posted, close} = await open('/posts/123', {dict: '{not json'});
     await page.fill('#post_tag_string', '1girl logn_hair');
     await page.click('#form input[type=submit]');
     await page.waitForFunction(() => document.title === 'saved');
@@ -313,18 +410,255 @@ describe('submit', {skip: !chromium && 'Playwright is not installed'}, () => {
   });
 
   test('the page throws no error', async () => {
-    const {page, close} = await open('/posts/123');
-    const errors = [];
-    page.on('pageerror', error => errors.push(String(error)));
-    page.on('console', message => {
-      if (message.type() === 'warning' || message.type() === 'error') {
-        errors.push(message.text());
-      }
-    });
+    const {page, problems, close} = await open('/posts/123');
     await page.fill('#post_tag_string', 'logn_hair');
     await page.click('#form input[type=submit]');
     await page.waitForFunction(() => document.title === 'saved');
-    assert.deepEqual(errors, []);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+});
+
+describe('detection', {skip: SKIP}, () => {
+  const TAGS = [
+    ['1girl', 0, 7000000],
+    ['logn_hair', 0, 1],
+    ['solo', 0, 5000000],
+  ];
+  const SIMILAR = [
+    {name: 'logn_hair', post_count: 1, is_deprecated: false},
+    {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+    {name: 'leg_hair', post_count: 7723, is_deprecated: false},
+    {name: 'dog_hair', post_count: 2, is_deprecated: false},
+  ];
+
+  /** @return {!Object} The note of an edit of post 123, made just now. */
+  const editNote = (oldTags = ['1girl', 'solo'], explicit = []) =>
+    ({kind: 'edit', postId: 123, oldTags, explicit, at: Date.now()});
+
+  /**
+   * @param {!Object} page
+   * @return {!Promise<!Array<string>>} The text of each card shown.
+   */
+  const cardTexts = page => page.locator('.mtf-card').evaluateAll(
+      cards => cards.map(card => card.textContent.replace(/\s+/g, ' ')));
+
+  test('a new general tag is asked about, with similar tags', async () => {
+    const {page, asked, problems, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+      similar: SIMILAR,
+    });
+    await page.waitForSelector('.mtf-chip');
+    assert.deepEqual(await cardTexts(page), [
+      'logn_hair · new tag (1 post)×Typo? Similar: long_hairleg_hair' +
+          'Don\'t ask again',
+    ]);
+    assert.equal(
+        await page.getAttribute('.mtf-tag', 'href'),
+        '/posts?tags=logn_hair');
+    assert.deepEqual(asked, [
+      '/tags.json?search[fuzzy_name_matches]=logn_hair' +
+          '&search[order]=similarity&search[hide_empty]=true' +
+          '&only=name,post_count,is_deprecated&limit=10',
+    ]);
+    assert.equal(
+        await page.evaluate(key => sessionStorage.getItem(key), PENDING_KEY),
+        null);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a reload does not ask again', async () => {
+    const {page, asked, reload, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+    });
+    await page.waitForSelector('.mtf-card');
+    await reload();
+    assert.deepEqual(await cardTexts(page), []);
+    assert.equal(asked.length, 1);
+    await close();
+  });
+
+  test('only added general tags on few posts are asked about',
+      async () => {
+        const {page, asked, close} = await open('/posts/123', {
+          html: postPage({tags: [
+            ['1girl', 0, 7000000],
+            ['few_posts', 0, 3],
+            ['four_posts', 0, 4],
+            ['ignored_tag', 0, 1],
+            ['new_artist', 1, 1],
+            ['new_character', 4, 1],
+            ['old_rare_tag', 0, 1],
+            ['prefixed_tag', 0, 1],
+          ]}),
+          pending: editNote(['1girl', 'old_rare_tag'], ['prefixed_tag']),
+          dict: {...DICT, ignored: {ignored_tag: 5}},
+        });
+        await page.waitForSelector('.mtf-card');
+        assert.deepEqual(
+            await cardTexts(page),
+            ['few_posts · 3 posts×Typo? Don\'t ask again']);
+        assert.equal(asked.length, 1);
+        await close();
+      });
+
+  test('a note of another post or an old one asks nothing', async () => {
+    for (const pending of [
+      {...editNote(), postId: 124},
+      {...editNote(), at: Date.now() - 11 * 60 * 1000},
+      {kind: 'upload', explicit: [], at: Date.now() - 3 * 60 * 1000},
+      'not a note',
+    ]) {
+      const {page, asked, problems, close} = await open('/posts/123', {
+        html: postPage({tags: TAGS}),
+        pending,
+      });
+      assert.deepEqual(await cardTexts(page), []);
+      assert.deepEqual(asked, []);
+      assert.deepEqual(problems, []);
+      assert.equal(
+          await page.evaluate(
+              key => sessionStorage.getItem(key), PENDING_KEY),
+          null);
+      await close();
+    }
+  });
+
+  test('the note is taken on a page that is no post, too', async () => {
+    const {page, close} = await open('/uploads/5', {pending: editNote()});
+    assert.equal(
+        await page.evaluate(key => sessionStorage.getItem(key), PENDING_KEY),
+        null);
+    assert.deepEqual(await cardTexts(page), []);
+    await close();
+  });
+
+  test('the close button closes the card for now', async () => {
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+    });
+    await page.click('.mtf-close');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    await reload(editNote());
+    assert.equal(await page.locator('.mtf-card').count(), 1);
+    await close();
+  });
+
+  test('Don\'t ask again is remembered', async () => {
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+    });
+    const started = Date.now();
+    await page.click('.mtf-card-actions button');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    const dict = await page.evaluate(
+        key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
+    assert.ok(dict.ignored.logn_hair >= started);
+    assert.deepEqual(Object.keys(dict.typos), ['logn_hair']);
+    await reload(editNote());
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    await close();
+  });
+
+  test('three cards show at a time and the rest follow', async () => {
+    const names = ['aaa_1', 'bbb_2', 'ccc_3', 'ddd_4', 'eee_5'];
+    const {page, asked, close} = await open('/posts/123', {
+      html: postPage({tags: names.map(name => [name, 0, 1])}),
+      pending: editNote([]),
+    });
+    const shown = () =>
+      page.locator('.mtf-tag').evaluateAll(
+          links => links.map(link => link.textContent));
+    assert.deepEqual(await shown(), ['aaa_1', 'bbb_2', 'ccc_3']);
+    assert.equal(asked.length, 3);
+    await page.focus('.mtf-close');
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await shown(), ['bbb_2', 'ccc_3', 'ddd_4']);
+    assert.equal(
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-close');
+    for (let n = 0; n < 4; n++) {
+      await page.click('.mtf-close');
+    }
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.equal(asked.length, 5);
+    await close();
+  });
+
+  test('an upload of the user\'s own is asked about', async () => {
+    const note = {kind: 'upload', explicit: [], at: Date.now()};
+    const own = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: note,
+    });
+    assert.deepEqual(
+        await cardTexts(own.page),
+        ['logn_hair · new tag (1 post)×Typo? Don\'t ask again']);
+    await own.close();
+
+    for (const post of [
+      {tags: TAGS, uploaderId: 8},
+      {tags: TAGS, notice: 'Duplicate of post #123; merging tags'},
+    ]) {
+      const other = await open('/posts/123', {
+        html: postPage(post),
+        pending: note,
+      });
+      assert.deepEqual(await cardTexts(other.page), []);
+      await other.close();
+    }
+  });
+
+  test('a failed tag search leaves the card without similar tags',
+      async () => {
+        const {page, asked, problems, close} = await open('/posts/123', {
+          html: postPage({tags: TAGS}),
+          pending: editNote(),
+          similar: 500,
+        });
+        await page.waitForSelector('.mtf-card');
+        await page.waitForTimeout(200);
+        assert.equal(asked.length, 1);
+        assert.deepEqual(
+            await cardTexts(page),
+            ['logn_hair · new tag (1 post)×Typo? Don\'t ask again']);
+        // The browser itself logs the failed request.
+        assert.deepEqual(
+            problems.filter(text => !text.includes('500')), []);
+        await close();
+      });
+
+  test('names are shown as text, never as markup', async () => {
+    const tag = 'a<img/src=x>';
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: [[tag, 0, 1]]}),
+      pending: editNote([]),
+      similar: [{name: 'b<i>c</i>', post_count: 50}],
+    });
+    await page.waitForSelector('.mtf-chip');
+    assert.equal(await page.textContent('.mtf-tag'), tag);
+    assert.equal(await page.textContent('.mtf-chip'), 'b<i>c</i>');
+    assert.equal(await page.locator('.mtf-card img, .mtf-card i').count(), 0);
+    assert.equal(
+        await page.getAttribute('.mtf-tag', 'href'),
+        '/posts?tags=a%3Cimg%2Fsrc%3Dx%3E');
+    await close();
+  });
+
+  test('a post page with no tag list warns and asks nothing', async () => {
+    const html = postPage({tags: TAGS}).replace('id="tag-list"', '');
+    const {page, problems, close} = await open('/posts/123', {
+      html,
+      pending: editNote(),
+    });
+    assert.deepEqual(await cardTexts(page), []);
+    assert.deepEqual(
+        problems, ['[MTF] the post\'s tag list was not found']);
     await close();
   });
 });

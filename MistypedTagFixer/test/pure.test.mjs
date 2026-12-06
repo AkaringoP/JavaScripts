@@ -585,3 +585,137 @@ describe('pending note', () => {
         null);
   });
 });
+
+describe('detection', () => {
+  const page = {
+    postId: 123,
+    tags: ['1girl', 'logn_hair', 'new_thing', 'solo'],
+    uploaderId: 7,
+    userId: 7,
+    notice: '',
+  };
+  const edit = {
+    kind: 'edit',
+    postId: 123,
+    oldTags: ['1girl', 'solo'],
+    explicit: ['new_thing'],
+    at: 1000,
+  };
+  const upload = {kind: 'upload', explicit: ['new_thing'], at: 1000};
+
+  test('sanitizePending keeps a note of the right shape', () => {
+    assert.deepEqual(mtf.sanitizePending(edit), edit);
+    assert.deepEqual(mtf.sanitizePending(upload), upload);
+    assert.deepEqual(
+        mtf.sanitizePending({kind: 'edit', postId: 5, at: 1,
+          oldTags: ['a', 5, null], explicit: 'x', extra: true}),
+        {kind: 'edit', postId: 5, oldTags: ['a'], explicit: [], at: 1});
+  });
+
+  test('sanitizePending refuses anything else', () => {
+    for (const raw of [null, 'x', [], {}, {kind: 'edit', at: 1},
+      {kind: 'edit', postId: -1, at: 1}, {kind: 'edit', postId: '5', at: 1},
+      {kind: 'upload'}, {kind: 'upload', at: '1'}, {kind: 'other', at: 1}]) {
+      assert.equal(mtf.sanitizePending(raw), null, JSON.stringify(raw));
+    }
+  });
+
+  test('an edit adds the tags that were not there, prefixed ones aside',
+      () => {
+        assert.deepEqual(mtf.addedTags(edit, page, 2000), ['logn_hair']);
+      });
+
+  test('an edit\'s note counts for its post and for ten minutes', () => {
+    assert.deepEqual(
+        mtf.addedTags(edit, page, 1000 + mtf.EDIT_WINDOW_MS),
+        ['logn_hair']);
+    assert.deepEqual(
+        mtf.addedTags(edit, page, 1001 + mtf.EDIT_WINDOW_MS), []);
+    assert.deepEqual(mtf.addedTags(edit, page, 999), []);
+    assert.deepEqual(
+        mtf.addedTags(edit, {...page, postId: 124}, 2000), []);
+    assert.deepEqual(mtf.addedTags(null, page, 2000), []);
+  });
+
+  test('an upload adds all its tags, prefixed ones aside', () => {
+    assert.deepEqual(
+        mtf.addedTags(upload, page, 2000), ['1girl', 'logn_hair', 'solo']);
+  });
+
+  test('an upload\'s note counts for the user\'s own new post only',
+      () => {
+        assert.deepEqual(
+            mtf.addedTags(upload, page, 1000 + mtf.UPLOAD_WINDOW_MS).length,
+            3);
+        assert.deepEqual(
+            mtf.addedTags(upload, page, 1001 + mtf.UPLOAD_WINDOW_MS), []);
+        assert.deepEqual(
+            mtf.addedTags(upload, {...page, uploaderId: 8}, 2000), []);
+        assert.deepEqual(
+            mtf.addedTags(
+                upload, {...page, uploaderId: null, userId: null}, 2000),
+            []);
+        assert.deepEqual(
+            mtf.addedTags(upload, {
+              ...page,
+              notice: 'Duplicate of post #5; merging tags',
+            }, 2000),
+            []);
+      });
+
+  test('findSuspects takes general tags on few posts', () => {
+    const info = {
+      new_tag: {category: 0, postCount: 1},
+      three: {category: 0, postCount: 3},
+      four: {category: 0, postCount: 4},
+      artist: {category: 1, postCount: 1},
+      character: {category: 4, postCount: 2},
+      copyright: {category: 3, postCount: 1},
+      meta: {category: 5, postCount: 1},
+      ignored: {category: 0, postCount: 1},
+      '한글': {category: 0, postCount: 1},
+    };
+    const dict = mtf.emptyDict();
+    mtf.ignoreTag(dict, 'ignored', 1);
+    assert.deepEqual(
+        mtf.findSuspects(
+            [...Object.keys(info), 'unknown', 'new_tag'],
+            tag => info[tag] ?? null, dict),
+        [{tag: 'new_tag', postCount: 1}, {tag: 'three', postCount: 3}]);
+  });
+
+  test('suggestionsPath asks for the closest tags', () => {
+    const url = new URL(mtf.suggestionsPath('re:zero'), 'https://x.test');
+    assert.equal(url.pathname, '/tags.json');
+    assert.deepEqual(Object.fromEntries(url.searchParams), {
+      'search[fuzzy_name_matches]': 're:zero',
+      'search[order]': 'similarity',
+      'search[hide_empty]': 'true',
+      'only': 'name,post_count,is_deprecated',
+      'limit': '10',
+    });
+  });
+
+  test('pickSuggestions keeps real tags, the closest first', () => {
+    // danbooru.donmai.us answered this for logn_hair on 2026-12-06, but
+    // for the first row.
+    const rows = [
+      {name: 'logn_hair', post_count: 1, is_deprecated: false},
+      {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      {name: 'leg_hair', post_count: 7723, is_deprecated: false},
+      {name: 'dog_hair', post_count: 2, is_deprecated: false},
+      {name: 'old_hair', post_count: 50, is_deprecated: true},
+      {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      {name: 'Bad Name', post_count: 50},
+      {name: 'log_hair', post_count: 9},
+      {name: 'lon_hair', post_count: 9},
+      'x',
+      null,
+    ];
+    assert.deepEqual(
+        mtf.pickSuggestions(rows, 'logn_hair'),
+        ['long_hair', 'leg_hair', 'log_hair']);
+    assert.deepEqual(mtf.pickSuggestions({error: 'x'}, 'a'), []);
+    assert.deepEqual(mtf.pickSuggestions(null, 'a'), []);
+  });
+});
