@@ -4775,7 +4775,8 @@ dialog.mtf-dialog::backdrop {
         }
         throw error;
       }
-      if (isOwnSecret(gist, ownerId) && gist.text !== null) return gist;
+      // readSyncGist gives no text from a fork.
+      if (gist.text !== null) return gist;
     }
     return null;
   }
@@ -5132,7 +5133,8 @@ dialog.mtf-dialog::backdrop {
         }
         gist = null;
       }
-      if (!gist || !isOwnSecret(gist, ownerId) || gist.text === null) {
+      // No text: no file, or no longer the user's own secret Gist.
+      if (!gist || gist.text === null) {
         gist = null;
         gistId = '';
       }
@@ -5164,7 +5166,6 @@ dialog.mtf-dialog::backdrop {
     const form = syncForm(merged, now);
     let wrote = false;
     if (form !== syncForm(there, now)) {
-      mustBeOn();
       await writeSyncGist(token, gist.id, syncFileText(merged));
       wrote = true;
     }
