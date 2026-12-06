@@ -99,6 +99,7 @@ function postPage({tags, uploaderId = 7, notice = ''}) {
           class="post-count" title="${count}">${count}</span></span>
     </li>`).join('');
   return `<!doctype html><title>post</title>
+<meta name="csrf-token" content="token-1">
 <body data-current-user-id="7">
 <div id="notice" class="notice"><span class="prose">${notice}</span></div>
 <section id="tag-list"><div class="tag-list categorized-tag-list">
@@ -110,6 +111,9 @@ function postPage({tags, uploaderId = 7, notice = ''}) {
     accept-charset="UTF-8" method="post">
   <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
       value="${names}">
+  <input type="radio" name="post[rating]" value="g" checked>
+  <input type="radio" name="post[rating]" value="s">
+  <input type="text" name="post[source]" id="post_source" value="">
   <textarea name="post[tag_string]" id="post_tag_string">${names} </textarea>
   <input type="submit" name="commit" value="Submit">
 </form>
@@ -150,10 +154,14 @@ after(async () => {
  *   pending: (*|undefined),
  *   html: (string|undefined),
  *   similar: (*|undefined),
+ *   api: (function(string, !URL, !URLSearchParams): *|undefined),
  * }=} options `dict` is what localStorage holds (a string is stored as
  *     it is), `pending` the note sessionStorage holds, `html` the page
  *     in place of the one PAGES has for the path, and `similar` the
- *     answer to a tag search (a number is an error status).
+ *     answer to a tag search (a number is an error status). `api`
+ *     answers a JSON request (its method, address and form fields) in
+ *     place of `similar` when it returns anything: the JSON, a status
+ *     number, or 'abort' for no answer.
  * @return {!Promise<{
  *   page: !Object,
  *   posted: !Array<string>,
@@ -168,6 +176,7 @@ after(async () => {
  */
 async function open(path, options = {}) {
   const {dict = DICT, pending = null, html = null, similar = []} = options;
+  const api = options.api ?? (() => undefined);
   const context = await browser.newContext();
   const posted = [];
   const asked = [];
@@ -175,22 +184,30 @@ async function open(path, options = {}) {
   await context.route(`${ORIGIN}/**`, route => {
     const request = route.request();
     const url = new URL(request.url());
+    const fields = new URLSearchParams(request.postData() ?? '');
+    if (url.pathname.endsWith('.json')) {
+      const method = request.method();
+      asked.push((method === 'GET' ? '' : `${method} `) +
+          url.pathname + decodeURIComponent(url.search) +
+          (method === 'GET' ? '' : ` ${fields}`));
+      const answer = api(method, url, fields, request) ?? similar;
+      if (answer === 'abort') {
+        return route.abort();
+      }
+      return typeof answer === 'number' ?
+        route.fulfill({status: answer, body: 'error'}) :
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify(answer),
+        });
+    }
     if (request.method() !== 'GET') {
-      const body = new URLSearchParams(request.postData() ?? '');
+      const body = fields;
       posted.push(body.get('post[tag_string]'));
       return route.fulfill({
         contentType: 'text/html',
         body: '<!doctype html><title>saved</title>',
       });
-    }
-    if (url.pathname.endsWith('.json')) {
-      asked.push(url.pathname + decodeURIComponent(url.search));
-      return typeof similar === 'number' ?
-        route.fulfill({status: similar, body: 'error'}) :
-        route.fulfill({
-          contentType: 'application/json',
-          body: JSON.stringify(similar),
-        });
     }
     const body = url.search ?
       '<!doctype html><title>searched</title>' :
@@ -451,8 +468,8 @@ describe('detection', {skip: SKIP}, () => {
     });
     await page.waitForSelector('.mtf-chip');
     assert.deepEqual(await cardTexts(page), [
-      'logn_hair · new tag (1 post)×Typo? Similar: long_hairleg_hair' +
-          'Don\'t ask again',
+      'logn_hair · new tag (1 post)×Typo? Did you mean long_hairleg_hair' +
+          'Fix…Don\'t ask again',
     ]);
     assert.equal(
         await page.getAttribute('.mtf-tag', 'href'),
@@ -500,7 +517,7 @@ describe('detection', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             await cardTexts(page),
-            ['few_posts · 3 posts×Typo? Don\'t ask again']);
+            ['few_posts · 3 posts×Typo? Fix…Don\'t ask again']);
         assert.equal(asked.length, 1);
         await close();
       });
@@ -554,7 +571,7 @@ describe('detection', {skip: SKIP}, () => {
       pending: editNote(),
     });
     const started = Date.now();
-    await page.click('.mtf-card-actions button');
+    await page.click('.mtf-card button:has-text("Don\'t ask again")');
     assert.equal(await page.locator('.mtf-toasts').count(), 0);
     const dict = await page.evaluate(
         key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
@@ -598,7 +615,7 @@ describe('detection', {skip: SKIP}, () => {
     });
     assert.deepEqual(
         await cardTexts(own.page),
-        ['logn_hair · new tag (1 post)×Typo? Don\'t ask again']);
+        ['logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again']);
     await own.close();
 
     for (const post of [
@@ -626,7 +643,7 @@ describe('detection', {skip: SKIP}, () => {
         assert.equal(asked.length, 1);
         assert.deepEqual(
             await cardTexts(page),
-            ['logn_hair · new tag (1 post)×Typo? Don\'t ask again']);
+            ['logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again']);
         // The browser itself logs the failed request.
         assert.deepEqual(
             problems.filter(text => !text.includes('500')), []);
@@ -661,4 +678,401 @@ describe('detection', {skip: SKIP}, () => {
         problems, ['[MTF] the post\'s tag list was not found']);
     await close();
   });
+});
+
+describe('fixing', {skip: SKIP}, () => {
+  const TAGS = [
+    ['1girl', 0, 7000000],
+    ['logn_hair', 0, 1],
+    ['solo', 0, 5000000],
+  ];
+  const SIMILAR = [
+    {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+    {name: 'leg_hair', post_count: 7723, is_deprecated: false},
+  ];
+  const FIXED = '1girl long_hair solo';
+  const NO_TYPOS = {version: 1, typos: {}, watches: {}, ignored: {}};
+
+  /**
+   * Danbooru for one post: tag searches, the edit and the read after
+   * it. `puts` and `reads` answer the edits and the reads in turn (the
+   * last one again once they run out).
+   *
+   * @param {{
+   *   check: (*|undefined),
+   *   puts: (!Array|undefined),
+   *   reads: (!Array|undefined),
+   * }=} answers
+   * @return {{api: function(string, !URL, !URLSearchParams, !Object): *,
+   *     tokens: !Array<string>}} `tokens` collects the edits' CSRF
+   *     tokens.
+   */
+  function danbooru({check = [], puts = [{}], reads} = {}) {
+    const tokens = [];
+    const readAnswers = reads ?? [{id: 123, tag_string: FIXED}];
+    const next = list => list.length > 1 ? list.shift() : list[0];
+    const api = (method, url, fields, request) => {
+      if (method === 'PUT') {
+        tokens.push(request.headers()['x-csrf-token']);
+        return next(puts);
+      }
+      if (url.pathname === '/posts/123.json') {
+        return next(readAnswers);
+      }
+      if (url.searchParams.has('search[name_or_alias_matches]')) {
+        return check;
+      }
+      return undefined;
+    };
+    return {api, tokens};
+  }
+
+  /**
+   * @param {!Object=} options open's, over a post with the typo just
+   *     added.
+   * @param {!Array=} tags
+   * @return {!Promise<!Object>} What open gives.
+   */
+  const openPost = (options = {}, tags = TAGS) => open('/posts/123', {
+    html: postPage({tags}),
+    pending: {kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+      explicit: [], at: Date.now()},
+    similar: SIMILAR,
+    dict: NO_TYPOS,
+    ...options,
+  });
+
+  const cardText = page => page.locator('.mtf-card').first()
+      .evaluate(card => card.textContent.replace(/\s+/g, ' '));
+  const storedDict = page => page.evaluate(
+      key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
+  const press = (page, text) =>
+    page.click(`.mtf-card button:text-is("${text}")`);
+  const stay = page => page.evaluate(() => {
+    window.notReloaded = true;
+  });
+  const reloaded = page => page.waitForFunction(() => !window.notReloaded);
+
+  test('a similar tag saves the pair and asks to fix the post',
+      async () => {
+        const {page, asked, close} = await openPost(danbooru());
+        const started = Date.now();
+        await page.click('.mtf-chip:text-is("long_hair")');
+        assert.equal(
+            await cardText(page),
+            'logn_hair · new tag (1 post)×Saved: logn_hair → long_hair' +
+                'Fix this post now?Fix nowNot now');
+        const dict = await storedDict(page);
+        assert.equal(dict.typos.logn_hair.to, 'long_hair');
+        assert.ok(dict.typos.logn_hair.addedAt >= started);
+        // The tag came from Danbooru: it is not looked up again.
+        assert.equal(asked.length, 1);
+        await close();
+      });
+
+  test('Not now closes the card and keeps the pair', async () => {
+    const {page, asked, close} = await openPost(danbooru());
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Not now');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.equal((await storedDict(page)).typos.logn_hair.to, 'long_hair');
+    assert.equal(asked.length, 1);
+    await close();
+  });
+
+  test('Fix now edits the post, checks it and reloads', async () => {
+    const server = danbooru();
+    const {page, asked, problems, close} = await openPost(server);
+    await stay(page);
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await reloaded(page);
+    assert.deepEqual(asked.slice(1), [
+      'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+          '&post%5Btag_string%5D=-logn_hair+long_hair',
+      '/posts/123.json?only=id,tag_string',
+    ]);
+    assert.deepEqual(server.tokens, ['token-1']);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('with unsaved changes the form is fixed in place', async () => {
+    const {page, close} = await openPost(danbooru());
+    await stay(page);
+    await page.fill('#post_tag_string', '1girl logn_hair solo smile ');
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await page.waitForSelector('.mtf-card button:text-is("Reload")');
+    assert.equal(
+        await cardText(page),
+        'logn_hair · new tag (1 post)×Fixed. Reload to refresh the tag ' +
+            'list.ReloadClose');
+    assert.deepEqual(await page.evaluate(() => ({
+      box: document.querySelector('#post_tag_string').value,
+      old: document.querySelector('#post_old_tag_string').value,
+      data: document.querySelector('.image-container').dataset.tags,
+      stayed: window.notReloaded,
+    })), {
+      box: '1girl long_hair solo smile ',
+      old: FIXED,
+      data: FIXED,
+      stayed: true,
+    });
+    await press(page, 'Reload');
+    await reloaded(page);
+    await close();
+  });
+
+  test('another field changed keeps the page too', async () => {
+    for (const change of [
+      page => page.fill('#post_source', 'https://example.com/'),
+      page => page.check('input[name="post[rating]"][value="s"]'),
+    ]) {
+      const {page, close} = await openPost(danbooru());
+      await change(page);
+      await page.click('.mtf-chip:text-is("long_hair")');
+      await press(page, 'Fix now');
+      await page.waitForSelector('.mtf-card button:text-is("Reload")');
+      await close();
+    }
+  });
+
+  test('tags only laid out in groups are no change', async () => {
+    const {page, close} = await openPost(danbooru());
+    await stay(page);
+    await page.fill('#post_tag_string', 'g[ solo logn_hair ]\n1girl');
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await reloaded(page);
+    await close();
+  });
+
+  test('a fix Danbooru did not save says so and can be retried',
+      async () => {
+        const server = danbooru({reads: [
+          {id: 123, tag_string: '1girl logn_hair solo'},
+          {id: 123, tag_string: FIXED},
+        ]});
+        const {page, asked, close} = await openPost(server);
+        await stay(page);
+        await page.click('.mtf-chip:text-is("long_hair")');
+        await press(page, 'Fix now');
+        await page.waitForSelector('.mtf-card button:text-is("Retry")');
+        assert.equal(
+            await page.textContent('.mtf-note'),
+            'logn_hair is still on the post. Its tags may be locked, or ' +
+                'you may have reached an edit limit.');
+        assert.equal(
+            (await storedDict(page)).typos.logn_hair.to, 'long_hair');
+        await press(page, 'Retry');
+        await reloaded(page);
+        assert.equal(asked.filter(text => text.startsWith('PUT')).length, 2);
+        await close();
+      });
+
+  test('each way a fix fails has its words', async () => {
+    for (const [answers, words] of [
+      [{puts: [403]}, 'Danbooru refused the edit (403).'],
+      [{puts: [429]}, 'Too many edits. Try again in a while.'],
+      [{puts: ['abort']}, 'Could not reach Danbooru.'],
+      [{reads: [500]}, 'Could not read the post to check the fix.'],
+      [{reads: [{id: 123, tag_string: '1girl solo'}]},
+        'logn_hair was removed, but long_hair was not added.'],
+    ]) {
+      const {page, close} = await openPost(danbooru(answers));
+      await page.click('.mtf-chip:text-is("long_hair")');
+      await press(page, 'Fix now');
+      await page.waitForSelector('.mtf-card button:text-is("Retry")');
+      assert.equal(await page.textContent('.mtf-note'), words);
+      await press(page, 'Not now');
+      assert.equal(await page.locator('.mtf-toasts').count(), 0);
+      await close();
+    }
+  });
+
+  test('Fix… takes a typed tag, checked with Danbooru', async () => {
+    const check = [{name: 'very_long_hair', post_count: 900000}];
+    const {page, asked, close} = await openPost(danbooru({check}));
+    await press(page, 'Fix…');
+    assert.deepEqual(await page.evaluate(() => {
+      const input = document.activeElement;
+      return [input.className, input.value,
+        input.selectionStart, input.selectionEnd];
+    }), ['mtf-input', 'long_hair', 0, 9]);
+    await page.keyboard.type('Very Long_Hair ');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mtf-card button:text-is("Fix now")');
+    assert.equal(
+        (await storedDict(page)).typos.logn_hair.to, 'very_long_hair');
+    assert.equal(
+        asked[1],
+        '/tags.json?search[name_or_alias_matches]=very_long_hair' +
+            '&only=name,post_count,is_deprecated&limit=10');
+    assert.equal(
+        await page.evaluate(() => document.activeElement.textContent),
+        'Fix now');
+    await close();
+  });
+
+  test('an alias is saved as the tag it leads to', async () => {
+    // danbooru.donmai.us answers an aliased name with both tags.
+    const check = [
+      {name: 'longhair', post_count: 0, is_deprecated: false},
+      {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+    ];
+    const {page, close} = await openPost(danbooru({check}));
+    await press(page, 'Fix…');
+    await page.fill('.mtf-input', 'longhair');
+    await press(page, 'OK');
+    await page.waitForSelector('.mtf-card button:text-is("Fix now")');
+    assert.equal((await storedDict(page)).typos.logn_hair.to, 'long_hair');
+    await close();
+  });
+
+  test('a tag with no posts is asked about once more', async () => {
+    for (const [check, words] of [
+      [[], 'lnog_hair has no posts. Use it anyway?'],
+      [[{name: 'lnog_hair', post_count: 0}],
+        'lnog_hair has no posts. Use it anyway?'],
+      [[{name: 'lnog_hair', post_count: 9, is_deprecated: true}],
+        'lnog_hair has no posts. Use it anyway?'],
+      [500, 'Could not check lnog_hair. Use it anyway?'],
+    ]) {
+      const {page, close} = await openPost(danbooru({check}));
+      await press(page, 'Fix…');
+      await page.fill('.mtf-input', 'lnog_hair');
+      await page.keyboard.press('Enter');
+      await page.waitForSelector(
+          '.mtf-card button:text-is("Use it anyway")');
+      assert.equal(await page.textContent('.mtf-note'), words);
+      assert.deepEqual(Object.keys((await storedDict(page)).typos), []);
+      await press(page, 'Use it anyway');
+      await page.waitForSelector('.mtf-card button:text-is("Fix now")');
+      assert.equal(
+          (await storedDict(page)).typos.logn_hair.to, 'lnog_hair');
+      await close();
+    }
+  });
+
+  test('Change and typing go back to the input', async () => {
+    const {page, close} = await openPost(danbooru());
+    const buttons = () => page.locator('.mtf-card-actions button')
+        .evaluateAll(list => list.map(button => button.textContent));
+    await press(page, 'Fix…');
+    await page.fill('.mtf-input', 'lnog_hair');
+    await press(page, 'OK');
+    await page.waitForSelector('.mtf-card button:text-is("Use it anyway")');
+    await press(page, 'Change');
+    assert.deepEqual(await buttons(), ['OK', 'Back']);
+    assert.equal(await page.textContent('.mtf-note'), '');
+    assert.equal(
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-input');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.mtf-card button:text-is("Use it anyway")');
+    await page.focus('.mtf-input');
+    await page.keyboard.type('x');
+    assert.deepEqual(await buttons(), ['OK', 'Back']);
+    await press(page, 'Back');
+    assert.deepEqual(await buttons(), ['Fix…', 'Don\'t ask again']);
+    await close();
+  });
+
+  test('what cannot be the correct tag is refused', async () => {
+    const dict = {...NO_TYPOS, typos: {
+      other_typo: {to: 'logn_hair', addedAt: 1, uses: 0, lastUsedAt: 0},
+    }};
+    const check = [{name: 'other_typo', post_count: 50}];
+    const {page, asked, close} = await openPost({
+      ...danbooru({check}),
+      dict,
+    });
+    await press(page, 'Fix…');
+    for (const [typed, words] of [
+      ['  ', 'Enter the correct tag.'],
+      ['Logn Hair', 'That is the same tag.'],
+      ['a,b', 'That cannot be a tag\'s name.'],
+      ['-nope', 'That cannot be a tag\'s name.'],
+    ]) {
+      await page.fill('.mtf-input', typed);
+      await page.keyboard.press('Enter');
+      assert.equal(await page.textContent('.mtf-note'), words, typed);
+    }
+    assert.equal(asked.length, 1);
+    await page.fill('.mtf-input', 'other_typo');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(
+        () => document.querySelector('.mtf-note').textContent
+            .includes('itself'));
+    assert.equal(
+        await page.textContent('.mtf-note'),
+        'other_typo is itself saved as a typo of logn_hair.');
+    assert.deepEqual(
+        Object.keys((await storedDict(page)).typos), ['other_typo']);
+    await close();
+  });
+
+  test('a tag on other posts links to them', async () => {
+    for (const [count, words] of [
+      [2, 'It is on 1 other post.'],
+      [3, 'It is on 2 other posts.'],
+    ]) {
+      const {page, close} = await openPost(
+          danbooru(), [['1girl', 0, 9], ['logn_hair', 0, count]]);
+      await page.click('.mtf-chip:text-is("long_hair")');
+      const link = page.locator('.mtf-card-body a');
+      assert.equal(await link.textContent(), words);
+      assert.equal(
+          await link.getAttribute('href'), '/posts?tags=logn_hair');
+      await close();
+    }
+  });
+
+  test('keys typed in a card stay in the card', async () => {
+    const {page, posted, close} = await openPost(danbooru());
+    await page.evaluate(() => {
+      window.heard = [];
+      for (const type of ['keydown', 'keypress', 'keyup']) {
+        document.addEventListener(type, () => window.heard.push(type));
+      }
+    });
+    await press(page, 'Fix…');
+    await page.keyboard.type('ea');
+    await page.keyboard.press('Escape');
+    assert.equal(
+        await page.evaluate(() => document.activeElement.textContent),
+        'Fix…');
+    await page.keyboard.press('Tab');
+    await page.keyboard.type('f');
+    assert.deepEqual(await page.evaluate(() => window.heard), []);
+    assert.deepEqual(posted, []);
+    await close();
+  });
+
+  test('a card that waits for Danbooru takes no second press',
+      async () => {
+        let release;
+        const held = new Promise(resolve => {
+          release = resolve;
+        });
+        const {page, asked, close} = await openPost(danbooru());
+        await page.route(`${ORIGIN}/posts/123.json`, async route => {
+          if (route.request().method() === 'PUT') {
+            await held;
+          }
+          return route.fallback();
+        });
+        await stay(page);
+        await page.click('.mtf-chip:text-is("long_hair")');
+        await press(page, 'Fix now');
+        await page.waitForSelector('.mtf-card.mtf-busy');
+        await page.locator('.mtf-card-actions button').first()
+            .dispatchEvent('click');
+        await page.keyboard.press('Enter');
+        release();
+        await reloaded(page);
+        assert.equal(asked.filter(text => text.startsWith('PUT')).length, 1);
+        await close();
+      });
 });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.3.0
+// @version      0.4.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -99,6 +99,9 @@
   /** @const {string} The words of Danbooru's notice at the top of the page. */
   const NOTICE_SELECTOR = '#notice .prose';
 
+  /** @const {string} The token Rails wants with every request that writes. */
+  const CSRF_SELECTOR = 'meta[name="csrf-token"]';
+
   /**
    * @const {string} All CSS of the script. Colours are Danbooru's theme
    * variables (040_colors.scss at 3315bd4), so every theme works.
@@ -107,17 +110,28 @@
 .mtf-toasts {
   position: fixed;
   right: 1rem;
-  bottom: 1rem;
-  /* Under Danbooru's autocomplete menu and dialogs (999, 1000). */
+  bottom: calc(1rem + var(--mtf-lift, 0px));
+  /* Under Danbooru's dialogs (999) and its notice (9999). */
   z-index: 900;
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
   width: 22rem;
   max-width: calc(100vw - 2rem);
-  max-height: calc(100vh - 2rem);
+  max-height: calc(100vh - 2rem - var(--mtf-lift, 0px));
   overflow-y: auto;
   pointer-events: none;
+}
+
+.mtf-menu-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 901;
+  pointer-events: none;
+}
+
+.mtf-menu-layer > * {
+  pointer-events: auto;
 }
 
 .mtf-card {
@@ -128,6 +142,11 @@
   background: var(--card-background-color);
   color: var(--text-color);
   box-shadow: var(--shadow-lg);
+}
+
+.mtf-card.mtf-busy .mtf-card-actions,
+.mtf-card.mtf-busy .mtf-card-body {
+  opacity: 0.6;
 }
 
 .mtf-card-head {
@@ -173,18 +192,41 @@
   margin: 0.25rem 0 0.5rem;
 }
 
-.mtf-chip {
-  display: inline-block;
+.mtf-card button.mtf-chip,
+.mtf-card button.mtf-chip:hover,
+.mtf-card button.mtf-chip:active {
   margin: 0.125rem 0.25rem 0.125rem 0;
-  border: 1px solid var(--default-border-color);
+  border: 1px solid var(--link-color);
   border-radius: 0.25rem;
-  padding: 0 0.375rem;
+  padding: 0.125rem 0.375rem;
+  background: none;
+  box-shadow: none;
+  color: var(--link-color);
+  font-size: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mtf-card button.mtf-chip:hover {
+  background: color-mix(in srgb, var(--link-color) 12%, transparent);
+}
+
+.mtf-card input.mtf-input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.mtf-name {
   overflow-wrap: anywhere;
 }
 
 .mtf-note {
   margin-bottom: 0.5rem;
   color: var(--error-color);
+}
+
+.mtf-note.mtf-note-plain {
+  color: inherit;
 }
 
 .mtf-note:empty {
@@ -207,9 +249,16 @@
   }
 
   .mtf-card button,
-  .mtf-card button.mtf-close {
+  .mtf-card button.mtf-close,
+  .mtf-card button.mtf-chip,
+  .mtf-card input.mtf-input {
     min-width: 44px;
     min-height: 44px;
+  }
+
+  /* Smaller text makes a phone's browser zoom in on a focused input. */
+  .mtf-card input.mtf-input {
+    font-size: 16px;
   }
 }
 `;
@@ -403,11 +452,13 @@
    * place in the text.
    *
    * @param {?string|undefined} input
+   * @param {boolean=} groups Whether the text may hold GroupingTags'
+   *     groups, as the tag box may. False reads it as Danbooru does.
    * @return {!Array<!Term>}
    */
-  function scanTerms(input) {
+  function scanTerms(input, groups = true) {
     const text = String(input ?? '');
-    const mask = groupSyntaxMask(text);
+    const mask = groups ? groupSyntaxMask(text) : [];
     const isGap = index => mask[index] === 1 || WHITESPACE.test(text[index]);
     const terms = [];
     let i = 0;
@@ -427,7 +478,9 @@
         i++;
       }
       // GroupingTags writes a literal bracket as `\[`.
-      const word = text.slice(start, i).replace(/\\([[\]])/g, '$1');
+      const word = groups ?
+        text.slice(start, i).replace(/\\([[\]])/g, '$1') :
+        text.slice(start, i);
       if (word.startsWith('-') && word.length > 1) {
         terms.push({kind: 'removal', name: removedName(word), start, end: i});
       } else {
@@ -1203,6 +1256,91 @@
   }
 
   /**
+   * @param {string} name
+   * @return {string} The request that tells whether `name` is a tag in
+   *     use, and which tag it is an alias of (Tag.search's
+   *     name_or_alias_matches: the tag of that name, and the tag an
+   *     active alias leads to from it; checked on the site 2026-12-06).
+   */
+  function tagCheckPath(name) {
+    const params = new URLSearchParams({
+      'search[name_or_alias_matches]': name,
+      'only': 'name,post_count,is_deprecated',
+      'limit': '10',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * Reads tagCheckPath's answer.
+   *
+   * @param {*} rows
+   * @param {string} name What the user gave as the correct tag.
+   * @return {{name: string, known: boolean}} The tag to use: `name`
+   *     itself when it has posts, else the tag it is an alias of.
+   *     `known` is false when neither has posts or the tag is
+   *     deprecated, which may be one more typo.
+   */
+  function checkedTag(rows, name) {
+    const usable = (Array.isArray(rows) ? rows : []).filter(
+        row => isRecord(row) && isTagName(row.name) &&
+            row.post_count > 0 && row.is_deprecated !== true);
+    if (usable.some(row => row.name === name)) {
+      return {name, known: true};
+    }
+    return usable.length > 0 ?
+      {name: usable[0].name, known: true} : {name, known: false};
+  }
+
+  /**
+   * @param {string} typo
+   * @param {string} correct
+   * @return {?string} The edit that takes `typo` off a post and puts
+   *     `correct` on, leaving its other tags alone; null when Danbooru
+   *     would read the two names as anything else.
+   */
+  function fixTagString(typo, correct) {
+    const text = `-${typo} ${correct}`;
+    const terms = scanTerms(text, false);
+    const isFix = terms.length === 2 &&
+        terms[0].kind === 'removal' && terms[0].name === typo &&
+        terms[1].kind === 'tag' && terms[1].name === correct;
+    return isFix ? text : null;
+  }
+
+  /**
+   * @param {*} tagString A post's tags as Danbooru has them after a fix.
+   * @param {string} typo
+   * @param {string} correct
+   * @return {string} '' when the fix is there, else what is wrong:
+   *     `unread` (no tag string), `typo-left` or `correct-missing`.
+   */
+  function fixProblem(tagString, typo, correct) {
+    if (typeof tagString !== 'string') {
+      return 'unread';
+    }
+    const tags = new Set(splitTags(tagString));
+    if (tags.has(typo)) {
+      return 'typo-left';
+    }
+    return tags.has(correct) ? '' : 'correct-missing';
+  }
+
+  /**
+   * @param {string} text The edit form's tag box.
+   * @param {string} oldTagString The post's tags as the form got them.
+   * @return {boolean} Whether the box holds just those tags, in any
+   *     order and layout (GroupingTags lays them out in groups).
+   */
+  function sameTags(text, oldTagString) {
+    const terms = scanTerms(text);
+    const typed = new Set(terms.map(term => term.name));
+    const old = new Set(splitTags(oldTagString));
+    return terms.every(term => term.kind === 'tag') &&
+        typed.size === old.size && [...typed].every(tag => old.has(tag));
+  }
+
+  /**
    * @param {number} postCount
    * @return {string} A suspect's post count in words.
    */
@@ -1278,7 +1416,7 @@
       console.warn('[MTF] the post\'s tag list was not found');
       return;
     }
-    askAbout(added, tag => tags.get(tag) ?? null);
+    askAbout(page.postId, added, tag => tags.get(tag) ?? null);
   }
 
   // --- CARDS ---
@@ -1306,24 +1444,76 @@
     return element;
   }
 
+  /**
+   * @param {string} text
+   * @param {function()} onClick
+   * @param {boolean=} primary Whether it is the step's main button.
+   * @return {!HTMLButtonElement} A button in Danbooru's own style.
+   */
+  function makeButton(text, onClick, primary = false) {
+    const button = makeElement('button', {
+      'type': 'button',
+      'class': `${primary ? 'button-primary' : 'button-outline-primary'} ` +
+          'button-sm',
+      'text': text,
+    });
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  /**
+   * @param {string} tag
+   * @return {!HTMLElement} A tag's name, set off from the words round it.
+   */
+  function makeTagName(tag) {
+    return makeElement('strong', {'class': 'mtf-name', 'text': tag});
+  }
+
   /** @type {?HTMLElement} The box the cards stack in, while there is one. */
   let toasts = null;
 
-  /** @const {!Array<!Suspect>} The suspects whose cards are not shown yet. */
+  /**
+   * @type {?HTMLElement} Where the autocomplete menu of a card's input
+   * goes: a layer fixed to the window as the cards are, so the menu
+   * stays by its input when the page scrolls.
+   */
+  let menuLayer = null;
+
+  /**
+   * @const {!Array<{suspect: !Suspect, postId: number}>} The suspects
+   * whose cards are not shown yet.
+   */
   const waiting = [];
 
   /**
    * Asks about the tags a submit added: a card for each that may be a
    * typo. The one way in for detection, wherever the tags come from.
    *
+   * @param {number} postId The post the tags were added to.
    * @param {!Array<string>} added
    * @param {function(string): ?{category: number, postCount: number}}
    *     infoOf
    */
-  function askAbout(added, infoOf) {
+  function askAbout(postId, added, infoOf) {
     const dict = loadDict(storageOf('localStorage'));
-    waiting.push(...findSuspects(added, infoOf, dict));
+    for (const suspect of findSuspects(added, infoOf, dict)) {
+      waiting.push({suspect, postId});
+    }
     showWaiting();
+  }
+
+  /**
+   * Keeps the cards above the on-screen keyboard where the browser
+   * leaves them under it: lifts them by what the visible part of the
+   * window lacks at its bottom.
+   */
+  function followViewport() {
+    const viewport = window.visualViewport;
+    if (toasts && viewport) {
+      const hidden =
+          window.innerHeight - viewport.offsetTop - viewport.height;
+      toasts.style.setProperty('--mtf-lift', `${Math.max(0, hidden)}px`);
+    }
   }
 
   /** Shows the waiting suspects' cards, as many as fit. */
@@ -1336,9 +1526,21 @@
           'role': 'region',
           'aria-label': 'Mistyped Tag Fixer',
         });
-        document.body.append(toasts);
+        menuLayer = makeElement('div', {'class': 'mtf-menu-layer'});
+        // Keys typed in a card are the card's: Danbooru's shortcuts
+        // listen on document.
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+          toasts.addEventListener(type, event => event.stopPropagation());
+        }
+        document.body.append(toasts, menuLayer);
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener('resize', followViewport);
+          window.visualViewport.addEventListener('scroll', followViewport);
+        }
+        followViewport();
       }
-      toasts.append(makeTypoCard(waiting.shift()));
+      const {suspect, postId} = waiting.shift();
+      toasts.append(makeTypoCard(suspect, postId));
     }
   }
 
@@ -1350,11 +1552,18 @@
    */
   function closeCard(card) {
     const hadFocus = card.contains(document.activeElement);
+    detachAutocomplete(card);
     card.remove();
     showWaiting();
     if (toasts && toasts.childElementCount === 0) {
+      if (window.visualViewport) {
+        window.visualViewport.removeEventListener('resize', followViewport);
+        window.visualViewport.removeEventListener('scroll', followViewport);
+      }
       toasts.remove();
+      menuLayer.remove();
       toasts = null;
+      menuLayer = null;
     }
     const next = hadFocus && toasts ? toasts.querySelector('button') : null;
     if (next) {
@@ -1363,23 +1572,213 @@
   }
 
   /**
-   * @param {!Suspect} suspect
-   * @return {!HTMLElement} The card that asks whether the tag is a typo.
-   *     It stays until it is answered or closed.
+   * Gives an input Danbooru's own tag autocomplete, when the page has
+   * it; the input works without. The menu opens upwards, as the cards
+   * sit at the bottom of the window.
+   *
+   * @param {!HTMLInputElement} input
    */
-  function makeTypoCard(suspect) {
+  function attachAutocomplete(input) {
+    try {
+      const Autocomplete = window.Danbooru && window.Danbooru.Autocomplete;
+      const jQuery = window.jQuery;
+      if (!Autocomplete || !jQuery || !jQuery.fn.autocomplete) {
+        return;
+      }
+      new Autocomplete(input, 'tag');
+      jQuery(input).autocomplete('option', {
+        appendTo: menuLayer,
+        position: {my: 'left bottom', at: 'left top', collision: 'flipfit'},
+      });
+    } catch (error) {
+      console.warn('[MTF] no autocomplete for the input:', error);
+    }
+  }
+
+  /**
+   * Takes the autocomplete off the inputs in a part of a card that is
+   * going away, and with it the menu it keeps in the menu layer.
+   *
+   * @param {!HTMLElement} part
+   */
+  function detachAutocomplete(part) {
+    const jQuery = window.jQuery;
+    for (const input of part.querySelectorAll('input')) {
+      try {
+        if (jQuery && jQuery(input).autocomplete('instance')) {
+          jQuery(input).autocomplete('destroy');
+        }
+      } catch (error) {
+        // No autocomplete was attached.
+      }
+    }
+  }
+
+  /**
+   * @param {!HTMLFormElement} form A post's edit form.
+   * @return {boolean} Whether it holds changes that are not saved.
+   */
+  function isFormDirty(form) {
+    const old = form.querySelector(OLD_TAGS_SELECTOR);
+    for (const field of form.elements) {
+      if (field.matches(TAG_BOX_SELECTOR)) {
+        if (!old || !sameTags(field.value, old.value)) {
+          return true;
+        }
+      } else if (field.type === 'checkbox' || field.type === 'radio') {
+        if (field.checked !== field.defaultChecked) {
+          return true;
+        }
+      } else if (field.tagName === 'SELECT') {
+        if ([...field.options].some(
+            option => option.selected !== option.defaultSelected)) {
+          return true;
+        }
+      } else if (field.type !== 'hidden' && 'defaultValue' in field &&
+          field.value !== field.defaultValue) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * After a post was fixed: reloads its page, which shows the new tag
+   * list. With unsaved changes in the edit form the page stays, and the
+   * form is given the fix instead.
+   *
+   * @param {number} postId
+   * @param {string} typo
+   * @param {string} correct
+   * @param {string} tagString The post's tags after the fix.
+   * @return {boolean} Whether the page stays.
+   */
+  function showFixed(postId, typo, correct, tagString) {
+    const post = document.querySelector(POST_SELECTOR);
+    if (!post || idOf(post.dataset.id) !== postId) {
+      return true;
+    }
+    const box = document.querySelector(TAG_BOX_SELECTOR);
+    const form = box ? box.form : null;
+    if (!form || !isFormDirty(form)) {
+      location.reload();
+      return false;
+    }
+    const pair = Object.create(null);
+    pair[typo] = {to: correct};
+    box.value = replaceTypos(box.value, pair).text;
+    const old = form.querySelector(OLD_TAGS_SELECTOR);
+    if (old) {
+      old.value = tagString;
+    }
+    post.dataset.tags = tagString;
+    return true;
+  }
+
+  /**
+   * @param {string} url
+   * @param {!Object=} options fetch's.
+   * @return {!Promise<{status: number, data: *}>} The answer's status
+   *     (0 when there was none) and its JSON (null when it is none).
+   */
+  async function requestJson(url, options = {}) {
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers: {'Accept': 'application/json', ...options.headers},
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      const data = await response.json().catch(() => null);
+      return {status: response.status, data};
+    } catch (error) {
+      return {status: 0, data: null};
+    }
+  }
+
+  /**
+   * @param {string} tag
+   * @return {!Promise<!Array<string>>} Tags that could have been meant;
+   *     none when the request fails or the name is too short for a
+   *     trigram search.
+   */
+  async function fetchSuggestions(tag) {
+    if (tag.length < 3) {
+      return [];
+    }
+    const {status, data} = await requestJson(suggestionsPath(tag));
+    return status === 200 ? pickSuggestions(data, tag) : [];
+  }
+
+  /**
+   * Takes a typo off a post and puts the correct tag on. Danbooru
+   * answers an edit in JSON with 200 even when it saved nothing, so the
+   * post is read again to see what it holds.
+   *
+   * @param {number} postId
+   * @param {string} typo
+   * @param {string} correct
+   * @return {!Promise<{problem: string, tagString: string}>} `problem`
+   *     is '' when the post is fixed, else why it is not, in words for
+   *     the user.
+   */
+  async function fixPost(postId, typo, correct) {
+    const failed = problem => ({problem, tagString: ''});
+    const edit = fixTagString(typo, correct);
+    if (edit === null) {
+      return failed('These two tags cannot be swapped from here.');
+    }
+    const token = document.querySelector(CSRF_SELECTOR);
+    // An empty old tag string makes the edit a change to the post's
+    // tags as they are, not a replacement (Post#post_edit, PostEdit).
+    const put = await requestJson(`/posts/${postId}.json`, {
+      method: 'PUT',
+      headers: {'X-CSRF-Token': token ? token.content : ''},
+      body: new URLSearchParams({
+        'post[old_tag_string]': '',
+        'post[tag_string]': edit,
+      }),
+    });
+    if (put.status === 0) {
+      return failed('Could not reach Danbooru.');
+    }
+    if (put.status === 429) {
+      return failed('Too many edits. Try again in a while.');
+    }
+    if (put.status < 200 || put.status > 299) {
+      return failed(`Danbooru refused the edit (${put.status}).`);
+    }
+    const read = await requestJson(
+        `/posts/${postId}.json?only=id,tag_string`, {cache: 'no-store'});
+    const tagString = isRecord(read.data) ? read.data.tag_string : null;
+    const problem = fixProblem(tagString, typo, correct);
+    if (problem === '') {
+      return {problem: '', tagString};
+    }
+    return failed({
+      'unread': 'Could not read the post to check the fix.',
+      'typo-left': `${typo} is still on the post. Its tags may be ` +
+          'locked, or you may have reached an edit limit.',
+      'correct-missing': `${typo} was removed, but ${correct} was not ` +
+          'added.',
+    }[problem]);
+  }
+
+  /**
+   * @param {!Suspect} suspect
+   * @param {number} postId The post the tag was added to.
+   * @return {!HTMLElement} The card that asks whether the tag is a typo,
+   *     takes the correct tag, remembers the pair and offers to fix the
+   *     post. It stays until it is answered or closed.
+   */
+  function makeTypoCard(suspect, postId) {
     const {tag, postCount} = suspect;
+    const body = makeElement('div', {'class': 'mtf-card-body'});
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const actions = makeElement('div', {'class': 'mtf-card-actions'});
     const close = makeElement(
         'button',
         {'type': 'button', 'class': 'mtf-close', 'aria-label': 'Close'},
         ['×']);
-    const similar = makeElement('span', {'class': 'mtf-similar'});
-    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
-    const ignore = makeElement('button', {
-      'type': 'button',
-      'class': 'button-outline-primary button-sm',
-      'text': 'Don\'t ask again',
-    });
     const card = makeElement(
         'div',
         {'class': 'mtf-card', 'role': 'group', 'aria-label': `Typo? ${tag}`},
@@ -1398,53 +1797,272 @@
             ]),
             close,
           ]),
-          makeElement('div', {'class': 'mtf-card-body'}, ['Typo? ', similar]),
+          body,
           note,
-          makeElement('div', {'class': 'mtf-card-actions'}, [ignore]),
+          actions,
         ]);
-
     close.addEventListener('click', () => closeCard(card));
-    ignore.addEventListener('click', () => {
+
+    /** @type {!Array<string>} The similar tags, once Danbooru answered. */
+    let similar = [];
+    /** @type {string} The step the card shows. */
+    let step = '';
+
+    /**
+     * @param {string} text
+     * @param {boolean=} isError
+     */
+    const say = (text, isError = true) => {
+      note.textContent = text;
+      note.classList.toggle('mtf-note-plain', !isError);
+    };
+
+    /**
+     * Shows a step. The focus follows when it was in the card, so a
+     * card that only appears takes it from nowhere.
+     *
+     * @param {string} name
+     * @param {!Array<!Node|string>} content
+     * @param {!Array<!HTMLElement>} buttons
+     * @param {?HTMLElement=} focus What to focus; the first button
+     *     otherwise.
+     */
+    const show = (name, content, buttons, focus = null) => {
+      const hadFocus = card.contains(document.activeElement);
+      step = name;
+      say('');
+      detachAutocomplete(body);
+      body.replaceChildren(...content);
+      actions.replaceChildren(...buttons);
+      if (hadFocus) {
+        (focus ?? buttons[0] ?? close).focus();
+      }
+    };
+
+    /** @type {boolean} Whether the card waits for Danbooru. */
+    let busy = false;
+
+    /**
+     * While the card waits, its controls do nothing. They are not
+     * disabled: that would drop the focus.
+     *
+     * @param {boolean} value
+     */
+    const setBusy = value => {
+      busy = value;
+      card.classList.toggle('mtf-busy', value);
+      card.setAttribute('aria-busy', String(value));
+    };
+
+    /**
+     * @param {string} text
+     * @param {function()} onClick
+     * @param {boolean=} primary
+     * @return {!HTMLButtonElement} A button of this card.
+     */
+    const button = (text, onClick, primary = false) =>
+      makeButton(text, () => {
+        if (!busy) {
+          onClick();
+        }
+      }, primary);
+
+    /** The first step: is it a typo? */
+    const showAsk = () => {
+      const chips = similar.map(name => {
+        const chip = button(name, () => savePair(name));
+        chip.className = 'mtf-chip';
+        return chip;
+      });
+      const label = chips.length > 0 ?
+        [makeElement('span', {'class': 'mtf-muted', 'text': 'Did you mean '})] :
+        [];
+      show('ask', ['Typo? ', ...label, ...chips], [
+        button('Fix…', () => showInput(similar[0] ?? ''), true),
+        button('Don\'t ask again', ignore),
+      ]);
+    };
+
+    /** Stops asking about the tag. */
+    const ignore = () => {
       const {result, saved} = updateDict(
           storageOf('localStorage'),
           dict => ignoreTag(dict, tag, Date.now()));
       if (result === '' && saved) {
         closeCard(card);
       } else {
-        note.textContent = result === 'full' ?
-          'The ignore list is full.' : 'Could not save this.';
+        say(result === 'full' ?
+          'The ignore list is full.' : 'Could not save this.');
       }
-    });
+    };
+
+    /**
+     * The second step: the correct tag is typed, checked and saved.
+     *
+     * @param {string} value What the input starts with.
+     */
+    const showInput = value => {
+      const input = makeElement('input', {
+        'type': 'text',
+        'class': 'mtf-input',
+        'aria-label': `Correct tag for ${tag}`,
+        'placeholder': 'Correct tag',
+        'autocomplete': 'off',
+        'autocapitalize': 'off',
+        'spellcheck': 'false',
+      });
+      input.value = value;
+
+      /**
+       * @param {boolean} anyway Whether the user said to use a tag that
+       *     has no posts.
+       */
+      const take = async anyway => {
+        const name = normalizeTagName(input.value);
+        if (name === '') {
+          say('Enter the correct tag.');
+        } else if (!isTagName(name)) {
+          say('That cannot be a tag\'s name.');
+        } else if (name === tag) {
+          say('That is the same tag.');
+        } else if (anyway) {
+          savePair(name);
+        } else {
+          setBusy(true);
+          say('Checking…', false);
+          const {status, data} = await requestJson(tagCheckPath(name));
+          setBusy(false);
+          if (step !== 'input' || !card.isConnected) {
+            return;
+          }
+          const checked =
+              status === 200 ? checkedTag(data, name) : {name, known: false};
+          if (checked.known) {
+            savePair(checked.name);
+            return;
+          }
+          say(status === 200 ?
+            `${name} has no posts. Use it anyway?` :
+            `Could not check ${name}. Use it anyway?`);
+          const useIt = button('Use it anyway', () => take(true), true);
+          actions.replaceChildren(useIt, button('Change', () => {
+            say('');
+            actions.replaceChildren(...normal);
+            input.focus();
+          }));
+          useIt.focus();
+        }
+      };
+
+      const normal = [
+        button('OK', () => take(false), true),
+        button('Back', showAsk),
+      ];
+      attachAutocomplete(input);
+      // After the autocomplete's own listener: Enter on a menu item
+      // picks the item there, and is cancelled by the time it gets here.
+      input.addEventListener('keydown', event => {
+        if (busy || event.defaultPrevented || event.isComposing) {
+          return;
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          take(false);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          showAsk();
+        }
+      });
+      // What is typed after "Use it anyway?" was asked is another tag.
+      input.addEventListener('input', () => {
+        if (!busy && actions.firstChild !== normal[0]) {
+          say('');
+          actions.replaceChildren(...normal);
+        }
+      });
+      show('input', [input], normal, input);
+      input.select();
+    };
+
+    /**
+     * Remembers the pair and goes on to the last step.
+     *
+     * @param {string} correct
+     */
+    const savePair = correct => {
+      const {dict, result, saved} = updateDict(
+          storageOf('localStorage'),
+          dict => addTypo(dict, tag, correct, Date.now(), postCount));
+      if (result !== '' || !saved) {
+        say({
+          'same': 'That is the same tag.',
+          'cycle': `${correct} is itself saved as a typo of ${tag}.`,
+          'full': 'The typo list is full.',
+        }[result] ?? 'Could not save this.');
+        return;
+      }
+      showConfirm(dict.typos[tag].to);
+    };
+
+    /**
+     * The last step: the pair is saved; fix this post too?
+     *
+     * @param {string} correct
+     */
+    const showConfirm = correct => {
+      const others = postCount - 1;
+      const content = [
+        makeElement('div', {}, [
+          'Saved: ', makeTagName(tag), ' → ', makeTagName(correct),
+        ]),
+      ];
+      if (others > 0) {
+        content.push(makeElement('div', {}, [
+          makeElement('a', {
+            'href': `/posts?tags=${encodeURIComponent(tag)}`,
+            'text': others === 1 ?
+              'It is on 1 other post.' : `It is on ${others} other posts.`,
+          }),
+        ]));
+      }
+      content.push(makeElement('div', {'text': 'Fix this post now?'}));
+      const fix = async () => {
+        setBusy(true);
+        say('Fixing…', false);
+        const {problem, tagString} = await fixPost(postId, tag, correct);
+        if (problem !== '') {
+          setBusy(false);
+          say(problem);
+          const retry = button('Retry', fix, true);
+          actions.replaceChildren(
+              retry, button('Not now', () => closeCard(card)));
+          if (card.contains(document.activeElement)) {
+            retry.focus();
+          }
+        } else if (showFixed(postId, tag, correct, tagString)) {
+          setBusy(false);
+          show('fixed', ['Fixed. Reload to refresh the tag list.'], [
+            button('Reload', () => location.reload(), true),
+            button('Close', () => closeCard(card)),
+          ]);
+        } else {
+          say('Fixed. Reloading…', false);
+        }
+      };
+      show('confirm', content, [
+        button('Fix now', fix, true),
+        button('Not now', () => closeCard(card)),
+      ]);
+    };
+
+    showAsk();
     fetchSuggestions(tag).then(names => {
-      if (names.length > 0) {
-        similar.append(
-            makeElement('span', {'class': 'mtf-muted', 'text': 'Similar: '}),
-            ...names.map(name =>
-              makeElement('span', {'class': 'mtf-chip', 'text': name})));
+      similar = names;
+      if (step === 'ask' && names.length > 0) {
+        showAsk();
       }
     });
     return card;
-  }
-
-  /**
-   * @param {string} tag
-   * @return {!Promise<!Array<string>>} Tags that could have been meant;
-   *     none when the request fails or the name is too short for a
-   *     trigram search.
-   */
-  async function fetchSuggestions(tag) {
-    if (tag.length < 3) {
-      return [];
-    }
-    try {
-      const response = await fetch(suggestionsPath(tag), {
-        headers: {'Accept': 'application/json'},
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-      return response.ok ? pickSuggestions(await response.json(), tag) : [];
-    } catch (error) {
-      return [];
-    }
   }
 
   // --- INIT ---
@@ -1475,10 +2093,13 @@
       UPLOAD_WINDOW_MS,
       addTypo,
       addedTags,
+      checkedTag,
       addWatch,
       emptyDict,
       explicitNames,
       findSuspects,
+      fixProblem,
+      fixTagString,
       ignoreTag,
       isTagName,
       loadDict,
@@ -1491,12 +2112,14 @@
       removeWatch,
       replaceTypos,
       resolveTypo,
+      sameTags,
       sanitizeDict,
       sanitizePending,
       saveDict,
       scanTerms,
       splitTags,
       suggestionsPath,
+      tagCheckPath,
       typoPairProblem,
       unignoreTag,
       updateDict,

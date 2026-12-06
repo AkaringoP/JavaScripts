@@ -719,3 +719,116 @@ describe('detection', () => {
     assert.deepEqual(mtf.pickSuggestions(null, 'a'), []);
   });
 });
+
+describe('fixing a post', () => {
+  test('tagCheckPath asks for the tag and what it is an alias of', () => {
+    const [path, query] = mtf.tagCheckPath('k-on!_(x)&a').split('?');
+    assert.equal(path, '/tags.json');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {
+      'search[name_or_alias_matches]': 'k-on!_(x)&a',
+      'only': 'name,post_count,is_deprecated',
+      'limit': '10',
+    });
+  });
+
+  test('checkedTag takes a tag with posts as it is', () => {
+    const rows = [
+      {name: 'long_hair_between_eyes', post_count: 5},
+      {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+    ];
+    assert.deepEqual(
+        mtf.checkedTag(rows, 'long_hair'), {name: 'long_hair', known: true});
+  });
+
+  test('checkedTag follows an alias', () => {
+    // danbooru.donmai.us answered satori111 this way on 2026-12-06.
+    const rows = [
+      {name: 'satori111', post_count: 0, is_deprecated: false},
+      {name: 'uko_magi', post_count: 76, is_deprecated: false},
+    ];
+    assert.deepEqual(
+        mtf.checkedTag(rows, 'satori111'), {name: 'uko_magi', known: true});
+  });
+
+  test('checkedTag does not know a tag nobody uses', () => {
+    const unknown = {name: 'lnog_hair', known: false};
+    for (const rows of [
+      [],
+      [{name: 'lnog_hair', post_count: 0}],
+      [{name: 'lnog_hair', post_count: 12, is_deprecated: true}],
+      [{name: 'Bad Name', post_count: 12}],
+      [{name: 'lnog_hair'}],
+      [null, 'lnog_hair', 3],
+      {name: 'lnog_hair', post_count: 12},
+      null,
+      undefined,
+    ]) {
+      assert.deepEqual(mtf.checkedTag(rows, 'lnog_hair'), unknown);
+    }
+  });
+
+  test('fixTagString removes the typo and adds the tag', () => {
+    assert.equal(
+        mtf.fixTagString('logn_hair', 'long_hair'), '-logn_hair long_hair');
+    assert.equal(mtf.fixTagString('re:zeor', 're:zero'), '-re:zeor re:zero');
+    assert.equal(mtf.fixTagString('a[b]', 'a_(b)'), '-a[b] a_(b)');
+  });
+
+  test('fixTagString refuses what Danbooru would read otherwise', () => {
+    for (const [typo, correct] of [
+      ['logn_hair', 'rating:e'],
+      ['logn_hair', 'char:long_hair'],
+      ['logn_hair', '-long_hair'],
+      ['logn_hair', 'long hair'],
+      ['logn_hair', ''],
+      ['gen:logn_hair', 'long_hair'],
+      ['logn hair', 'long_hair'],
+      ['', 'long_hair'],
+      ['Logn_Hair', 'long_hair'],
+    ]) {
+      assert.equal(mtf.fixTagString(typo, correct), null, `${typo}|${correct}`);
+    }
+  });
+
+  test('fixProblem reads the post after the edit', () => {
+    const problem = tags => mtf.fixProblem(tags, 'logn_hair', 'long_hair');
+    assert.equal(problem('1girl long_hair solo'), '');
+    assert.equal(problem('long_hair'), '');
+    assert.equal(problem('1girl logn_hair long_hair'), 'typo-left');
+    assert.equal(problem('1girl logn_hair'), 'typo-left');
+    assert.equal(problem('1girl solo'), 'correct-missing');
+    assert.equal(problem('1girl very_long_hair'), 'correct-missing');
+    assert.equal(problem(''), 'correct-missing');
+    assert.equal(problem(undefined), 'unread');
+    assert.equal(problem(null), 'unread');
+    assert.equal(problem(['long_hair']), 'unread');
+  });
+
+  test('sameTags compares the tags, not their layout', () => {
+    const old = '1girl long_hair solo';
+    for (const text of [
+      '1girl long_hair solo',
+      '1girl long_hair solo ',
+      'solo\n1girl   long_hair',
+      'hair[ long_hair ]\n1girl solo',
+      '1GIRL long_hair solo',
+      '1girl 1girl long_hair solo',
+    ]) {
+      assert.equal(mtf.sameTags(text, old), true, text);
+    }
+    for (const text of [
+      '1girl long_hair',
+      '1girl long_hair solo smile',
+      '1girl long_hair smile',
+      '1girl long_hair solo -smile',
+      '1girl long_hair -solo',
+      '1girl long_hair solo rating:g',
+      '1girl long_hair char:solo',
+      '',
+    ]) {
+      assert.equal(mtf.sameTags(text, old), false, text);
+    }
+    assert.equal(mtf.sameTags('', ''), true);
+    assert.equal(mtf.sameTags(' \n', ''), true);
+  });
+});
