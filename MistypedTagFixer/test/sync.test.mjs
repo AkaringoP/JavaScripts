@@ -380,3 +380,303 @@ describe('the device flow', () => {
         sleep))).failure, 'invalid');
   });
 });
+
+/**
+ * @param {!Object=} parts Parts of a list, as the stored list holds them.
+ * @return {!Object} A whole list in the stored shape.
+ */
+function listOf(parts = {}) {
+  return {version: 1, typos: {}, watches: {}, ignored: {}, picks: {},
+    removed: {typos: {}, watches: {}, ignored: {}, picks: {}}, ...parts};
+}
+
+/** A list with one typo pair. */
+const ONE_PAIR = listOf({typos: {logn_hair: {to: 'long_hair', addedAt: 5,
+  uses: 2, lastUsedAt: 6, at: 5}}});
+
+describe('the synced file', () => {
+  const NOW = Date.parse('2026-12-01T00:00:00Z');
+
+  test('reads back what was written', () => {
+    const text = mtf.syncFileText(mtf.sanitizeDict(ONE_PAIR));
+    assert.deepEqual(JSON.parse(text),
+        {format: 'mtf-sync', version: 1, dict: ONE_PAIR});
+    assert.deepEqual(JSON.parse(JSON.stringify(mtf.readSyncFile(text, NOW))),
+        ONE_PAIR);
+  });
+
+  test('is rebuilt entry by entry, times set back', () => {
+    const later = NOW + 2 * mtf.CLOCK_SLACK_MS;
+    const dict = mtf.readSyncFile(JSON.stringify({format: 'mtf-sync',
+      version: 1, extra: 1, dict: {typos: {
+        'logn_hair': {to: 'long_hair', addedAt: later, uses: 1,
+          lastUsedAt: 0, at: later, note: '<b>'},
+        'bad name': {to: 'x'},
+        'same': {to: 'same'},
+      }, ignored: {kog: 'x'}, more: {}}}), NOW);
+    assert.deepEqual(JSON.parse(JSON.stringify(dict)), listOf({
+      typos: {logn_hair: {to: 'long_hair', addedAt: NOW, uses: 1,
+        lastUsedAt: 0, at: NOW}},
+      ignored: {kog: 0}}));
+    assert.equal(Object.getPrototypeOf(dict.typos), null);
+  });
+
+  test('refuses what is not a synced list', () => {
+    for (const text of ['', 'x', 'null', '[]', '{}',
+      '{"format":"pfp-sync","version":1,"dict":{}}',
+      '{"format":"mtf-sync","dict":{}}',
+      '{"format":"mtf-sync","version":"1","dict":{}}',
+      '{"format":"mtf-sync","version":0,"dict":{}}',
+      '{"format":"mtf-sync","version":1.5,"dict":{}}',
+      '{"format":"mtf-sync","version":1}',
+      '{"format":"mtf-sync","version":1,"dict":[]}']) {
+      assert.throws(() => mtf.readSyncFile(text, NOW),
+          (error) => error instanceof mtf.SyncFileError &&
+            error.reason === 'format', text);
+    }
+  });
+
+  test('from a newer version asks for an update', () => {
+    assert.throws(() => mtf.readSyncFile(
+        '{"format":"mtf-sync","version":2,"dict":{}}', NOW),
+    (error) => error.reason === 'version');
+  });
+
+  test('too long is not read', () => {
+    const text = mtf.syncFileText(mtf.emptyDict());
+    const long = text.slice(0, -1) + ' '.repeat(
+        mtf.MAX_SYNC_CHARS - text.length) + '}';
+    assert.equal(long.length, mtf.MAX_SYNC_CHARS);
+    assert.ok(mtf.readSyncFile(long, NOW));
+    assert.throws(() => mtf.readSyncFile(long + ' ', NOW),
+        (error) => error.reason === 'size');
+  });
+
+  test('compares lists whatever their order', () => {
+    const a = mtf.sanitizeDict(listOf({ignored: {b: 1, a: 2},
+      removed: {typos: {x: 3, y: 4}, watches: {}, ignored: {}, picks: {}}}));
+    const b = mtf.sanitizeDict(listOf({ignored: {a: 2, b: 1},
+      removed: {typos: {y: 4, x: 3}, watches: {}, ignored: {}, picks: {}}}));
+    assert.notEqual(JSON.stringify(a), JSON.stringify(b));
+    assert.equal(mtf.syncForm(a, NOW), mtf.syncForm(b, NOW));
+    const c = mtf.sanitizeDict(listOf({ignored: {a: 2, b: 5}}));
+    assert.notEqual(mtf.syncForm(a, NOW), mtf.syncForm(c, NOW));
+  });
+
+  test('compares without removals about to be forgotten', () => {
+    const edge = NOW - mtf.REMOVED_KEEP_MS + mtf.CLOCK_SLACK_MS;
+    const removedAt = (at) => mtf.sanitizeDict(listOf({removed:
+      {typos: {}, watches: {}, ignored: {kog: at}, picks: {}}}));
+    const none = mtf.syncForm(mtf.emptyDict(), NOW);
+    assert.equal(mtf.syncForm(removedAt(edge - 1), NOW), none);
+    assert.notEqual(mtf.syncForm(removedAt(edge), NOW), none);
+  });
+});
+
+describe('the synced Gist', () => {
+  const FILE = 'mtf-sync.json';
+
+  test('is made secret, with the list in its file', async () => {
+    const made = await mtf.createSyncGist(TOKEN, 'text');
+    const gist = github.gists.get(made.id);
+    assert.equal(gist.public, false);
+    assert.equal(gist.description,
+        'Danbooru Mistyped Tag Fixer: synced typo list (keep private)');
+    assert.deepEqual([...gist.files], [[FILE, 'text']]);
+    assert.equal(made.createdAt, Date.parse(gist.created_at));
+  });
+
+  test('is read with its file, and costs nothing unchanged', async () => {
+    const id = github.seed({files: {[FILE]: 'list', 'other.md': 'x'}});
+    const gist = await mtf.readSyncGist(TOKEN, id, OWNER_ID);
+    assert.equal(gist.text, 'list');
+    assert.equal(gist.ownerId, OWNER_ID);
+    assert.equal(gist.secret, true);
+    assert.equal(gist.fork, false);
+    assert.equal(await mtf.readSyncGist(TOKEN, id, OWNER_ID, gist.etag), null);
+    assert.equal(github.seen.at(-1).headers['If-None-Match'], gist.etag);
+    await mtf.writeSyncGist(TOKEN, id, 'new');
+    assert.deepEqual([...github.gists.get(id).files],
+        [[FILE, 'new'], ['other.md', 'x']]);
+    assert.equal((await mtf.readSyncGist(TOKEN, id, OWNER_ID, gist.etag)).text, 'new');
+    const write = github.seen.find((seen) => seen.method === 'PATCH');
+    assert.equal(write.headers['If-Match'], undefined);
+    assert.deepEqual(JSON.parse(write.data),
+        {files: {[FILE]: {content: 'new'}}});
+  });
+
+  test('without the file reads as no text', async () => {
+    const id = github.seed({files: {'other.md': 'x'}});
+    assert.equal((await mtf.readSyncGist(TOKEN, id, OWNER_ID)).text, null);
+  });
+
+  test('gone fails as missing', async () => {
+    const error = await rejection(mtf.readSyncGist(TOKEN, 'g404', OWNER_ID));
+    assert.equal(error.failure, 'missing');
+  });
+
+  test('a long file is read whole from GitHub\'s raw host', async () => {
+    const text = 'x'.repeat(1_000_000);
+    const id = github.seed({files: {[FILE]: text}});
+    assert.equal((await mtf.readSyncGist(TOKEN, id, OWNER_ID)).text, text);
+    const raw = github.seen.at(-1);
+    assert.match(raw.url, /^https:\/\/gist\.githubusercontent\.com\//);
+    assert.equal(raw.headers.Authorization, undefined);
+    assert.equal(raw.anonymous, true);
+  });
+
+  test('a long file elsewhere than the raw host is not read', async () => {
+    for (const rawUrl of ['https://example.com/x',
+      'http://gist.githubusercontent.com/x',
+      'https://gist.githubusercontent.com.example.com/x', null]) {
+      globalThis.GM_xmlhttpRequest = gmRequestOver(() => ({status: 200,
+        body: {id: 'g1', public: false, owner: {id: OWNER_ID}, files: {
+          [FILE]: {truncated: true, content: 'x', raw_url: rawUrl}}}}));
+      const error = await rejection(mtf.readSyncGist(TOKEN, 'g1', OWNER_ID));
+      assert.equal(error.failure, 'invalid', String(rawUrl));
+    }
+  });
+
+  test('the raw host failing is its trouble, not the Gist gone', async () => {
+    const id = github.seed({files: {[FILE]: 'x'.repeat(1_000_000)}});
+    for (const [status, headers, failure] of [[404, {}, 'server'],
+      [500, {}, 'server'], [429, {'Retry-After': '7'}, 'rate'],
+      [429, {}, 'rate']]) {
+      const handle = github.handle;
+      globalThis.GM_xmlhttpRequest = gmRequestOver((request) =>
+        request.url.startsWith('https://gist.githubusercontent.com/') ?
+          {status, headers, body: ''} : handle(request));
+      const before = Date.now();
+      const error = await rejection(mtf.readSyncGist(TOKEN, id, OWNER_ID));
+      assert.equal(error.failure, failure, String(status));
+      if (failure === 'rate') {
+        const wait = headers['Retry-After'] ? 7000 : 60000;
+        assert.ok(error.extra.retryAt >= before + wait);
+        assert.ok(error.extra.retryAt <= Date.now() + wait);
+      }
+    }
+  });
+
+  test('of someone else is never downloaded', async () => {
+    for (const body of [
+      {id: 'g1', public: false, owner: {id: 99}},
+      {id: 'g1', public: true, owner: {id: OWNER_ID}},
+      {id: 'g1', owner: {id: OWNER_ID}},
+      {id: 'g1', public: false, owner: {id: OWNER_ID}, fork_of: {id: 'g0'}},
+      {id: 'g1', public: false, owner: {id: OWNER_ID},
+        history: [{user: {id: 99}}]},
+    ]) {
+      const seen = [];
+      globalThis.GM_xmlhttpRequest = gmRequestOver((request) => {
+        seen.push(request.url);
+        return {status: 200, body: {...body, files: {[FILE]: {
+          truncated: true, content: 'x',
+          raw_url: 'https://gist.githubusercontent.com/a/g1/raw/f'}}}};
+      });
+      const gist = await mtf.readSyncGist(TOKEN, 'g1', OWNER_ID);
+      assert.equal(gist.text, null, JSON.stringify(body));
+      assert.equal(seen.length, 1);
+      assert.ok(!mtf.isOwnSecret(gist, OWNER_ID));
+    }
+  });
+
+  test('without an id is not one', async () => {
+    globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
+      ({status: 200, body: {public: false, files: {}}}));
+    assert.equal((await rejection(mtf.readSyncGist(TOKEN, 'g1', OWNER_ID))).failure,
+        'invalid');
+    globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
+      ({status: 201, body: {id: ''}}));
+    assert.equal((await rejection(mtf.createSyncGist(TOKEN, 'x'))).failure,
+        'invalid');
+  });
+
+  test('is the user\'s own secret one', () => {
+    const own = {ownerId: OWNER_ID, secret: true, fork: false};
+    assert.ok(mtf.isOwnSecret(own, OWNER_ID));
+    assert.ok(!mtf.isOwnSecret(own, 0));
+    assert.ok(!mtf.isOwnSecret({...own, ownerId: 0}, 0));
+    assert.ok(!mtf.isOwnSecret({...own, ownerId: 99}, OWNER_ID));
+    assert.ok(!mtf.isOwnSecret({...own, secret: false}, OWNER_ID));
+    assert.ok(!mtf.isOwnSecret({...own, fork: true}, OWNER_ID));
+  });
+
+  test('deleted already counts as deleted', async () => {
+    const id = github.seed({files: {[FILE]: 'x'}});
+    await mtf.deleteGist(TOKEN, id);
+    assert.equal(github.gists.size, 0);
+    await mtf.deleteGist(TOKEN, id);
+    github.failNext(500);
+    assert.equal((await rejection(mtf.deleteGist(TOKEN, id))).failure,
+        'server');
+  });
+
+  test('is found: the oldest own secret one with the file', async () => {
+    github.seed({files: {'other.md': 'a'}});
+    const publicOne = github.seed({files: {[FILE]: 'public'},
+      isPublic: true});
+    const fork = github.seed({files: {[FILE]: 'fork'},
+      forkOf: {id: 'x'}});
+    const strangers = github.seed({files: {[FILE]: 'stranger'},
+      authors: [{login: OWNER, id: OWNER_ID}, {login: 'stranger', id: 99}]});
+    const oldest = github.seed({files: {[FILE]: 'mine'}});
+    github.seed({files: {[FILE]: 'newer'}});
+    assert.deepEqual((await mtf.listSyncGists(TOKEN, OWNER_ID))
+        .map((gist) => gist.id), [fork, strangers, oldest, 'g6']);
+    const found = await mtf.findSyncGist(TOKEN, OWNER_ID);
+    assert.equal(found.id, oldest);
+    assert.equal(found.text, 'mine');
+    assert.ok(publicOne);
+    assert.deepEqual(await mtf.listSyncGists(TOKEN, 99), []);
+  });
+
+  test('none is found among other Gists', async () => {
+    github.seed({files: {'other.md': 'a'}});
+    assert.equal(await mtf.findSyncGist(TOKEN, OWNER_ID), null);
+  });
+
+  test('two made in one second: every browser takes the same', async () => {
+    const list = [
+      {id: 'gB', public: false, owner: {id: OWNER_ID},
+        created_at: '2026-12-01T00:00:00Z', files: {[FILE]: {}}},
+      {id: 'gA', public: false, owner: {id: OWNER_ID},
+        created_at: '2026-12-01T00:00:00Z', files: {[FILE]: {}}},
+      {id: 'gC', public: false, owner: {id: OWNER_ID},
+        created_at: '2026-11-30T23:59:59Z', files: {[FILE]: {}}},
+    ];
+    globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
+      ({status: 200, body: list}));
+    assert.deepEqual((await mtf.listSyncGists(TOKEN, OWNER_ID))
+        .map((gist) => gist.id), ['gC', 'gA', 'gB']);
+  });
+
+  test('is found past the first 100 Gists', async () => {
+    const id = github.seed({files: {[FILE]: 'mine'}});
+    for (let i = 0; i < 150; i++) github.seed({files: {'other.md': 'a'}});
+    assert.equal((await mtf.findSyncGist(TOKEN, OWNER_ID)).id, id);
+    const lists = github.seen.filter((seen) =>
+      seen.url.startsWith('https://api.github.com/gists?'));
+    assert.deepEqual(lists.map((seen) => new URL(seen.url).search),
+        ['?per_page=100&page=1', '?per_page=100&page=2']);
+  });
+
+  test('deleted after the list was read is passed over', async () => {
+    const first = github.seed({files: {[FILE]: 'first'}});
+    const second = github.seed({files: {[FILE]: 'second'}});
+    const handle = github.handle;
+    globalThis.GM_xmlhttpRequest = gmRequestOver((request) => {
+      if (request.url.endsWith(`/gists/${first}`)) {
+        github.gists.delete(first);
+      }
+      return handle(request);
+    });
+    assert.equal((await mtf.findSyncGist(TOKEN, OWNER_ID)).id, second);
+  });
+
+  test('a list that is not one fails as invalid', async () => {
+    globalThis.GM_xmlhttpRequest = gmRequestOver(() =>
+      ({status: 200, body: {}}));
+    assert.equal((await rejection(mtf.listSyncGists(TOKEN, OWNER_ID)))
+        .failure, 'invalid');
+  });
+});

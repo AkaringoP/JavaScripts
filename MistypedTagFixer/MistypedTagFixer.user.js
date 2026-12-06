@@ -154,6 +154,34 @@
    */
   const TOKEN_SHAPE = /^(?:gh[oprsu]_|github_pat_)\w{4,244}$/;
 
+  /** @const {string} GitHub's host for a Gist's files as they are. */
+  const GIST_RAW_ORIGIN = 'https://gist.githubusercontent.com';
+
+  /** @const {number} Pages of 100 Gists read to find the synced one. */
+  const GIST_LIST_PAGES = 10;
+
+  /** @const {string} The synced list's file, in its Gist. */
+  const SYNC_FILE_NAME = 'mtf-sync.json';
+
+  /** @const {string} The synced list's Gist, in the user's Gist list. */
+  const SYNC_GIST_DESCRIPTION =
+      'Danbooru Mistyped Tag Fixer: synced typo list (keep private)';
+
+  /** @const {string} What the synced file says it is. */
+  const SYNC_FORMAT = 'mtf-sync';
+
+  /**
+   * @const {number} The synced file's format version. A browser that
+   *     finds a newer one stops and asks for an update.
+   */
+  const SYNC_VERSION = 1;
+
+  /**
+   * @const {number} A synced file longer than this (in characters) is not
+   *     one: the fullest list is well under it.
+   */
+  const MAX_SYNC_CHARS = 16 * 1024 * 1024;
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -4072,6 +4100,318 @@ dialog.mtf-dialog::backdrop {
     }
   }
 
+  // --- GIST ---
+
+  // The synced list is one file in one secret Gist of the user's own.
+  // GitHub's Gist API, as Personal Favorite Pages found it on the site:
+  // - Writes cannot be conditional (PATCH answers If-Match with 400), so
+  //   a sync reads just before it writes, and merges.
+  // - A file's content in an answer stops at 900 KiB (`truncated`); the
+  //   whole file is read from its raw_url, which needs no token.
+  // - A read with If-None-Match answers 304 when nothing changed.
+  // - A Gist says whose it is, whether it is secret and whether it is a
+  //   fork: only the user's own secret Gists that are no fork are read,
+  //   written or deleted, so nothing someone else wrote is ever taken in.
+
+  /**
+   * @param {*} user A GitHub account as GitHub describes one.
+   * @return {number} Its id; 0 for none.
+   */
+  function accountId(user) {
+    const id = isRecord(user) ? user.id : undefined;
+    return typeof id === 'number' && Number.isSafeInteger(id) && id > 0 ?
+        id : 0;
+  }
+
+  /**
+   * @param {*} value
+   * @return {number} An ISO time in ms since the epoch; 0 for none.
+   */
+  function gitHubTime(value) {
+    return typeof value === 'string' ? Date.parse(value) || 0 : 0;
+  }
+
+  /**
+   * @param {*} body A Gist as GitHub answers one, alone or in the list.
+   * @return {{id: string, createdAt: number, files: !Object<string, *>,
+   *     ownerId: number, secret: boolean, fork: boolean}} What sync reads
+   *     of it; GitHubError 'invalid' when it has no id. Only `public:
+   *     false` is secret (a field left out proves nothing), and a Gist is
+   *     a fork when `fork_of` says so or its history names another
+   *     account (a fork whose original was deleted). The list does not
+   *     say whether a Gist is a fork; a read of the Gist does.
+   */
+  function gistFields(body) {
+    const raw = isRecord(body) ? body : {};
+    if (typeof raw.id !== 'string' || !raw.id) {
+      throw new GitHubError('invalid', 200, 'no Gist id');
+    }
+    const ownerId = accountId(raw.owner);
+    const history = Array.isArray(raw.history) ? raw.history : [];
+    return {
+      id: raw.id,
+      createdAt: gitHubTime(raw.created_at),
+      files: isRecord(raw.files) ? raw.files : {},
+      ownerId,
+      secret: raw.public === false,
+      fork: Boolean(raw.fork_of) || history.some((version) => {
+        const author = accountId(isRecord(version) ? version.user : null);
+        return author !== 0 && author !== ownerId;
+      }),
+    };
+  }
+
+  /**
+   * @param {{ownerId: number, secret: boolean, fork: boolean}} gist
+   * @param {number} ownerId The GitHub account of the token.
+   * @return {boolean} Whether it is that account's own secret Gist and no
+   *     fork. Anything else may hold what someone else wrote.
+   */
+  function isOwnSecret(gist, ownerId) {
+    return ownerId > 0 && gist.ownerId === ownerId && gist.secret &&
+        !gist.fork;
+  }
+
+  /**
+   * A truncated file's whole text, from its raw_url: only an https address
+   * on GitHub's raw host, and without the token. The Gist's own answer has
+   * just said the file is there, so no answer here is that host's
+   * trouble, to try again later, never "the Gist is gone".
+   * @param {*} rawUrl
+   * @return {!Promise<string>}
+   */
+  async function readRaw(rawUrl) {
+    const url = typeof rawUrl === 'string' ? rawUrl : '';
+    if (!url.startsWith(`${GIST_RAW_ORIGIN}/`)) {
+      throw new GitHubError('invalid', 200, 'unexpected raw_url');
+    }
+    const answer = await gitHubRequest('GET', url);
+    if (answer.status === 200) return answer.text;
+    if (answer.status === 429) {
+      const wait = Number(answer.headers.get('retry-after'));
+      throw new GitHubError('rate', 429, 'raw file',
+          {retryAt: Date.now() + (wait > 0 ? wait : 60) * 1000});
+    }
+    throw new GitHubError('server', answer.status, 'raw file');
+  }
+
+  /**
+   * Makes a secret Gist with the synced list.
+   * @param {string} token
+   * @param {string} text The file's text.
+   * @return {!Promise<{id: string, createdAt: number}>}
+   */
+  async function createSyncGist(token, text) {
+    const answer = await callApi(token, 'POST', '/gists', {
+      description: SYNC_GIST_DESCRIPTION,
+      public: false,
+      files: {[SYNC_FILE_NAME]: {content: text}},
+    });
+    const {id, createdAt} = gistFields(jsonOf(answer));
+    return {id, createdAt};
+  }
+
+  /**
+   * Reads a Gist with the synced list's file whole (no other file).
+   * @param {string} token
+   * @param {string} id
+   * @param {number} ownerId The token's GitHub account: the file is read
+   *     only from its own secret Gist that is no fork.
+   * @param {string=} etag Of the copy in hand: an unchanged Gist answers
+   *     null without its files.
+   * @return {!Promise<?{id: string, createdAt: number, text: ?string,
+   *     etag: string, ownerId: number, secret: boolean, fork: boolean}>}
+   *     The Gist (`text` null when it has no such file or is not the
+   *     user's own secret one), or null when it has not changed since
+   *     `etag`; GitHubError 'missing' when it is not there.
+   */
+  async function readSyncGist(token, id, ownerId, etag = '') {
+    const answer = await callApi(token, 'GET',
+        `/gists/${encodeURIComponent(id)}`, undefined,
+        etag ? {'If-None-Match': etag} : {});
+    if (answer.status === 304) return null;
+    const fields = gistFields(jsonOf(answer));
+    const file = Object.hasOwn(fields.files, SYNC_FILE_NAME) &&
+        isRecord(fields.files[SYNC_FILE_NAME]) ?
+        fields.files[SYNC_FILE_NAME] : null;
+    let text = null;
+    if (file && isOwnSecret(fields, ownerId)) {
+      text = file.truncated === true ? await readRaw(file.raw_url) :
+          typeof file.content === 'string' ? file.content : '';
+    }
+    return {
+      id: fields.id,
+      createdAt: fields.createdAt,
+      text,
+      etag: answer.headers.get('etag') ?? '',
+      ownerId: fields.ownerId,
+      secret: fields.secret,
+      fork: fields.fork,
+    };
+  }
+
+  /**
+   * Writes the synced list's file. Not conditional: read just before,
+   * and merge.
+   * @param {string} token
+   * @param {string} id
+   * @param {string} text
+   * @return {!Promise<void>}
+   */
+  async function writeSyncGist(token, id, text) {
+    await callApi(token, 'PATCH', `/gists/${encodeURIComponent(id)}`,
+        {files: {[SYNC_FILE_NAME]: {content: text}}});
+  }
+
+  /**
+   * @param {string} token
+   * @param {string} id
+   * @return {!Promise<void>} A Gist already gone counts as deleted.
+   */
+  async function deleteGist(token, id) {
+    try {
+      await callApi(token, 'DELETE', `/gists/${encodeURIComponent(id)}`);
+    } catch (error) {
+      if (!(error instanceof GitHubError && error.failure === 'missing')) {
+        throw error;
+      }
+    }
+  }
+
+  /**
+   * The user's own secret Gists that hold the synced list's file, oldest
+   * first, as the list names them (100 a page, GIST_LIST_PAGES pages at
+   * most). Whether each is a fork is known only once it is read.
+   * @param {string} token
+   * @param {number} ownerId
+   * @return {!Promise<!Array<{id: string, createdAt: number}>>}
+   */
+  async function listSyncGists(token, ownerId) {
+    const found = [];
+    for (let page = 1; page <= GIST_LIST_PAGES; page++) {
+      const answer =
+          await callApi(token, 'GET', `/gists?per_page=100&page=${page}`);
+      const list = jsonOf(answer);
+      if (!Array.isArray(list)) {
+        throw new GitHubError('invalid', answer.status, 'not a list');
+      }
+      for (const item of list) {
+        const fields = gistFields(item);
+        if (Object.hasOwn(fields.files, SYNC_FILE_NAME) &&
+            fields.ownerId === ownerId && fields.secret) {
+          found.push({id: fields.id, createdAt: fields.createdAt});
+        }
+      }
+      const more = /<[^>]*>;\s*rel="next"/.test(
+          answer.headers.get('link') ?? '');
+      if (!more || list.length < 100) break;
+    }
+    // Two made in the same second: every browser picks the same one.
+    return found.sort((a, b) =>
+      a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+
+  /**
+   * The Gist the synced list lives in: the oldest of the user's own secret
+   * Gists that are no fork and hold its file. Two browsers that each made
+   * one at once both end up with the older.
+   * @param {string} token
+   * @param {number} ownerId
+   * @return {!Promise<?Object>} That Gist as readSyncGist reads it, or
+   *     null when there is none.
+   */
+  async function findSyncGist(token, ownerId) {
+    for (const {id} of await listSyncGists(token, ownerId)) {
+      let gist;
+      try {
+        gist = await readSyncGist(token, id, ownerId);
+      } catch (error) {
+        // Deleted since the list was read.
+        if (error instanceof GitHubError && error.failure === 'missing') {
+          continue;
+        }
+        throw error;
+      }
+      if (isOwnSecret(gist, ownerId) && gist.text !== null) return gist;
+    }
+    return null;
+  }
+
+  /**
+   * Why a synced file could not be taken: 'format' (not a synced list),
+   * 'version' (written by a newer version: update the script) or 'size'
+   * (too large to be one).
+   */
+  class SyncFileError extends Error {
+    /** @param {string} reason */
+    constructor(reason) {
+      super(`Synced file: ${reason}`);
+      this.name = 'SyncFileError';
+      this.reason = reason;
+    }
+  }
+
+  /**
+   * @param {!Dict} dict
+   * @return {string} The synced file's text for this list.
+   */
+  function syncFileText(dict) {
+    return JSON.stringify(
+        {format: SYNC_FORMAT, version: SYNC_VERSION, dict});
+  }
+
+  /**
+   * Reads a synced file as the list it holds: rebuilt entry by entry as
+   * the stored list is (sanitizeDict), and no time more than a day ahead
+   * (clampTimes).
+   * @param {string} text
+   * @param {number} now
+   * @return {!Dict} SyncFileError when it is not a synced list this
+   *     version can read.
+   */
+  function readSyncFile(text, now) {
+    if (text.length > MAX_SYNC_CHARS) throw new SyncFileError('size');
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch (error) {
+      throw new SyncFileError('format');
+    }
+    if (!isRecord(body) || body.format !== SYNC_FORMAT ||
+        !Number.isSafeInteger(body.version) || body.version < 1 ||
+        !isRecord(body.dict)) {
+      throw new SyncFileError('format');
+    }
+    if (body.version > SYNC_VERSION) throw new SyncFileError('version');
+    const dict = sanitizeDict(body.dict);
+    clampTimes(dict, now);
+    return dict;
+  }
+
+  /**
+   * The list as two browsers compare it before a write: its parts with
+   * their keys in order, and without the removals so near the end of
+   * REMOVED_KEEP_MS (CLOCK_SLACK_MS) that browsers whose clocks differ
+   * forget them at different moments. Otherwise each would write the file
+   * back in turn.
+   * @param {!Dict} dict
+   * @param {number} now
+   * @return {string}
+   */
+  function syncForm(dict, now) {
+    const sorted = (map, keep = () => true) => Object.fromEntries(
+        Object.keys(map).filter((key) => keep(map[key])).sort()
+            .map((key) => [key, map[key]]));
+    const cutoff = now - REMOVED_KEEP_MS + CLOCK_SLACK_MS;
+    const form = {};
+    for (const part of PARTS) {
+      form[part] = sorted(dict[part]);
+      form[`removed.${part}`] =
+          sorted(dict.removed[part], (at) => at >= cutoff);
+    }
+    return JSON.stringify(form);
+  }
+
   // --- INIT ---
 
   /** Starts the script on a Danbooru page. */
@@ -4106,10 +4446,15 @@ dialog.mtf-dialog::backdrop {
       LOW_COUNT_MAX,
       MAX_ENTRIES,
       MAX_REMOVED,
+      MAX_SYNC_CHARS,
       REMOVED_KEEP_MS,
       MAX_TAG_LENGTH,
       PENDING_KEY,
       STORAGE_KEY,
+      SYNC_FILE_NAME,
+      SYNC_GIST_DESCRIPTION,
+      SYNC_VERSION,
+      SyncFileError,
       UPLOAD_WINDOW_MS,
       addTypo,
       addedTags,
@@ -4117,24 +4462,29 @@ dialog.mtf-dialog::backdrop {
       blindPick,
       callApi,
       checkedTag,
+      createSyncGist,
       clampTimes,
+      deleteGist,
       editDistance,
       emptyDict,
       explicitNames,
       failureOf,
       findPicked,
+      findSyncGist,
       findSuspects,
       findWatched,
       fixProblem,
       fixTagString,
       forgetOldRemovals,
       ignoreTag,
+      isOwnSecret,
       isTagName,
       isTokenShaped,
       jsonOf,
       keepPick,
       largeTagsIn,
       largeTagsPath,
+      listSyncGists,
       loadDict,
       makePending,
       maskTokens,
@@ -4148,6 +4498,8 @@ dialog.mtf-dialog::backdrop {
       postCountIn,
       postIdOfPath,
       readGitHubUser,
+      readSyncFile,
+      readSyncGist,
       removePick,
       requestDeviceCode,
       removeTypo,
@@ -4161,6 +4513,8 @@ dialog.mtf-dialog::backdrop {
       scanTerms,
       splitTags,
       suggestionsPath,
+      syncFileText,
+      syncForm,
       tagCheckPath,
       typedToCheck,
       tidyMerged,
@@ -4169,6 +4523,7 @@ dialog.mtf-dialog::backdrop {
       updateDict,
       usesText,
       waitForToken,
+      writeSyncGist,
     };
     return;
   }
