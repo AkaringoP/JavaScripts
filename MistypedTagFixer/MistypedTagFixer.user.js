@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.7.0
+// @version      0.8.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -99,6 +99,22 @@
 
   /** @const {number} How many tags an import's message names. */
   const MAX_NAMED = 5;
+
+  /** @const {string} What an export says it is. */
+  const EXPORT_FORMAT = 'mtf-export';
+
+  /**
+   * @const {number} The longest text an import reads, and in bytes the
+   * largest file: more than the fullest lists make (2.9 million
+   * characters, every name at its longest; names are ASCII).
+   */
+  const MAX_IMPORT_CHARS = 4 * 1000 * 1000;
+
+  /** @const {number} How many entries each list of a preview starts with. */
+  const PREVIEW_FIRST = 20;
+
+  /** @const {number} How many more "Show more" draws. */
+  const PREVIEW_CHUNK = 100;
 
   /** @const {number} */
   const REQUEST_TIMEOUT_MS = 8000;
@@ -431,8 +447,63 @@ dialog.mtf-dialog::backdrop {
 .mtf-data-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
-  margin-bottom: 0.5rem;
+  margin: 0.5rem 0;
+}
+
+.mtf-data-label {
+  min-width: 3.5rem;
+  font-weight: bold;
+}
+
+/* The rules above give these boxes a display of their own. */
+.mtf-dialog [hidden] {
+  display: none !important;
+}
+
+.mtf-preview {
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.25rem;
+  padding: 0.5rem;
+}
+
+.mtf-preview-title:focus {
+  outline: none;
+}
+
+.mtf-preview-group {
+  margin-top: 0.75rem;
+}
+
+.mtf-dialog label.mtf-check {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  font-weight: normal;
+  cursor: pointer;
+}
+
+.mtf-preview-title,
+.mtf-dialog .mtf-check-all,
+.mtf-dialog label.mtf-check-all {
+  font-weight: bold;
+}
+
+.mtf-dialog .mtf-check input {
+  flex: none;
+  margin: 0;
+}
+
+.mtf-warn {
+  color: var(--error-color);
+}
+
+.mtf-preview .mtf-list + button {
+  margin-top: 0.5rem;
 }
 
 @media (max-width: 660px) {
@@ -467,6 +538,11 @@ dialog.mtf-dialog::backdrop {
   .mtf-dialog button.mtf-close,
   .mtf-dialog .mtf-add input {
     min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mtf-dialog label.mtf-check {
+    align-items: center;
     min-height: 44px;
   }
 
@@ -1220,40 +1296,159 @@ dialog.mtf-dialog::backdrop {
     }
   }
 
+  /** @const {!Array<string>} The dictionary's lists, in their order. */
+  const PARTS = ['typos', 'watches', 'ignored', 'picks'];
+
   /**
    * @param {!Dict} dict
-   * @return {string} The lists as text, to carry to another browser.
+   * @param {number} now
+   * @return {string} The lists as an export: text to carry to another
+   *     browser, as a file or through the clipboard.
    */
-  function exportText(dict) {
-    return JSON.stringify(dict, null, 2);
+  function exportText(dict, now) {
+    return JSON.stringify({
+      format: EXPORT_FORMAT,
+      version: 1,
+      exportedAt: new Date(now).toISOString(),
+      typos: dict.typos,
+      watches: dict.watches,
+      ignored: dict.ignored,
+      picks: dict.picks,
+    }, null, 2);
   }
 
   /**
-   * @param {string} text
-   * @return {?Dict} What exportText wrote, read as untrusted input; null
-   *     when the text is nothing of the kind.
+   * @param {number} now
+   * @return {string} The name of an export's file, with the day it was
+   *     made as the browser's clock has it.
    */
-  function readExport(text) {
+  function exportFileName(now) {
+    const date = new Date(now);
+    const two = number => String(number).padStart(2, '0');
+    return `mistyped-tag-fixer-${date.getFullYear()}-` +
+        `${two(date.getMonth() + 1)}-${two(date.getDate())}.json`;
+  }
+
+  /**
+   * Sets back the times that lie ahead of the clock. A time is only
+   * ever a moment something happened, and what is newer wins when lists
+   * are merged: a time from a file must not win for good.
+   *
+   * @param {!Dict} dict Changed in place.
+   * @param {number} now
+   */
+  function clampTimes(dict, now) {
+    for (const entry of Object.values(dict.typos)) {
+      entry.addedAt = Math.min(entry.addedAt, now);
+      entry.lastUsedAt = Math.min(entry.lastUsedAt, now);
+    }
+    for (const entry of Object.values(dict.watches)) {
+      entry.addedAt = Math.min(entry.addedAt, now);
+    }
+    for (const part of [dict.ignored, dict.picks]) {
+      for (const [key, addedAt] of Object.entries(part)) {
+        part[key] = Math.min(addedAt, now);
+      }
+    }
+  }
+
+  /**
+   * Reads an export as untrusted input: a file or a text from anywhere.
+   * Its size is checked before it is parsed, it has to say it is this
+   * script's export in a version this script knows, and each entry is
+   * rebuilt from the fields it may have (sanitizeDict), so nothing but
+   * tag-shaped names and times no later than now comes out.
+   *
+   * @param {*} text
+   * @param {number} now
+   * @return {{dict: ?Dict, problem: string, dropped: number}} The lists
+   *     it holds and how many of its entries were not usable; or why it
+   *     cannot be read: `empty`, `too-big`, `not-json`, `not-export`, or
+   *     `newer` (a later version of the script wrote it).
+   */
+  function readImport(text, now) {
+    const fail = problem => ({dict: null, problem, dropped: 0});
+    if (typeof text !== 'string' || text.trim() === '') {
+      return fail('empty');
+    }
+    if (text.length > MAX_IMPORT_CHARS) {
+      return fail('too-big');
+    }
     let raw;
     try {
       raw = JSON.parse(text);
     } catch (error) {
-      return null;
+      return fail('not-json');
     }
-    const isExport = isRecord(raw) && raw.version === 1 &&
-        ['typos', 'watches', 'ignored', 'picks']
-            .some(part => isRecord(raw[part]));
-    return isExport ? sanitizeDict(raw) : null;
+    if (!isRecord(raw) || raw.format !== EXPORT_FORMAT) {
+      return fail('not-export');
+    }
+    if (raw.version !== 1) {
+      return fail(
+          Number.isSafeInteger(raw.version) && raw.version > 1 ?
+            'newer' : 'not-export');
+    }
+    const given = PARTS.filter(part => Object.hasOwn(raw, part));
+    if (given.length === 0 || !given.every(part => isRecord(raw[part]))) {
+      return fail('not-export');
+    }
+    const dict = sanitizeDict(raw);
+    clampTimes(dict, now);
+    const count = from => PARTS.reduce(
+        (sum, part) => sum + Object.keys(from[part] ?? {}).length, 0);
+    return {dict, problem: '', dropped: count(raw) - count(dict)};
   }
+
+  /**
+   * @param {string} problem One of readImport's.
+   * @return {string} It in words.
+   */
+  function importProblemText(problem) {
+    const texts = {
+      'empty': 'There is nothing to import.',
+      'too-big': 'That is too large to be an export of this script.',
+      'not-json':
+          'That is not an export of this script: it is not JSON.',
+      'newer': 'That export is from a newer version of this script. ' +
+          'Update the script first.',
+    };
+    return Object.hasOwn(texts, problem) ?
+      texts[problem] : 'That is not an export of this script.';
+  }
+
+  /**
+   * One entry of an import and what became of it.
+   *   - `part`: the list it is for (one of PARTS).
+   *   - `name`: the tag it goes by; a pick's key.
+   *   - `to`: the other tag of a pair; '' for an ignored tag or a pick.
+   *   - `reason`: '' when it was added, else why not: `here` (the tag is
+   *     on a list here already, with another meaning), `real-tag` (a
+   *     typo that Danbooru has as a tag on more than LOW_COUNT_MAX
+   *     posts), `unchecked` (a typo Danbooru was not asked about),
+   *     `cycle` (the pair leads back to its typo), `full`, `invalid`.
+   *   - `doubt`: a typo pair that was added though its correct tag has
+   *     no posts on Danbooru.
+   *
+   * @typedef {{
+   *   part: string,
+   *   name: string,
+   *   to: string,
+   *   reason: string,
+   *   doubt: boolean,
+   * }}
+   */
+  let ImportEntry;
 
   /**
    * What an import did.
    *   - `typos`, `watches`, `ignored`, `picks`: how many of each were
    *     added.
-   *   - `leftOut`: how many entries were not: the tag is here already
-   *     with another meaning, or the entry cannot be added.
-   *   - `realTags`: the typos among those that Danbooru has as tags on
-   *     more than LOW_COUNT_MAX posts.
+   *   - `leftOut`: how many entries were not.
+   *   - `same`: how many were here already, as they are in the import.
+   *   - `realTags`: the typos among those left out that Danbooru has as
+   *     tags on more than LOW_COUNT_MAX posts.
+   *   - `entries`: each entry that was added or left out, in the
+   *     import's order.
    *
    * @typedef {{
    *   typos: number,
@@ -1261,7 +1456,9 @@ dialog.mtf-dialog::backdrop {
    *   ignored: number,
    *   picks: number,
    *   leftOut: number,
+   *   same: number,
    *   realTags: !Array<string>,
+   *   entries: !Array<!ImportEntry>,
    * }}
    */
   let ImportResult;
@@ -1273,8 +1470,9 @@ dialog.mtf-dialog::backdrop {
    *
    * @param {!Dict} dict Changed in place.
    * @param {!Dict} incoming
-   * @param {function(string): ?number} countOf A typo's post count on
-   *     Danbooru; null when it was not asked about.
+   * @param {function(string): ?number} countOf A tag's post count on
+   *     Danbooru; null when it was not asked about. A typo with no
+   *     count is not added.
    * @return {!ImportResult}
    */
   function mergeDicts(dict, incoming, countOf) {
@@ -1284,61 +1482,125 @@ dialog.mtf-dialog::backdrop {
       ignored: 0,
       picks: 0,
       leftOut: 0,
+      same: 0,
       realTags: [],
+      entries: [],
     };
     const isHere = tag => Object.hasOwn(dict.typos, tag) ||
         Object.hasOwn(dict.watches, tag) || Object.hasOwn(dict.ignored, tag);
+    const note = (part, name, to, reason, doubt = false) => {
+      result.entries.push({part, name, to, reason, doubt});
+      if (reason === '') {
+        result[part]++;
+      } else {
+        result.leftOut++;
+      }
+    };
     for (const [typo, entry] of Object.entries(incoming.typos)) {
       if (Object.hasOwn(dict.typos, typo) &&
           dict.typos[typo].to === entry.to) {
+        result.same++;
         continue;
       }
       const count = isHere(typo) ? null : countOf(typo);
-      const problem = count === null ?
-        'here' : addTypo(dict, typo, entry.to, entry.addedAt, count);
-      if (problem === '') {
-        result.typos++;
-      } else {
-        result.leftOut++;
-        if (problem === 'real-tag') {
-          result.realTags.push(typo);
-        }
+      const reason = isHere(typo) ? 'here' :
+        count === null ? 'unchecked' :
+        addTypo(dict, typo, entry.to, entry.addedAt, count);
+      if (reason === 'real-tag') {
+        result.realTags.push(typo);
       }
+      note('typos', typo, entry.to, reason,
+          reason === '' && countOf(entry.to) === 0);
     }
     for (const [tag, entry] of Object.entries(incoming.watches)) {
       if (Object.hasOwn(dict.watches, tag) &&
           dict.watches[tag].to === entry.to) {
+        result.same++;
         continue;
       }
-      if (!isHere(tag) &&
-          addWatch(dict, tag, entry.to, entry.addedAt) === '') {
-        result.watches++;
-      } else {
-        result.leftOut++;
-      }
+      note('watches', tag, entry.to, isHere(tag) ?
+        'here' : addWatch(dict, tag, entry.to, entry.addedAt));
     }
     for (const [tag, addedAt] of Object.entries(incoming.ignored)) {
       if (Object.hasOwn(dict.ignored, tag)) {
+        result.same++;
         continue;
       }
-      if (!isHere(tag) && ignoreTag(dict, tag, addedAt) === '') {
-        result.ignored++;
-      } else {
-        result.leftOut++;
-      }
+      note('ignored', tag, '', isHere(tag) ?
+        'here' : ignoreTag(dict, tag, addedAt));
     }
     for (const [key, addedAt] of Object.entries(incoming.picks)) {
       if (Object.hasOwn(dict.picks, key)) {
+        result.same++;
         continue;
       }
       const {typed, chosen} = readPickKey(key);
-      if (keepPick(dict, typed, chosen, addedAt) === '') {
-        result.picks++;
-      } else {
-        result.leftOut++;
-      }
+      note('picks', key, '', keepPick(dict, typed, chosen, addedAt));
     }
     return result;
+  }
+
+  /**
+   * What an import would do to the dictionary, without doing it.
+   *
+   * @param {!Dict} dict Left as it is.
+   * @param {!Dict} incoming
+   * @param {function(string): ?number} countOf As for mergeDicts.
+   * @return {!ImportResult}
+   */
+  function planImport(dict, incoming, countOf) {
+    return mergeDicts(
+        sanitizeDict(JSON.parse(JSON.stringify(dict))), incoming, countOf);
+  }
+
+  /**
+   * @param {!Dict} incoming
+   * @param {!Iterable<!ImportEntry>} entries The entries to keep.
+   * @return {!Dict} The import with only those entries.
+   */
+  function pickEntries(incoming, entries) {
+    const dict = emptyDict();
+    for (const {part, name} of entries) {
+      if (PARTS.includes(part) && Object.hasOwn(incoming[part], name)) {
+        dict[part][name] = incoming[part][name];
+      }
+    }
+    return dict;
+  }
+
+  /**
+   * @param {!Dict} dict The lists here.
+   * @param {!Dict} incoming
+   * @return {!Array<string>} The tags to ask Danbooru's post counts
+   *     for before an import: the typos that are on no list here (one
+   *     in real use is no typo), and the tags those are typos of (one
+   *     with no posts is worth a second look).
+   */
+  function importNames(dict, incoming) {
+    const names = new Set();
+    for (const [typo, entry] of Object.entries(incoming.typos)) {
+      if (!Object.hasOwn(dict.typos, typo) &&
+          !Object.hasOwn(dict.watches, typo) &&
+          !Object.hasOwn(dict.ignored, typo)) {
+        names.add(typo).add(entry.to);
+      }
+    }
+    return [...names];
+  }
+
+  /**
+   * @param {string} reason One of an ImportEntry's.
+   * @return {string} Why the entry was left out, in words.
+   */
+  function leftOutText(reason) {
+    const texts = {
+      'here': 'on your lists already, with another meaning',
+      'real-tag': 'a tag in real use, not a typo',
+      'unchecked': 'not checked with Danbooru',
+      'cycle': 'would lead back to itself',
+      'full': 'that list is full',
+    };
+    return Object.hasOwn(texts, reason) ? texts[reason] : 'not usable';
   }
 
   /**
@@ -1349,6 +1611,28 @@ dialog.mtf-dialog::backdrop {
    */
   function countWords(count, one, many = `${one}s`) {
     return `${count} ${count === 1 ? one : many}`;
+  }
+
+  /**
+   * @param {!ImportResult} plan What an import would do.
+   * @param {number} dropped How many of the export's entries were not
+   *     usable.
+   * @return {string} That in a line: how many entries it would add, and
+   *     how many it would not and why.
+   */
+  function previewText(plan, dropped) {
+    const toAdd = plan.entries.length - plan.leftOut;
+    const parts = [`${countWords(toAdd, 'entry', 'entries')} to add`];
+    if (plan.same > 0) {
+      parts.push(`${plan.same} here already`);
+    }
+    if (plan.leftOut > 0) {
+      parts.push(`${plan.leftOut} left out`);
+    }
+    if (dropped > 0) {
+      parts.push(`${dropped} not usable`);
+    }
+    return `${parts.join(', ')}.`;
   }
 
   /**
@@ -3538,74 +3822,364 @@ dialog.mtf-dialog::backdrop {
         }),
         removePick);
 
-    const data = makeElement('textarea', {
-      'class': 'mtf-data',
-      'aria-label': 'Exported lists',
-      'autocomplete': 'off',
-      'autocapitalize': 'off',
-      'spellcheck': 'false',
-    });
     const dataNote =
         makeElement('div', {'class': 'mtf-note', 'role': 'status'});
     const dataSay = (text, isError = true) => {
       dataNote.textContent = text;
       dataNote.classList.toggle('mtf-note-plain', !isError);
     };
-    const exportLists = async () => {
-      data.value = exportText(loadDict(storage()));
-      data.focus();
-      data.select();
+    // Shown only where the clipboard cannot be written: the export, to
+    // copy by hand.
+    const copyBox = makeElement('textarea', {
+      'class': 'mtf-data',
+      'aria-label': 'Exported lists',
+      'readonly': '',
+      'hidden': '',
+      'spellcheck': 'false',
+    });
+    const downloadLists = () => {
+      const now = Date.now();
+      const name = exportFileName(now);
+      const href = URL.createObjectURL(new Blob(
+          [exportText(loadDict(storage()), now)],
+          {type: 'application/json'}));
+      const link =
+          makeElement('a', {'href': href, 'download': name, 'hidden': ''});
+      dialog.append(link);
+      link.click();
+      link.remove();
+      // Some browsers start the download only after the click returns.
+      setTimeout(() => URL.revokeObjectURL(href), 10000);
+      copyBox.hidden = true;
+      dataSay(`Saved as ${name}.`, false);
+    };
+    const copyLists = async () => {
+      const text = exportText(loadDict(storage()), Date.now());
       let copied = false;
       try {
-        await navigator.clipboard.writeText(data.value);
+        await navigator.clipboard.writeText(text);
         copied = true;
       } catch (error) {
-        // No clipboard here: the text is selected for a copy by hand.
+        // No clipboard here: the text is shown, selected for a copy by
+        // hand.
+      }
+      copyBox.hidden = copied;
+      copyBox.value = copied ? '' : text;
+      if (!copied) {
+        copyBox.focus();
+        copyBox.select();
       }
       dataSay(
           copied ? 'Copied to the clipboard.' : 'Copy the selected text.',
           false);
     };
-    const importLists = async () => {
-      const incoming = readExport(data.value);
+
+    const fileInput = makeElement('input', {
+      'type': 'file',
+      'accept': '.json,application/json',
+      'hidden': '',
+      'tabindex': '-1',
+    });
+    const pasteBox = makeElement('textarea', {
+      'class': 'mtf-data',
+      'aria-label': 'Export to import',
+      'placeholder': 'Paste an export here',
+      'autocomplete': 'off',
+      'autocapitalize': 'off',
+      'spellcheck': 'false',
+    });
+    const pasteArea = makeElement('div', {'hidden': ''}, [
+      pasteBox,
+      makeElement('div', {'class': 'mtf-data-actions'}, [
+        button('Preview', () => previewImport(
+            pasteBox.value, 'Paste an export into the box first.')),
+      ]),
+    ]);
+    const preview = makeElement('div', {'class': 'mtf-preview', 'hidden': ''});
+    const chooseButton = button('Choose file…', () => fileInput.click());
+    const pasteButton = button('Paste text…', () => {
+      pasteArea.hidden = !pasteArea.hidden;
+      pasteButton.setAttribute('aria-expanded', String(!pasteArea.hidden));
+      if (!pasteArea.hidden) {
+        pasteBox.focus();
+      }
+    });
+    pasteButton.setAttribute('aria-expanded', 'false');
+    const importActions = makeElement('div', {'class': 'mtf-data-actions'}, [
+      makeElement('span', {'class': 'mtf-data-label', 'text': 'Import'}),
+      chooseButton,
+      pasteButton,
+    ]);
+    const closePreview = () => {
+      preview.hidden = true;
+      preview.replaceChildren();
+      importActions.hidden = false;
+    };
+
+    /**
+     * Shows what an import would do, each entry with a tick, and waits
+     * for Import or Cancel. Nothing is stored before Import.
+     *
+     * @param {!Dict} incoming
+     * @param {!ImportResult} plan
+     * @param {number} dropped How many of the export's entries were not
+     *     usable.
+     * @param {function(string): ?number} countOf Danbooru's post counts,
+     *     as they were asked.
+     */
+    const showPreview = (incoming, plan, dropped, countOf) => {
+      /** @const {!Set<!ImportEntry>} The entries that are ticked. */
+      const chosen = new Set(
+          plan.entries.filter(entry => entry.reason === '' && !entry.doubt));
+      const refreshers = [];
+      const refresh = () => {
+        for (const refresher of refreshers) {
+          refresher();
+        }
+      };
+      const entryContent = entry => {
+        if (entry.part === 'picks') {
+          const {typed, chosen} = readPickKey(entry.name);
+          return pairContent(typed, chosen);
+        }
+        return entry.to === '' ?
+          [makeTagName(entry.name)] : pairContent(entry.name, entry.to);
+      };
+      const tick = (onChange, content) => {
+        const box = makeElement('input', {'type': 'checkbox'});
+        box.addEventListener('change', () => onChange(box.checked));
+        return {
+          box,
+          label: makeElement('label', {'class': 'mtf-check'}, [
+            box,
+            makeElement('span', {'class': 'mtf-pair'}, content),
+          ]),
+        };
+      };
+
+      /**
+       * A list that starts with PREVIEW_FIRST rows and grows by
+       * PREVIEW_CHUNK: the Import button stays within reach.
+       *
+       * @param {!Array<!ImportEntry>} entries
+       * @param {function(!ImportEntry): !Node} rowOf
+       * @return {!Array<!Node>} The list and its "Show more" button.
+       */
+      const chunked = (entries, rowOf) => {
+        const list = makeElement('ul', {'class': 'mtf-list'});
+        let shown = 0;
+        const more = button('', () => {
+          const first = list.children.length;
+          draw(PREVIEW_CHUNK);
+          (list.children[first]?.querySelector('input') ?? more).focus();
+        });
+        const draw = count => {
+          const next = entries.slice(shown, shown + count);
+          list.append(...next.map(
+              entry => makeElement('li', {}, [rowOf(entry)])));
+          shown += next.length;
+          const rest = entries.length - shown;
+          more.hidden = rest === 0;
+          more.textContent = `Show ${Math.min(rest, PREVIEW_CHUNK)} more`;
+        };
+        draw(PREVIEW_FIRST);
+        return [list, more];
+      };
+
+      const groups = [
+        ['typos', 'Typo pairs', 'Replaced without asking when you submit.'],
+        ['watches', 'Watch pairs',
+          'Asked about when you add the first tag. Nothing is replaced.'],
+        ['ignored', 'Ignored tags', 'Never asked about.'],
+        ['picks', 'Kept picks',
+          'Typing the first and taking the second is not asked about.'],
+      ].map(([part, title, about]) => {
+        const entries = plan.entries.filter(
+            entry => entry.part === part && entry.reason === '');
+        if (entries.length === 0) {
+          return null;
+        }
+        const all = tick(checked => {
+          for (const entry of entries) {
+            if (checked) {
+              chosen.add(entry);
+            } else {
+              chosen.delete(entry);
+            }
+          }
+          refresh();
+        }, [`${title} (${entries.length})`]);
+        all.label.classList.add('mtf-check-all');
+        refreshers.push(() => {
+          const ticked = entries.filter(entry => chosen.has(entry)).length;
+          all.box.checked = ticked === entries.length;
+          all.box.indeterminate = ticked > 0 && ticked < entries.length;
+        });
+        return makeElement('div', {'class': 'mtf-preview-group'}, [
+          all.label,
+          makeElement('div', {'class': 'mtf-muted', 'text': about}),
+          ...chunked(entries, entry => {
+            const content = entryContent(entry);
+            if (entry.doubt) {
+              content.push(makeElement('span', {
+                'class': 'mtf-warn',
+                'text': ` · ${entry.to} has no posts`,
+              }));
+            }
+            const one = tick(checked => {
+              if (checked) {
+                chosen.add(entry);
+              } else {
+                chosen.delete(entry);
+              }
+              refresh();
+            }, content);
+            one.box.checked = chosen.has(entry);
+            refreshers.push(() => {
+              one.box.checked = chosen.has(entry);
+            });
+            return one.label;
+          }),
+        ]);
+      }).filter(Boolean);
+
+      const leftOut = plan.entries.filter(entry => entry.reason !== '');
+      const leftOutGroup = leftOut.length === 0 ? [] : [
+        makeElement('div', {'class': 'mtf-preview-group'}, [
+          makeElement('div', {
+            'class': 'mtf-check-all',
+            'text': `Left out (${leftOut.length})`,
+          }),
+          ...chunked(leftOut, entry => makeElement(
+              'span', {'class': 'mtf-pair'}, [
+                ...entryContent(entry),
+                makeElement('span', {
+                  'class': 'mtf-muted',
+                  'text': ` · ${leftOutText(entry.reason)}`,
+                }),
+              ])),
+        ]),
+      ];
+
+      const importButton = button('', () => {
+        const picked = pickEntries(incoming, chosen);
+        // Planned again on what is stored now: another tab may have
+        // changed the lists since the preview was drawn.
+        const {result, saved} = updateDict(
+            storage(), dict => mergeDicts(dict, picked, countOf));
+        closePreview();
+        render();
+        dataSay(saved ? importText(result) : 'Could not save this.', !saved);
+        chooseButton.focus();
+      }, true);
+      refreshers.push(() => {
+        importButton.textContent =
+            `Import ${countWords(chosen.size, 'entry', 'entries')}`;
+        importButton.disabled = chosen.size === 0;
+      });
+      const title = makeElement('div', {
+        'class': 'mtf-preview-title',
+        'tabindex': '-1',
+        'text': 'Import preview',
+      });
+      preview.replaceChildren(
+          title,
+          makeElement('div', {
+            'class': 'mtf-muted',
+            'text': `${previewText(plan, dropped)} Nothing is changed ` +
+                'until you press Import.',
+          }),
+          ...groups,
+          ...leftOutGroup,
+          makeElement('div', {'class': 'mtf-data-actions'}, [
+            importButton,
+            button('Cancel', () => {
+              closePreview();
+              dataSay('', false);
+              chooseButton.focus();
+            }),
+          ]));
+      refresh();
+      importActions.hidden = true;
+      pasteArea.hidden = true;
+      pasteButton.setAttribute('aria-expanded', 'false');
+      preview.hidden = false;
+      title.focus();
+    };
+
+    /**
+     * Checks a text as an import and shows what it would do.
+     *
+     * @param {string} text
+     * @param {string} emptyText What to say when there is nothing in it.
+     */
+    const previewImport = async (text, emptyText) => {
+      const {dict: incoming, problem, dropped} = readImport(text, Date.now());
       if (!incoming) {
-        dataSay(data.value.trim() === '' ?
-          'Paste an export into the box first.' :
-          'That is not an export of this script.');
+        dataSay(problem === 'empty' ? emptyText : importProblemText(problem));
         return;
       }
-      const here = loadDict(storage());
-      const names = Object.keys(incoming.typos)
-          .filter(name => !Object.hasOwn(here.typos, name));
+      copyBox.hidden = true;
       setBusy(true);
       dataSay('Checking…', false);
-      const counts = await fetchCounts(names);
+      const counts =
+          await fetchCounts(importNames(loadDict(storage()), incoming));
       setBusy(false);
       if (!counts) {
         dataSay('Could not check the typo pairs with Danbooru. ' +
             'Nothing was imported.');
         return;
       }
-      const {result, saved} = updateDict(
-          storage(),
-          dict => mergeDicts(dict, incoming, name => counts.get(name) ?? null));
-      render();
-      dataSay(saved ? importText(result) : 'Could not save this.', !saved);
+      const countOf = name => counts.get(name) ?? null;
+      const plan = planImport(loadDict(storage()), incoming, countOf);
+      if (plan.entries.length === 0) {
+        dataSay(`${previewText(plan, dropped)} Nothing to import.`, false);
+        return;
+      }
+      dataSay('', false);
+      showPreview(incoming, plan, dropped, countOf);
     };
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files[0];
+      // The same file can be chosen again.
+      fileInput.value = '';
+      if (!file || busy) {
+        return;
+      }
+      if (file.size > MAX_IMPORT_CHARS) {
+        dataSay(importProblemText('too-big'));
+        return;
+      }
+      let text;
+      try {
+        text = await file.text();
+      } catch (error) {
+        dataSay('Could not read that file.');
+        return;
+      }
+      await previewImport(text, 'That file is empty.');
+    });
     const dataSection = makeElement('section', {'class': 'mtf-section'}, [
       makeElement(
           'h3', {'class': 'mtf-section-title', 'text': 'Export / Import'}),
       makeElement('div', {
         'class': 'mtf-muted',
-        'text': 'Carries the lists to another browser. Import adds what ' +
-            'is not here yet.',
+        'text': 'Carries the lists to another browser. An import only ' +
+            'adds, and shows what it would add first. Import only ' +
+            'lists you trust: typo pairs replace what you type without ' +
+            'asking.',
       }),
-      data,
       makeElement('div', {'class': 'mtf-data-actions'}, [
-        button('Export', exportLists),
-        button('Import', importLists),
+        makeElement('span', {'class': 'mtf-data-label', 'text': 'Export'}),
+        button('Download file', downloadLists),
+        button('Copy to clipboard', copyLists),
       ]),
+      copyBox,
+      importActions,
+      fileInput,
+      pasteArea,
       dataNote,
+      preview,
     ]);
 
     body.append(
@@ -3684,8 +4258,11 @@ dialog.mtf-dialog::backdrop {
   if (typeof document === 'undefined') {
     module.exports = {
       EDIT_WINDOW_MS,
+      EXPORT_FORMAT,
       LOW_COUNT_MAX,
       MAX_ENTRIES,
+      MAX_IMPORT_CHARS,
+      MAX_TAG_LENGTH,
       PENDING_KEY,
       STORAGE_KEY,
       UPLOAD_WINDOW_MS,
@@ -3694,10 +4271,12 @@ dialog.mtf-dialog::backdrop {
       addWatch,
       blindPick,
       checkedTag,
+      clampTimes,
       countsPath,
       editDistance,
       emptyDict,
       explicitNames,
+      exportFileName,
       exportText,
       findPicked,
       findSuspects,
@@ -3705,11 +4284,14 @@ dialog.mtf-dialog::backdrop {
       fixProblem,
       fixTagString,
       ignoreTag,
+      importNames,
+      importProblemText,
       importText,
       isTagName,
       keepPick,
       largeTagsIn,
       largeTagsPath,
+      leftOutText,
       loadDict,
       makePending,
       mergeDicts,
@@ -3718,11 +4300,14 @@ dialog.mtf-dialog::backdrop {
       normalizeTagName,
       noteUses,
       openPicks,
+      pickEntries,
       pickKey,
       pickSuggestions,
+      planImport,
       postCountIn,
       postIdOfPath,
-      readExport,
+      previewText,
+      readImport,
       removePick,
       removeTypo,
       removeWatch,

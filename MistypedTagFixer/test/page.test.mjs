@@ -1723,117 +1723,503 @@ describe('typo list', {skip: SKIP}, () => {
         await close();
       });
 
-  test('Export writes the lists out', async () => {
+  /** LISTS as an export holds them. */
+  const {version: listsVersion, ...LIST_PARTS} = LISTS;
+  /**
+   * @param {!Object} lists
+   * @return {string} An export of those lists.
+   */
+  const exportOf = lists => JSON.stringify({
+    format: 'mtf-export',
+    version: listsVersion,
+    exportedAt: '2026-12-06T00:00:00.000Z',
+    ...lists,
+  });
+  /** An export with something for each list, and something of each kind. */
+  const INCOMING = {
+    typos: {
+      logn_hair: {to: 'long_hair', addedAt: 1, uses: 9, lastUsedAt: 9},
+      smlie: {to: 'smirk', addedAt: 1, uses: 0, lastUsedAt: 0},
+      few_posts: {to: 'smile', addedAt: 40, uses: 2, lastUsedAt: 50},
+      four_posts: {to: 'smile', addedAt: 41, uses: 0, lastUsedAt: 0},
+      brand_new: {to: 'kogal', addedAt: 42, uses: 0, lastUsedAt: 0},
+      no_target: {to: 'no_such_tag', addedAt: 47, uses: 0, lastUsedAt: 0},
+    },
+    watches: {smile: {to: 'smirk', addedAt: 43}},
+    ignored: {rare_tag: 1, third_rare_tag: 44},
+    picks: {'kog tatara_kogasa': 1, 'hair long_hair': 45, 'bad': 46},
+  };
+  const INCOMING_LOOKUP = '/tags.json?search[name_space]=few_posts+smile+' +
+      'four_posts+brand_new+kogal+no_target+no_such_tag' +
+      '&only=name,post_count&limit=1000';
+  const INCOMING_PREVIEW = [
+    ['Typo pairs (3)',
+      '[x] few_posts → smile',
+      '[x] brand_new → kogal',
+      '[ ] no_target → no_such_tag · no_such_tag has no posts'],
+    ['Watch pairs (1)', '[x] smile → smirk'],
+    ['Ignored tags (1)', '[x] third_rare_tag'],
+    ['Kept picks (1)', '[x] hair → long_hair'],
+    ['Left out (2)',
+      'smlie → smirk · on your lists already, with another meaning',
+      'four_posts → smile · a tag in real use, not a typo'],
+  ];
+  const FILE_INPUT = '.mtf-dialog input[type=file]';
+
+  /**
+   * Waits for the Export / Import section's line to start with some
+   * words.
+   *
+   * @param {!Object} page
+   * @param {string} words
+   * @return {!Promise<string>} The whole line.
+   */
+  async function said(page, words) {
+    await page.waitForFunction(
+        start => document.querySelectorAll('.mtf-note')[4].textContent
+            .startsWith(start),
+        words);
+    return noteOf(page, 4);
+  }
+
+  /**
+   * @param {!Object} page
+   * @param {string} text The file's content.
+   * @param {string=} name
+   */
+  const chooseFile = (page, text, name = 'lists.json') =>
+    page.setInputFiles(FILE_INPUT, {
+      name,
+      mimeType: 'application/json',
+      buffer: Buffer.from(text),
+    });
+
+  /**
+   * @param {!Object} page
+   * @return {!Promise<!Array<!Array<string>>>} The preview's groups:
+   *     each one's heading and rows, a tick shown as [x] or [ ].
+   */
+  async function previewOf(page) {
+    await page.waitForSelector('.mtf-preview:not([hidden])');
+    return page.locator('.mtf-preview-group').evaluateAll(
+        groups => groups.map(group => [
+          group.querySelector('.mtf-check-all').textContent,
+          ...[...group.querySelectorAll('li')].map(row => {
+            const box = row.querySelector('input');
+            return (box ? (box.checked ? '[x] ' : '[ ] ') : '') +
+                row.textContent;
+          }),
+        ]));
+  }
+
+  const previewShown = page =>
+    page.locator('.mtf-preview').isVisible();
+  const focused = page => page.evaluate(
+      () => document.activeElement.textContent ||
+          document.activeElement.getAttribute('aria-label'));
+
+  test('Export saves the lists as a file', async () => {
+    const {page, asked, problems, close} = await openList();
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      page.click('.mtf-dialog button:text-is("Download file")'),
+    ]);
+    const name = download.suggestedFilename();
+    assert.match(name, /^mistyped-tag-fixer-\d{4}-\d\d-\d\d\.json$/);
+    assert.equal(await noteOf(page, 4), `Saved as ${name}.`);
+    const fs = require('node:fs');
+    const text = fs.readFileSync(await download.path(), 'utf8');
+    const {exportedAt, ...rest} = JSON.parse(text);
+    assert.deepEqual(
+        rest, {format: 'mtf-export', version: 1, ...LIST_PARTS});
+    assert.ok(Math.abs(Date.parse(exportedAt) - Date.now()) < 60000);
+    // One value a line: a file a person can read.
+    assert.match(text, /\n {2}"typos": \{\n {4}"logn_hair": \{\n/);
+    // The file is what Import reads: here already, every entry of it.
+    await chooseFile(page, text, name);
+    assert.equal(
+        await said(page, '0 entries'),
+        '0 entries to add, 7 here already. Nothing to import.');
+    assert.equal(await previewShown(page), false);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('Export copies the lists to the clipboard', async () => {
     const {page, close} = await openList();
     await page.context().grantPermissions(
         ['clipboard-read', 'clipboard-write']);
-    await page.click('.mtf-dialog button:text-is("Export")');
-    await page.waitForFunction(
-        () => document.querySelectorAll('.mtf-note')[4].textContent !== '');
-    assert.equal(await noteOf(page, 4), 'Copied to the clipboard.');
-    const text = await page.inputValue('.mtf-data');
-    assert.deepEqual(JSON.parse(text), LISTS);
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()),
-        text);
-    assert.deepEqual(await page.evaluate(() => {
-      const box = document.querySelector('.mtf-data');
-      return [document.activeElement === box,
-        box.selectionStart, box.selectionEnd === box.value.length];
-    }), [true, 0, true]);
+    const box = page.locator('textarea[aria-label="Exported lists"]');
+    assert.equal(await box.isVisible(), false);
+    await page.click('.mtf-dialog button:text-is("Copy to clipboard")');
+    assert.equal(await said(page, 'Cop'), 'Copied to the clipboard.');
+    const text = await page.evaluate(() => navigator.clipboard.readText());
+    const {exportedAt, ...rest} = JSON.parse(text);
+    assert.deepEqual(
+        rest, {format: 'mtf-export', version: 1, ...LIST_PARTS});
+    assert.equal(typeof exportedAt, 'string');
+    assert.equal(await box.isVisible(), false);
+    // No clipboard: the text is shown, selected for a copy by hand.
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new Error('no'));
     });
-    await page.click('.mtf-dialog button:text-is("Export")');
-    await page.waitForFunction(
-        () => document.querySelectorAll('.mtf-note')[4].textContent
-            .startsWith('Copy the'));
-    assert.equal(await noteOf(page, 4), 'Copy the selected text.');
+    await page.click('.mtf-dialog button:text-is("Copy to clipboard")');
+    assert.equal(await said(page, 'Copy the'), 'Copy the selected text.');
+    assert.equal(await box.isVisible(), true);
+    assert.deepEqual(await box.evaluate(box => [
+      document.activeElement === box, box.readOnly,
+      box.selectionStart, box.selectionEnd === box.value.length,
+      Object.keys(JSON.parse(box.value)).join(' '),
+    ]), [true, true, 0, true,
+      'format version exportedAt typos watches ignored picks']);
+    // It goes away again when it is not needed.
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.resolve();
+    });
+    await page.click('.mtf-dialog button:text-is("Copy to clipboard")');
+    await page.waitForFunction(() => document.querySelector(
+        'textarea[aria-label="Exported lists"]').hidden);
+    assert.equal(await box.inputValue(), '');
     await close();
   });
 
-  test('Import adds what is not here yet', async () => {
-    const {page, asked, close} = await openList();
-    const incoming = {
-      version: 1,
-      typos: {
-        logn_hair: {to: 'long_hair', addedAt: 1, uses: 9, lastUsedAt: 9},
-        smlie: {to: 'smirk', addedAt: 1, uses: 0, lastUsedAt: 0},
-        few_posts: {to: 'smile', addedAt: 40, uses: 2, lastUsedAt: 50},
-        four_posts: {to: 'smile', addedAt: 41, uses: 0, lastUsedAt: 0},
-        brand_new: {to: 'kogal', addedAt: 42, uses: 0, lastUsedAt: 0},
-      },
-      watches: {smile: {to: 'smirk', addedAt: 43}},
-      ignored: {rare_tag: 1, third_rare_tag: 44},
-      picks: {'kog tatara_kogasa': 1, 'hair long_hair': 45, 'bad': 46},
-    };
-    await page.fill('.mtf-data', JSON.stringify(incoming));
-    await page.click('.mtf-dialog button:text-is("Import")');
-    await page.waitForFunction(
-        () => document.querySelectorAll('.mtf-note')[4].textContent
-            .startsWith('Imported'));
-    assert.equal(
-        await noteOf(page, 4),
-        'Imported 2 typo pairs, 1 watch pair, 1 ignored tag and ' +
-            '1 kept pick. 2 entries left out: here already with another ' +
-            'meaning, or not usable. Real tags are not taken as typos: ' +
-            'four_posts.');
-    // Only the typos that are not here are looked up, in one request.
-    assert.deepEqual(asked, [
-      '/tags.json?search[name_space]=few_posts+four_posts+brand_new' +
-          '&only=name,post_count&limit=1000',
-    ]);
-    assert.deepEqual(await storedDict(page), {
-      version: 1,
-      typos: {
-        ...LISTS.typos,
-        few_posts: {to: 'smile', addedAt: 40, uses: 0, lastUsedAt: 0},
-        brand_new: {to: 'kogal', addedAt: 42, uses: 0, lastUsedAt: 0},
-      },
-      watches: {...LISTS.watches, smile: {to: 'smirk', addedAt: 43}},
-      ignored: {...LISTS.ignored, third_rare_tag: 44},
-      // A pick kept here keeps its time.
-      picks: {...LISTS.picks, 'hair long_hair': 45},
-    });
-    assert.deepEqual(
-        (await sections(page)).map(rows => rows[0]),
-        ['Typo pairs (5)', 'Watch pairs (2)', 'Ignored tags (3)',
-          'Kept picks (2)', 'Export / Import']);
-    await close();
-  });
+  test('Import shows what a file would add, and adds what is ticked',
+      async () => {
+        const {page, asked, problems, close} = await openList();
+        // The button opens the browser's file window.
+        const [chooser] = await Promise.all([
+          page.waitForEvent('filechooser'),
+          page.click('.mtf-dialog button:text-is("Choose file…")'),
+        ]);
+        assert.equal(chooser.isMultiple(), false);
+        await chooser.setFiles({
+          name: 'lists.json',
+          mimeType: 'application/json',
+          buffer: Buffer.from(exportOf(INCOMING)),
+        });
+        assert.deepEqual(await previewOf(page), INCOMING_PREVIEW);
+        assert.equal(
+            await page.textContent('.mtf-preview > .mtf-muted'),
+            '6 entries to add, 3 here already, 2 left out, 1 not usable. ' +
+                'Nothing is changed until you press Import.');
+        // Danbooru is asked once: about the typos that are on no list
+        // here, and the tags they are typos of.
+        assert.deepEqual(asked, [INCOMING_LOOKUP]);
+        assert.equal(await focused(page), 'Import preview');
+        assert.equal(await noteOf(page, 4), '');
+        // The way in is put away while the preview is up.
+        assert.equal(
+            await page.locator('.mtf-dialog button:text-is("Choose file…")')
+                .isVisible(),
+            false);
+        assert.equal(
+            await page.textContent('.mtf-preview button.button-primary'),
+            'Import 5 entries');
+        // Nothing is stored yet.
+        assert.deepEqual(await storedDict(page), LISTS);
+        // Unticking one and ticking the doubtful one.
+        await page.uncheck('.mtf-preview label:has-text("brand_new") input');
+        await page.check('.mtf-preview label:has-text("no_target") input');
+        await page.uncheck(
+            '.mtf-preview label:has-text("third_rare_tag") input');
+        assert.equal(
+            await page.textContent('.mtf-preview button.button-primary'),
+            'Import 4 entries');
+        assert.deepEqual(await storedDict(page), LISTS);
+        await page.click('.mtf-preview button.button-primary');
+        assert.equal(
+            await said(page, 'Imported'),
+            'Imported 2 typo pairs, 1 watch pair, 0 ignored tags and ' +
+                '1 kept pick.');
+        assert.deepEqual(await storedDict(page), {
+          version: 1,
+          typos: {
+            ...LISTS.typos,
+            // Uses are this browser's: an imported pair starts at none.
+            few_posts: {to: 'smile', addedAt: 40, uses: 0, lastUsedAt: 0},
+            no_target:
+                {to: 'no_such_tag', addedAt: 47, uses: 0, lastUsedAt: 0},
+          },
+          watches: {...LISTS.watches, smile: {to: 'smirk', addedAt: 43}},
+          ignored: LISTS.ignored,
+          // A pick kept here keeps its time.
+          picks: {...LISTS.picks, 'hair long_hair': 45},
+        });
+        assert.deepEqual(
+            (await sections(page)).map(rows => rows[0]),
+            ['Typo pairs (5)', 'Watch pairs (2)', 'Ignored tags (2)',
+              'Kept picks (2)', 'Export / Import']);
+        assert.equal(await previewShown(page), false);
+        assert.equal(await page.locator('.mtf-preview *').count(), 0);
+        assert.equal(await focused(page), 'Choose file…');
+        // Not asked again for the import itself.
+        assert.deepEqual(asked, [INCOMING_LOOKUP]);
+        // The same file can be chosen again: what was left is offered.
+        await chooseFile(page, exportOf(INCOMING));
+        assert.deepEqual((await previewOf(page)).slice(0, 2), [
+          ['Typo pairs (1)', '[x] brand_new → kogal'],
+          ['Ignored tags (1)', '[x] third_rare_tag'],
+        ]);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('Import takes a pasted export, and Cancel changes nothing',
+      async () => {
+        const {page, asked, close} = await openList();
+        const box = page.locator('textarea[aria-label="Export to import"]');
+        const paste = page.locator(
+            '.mtf-dialog button:text-is("Paste text…")');
+        assert.equal(await box.isVisible(), false);
+        assert.equal(await paste.getAttribute('aria-expanded'), 'false');
+        await paste.click();
+        assert.equal(await paste.getAttribute('aria-expanded'), 'true');
+        assert.equal(
+            await box.evaluate(box => document.activeElement === box), true);
+        await page.click('.mtf-dialog button:text-is("Preview")');
+        assert.equal(await said(page, 'Paste'),
+            'Paste an export into the box first.');
+        await box.fill(exportOf(INCOMING));
+        await page.click('.mtf-dialog button:text-is("Preview")');
+        assert.deepEqual(await previewOf(page), INCOMING_PREVIEW);
+        assert.equal(await box.isVisible(), false);
+        assert.equal(await paste.isVisible(), false);
+        await page.click('.mtf-preview button:text-is("Cancel")');
+        assert.equal(await previewShown(page), false);
+        assert.equal(await focused(page), 'Choose file…');
+        assert.equal(await paste.getAttribute('aria-expanded'), 'false');
+        assert.deepEqual(await storedDict(page), LISTS);
+        assert.deepEqual(asked, [INCOMING_LOOKUP]);
+        // The second press puts the box away again.
+        await paste.click();
+        await paste.click();
+        assert.equal(await box.isVisible(), false);
+        await close();
+      });
+
+  test('a list\'s box ticks all of it, and a long list comes in parts',
+      async () => {
+        const ignored = {};
+        for (let i = 0; i < 250; i++) {
+          ignored[`new_tag_${String(i).padStart(3, '0')}`] = 5;
+        }
+        const {page, close} = await openList();
+        await chooseFile(page, exportOf({
+          ignored,
+          watches: {cat: {to: 'dog', addedAt: 1}},
+          typos: {smlie: {to: 'smirk', addedAt: 1}},
+        }));
+        const preview = await previewOf(page);
+        assert.deepEqual(preview.map(group => [group[0], group.length - 1]), [
+          ['Watch pairs (1)', 1], ['Ignored tags (250)', 20],
+          ['Left out (1)', 1],
+        ]);
+        const group = page.locator('.mtf-preview-group').nth(1);
+        const all = group.locator('label.mtf-check-all input');
+        const state = () => all.evaluate(
+            box => [box.checked, box.indeterminate]);
+        const importText = () =>
+          page.textContent('.mtf-preview button.button-primary');
+        assert.deepEqual(await state(), [true, false]);
+        assert.equal(await importText(), 'Import 251 entries');
+        await group.locator('li input').nth(3).uncheck();
+        assert.deepEqual(await state(), [false, true]);
+        assert.equal(await importText(), 'Import 250 entries');
+        // More of the list: the focus goes to the first new row, and
+        // the rows not shown yet were ticked all along.
+        await group.locator('button:text-is("Show 100 more")').click();
+        assert.equal(await group.locator('li').count(), 120);
+        assert.equal(
+            await page.evaluate(() => document.activeElement.closest('li')
+                .textContent),
+            'new_tag_020');
+        await group.locator('button:text-is("Show 100 more")').click();
+        assert.equal(await group.locator('li').count(), 220);
+        await group.locator('button:text-is("Show 30 more")').click();
+        assert.equal(await group.locator('li').count(), 250);
+        assert.equal(await group.locator('button').count(), 1);
+        assert.equal(await group.locator('button').isVisible(), false);
+        assert.equal(await group.locator('li input:checked').count(), 249);
+        // The list's own box: none, then all.
+        await all.click();
+        assert.deepEqual(await state(), [true, false]);
+        assert.equal(await group.locator('li input:checked').count(), 250);
+        await all.click();
+        assert.deepEqual(await state(), [false, false]);
+        assert.equal(await group.locator('li input:checked').count(), 0);
+        assert.equal(await importText(), 'Import 1 entry');
+        await page.uncheck('.mtf-preview label:has-text("cat") input');
+        assert.equal(await importText(), 'Import 0 entries');
+        assert.equal(
+            await page.isDisabled('.mtf-preview button.button-primary'),
+            true);
+        await all.click();
+        await group.locator('li input').nth(0).uncheck();
+        await page.click('.mtf-preview button.button-primary');
+        assert.equal(
+            await said(page, 'Imported'),
+            'Imported 0 typo pairs, 0 watch pairs, 249 ignored tags and ' +
+                '0 kept picks.');
+        const stored = await storedDict(page);
+        assert.equal(Object.keys(stored.ignored).length, 251);
+        assert.equal('new_tag_000' in stored.ignored, false);
+        assert.deepEqual(stored.watches, LISTS.watches);
+        await close();
+      });
 
   test('Import refuses what it cannot take', async () => {
     const {page, asked, close} = await openList();
-    const importing = async (text, words) => {
-      await page.fill('.mtf-data', text);
-      await page.click('.mtf-dialog button:text-is("Import")');
-      await page.waitForFunction(
-          start => document.querySelectorAll('.mtf-note')[4].textContent
-              .startsWith(start),
-          words.slice(0, 12));
-      assert.equal(await noteOf(page, 4), words);
+    const refused = async (text, words) => {
+      await page.evaluate(() => {
+        document.querySelectorAll('.mtf-note')[4].textContent = '';
+      });
+      await chooseFile(page, text);
+      assert.equal(await said(page, words.slice(0, 12)), words);
+      assert.equal(await previewShown(page), false);
     };
-    await importing(' ', 'Paste an export into the box first.');
-    await importing('logn_hair long_hair',
+    await refused('', 'That file is empty.');
+    await refused(' \n', 'That file is empty.');
+    await refused('logn_hair long_hair',
+        'That is not an export of this script: it is not JSON.');
+    await refused(exportOf(INCOMING).slice(0, -1),
+        'That is not an export of this script: it is not JSON.');
+    // The lists as the browser stores them say nothing of what they are.
+    await refused(JSON.stringify(LISTS),
         'That is not an export of this script.');
-    await importing('{"version":3,"typos":{}}',
+    await refused(JSON.stringify({format: 'mtf-export', typos: {}}),
         'That is not an export of this script.');
+    await refused(exportOf({typos: []}),
+        'That is not an export of this script.');
+    await refused(
+        JSON.stringify({format: 'mtf-export', version: 2, typos: {}}),
+        'That export is from a newer version of this script. Update ' +
+            'the script first.');
+    // Too large to be one: not read at all.
+    await page.evaluate(() => {
+      window.fileReads = 0;
+      const text = File.prototype.text;
+      File.prototype.text = function() {
+        window.fileReads++;
+        return text.call(this);
+      };
+    });
+    await refused(' '.repeat(4000001),
+        'That is too large to be an export of this script.');
+    assert.equal(await page.evaluate(() => window.fileReads), 0);
+    await refused(' '.repeat(4000000), 'That file is empty.');
+    assert.equal(await page.evaluate(() => window.fileReads), 1);
     assert.deepEqual(asked, []);
-    await importing(
-        JSON.stringify({version: 1, typos: {
+    // Danbooru cannot say whether the typos are real tags: nothing.
+    await refused(
+        exportOf({typos: {
           down_tag: {to: 'smile'}, brand_new: {to: 'kogal'},
         }, watches: {cat: {to: 'dog'}}}),
         'Could not check the typo pairs with Danbooru. Nothing was ' +
             'imported.');
     assert.deepEqual(await storedDict(page), LISTS);
-    // An import with no new typo asks Danbooru nothing.
+    assert.equal(
+        await page.locator('.mtf-dialog.mtf-busy').count(), 0);
+    // Nothing usable in it.
     asked.length = 0;
-    await importing(
-        JSON.stringify({version: 1, watches: {cat: {to: 'dog'}}}),
-        'Imported 0 typo pairs, 1 watch pair, 0 ignored tags and ' +
-            '0 kept picks.');
+    await refused(
+        exportOf({typos: {'Bad Name': {to: 'x'}}, ignored: {'a,b': 1}}),
+        '0 entries to add, 2 not usable. Nothing to import.');
+    assert.deepEqual(asked, []);
+    // An import with no new typo asks Danbooru nothing.
+    await chooseFile(page, exportOf({watches: {cat: {to: 'dog'}}}));
+    assert.deepEqual(
+        await previewOf(page), [['Watch pairs (1)', '[x] cat → dog']]);
     assert.deepEqual(asked, []);
     await close();
   });
+
+  test('an import is planned again on what is stored when it is pressed',
+      async () => {
+        const {page, close} = await openList();
+        await chooseFile(page, exportOf({
+          typos: {brand_new: {to: 'kogal', addedAt: 42}},
+          watches: {cat: {to: 'dog', addedAt: 43}},
+          ignored: {third_rare_tag: 44},
+        }));
+        assert.equal((await previewOf(page)).length, 3);
+        // Another tab changes the lists meanwhile.
+        await page.evaluate(key => {
+          const dict = JSON.parse(localStorage.getItem(key));
+          dict.watches.brand_new = {to: 'smile', addedAt: 50};
+          dict.watches.cat = {to: 'cat_ears', addedAt: 51};
+          dict.ignored.fourth_rare_tag = 52;
+          localStorage.setItem(key, JSON.stringify(dict));
+        }, STORAGE_KEY);
+        await page.click('.mtf-preview button.button-primary');
+        assert.equal(
+            await said(page, 'Imported'),
+            'Imported 0 typo pairs, 0 watch pairs, 1 ignored tag and ' +
+                '0 kept picks. 2 entries left out: here already with ' +
+                'another meaning, or not usable.');
+        assert.deepEqual(await storedDict(page), {
+          ...LISTS,
+          watches: {
+            ...LISTS.watches,
+            brand_new: {to: 'smile', addedAt: 50},
+            cat: {to: 'cat_ears', addedAt: 51},
+          },
+          ignored: {
+            ...LISTS.ignored, fourth_rare_tag: 52, third_rare_tag: 44,
+          },
+        });
+        await close();
+      });
+
+  test('a file\'s names are shown as text, and its times set back',
+      async () => {
+        const {page, problems, close} = await openList({dict: {version: 1}});
+        const later = Date.now() + 365 * 24 * 60 * 60 * 1000;
+        await page.evaluate(() => {
+          window.xss = 0;
+        });
+        await chooseFile(page, exportOf({
+          typos: {
+            '<img/src=x/onerror=xss++>':
+                {to: '<b>bold</b>', addedAt: later, uses: 5,
+                  lastUsedAt: later},
+            'constructor': {to: 'tostring', addedAt: 1},
+          },
+          watches: {'"><script>xss++</script>': {to: 'smile', addedAt: 1}},
+          ignored: {'javascript:xss++': later},
+          picks: {'<i> <u>': 1},
+        }), '<img src=x onerror=xss++>.json');
+        assert.deepEqual(await previewOf(page), [
+          ['Typo pairs (2)',
+            '[ ] <img/src=x/onerror=xss++> → <b>bold</b>' +
+                ' · <b>bold</b> has no posts',
+            '[ ] constructor → tostring · tostring has no posts'],
+          ['Watch pairs (1)', '[x] "><script>xss++</script> → smile'],
+          ['Ignored tags (1)', '[x] javascript:xss++'],
+          ['Kept picks (1)', '[x] <i> → <u>'],
+        ]);
+        assert.equal(
+            await page.locator('.mtf-dialog :is(b, i, u, img, script)')
+                .count(),
+            0);
+        await page.check('.mtf-preview label:has-text("<img") input');
+        const before = Date.now();
+        await page.click('.mtf-preview button.button-primary');
+        await said(page, 'Imported 1 typo pair, 1 watch pair');
+        const stored = await storedDict(page);
+        const typo = stored.typos['<img/src=x/onerror=xss++>'];
+        assert.equal(typo.to, '<b>bold</b>');
+        assert.equal(typo.uses, 0);
+        assert.ok(typo.addedAt <= Date.now() && typo.addedAt >= before - 60000);
+        assert.ok(stored.ignored['javascript:xss++'] <= Date.now());
+        assert.equal(
+            await page.locator('.mtf-dialog :is(b, i, u, img, script)')
+                .count(),
+            0);
+        assert.equal(await page.evaluate(() => window.xss), 0);
+        assert.deepEqual(problems, []);
+        await close();
+      });
 
   test('names are shown as text, and keys stay in the window',
       async () => {
