@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.10.0
+// @version      0.10.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -584,12 +584,14 @@ dialog.mtf-dialog::backdrop {
   margin: 0.5rem 0;
 }
 
-.mtf-dialog details {
-  margin: 0.5rem 0;
+.mtf-dialog .mtf-points {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+  list-style: disc;
 }
 
-.mtf-dialog summary {
-  cursor: pointer;
+.mtf-dialog .mtf-points li {
+  margin: 0.25rem 0;
 }
 
 /* The rules above give these boxes a display of their own. */
@@ -3602,7 +3604,7 @@ dialog.mtf-dialog::backdrop {
         'Synced through GitHub. ';
       const actions = [makeButton('Sync now', () => syncNow(), true)];
       if (state.error === 'auth' || state.error === 'permission') {
-        actions.push(makeButton('Connect again…', () => startConnect()));
+        actions.push(makeButton('Connect again…', () => startConnect(true)));
       }
       actions.push(makeButton('Turn off…', () => {
         step = 'off';
@@ -3708,12 +3710,59 @@ dialog.mtf-dialog::backdrop {
       }
     };
 
-    /** The device flow's code, and the field for a pasted token. */
-    const startConnect = async () => {
-      const mine = ++attempt;
+    /** Cancels connecting: back to the view, nothing kept. */
+    const cancelConnect = () => {
+      attempt++;
+      step = 'view';
+      say('');
+      draw();
+    };
+
+    /**
+     * The first step of turning sync on: what it does, before anything is
+     * asked of GitHub.
+     * @param {boolean=} again Connecting again (the token was refused):
+     *     says so in place of what sync does.
+     */
+    const startConnect = (again = false) => {
+      attempt++;
       step = 'connect';
-      say('Asking GitHub for a code…', false);
-      const code = makeElement('div', {'class': 'mtf-code'});
+      say('');
+      const point = (text) => makeElement('li', {'text': text});
+      const intro = again ? [
+        makeElement('p', {'text': 'Connect GitHub again to keep ' +
+          'syncing: the token sync uses was revoked or cannot use your ' +
+          'Gists. Your Gist and your lists stay as they are.'}),
+      ] : [
+        makeElement('p', {'text': 'Keeps your lists the same in every ' +
+          'browser you use, through your own GitHub account (a free one ' +
+          'will do).'}),
+        makeElement('ul', {'class': 'mtf-points'}, [
+          point('A secret Gist is made in your GitHub account to hold ' +
+              'your lists. A Gist is a small file GitHub keeps for you.'),
+          point('Only you can change or delete it. A secret Gist opens ' +
+              'for anyone who has its link: never share that link.'),
+          point('Your lists leave this browser only for that Gist, and ' +
+              'only while sync is on.'),
+          point('Each browser connects once, the same way; it finds the ' +
+              'lists your other browsers synced.'),
+        ]),
+      ];
+      const withGitHub =
+          makeButton('Connect with GitHub', () => showCode(), true);
+      content.replaceChildren(...intro,
+          makeElement('div', {'class': 'mtf-actions'}, [
+            withGitHub,
+            makeButton('Use a token instead', () => pasteToken()),
+            makeButton('Cancel', cancelConnect),
+          ]));
+      withGitHub.focus();
+    };
+
+    /** Turning sync on with a token pasted from GitHub's pages. */
+    const pasteToken = () => {
+      attempt++;
+      say('');
       const tokenField = makeElement('input', {
         'type': 'password', 'autocomplete': 'new-password',
         'aria-label': 'GitHub token', 'placeholder': 'GitHub token',
@@ -3728,32 +3777,18 @@ dialog.mtf-dialog::backdrop {
         }
         attempt++;
         connectWith(token, attempt);
-      });
-      const cancel = makeButton('Cancel', () => {
-        attempt++;
-        step = 'view';
-        say('');
-        draw();
-      });
-      const openGitHub = makeButton('Open GitHub', () => {}, true);
-      const copyCode = makeButton('Copy code', () => {});
-      openGitHub.disabled = true;
-      copyCode.disabled = true;
+      }, true);
       content.replaceChildren(
-          makeElement('p', {'text': 'Sign in to GitHub and enter this ' +
-            'code. Your lists then sync through a secret Gist in your ' +
-            'account; never share its link.'}),
-          code,
-          makeElement('div', {'class': 'mtf-actions'},
-              [openGitHub, copyCode, cancel]),
-          makeElement('details', {}, [
-            makeElement('summary', {'text': 'Or paste a token'}),
-            makeElement('p', {'class': 'mtf-muted'}, [
-              'Make one on GitHub with the Gists permission: ',
-              link('fine-grained', GITHUB_TOKEN_PAGE), ' or ',
-              link('classic', GITHUB_CLASSIC_TOKEN_PAGE), '.',
-            ]),
-            makeElement('div', {'class': 'mtf-add'}, [tokenField, useToken]),
+          makeElement('p', {}, [
+            'Make a token on GitHub with the Gists permission (',
+            link('fine-grained', GITHUB_TOKEN_PAGE), ' or ',
+            link('classic', GITHUB_CLASSIC_TOKEN_PAGE),
+            '), then paste it here.',
+          ]),
+          makeElement('div', {'class': 'mtf-add'}, [tokenField, useToken]),
+          makeElement('div', {'class': 'mtf-actions'}, [
+            makeButton('Connect with GitHub instead', () => showCode()),
+            makeButton('Cancel', cancelConnect),
           ]));
       tokenField.addEventListener('keydown', (event) => {
         if (event.key === 'Enter' && !event.isComposing) {
@@ -3761,6 +3796,27 @@ dialog.mtf-dialog::backdrop {
           useToken.click();
         }
       });
+      tokenField.focus();
+    };
+
+    /** GitHub's device code, and waiting for the person to enter it. */
+    const showCode = async () => {
+      const mine = ++attempt;
+      say('Asking GitHub for a code…', false);
+      const code = makeElement('div', {'class': 'mtf-code'});
+      const openGitHub = makeButton('Open GitHub', () => {}, true);
+      const copyCode = makeButton('Copy code', () => {});
+      openGitHub.disabled = true;
+      copyCode.disabled = true;
+      content.replaceChildren(
+          makeElement('p', {'text': 'Sign in to GitHub and enter this ' +
+            'code.'}),
+          code,
+          makeElement('div', {'class': 'mtf-actions'}, [
+            openGitHub, copyCode,
+            makeButton('Use a token instead', () => pasteToken()),
+            makeButton('Cancel', cancelConnect),
+          ]));
       let grant;
       try {
         grant = await requestDeviceCode();

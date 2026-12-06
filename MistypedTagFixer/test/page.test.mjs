@@ -1936,6 +1936,12 @@ describe('sync', {skip: SKIP}, () => {
     });
     await syncSection(page).locator('button',
         {hasText: 'Turn on sync…'}).click();
+    // What sync does comes first; nothing is asked of GitHub yet.
+    assert.equal(await page.evaluate(() => document.activeElement.textContent),
+        'Connect with GitHub');
+    assert.equal(await page.locator('.mtf-code').count(), 0);
+    assert.deepEqual(github.seen, []);
+    await page.keyboard.press('Enter');
     await page.waitForSelector('.mtf-code:not(:empty)');
     assert.equal(await page.textContent('.mtf-code'), USER_CODE);
     assert.equal(await page.evaluate(() => document.activeElement.textContent),
@@ -1963,16 +1969,81 @@ describe('sync', {skip: SKIP}, () => {
     await close();
   });
 
+  test('turning on says first what sync does, and can go back',
+      async () => {
+        const github = new FakeGitHub();
+        const {page, problems, close} = await openList(github);
+        await syncSection(page).locator('button',
+            {hasText: 'Turn on sync…'}).click();
+        assert.equal(await syncText(page),
+            'SyncKeeps your lists the same in every browser you use, ' +
+            'through your own GitHub account (a free one will do).' +
+            'A secret Gist is made in your GitHub account to hold your ' +
+            'lists. A Gist is a small file GitHub keeps for you.' +
+            'Only you can change or delete it. A secret Gist opens for ' +
+            'anyone who has its link: never share that link.' +
+            'Your lists leave this browser only for that Gist, and only ' +
+            'while sync is on.' +
+            'Each browser connects once, the same way; it finds the lists ' +
+            'your other browsers synced.' +
+            'Connect with GitHubUse a token insteadCancel');
+        await syncSection(page).locator('button', {hasText: 'Cancel'})
+            .click();
+        assert.ok(await syncSection(page).locator('button',
+            {hasText: 'Turn on sync…'}).isVisible());
+        assert.deepEqual(github.seen, []);
+        // From the code to a token: GitHub is no longer asked.
+        await syncSection(page).locator('button',
+            {hasText: 'Turn on sync…'}).click();
+        await syncSection(page).locator('button',
+            {hasText: 'Connect with GitHub'}).click();
+        await page.waitForSelector('.mtf-code:not(:empty)');
+        await syncSection(page).locator('button',
+            {hasText: 'Use a token instead'}).click();
+        await page.waitForTimeout(6000);
+        assert.deepEqual(github.forms.map(form => form.path),
+            ['/login/device/code']);
+        assert.equal(await syncSection(page).locator('.mtf-note')
+            .textContent(), '');
+        await syncSection(page).locator('button',
+            {hasText: 'Connect with GitHub instead'}).click();
+        await page.waitForFunction(() =>
+          document.querySelector('.mtf-code')?.textContent);
+        assert.equal(github.forms.length, 2);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('a refused token is connected again from the same steps',
+      async () => {
+        const github = new FakeGitHub();
+        github.failNext(401);
+        const {page, close} = await openList(github, {gm: CONNECTED});
+        await settled(page);
+        await page.waitForFunction(() => document.querySelector(
+            '.mtf-dialog .mtf-section:last-child .mtf-error'));
+        await syncSection(page).locator('button',
+            {hasText: 'Connect again…'}).click();
+        assert.equal(await syncText(page),
+            'SyncConnect GitHub again to keep syncing: the token sync uses ' +
+            'was revoked or cannot use your Gists. Your Gist and your ' +
+            'lists stay as they are.' +
+            'Connect with GitHubUse a token insteadCancel');
+        await close();
+      });
+
   test('a pasted token is taken only when it is one', async () => {
     const github = new FakeGitHub();
     const {page, close} = await openList(github);
     await syncSection(page).locator('button',
         {hasText: 'Turn on sync…'}).click();
-    await page.waitForSelector('.mtf-code:not(:empty)');
-    await page.click('.mtf-dialog summary');
+    await syncSection(page).locator('button',
+        {hasText: 'Use a token instead'}).click();
     const field = syncSection(page).locator('input[type=password]');
+    assert.equal(await page.evaluate(() => document.activeElement.type),
+        'password');
     assert.equal(await field.getAttribute('autocomplete'), 'new-password');
-    const links = await syncSection(page).locator('details a').evaluateAll(
+    const links = await syncSection(page).locator('a').evaluateAll(
         list => list.map(link => [link.href, link.target, link.rel]));
     assert.equal(links.length, 2);
     for (const [href, target, rel] of links) {
@@ -1986,8 +2057,10 @@ describe('sync', {skip: SKIP}, () => {
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'That is not a GitHub token. It starts with github_pat_ or ghp_.');
     assert.equal(github.seen.length, before);
+    assert.deepEqual(github.seen, []);
     await field.fill(TOKEN);
-    await syncSection(page).locator('button', {hasText: 'Connect'}).click();
+    await syncSection(page).locator('button', {hasText: /^Connect$/})
+        .click();
     await page.waitForFunction(() => document.querySelector(
         '.mtf-dialog .mtf-section:last-child').textContent
         .includes('Sync is on.'));
@@ -2000,11 +2073,12 @@ describe('sync', {skip: SKIP}, () => {
     const {page, close} = await openList(github);
     await syncSection(page).locator('button',
         {hasText: 'Turn on sync…'}).click();
-    await page.waitForSelector('.mtf-code:not(:empty)');
-    await page.click('.mtf-dialog summary');
+    await syncSection(page).locator('button',
+        {hasText: 'Use a token instead'}).click();
     await syncSection(page).locator('input[type=password]')
         .fill('gho_somebodyelse');
-    await syncSection(page).locator('button', {hasText: 'Connect'}).click();
+    await syncSection(page).locator('button', {hasText: /^Connect$/})
+        .click();
     await page.waitForFunction(() => document.querySelector(
         '.mtf-dialog .mtf-section:last-child .mtf-note').textContent
         .startsWith('Sync could not start.'));
@@ -2141,6 +2215,8 @@ describe('sync', {skip: SKIP}, () => {
     const {page, close} = await openList(github);
     await syncSection(page).locator('button',
         {hasText: 'Turn on sync…'}).click();
+    await syncSection(page).locator('button',
+        {hasText: 'Connect with GitHub'}).click();
     await page.waitForSelector('.mtf-code:not(:empty)');
     await page.keyboard.press('Escape');
     await page.waitForSelector('dialog.mtf-dialog', {state: 'detached'});
