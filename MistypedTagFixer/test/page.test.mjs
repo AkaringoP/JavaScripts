@@ -158,11 +158,14 @@ after(async () => {
  *   pending: (*|undefined),
  *   html: (string|undefined),
  *   similar: (*|undefined),
+ *   nearby: (*|undefined),
  *   api: (function(string, !URL, !URLSearchParams): *|undefined),
  * }=} options `dict` is what localStorage holds (a string is stored as
  *     it is), `pending` the note sessionStorage holds, `html` the page
  *     in place of the one PAGES has for the path, and `similar` the
- *     answer to a tag search (a number is an error status). `api`
+ *     answer to a tag search (a number is an error status). `nearby`
+ *     answers the search by first letters (`name_regex`), none by
+ *     default. `api`
  *     answers a JSON request (its method, address and form fields) in
  *     place of `similar` when it returns anything: the JSON, a status
  *     number, or 'abort' for no answer.
@@ -170,11 +173,13 @@ after(async () => {
  *   page: !Object,
  *   posted: !Array<string>,
  *   asked: !Array<string>,
+ *   nearby: !Array<string>,
  *   problems: !Array<string>,
  *   reload: function(*=): !Promise,
  *   close: function(): !Promise,
  * }>} `posted` collects the tag strings of the forms the page sends,
- *     `asked` the JSON requests it makes and `problems` its errors and
+ *     `asked` the JSON requests it makes but the searches by first
+ *     letters, which go in `nearby`, and `problems` its errors and
  *     console warnings. `reload` loads the page and the script again,
  *     with a new note when one is given.
  */
@@ -184,11 +189,22 @@ async function open(path, options = {}) {
   const context = await browser.newContext();
   const posted = [];
   const asked = [];
+  const nearby = [];
   const problems = [];
   await context.route(`${ORIGIN}/**`, route => {
     const request = route.request();
     const url = new URL(request.url());
     const fields = new URLSearchParams(request.postData() ?? '');
+    if (url.searchParams.has('search[name_regex]')) {
+      nearby.push(decodeURIComponent(url.search));
+      const answer = options.nearby ?? [];
+      return typeof answer === 'number' ?
+        route.fulfill({status: answer, body: 'error'}) :
+        route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify(answer),
+        });
+    }
     if (url.pathname.endsWith('.json')) {
       const method = request.method();
       asked.push((method === 'GET' ? '' : `${method} `) +
@@ -243,6 +259,7 @@ async function open(path, options = {}) {
     page,
     posted,
     asked,
+    nearby,
     problems,
     reload: (note = null) => load(note),
     close: () => context.close(),
@@ -492,6 +509,52 @@ describe('detection', {skip: SKIP}, () => {
     assert.deepEqual(problems, []);
     await close();
   });
+
+  test('short typos also get the tags of their first letters',
+      async () => {
+        // What danbooru.donmai.us answered for slol on 2026-12-06, cut
+        // short.
+        const {page, asked, nearby, close} = await open('/posts/123', {
+          html: postPage({tags: [['1girl', 0, 7000000], ['slol', 0, 1]]}),
+          pending: editNote(['1girl']),
+          similar: [
+            {name: 'slox', post_count: 11, is_deprecated: false},
+            {name: 'slon', post_count: 3, is_deprecated: false},
+            {name: 'slope', post_count: 12, is_deprecated: false},
+          ],
+          nearby: [
+            {name: 'solo', post_count: 7344527},
+            {name: 'smile', post_count: 5000000},
+            {name: 'loli', post_count: 218232},
+            {name: 'snow', post_count: 58424},
+          ],
+        });
+        await page.waitForSelector('.mtf-chip');
+        assert.deepEqual(
+            await page.locator('.mtf-chip').evaluateAll(
+                chips => chips.map(chip => chip.textContent)),
+            ['solo', 'loli', 'snow']);
+        assert.equal(asked.length, 1);
+        assert.deepEqual(nearby, [
+          '?search[name_regex]=^[sl].{1,5}$&search[post_count]=>100' +
+              '&search[is_deprecated]=false&search[order]=count' +
+              '&only=name,post_count&limit=1000',
+        ]);
+        await close();
+      });
+
+  test('a failed search by first letters leaves the other\'s tags',
+      async () => {
+        const {page, close} = await open('/posts/123', {
+          html: postPage({tags: [['1girl', 0, 7000000], ['slol', 0, 1]]}),
+          pending: editNote(['1girl']),
+          similar: [{name: 'slox', post_count: 11, is_deprecated: false}],
+          nearby: 500,
+        });
+        await page.waitForSelector('.mtf-chip');
+        assert.equal(await page.textContent('.mtf-chip'), 'slox');
+        await close();
+      });
 
   test('a reload does not ask again', async () => {
     const {page, asked, reload, close} = await open('/posts/123', {

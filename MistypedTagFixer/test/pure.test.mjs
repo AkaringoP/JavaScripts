@@ -713,10 +713,112 @@ describe('detection', () => {
       null,
     ];
     assert.deepEqual(
-        mtf.pickSuggestions(rows, 'logn_hair'),
+        mtf.pickSuggestions(rows, [], 'logn_hair'),
         ['long_hair', 'leg_hair', 'log_hair']);
-    assert.deepEqual(mtf.pickSuggestions({error: 'x'}, 'a'), []);
-    assert.deepEqual(mtf.pickSuggestions(null, 'a'), []);
+    assert.deepEqual(mtf.pickSuggestions({error: 'x'}, null, 'a'), []);
+    assert.deepEqual(mtf.pickSuggestions(null, 'x', 'a'), []);
+  });
+
+  test('pickSuggestions puts close and common tags first', () => {
+    // Both answers as danbooru.donmai.us gave them for slol on
+    // 2026-12-06, cut short.
+    const similar = [
+      {name: 'slox', post_count: 11, is_deprecated: false},
+      {name: 'slon', post_count: 3, is_deprecated: false},
+      {name: 'slot', post_count: 2, is_deprecated: false},
+      {name: 'slope', post_count: 12, is_deprecated: false},
+      {name: 'sl-', post_count: 5, is_deprecated: false},
+    ];
+    const nearby = [
+      {name: 'solo', post_count: 7344527},
+      {name: 'smile', post_count: 5000000},
+      {name: 'loli', post_count: 218232},
+      {name: 'snow', post_count: 58424},
+      {name: 'slope', post_count: 12},
+    ];
+    assert.deepEqual(
+        mtf.pickSuggestions(similar, nearby, 'slol'),
+        ['solo', 'loli', 'snow']);
+    assert.deepEqual(
+        mtf.pickSuggestions(similar, [], 'slol'), ['slox', 'slope', 'sl-']);
+    // One edit closer outweighs up to a hundred times the posts.
+    assert.deepEqual(
+        mtf.pickSuggestions([], [
+          {name: 'abef', post_count: 5000000},
+          {name: 'abce', post_count: 100000},
+          {name: 'abgh', post_count: 20000000},
+        ], 'abcd'),
+        ['abgh', 'abce', 'abef']);
+  });
+
+  test('pickSuggestions keeps only close tags of the first letters', () => {
+    const nearby = [
+      {name: 'sxyz', post_count: 9000000},
+      {name: 'solo', post_count: 7000000},
+      {name: 'bow', post_count: 500000},
+    ];
+    // Two edits for a typo of four characters or more.
+    assert.deepEqual(mtf.pickSuggestions([], nearby, 'slol'), ['solo']);
+    // One for three.
+    assert.deepEqual(
+        mtf.pickSuggestions([], [...nearby, {name: 'bmo', post_count: 200}],
+            'bwo'),
+        ['bow', 'bmo']);
+    assert.deepEqual(mtf.pickSuggestions([], [{name: 'box', post_count: 9}],
+        'bwo'), []);
+    // The first search keeps to Danbooru's own distance.
+    assert.deepEqual(
+        mtf.pickSuggestions([{name: 'sxyz', post_count: 9}], [], 'slol'),
+        ['sxyz']);
+    // Ties go by name.
+    assert.deepEqual(
+        mtf.pickSuggestions([], [
+          {name: 'aab', post_count: 500}, {name: 'aaa', post_count: 500},
+        ], 'aac'),
+        ['aaa', 'aab']);
+  });
+
+  test('nearbyPath asks for the tags of the first letters', () => {
+    const query = path =>
+      Object.fromEntries(new URL(path, 'https://x.test').searchParams);
+    assert.deepEqual(query(mtf.nearbyPath('slol')), {
+      'search[name_regex]': '^[sl].{1,5}$',
+      'search[post_count]': '>100',
+      'search[is_deprecated]': 'false',
+      'search[order]': 'count',
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+    const regex = tag => query(mtf.nearbyPath(tag))['search[name_regex]'];
+    assert.equal(regex('bwo'), '^[bw].{0,4}$');
+    assert.equal(regex('logn_hair'), '^[lo].{6,10}$');
+    assert.equal(regex('aab'), '^[a].{0,4}$');
+    // Only letters and digits go in the brackets.
+    assert.equal(regex('1_tag'), '^[1].{2,6}$');
+    assert.equal(regex('a]^\\x'), '^[a].{2,6}$');
+    assert.equal(mtf.nearbyPath('ab'), null);
+    assert.equal(mtf.nearbyPath('!?x'), null);
+  });
+
+  test('editDistance counts edits, a swap as one', () => {
+    for (const [a, b, edits] of [
+      ['', '', 0],
+      ['solo', 'solo', 0],
+      ['', 'abc', 3],
+      ['abc', '', 3],
+      ['logn_hair', 'long_hair', 1],
+      ['slol', 'solo', 2],
+      ['1gril', '1girl', 1],
+      ['ksirt', 'skirt', 1],
+      ['bwo', 'bow', 1],
+      ['smiel', 'smile', 1],
+      ['breats', 'breasts', 1],
+      ['kitten', 'sitting', 3],
+      ['ca', 'abc', 3],
+    ]) {
+      assert.equal(mtf.editDistance(a, b), edits, `${a} ${b}`);
+      assert.equal(mtf.editDistance(b, a), edits, `${b} ${a}`);
+    }
   });
 });
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.5.0
+// @version      0.5.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -54,6 +54,20 @@
 
   /** @const {number} Most similar tags a card names. */
   const MAX_SUGGESTIONS = 3;
+
+  /**
+   * @const {number} The fewest posts a tag found by its first letters
+   * has. Such a search lists every tag of a length; only those in real
+   * use are worth a look.
+   */
+  const NEARBY_MIN_POSTS = 100;
+
+  /**
+   * @const {number} How much one edit between the typo and a tag counts
+   * against the tag, in powers of ten of its post count: a tag one edit
+   * further away needs a hundred times the posts to come first.
+   */
+  const EDIT_WEIGHT = 2;
 
   /** @const {number} How many tags one post count request names. */
   const COUNT_BATCH_NAMES = 100;
@@ -1625,22 +1639,105 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * @param {*} rows The answer to suggestionsPath's request.
+   * The search above misses short tags whose letters were swapped:
+   * trigrams of `slol` and `solo` share next to nothing. This one lists
+   * the tags in real use that start with the typo's first or second
+   * letter and are up to two letters shorter or longer; pickSuggestions
+   * keeps those close enough.
+   *
    * @param {string} tag
-   * @return {!Array<string>} The first MAX_SUGGESTIONS tags that could
-   *     have been meant: not the tag itself, not deprecated, and on
-   *     more than LOW_COUNT_MAX posts (another typo is no suggestion).
+   * @return {?string} The request (Searchable's `name_regex`, a POSIX
+   *     regular expression; checked on the site 2026-12-06: 0.3 to 0.6
+   *     s); null when the typo is too short, or neither of its first
+   *     two characters is a letter or a digit.
    */
-  function pickSuggestions(rows, tag) {
-    const names = [];
-    for (const row of Array.isArray(rows) ? rows : []) {
-      if (isRecord(row) && isTagName(row.name) && row.name !== tag &&
-          row.post_count > LOW_COUNT_MAX && row.is_deprecated !== true &&
-          !names.includes(row.name)) {
-        names.push(row.name);
-      }
+  function nearbyPath(tag) {
+    const starts =
+        [...new Set(tag.slice(0, 2))].filter(char => /[a-z0-9]/.test(char));
+    if (tag.length < 3 || starts.length === 0) {
+      return null;
     }
-    return names.slice(0, MAX_SUGGESTIONS);
+    // The first character, then the rest: from two shorter to two longer.
+    const rest = `{${Math.max(0, tag.length - 3)},${tag.length + 1}}`;
+    const params = new URLSearchParams({
+      'search[name_regex]': `^[${starts.join('')}].${rest}$`,
+      'search[post_count]': `>${NEARBY_MIN_POSTS}`,
+      'search[is_deprecated]': 'false',
+      'search[order]': 'count',
+      'only': 'name,post_count',
+      'limit': '1000',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * @param {string} a
+   * @param {string} b
+   * @return {number} How many edits turn one into the other: a character
+   *     put in, taken out or changed, or two side by side swapped
+   *     (optimal string alignment distance).
+   */
+  function editDistance(a, b) {
+    let before = [];
+    let previous = Array.from({length: b.length + 1}, (unused, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const current = [i];
+      for (let j = 1; j <= b.length; j++) {
+        const changed = a[i - 1] === b[j - 1] ? 0 : 1;
+        current[j] = Math.min(
+            previous[j] + 1, current[j - 1] + 1, previous[j - 1] + changed);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] &&
+            a[i - 2] === b[j - 1]) {
+          current[j] = Math.min(current[j], before[j - 2] + 1);
+        }
+      }
+      before = previous;
+      previous = current;
+    }
+    return previous[b.length];
+  }
+
+  /**
+   * @param {string} tag
+   * @return {number} The most edits a tag found by nearbyPath may be
+   *     from the typo: one for a typo of three characters, else two.
+   */
+  function nearbyDistance(tag) {
+    return tag.length <= 3 ? 1 : 2;
+  }
+
+  /**
+   * @param {*} similar The answer to suggestionsPath's request.
+   * @param {*} nearby The answer to nearbyPath's request.
+   * @param {string} tag
+   * @return {!Array<string>} The MAX_SUGGESTIONS tags most likely meant:
+   *     not the tag itself, not deprecated, and on more than
+   *     LOW_COUNT_MAX posts (another typo is no suggestion); those
+   *     nearbyPath found only when they are at most nearbyDistance
+   *     edits away. Fewer edits and more posts come first.
+   */
+  function pickSuggestions(similar, nearby, tag) {
+    const found = new Map();
+    const take = (rows, isNear) => {
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!isRecord(row) || !isTagName(row.name) || row.name === tag ||
+            !(row.post_count > LOW_COUNT_MAX) ||
+            row.is_deprecated === true || found.has(row.name)) {
+          continue;
+        }
+        const edits = editDistance(tag, row.name);
+        if (isNear(edits)) {
+          found.set(row.name, Math.log10(row.post_count) - EDIT_WEIGHT * edits);
+        }
+      }
+    };
+    // Danbooru keeps to its own distance for the first search.
+    take(similar, () => true);
+    take(nearby, edits => edits <= nearbyDistance(tag));
+    return [...found]
+        .sort(([a, x], [b, y]) => y - x || (a < b ? -1 : a > b ? 1 : 0))
+        .slice(0, MAX_SUGGESTIONS)
+        .map(([name]) => name);
   }
 
   /**
@@ -2098,16 +2195,22 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * @param {string} tag
-   * @return {!Promise<!Array<string>>} Tags that could have been meant;
-   *     none when the request fails or the name is too short for a
-   *     trigram search.
+   * @return {!Promise<!Array<string>>} Tags that could have been meant,
+   *     from the two searches at once; what a failed search found is
+   *     none, and a name too short for a trigram search has none.
    */
   async function fetchSuggestions(tag) {
     if (tag.length < 3) {
       return [];
     }
-    const {status, data} = await requestJson(suggestionsPath(tag));
-    return status === 200 ? pickSuggestions(data, tag) : [];
+    const nearby = nearbyPath(tag);
+    const [similar, near] = await Promise.all([
+      requestJson(suggestionsPath(tag)),
+      nearby ? requestJson(nearby) : {status: 0, data: null},
+    ]);
+    return pickSuggestions(
+        similar.status === 200 ? similar.data : [],
+        near.status === 200 ? near.data : [], tag);
   }
 
   /**
@@ -3041,6 +3144,7 @@ dialog.mtf-dialog::backdrop {
       addWatch,
       checkedTag,
       countsPath,
+      editDistance,
       emptyDict,
       explicitNames,
       exportText,
@@ -3055,6 +3159,7 @@ dialog.mtf-dialog::backdrop {
       makePending,
       mergeDicts,
       nameBatches,
+      nearbyPath,
       normalizeTagName,
       noteUses,
       pickSuggestions,
