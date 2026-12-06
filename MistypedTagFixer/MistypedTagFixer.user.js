@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.1.0
+// @version      0.2.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -45,6 +45,25 @@
 
   /** @const {string} */
   const STYLE_ELEMENT_ID = 'mtf-style';
+
+  // Danbooru markup the script reads (danbooru/danbooru at 3315bd4):
+  // posts/partials/show/_edit.html.erb, upload_post_component.html.erb
+  // and posts/index.html.erb (the quick edit form).
+
+  /** @const {string} The tag box of the edit, upload and quick edit forms. */
+  const TAG_BOX_SELECTOR = 'textarea[name="post[tag_string]"]';
+
+  /** @const {string} The post's tags as the server gave them to the form. */
+  const OLD_TAGS_SELECTOR = 'input[name="post[old_tag_string]"]';
+
+  /** @const {string} A field only the upload form has. */
+  const UPLOAD_FIELD_SELECTOR = 'input[name="upload_media_asset_id"]';
+
+  /**
+   * @const {string} Quick edit's Update button. Danbooru sends that form
+   * from a click handler on it (post_mode_menu.js), with no submit event.
+   */
+  const QUICK_EDIT_SUBMIT_SELECTOR = '#quick-edit-form input[type="submit"]';
 
   /** @const {string} All CSS of the script. The cards come in Phase 3. */
   const GLOBAL_CSS = `
@@ -715,11 +734,170 @@
     }
   }
 
+  // --- SUBMIT ---
+
+  /**
+   * What a submit leaves for the page that opens after it, so that page
+   * can tell which tags the edit added.
+   *   - `kind`: `edit` (a post's edit form) or `upload`.
+   *   - `postId`, `oldTags`: an edit's post and its tags before the edit.
+   *   - `explicit`: the tags written with a category prefix (not asked
+   *     about).
+   *   - `at`: when the form was submitted.
+   *
+   * @typedef {{
+   *   kind: string,
+   *   postId: (number|undefined),
+   *   oldTags: (!Array<string>|undefined),
+   *   explicit: !Array<string>,
+   *   at: number,
+   * }}
+   */
+  let Pending;
+
+  /**
+   * @param {string} path A form's action, as a path.
+   * @return {?number} The post an edit form saves to (`/posts/123`); null
+   *     for any other path.
+   */
+  function postIdOfPath(path) {
+    const match = /^\/posts\/(\d+)$/.exec(path);
+    const id = match ? Number(match[1]) : 0;
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  }
+
+  /**
+   * @param {{
+   *   isUpload: boolean,
+   *   postId: ?number,
+   *   oldTagString: ?string,
+   *   text: string,
+   * }} submit A submitted form: whether it is the upload form, the post
+   *     its action names, its old tag string (null when it has none) and
+   *     its tag box's text.
+   * @param {number} now
+   * @return {?Pending} Null for a form that is neither an upload nor a
+   *     post's edit form.
+   */
+  function makePending(submit, now) {
+    const explicit = explicitNames(submit.text);
+    if (submit.isUpload) {
+      return {kind: 'upload', explicit, at: now};
+    }
+    if (submit.postId === null || submit.oldTagString === null) {
+      return null;
+    }
+    return {
+      kind: 'edit',
+      postId: submit.postId,
+      oldTags: splitTags(submit.oldTagString),
+      explicit,
+      at: now,
+    };
+  }
+
+  /**
+   * @param {string} name `localStorage` or `sessionStorage`.
+   * @return {?Storage} Null where the browser refuses access to it.
+   */
+  function storageOf(name) {
+    try {
+      return window[name];
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * Replaces the remembered typos in a tag box and counts the uses. Shows
+   * nothing. Does nothing the second time it sees the same text, so a
+   * submit that another script cancels and sends again is counted once.
+   *
+   * @param {!HTMLTextAreaElement} box
+   */
+  function correctTagBox(box) {
+    const storage = storageOf('localStorage');
+    const {text, used} = replaceTypos(box.value, loadDict(storage).typos);
+    if (used.length === 0) {
+      return;
+    }
+    // No `input` event: it would open Danbooru's autocomplete menu.
+    box.value = text;
+    updateDict(storage, dict => noteUses(dict, used, Date.now()));
+    console.debug('[MTF] corrected:', used.join(', '));
+  }
+
+  /**
+   * Leaves the note for the page that opens after this submit.
+   *
+   * @param {!HTMLFormElement} form
+   * @param {!HTMLTextAreaElement} box
+   */
+  function notePending(form, box) {
+    const old = form.querySelector(OLD_TAGS_SELECTOR);
+    const action = form.getAttribute('action') ?? '';
+    const pending = makePending({
+      isUpload: form.querySelector(UPLOAD_FIELD_SELECTOR) !== null,
+      postId: postIdOfPath(new URL(action, location.href).pathname),
+      oldTagString: old ? old.value : null,
+      text: box.value,
+    }, Date.now());
+    const storage = storageOf('sessionStorage');
+    if (pending && storage) {
+      storage.setItem(PENDING_KEY, JSON.stringify(pending));
+    }
+  }
+
+  /**
+   * A form is being submitted. Runs in the capture phase on `document`,
+   * so before the listeners other scripts keep on the form itself
+   * (BottomUpTagRemoval, GroupingTags). Synchronous, and never cancels
+   * the submit: whatever fails here, the form goes as the user wrote it.
+   *
+   * @param {!Event} event
+   */
+  function onSubmit(event) {
+    try {
+      const form = event.target;
+      const box = form instanceof HTMLFormElement ?
+        form.querySelector(TAG_BOX_SELECTOR) : null;
+      if (!box) {
+        return;
+      }
+      correctTagBox(box);
+      notePending(form, box);
+    } catch (error) {
+      console.warn('[MTF] submit not handled:', error);
+    }
+  }
+
+  /**
+   * Quick edit's Update was clicked (or Ctrl+Enter clicked it). Runs
+   * before Danbooru's own click handler reads the tag box.
+   *
+   * @param {!Event} event
+   */
+  function onClick(event) {
+    try {
+      const button = event.target instanceof Element ?
+        event.target.closest(QUICK_EDIT_SUBMIT_SELECTOR) : null;
+      const box = button && button.form ?
+        button.form.querySelector(TAG_BOX_SELECTOR) : null;
+      if (box) {
+        correctTagBox(box);
+      }
+    } catch (error) {
+      console.warn('[MTF] quick edit not handled:', error);
+    }
+  }
+
   // --- INIT ---
 
   /** Starts the script on a Danbooru page. */
   function init() {
     injectStyles();
+    document.addEventListener('submit', onSubmit, true);
+    document.addEventListener('click', onClick, true);
   }
 
   // --- ENTRY POINTS ---
@@ -739,8 +917,10 @@
       ignoreTag,
       isTagName,
       loadDict,
+      makePending,
       normalizeTagName,
       noteUses,
+      postIdOfPath,
       removeTypo,
       removeWatch,
       replaceTypos,

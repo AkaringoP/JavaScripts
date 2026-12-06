@@ -532,3 +532,56 @@ describe('storage', () => {
     assert.deepEqual(Object.keys(mtf.loadDict(storage).watches), ['e']);
   });
 });
+
+describe('pending note', () => {
+  test('postIdOfPath reads an edit form\'s action', () => {
+    assert.equal(mtf.postIdOfPath('/posts/123'), 123);
+    for (const path of ['/posts', '/posts/', '/posts/123/edit',
+      '/posts/123.js', '/posts/abc', '/posts/0', '/uploads/5',
+      '/posts/99999999999999999999', '']) {
+      assert.equal(mtf.postIdOfPath(path), null, path);
+    }
+  });
+
+  test('makePending notes an edit with its old tags', () => {
+    assert.deepEqual(
+        mtf.makePending({
+          isUpload: false,
+          postId: 5,
+          oldTagString: '1girl  Solo ',
+          text: 'char:chen 1girl',
+        }, 77),
+        {kind: 'edit', postId: 5, oldTags: ['1girl', 'solo'],
+          explicit: ['chen'], at: 77});
+  });
+
+  test('makePending notes an edit of a post with no tags', () => {
+    assert.deepEqual(
+        mtf.makePending(
+            {isUpload: false, postId: 5, oldTagString: '', text: ''}, 1),
+        {kind: 'edit', postId: 5, oldTags: [], explicit: [], at: 1});
+  });
+
+  test('makePending notes an upload whatever else the form has', () => {
+    assert.deepEqual(
+        mtf.makePending({
+          isUpload: true,
+          postId: null,
+          oldTagString: null,
+          text: 'gen:a b',
+        }, 3),
+        {kind: 'upload', explicit: ['a'], at: 3});
+  });
+
+  test('makePending notes nothing for any other form', () => {
+    assert.equal(
+        mtf.makePending(
+            {isUpload: false, postId: null, oldTagString: 'a', text: 'a'},
+            1),
+        null);
+    assert.equal(
+        mtf.makePending(
+            {isUpload: false, postId: 5, oldTagString: null, text: 'a'}, 1),
+        null);
+  });
+});
