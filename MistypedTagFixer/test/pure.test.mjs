@@ -1,0 +1,534 @@
+/**
+ * @fileoverview Tests of the script's pure functions: reading the tag
+ * box, replacing typos and the dictionary. Run with
+ * `node --test "MistypedTagFixer/test/*.test.mjs"` from the repository root.
+ */
+
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {describe, test} from 'node:test';
+
+const require = createRequire(import.meta.url);
+const mtf = require('../MistypedTagFixer.user.js');
+
+/**
+ * @param {!Object<string, string>} pairs typo → correct tag.
+ * @return {!Object<string, {to: string}>}
+ */
+function typosOf(pairs) {
+  const typos = Object.create(null);
+  for (const [typo, to] of Object.entries(pairs)) {
+    typos[typo] = {to, addedAt: 1, uses: 0, lastUsedAt: 0};
+  }
+  return typos;
+}
+
+/**
+ * @param {string} text
+ * @return {!Array<string>} Each term as `kind:name`.
+ */
+function kinds(text) {
+  return mtf.scanTerms(text).map(term => `${term.kind}=${term.name}`);
+}
+
+/** @return {!Storage} A stand-in for localStorage. */
+function fakeStorage() {
+  const items = new Map();
+  return {
+    getItem: key => items.has(key) ? items.get(key) : null,
+    setItem: (key, value) => items.set(key, String(value)),
+    removeItem: key => items.delete(key),
+  };
+}
+
+describe('scanTerms', () => {
+  test('splits plain tags on any whitespace', () => {
+    assert.deepEqual(
+        kinds(' 1girl  long_hair\nsolo\t'),
+        ['tag=1girl', 'tag=long_hair', 'tag=solo']);
+  });
+
+  test('gives each term its place in the text', () => {
+    const text = 'a  bb\nccc';
+    assert.deepEqual(
+        mtf.scanTerms(text).map(term => text.slice(term.start, term.end)),
+        ['a', 'bb', 'ccc']);
+  });
+
+  test('lower-cases tag names', () => {
+    assert.deepEqual(kinds('Long_Hair'), ['tag=long_hair']);
+  });
+
+  test('reads a leading - as a removal', () => {
+    assert.deepEqual(kinds('-solo'), ['removal=solo']);
+  });
+
+  test('reads -char:x as the removal of x', () => {
+    assert.deepEqual(kinds('-char:Chen -co:touhou'),
+        ['removal=chen', 'removal=touhou']);
+  });
+
+  test('keeps a lone - as a tag', () => {
+    assert.deepEqual(kinds('-'), ['tag=-']);
+  });
+
+  test('reads every category prefix', () => {
+    assert.deepEqual(
+        kinds('ch:a co:b gen:c char:d copy:e art:f meta:g general:h ' +
+              'character:i copyright:j artist:k'),
+        'abcdefghijk'.split('').map(name => `category=${name}`));
+  });
+
+  test('reads a prefix whatever its letter case', () => {
+    assert.deepEqual(kinds('CHAR:Chen'), ['category=chen']);
+  });
+
+  test('reads a quoted category value as one term', () => {
+    assert.deepEqual(kinds('char:"Hakurei Reimu" solo'),
+        ['category=hakurei_reimu', 'tag=solo']);
+  });
+
+  test('starts the next term right after a closing quote', () => {
+    assert.deepEqual(kinds('source:"a b"solo'),
+        ['metatag=source', 'tag=solo']);
+  });
+
+  test('reads other edit metatags as metatags', () => {
+    assert.deepEqual(
+        kinds('rating:s parent:123 -pool:5 source:https://example.com/a'),
+        ['metatag=rating', 'metatag=parent', 'metatag=-pool',
+          'metatag=source']);
+  });
+
+  test('skips a quoted metatag value whole', () => {
+    assert.deepEqual(
+        kinds('source:"long hari \\" x" long_hair'),
+        ['metatag=source', 'tag=long_hair']);
+  });
+
+  test('keeps an escaped space in an unquoted value', () => {
+    assert.deepEqual(kinds('newpool:my\\ pool solo'),
+        ['metatag=newpool', 'tag=solo']);
+  });
+
+  test('reads a colon that is no metatag as part of the tag', () => {
+    assert.deepEqual(kinds('re:zero 16:9 :d'),
+        ['tag=re:zero', 'tag=16:9', 'tag=:d']);
+  });
+
+  test('reads a search-only metatag as a tag, as Danbooru does', () => {
+    assert.deepEqual(kinds('score:5'), ['tag=score:5']);
+  });
+
+  test('reads a metatag with an unclosed quote as a tag', () => {
+    assert.deepEqual(kinds('pool:"foo bar'), ['tag=pool:"foo', 'tag=bar']);
+  });
+
+  test('reads -rating:s as a removal, not a metatag', () => {
+    assert.deepEqual(kinds('-rating:s'), ['removal=rating:s']);
+  });
+
+  test('leaves GroupingTags group names and brackets out', () => {
+    assert.deepEqual(
+        kinds('1girl hair[ long_hair blue_hair ] solo'),
+        ['tag=1girl', 'tag=long_hair', 'tag=blue_hair', 'tag=solo']);
+  });
+
+  test('reads tags that touch the brackets', () => {
+    const text = 'hair[long_hair blue_hair]';
+    const terms = mtf.scanTerms(text);
+    assert.deepEqual(
+        terms.map(term => text.slice(term.start, term.end)),
+        ['long_hair', 'blue_hair']);
+  });
+
+  test('takes a group name with spaces before the bracket', () => {
+    assert.deepEqual(kinds('hair  [ long_hair ]'), ['tag=long_hair']);
+  });
+
+  test('keeps the brackets of an inner group as text', () => {
+    assert.deepEqual(kinds('g[ a[b] c ]'),
+        ['tag=a[b]', 'tag=c']);
+  });
+
+  test('keeps escaped brackets as part of a tag', () => {
+    assert.deepEqual(kinds('g[ foo\\[bar\\] baz ]'),
+        ['tag=foo[bar]', 'tag=baz']);
+  });
+
+  test('keeps a bracket with no group name as text', () => {
+    assert.deepEqual(kinds('[foo] bar'), ['tag=[foo]', 'tag=bar']);
+  });
+
+  test('keeps an unclosed bracket as text', () => {
+    assert.deepEqual(kinds('g[ a b'), ['tag=g[', 'tag=a', 'tag=b']);
+  });
+
+  test('reads nothing from empty input', () => {
+    assert.deepEqual(mtf.scanTerms(''), []);
+    assert.deepEqual(mtf.scanTerms(null), []);
+    assert.deepEqual(mtf.scanTerms(undefined), []);
+  });
+
+  test('reads a long box with many brackets quickly', () => {
+    const text = 'g[ a ] '.repeat(20000) + '[ '.repeat(20000);
+    const started = Date.now();
+    mtf.scanTerms(text);
+    assert.ok(Date.now() - started < 2000);
+  });
+});
+
+describe('explicitNames', () => {
+  test('lists the tags added with a category prefix', () => {
+    assert.deepEqual(
+        mtf.explicitNames('1girl char:Chen gen:new_tag -art:bkub rating:s'),
+        ['chen', 'new_tag']);
+  });
+
+  test('lists each name once and no empty name', () => {
+    assert.deepEqual(mtf.explicitNames('char:a ch:a gen:'), ['a']);
+  });
+});
+
+describe('replaceTypos', () => {
+  const typos = typosOf({logn_hair: 'long_hair', bleu_eyes: 'blue_eyes'});
+
+  test('replaces a typo and keeps everything else as typed', () => {
+    assert.deepEqual(
+        mtf.replaceTypos(' 1girl  logn_hair\nsolo ', typos),
+        {text: ' 1girl  long_hair\nsolo ', used: ['logn_hair']});
+  });
+
+  test('replaces every occurrence and reports each typo once', () => {
+    assert.deepEqual(
+        mtf.replaceTypos('logn_hair bleu_eyes logn_hair', typos),
+        {text: 'long_hair blue_eyes long_hair',
+          used: ['logn_hair', 'bleu_eyes']});
+  });
+
+  test('matches whatever the letter case', () => {
+    assert.equal(mtf.replaceTypos('Logn_Hair', typos).text, 'long_hair');
+  });
+
+  test('changes nothing when no typo is there', () => {
+    const text = '1girl long_hair  solo';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('leaves a removal alone', () => {
+    const text = '-logn_hair -gen:logn_hair';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('leaves a category-prefixed tag alone', () => {
+    const text = 'gen:logn_hair char:"logn_hair"';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('leaves metatag values alone', () => {
+    const text = 'source:logn_hair newpool:"logn_hair bleu_eyes"';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('does not match inside a longer tag', () => {
+    const text = 'very_logn_hair logn_hair_ornament';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('replaces inside a GroupingTags group, keeping the group', () => {
+    assert.equal(
+        mtf.replaceTypos('hair[ logn_hair blue_hair ] solo', typos).text,
+        'hair[ long_hair blue_hair ] solo');
+    assert.equal(
+        mtf.replaceTypos('hair[logn_hair]', typos).text,
+        'hair[long_hair]');
+  });
+
+  test('never replaces a group name', () => {
+    const text = 'logn_hair[ solo ]';
+    assert.deepEqual(mtf.replaceTypos(text, typos), {text, used: []});
+  });
+
+  test('is idempotent', () => {
+    const once = mtf.replaceTypos('logn_hair g[ bleu_eyes ] x', typos).text;
+    assert.deepEqual(mtf.replaceTypos(once, typos), {text: once, used: []});
+  });
+
+  test('follows a chain to its end', () => {
+    const chain = typosOf({a: 'b', b: 'c'});
+    assert.equal(mtf.replaceTypos('a b', chain).text, 'c c');
+  });
+
+  test('replaces nothing on a chain that goes round', () => {
+    const loop = typosOf({a: 'b', b: 'a'});
+    assert.deepEqual(mtf.replaceTypos('a b', loop), {text: 'a b', used: []});
+  });
+
+  test('takes tags named like Object properties as plain keys', () => {
+    assert.deepEqual(
+        mtf.replaceTypos('constructor toString __proto__', typos),
+        {text: 'constructor toString __proto__', used: []});
+    assert.equal(
+        mtf.replaceTypos(
+            'constructor', typosOf({constructor: 'construction'})).text,
+        'construction');
+  });
+
+  test('takes an empty box', () => {
+    assert.deepEqual(mtf.replaceTypos('', typos), {text: '', used: []});
+    assert.deepEqual(mtf.replaceTypos(null, typos), {text: '', used: []});
+  });
+});
+
+describe('resolveTypo', () => {
+  test('gives null for a tag that is no typo', () => {
+    assert.equal(mtf.resolveTypo('solo', typosOf({a: 'b'})), null);
+  });
+
+  test('gives null past the longest chain', () => {
+    const typos = typosOf({a: 'b', b: 'c', c: 'd', d: 'e', e: 'f', f: 'g'});
+    assert.equal(mtf.resolveTypo('a', typos), null);
+    assert.equal(mtf.resolveTypo('b', typos), 'g');
+  });
+});
+
+describe('names', () => {
+  test('normalizeTagName follows Tag.normalize_name', () => {
+    assert.equal(mtf.normalizeTagName('  Long Hair '), 'long_hair');
+    assert.equal(mtf.normalizeTagName(null), '');
+  });
+
+  test('splitTags splits a Danbooru tag string', () => {
+    assert.deepEqual(mtf.splitTags(' 1girl solo  long_hair '),
+        ['1girl', 'solo', 'long_hair']);
+    assert.deepEqual(mtf.splitTags(undefined), []);
+  });
+
+  test('isTagName takes real tag names', () => {
+    for (const name of ['long_hair', '1girl', ':d', 're:zero', ';)',
+      'fate_(series)', 'a'.repeat(170)]) {
+      assert.equal(mtf.isTagName(name), true, name);
+    }
+  });
+
+  test('isTagName refuses what cannot be a tag', () => {
+    for (const name of ['', 'Long_hair', 'long hair', 'a,b', 'a*', '-a',
+      '~a', '_a', 'a_', 'a__b', '(a)', '한글', 'a​b', 'a'.repeat(171),
+      null, undefined, 5, {}]) {
+      assert.equal(mtf.isTagName(name), false, String(name));
+    }
+  });
+});
+
+describe('dictionary', () => {
+  test('addTypo stores a pair', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.addTypo(dict, 'logn_hair', 'long_hair', 10, 1), '');
+    assert.deepEqual(
+        {...dict.typos.logn_hair},
+        {to: 'long_hair', addedAt: 10, uses: 0, lastUsedAt: 0});
+  });
+
+  test('addTypo refuses what is no pair', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.addTypo(dict, 'a b', 'c', 1, null), 'invalid');
+    assert.equal(mtf.addTypo(dict, 'a', '', 1, null), 'invalid');
+    assert.equal(mtf.addTypo(dict, 'a', 'a', 1, null), 'same');
+    assert.deepEqual(Object.keys(dict.typos), []);
+  });
+
+  test('addTypo refuses a tag with more posts than the limit', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(
+        mtf.addTypo(dict, 'tatara_kogasa', 'kogal', 1,
+            mtf.LOW_COUNT_MAX + 1),
+        'real-tag');
+    assert.equal(
+        mtf.addTypo(dict, 'kogla', 'kogal', 1, mtf.LOW_COUNT_MAX), '');
+    assert.equal(mtf.addTypo(dict, 'kogall', 'kogal', 1, null), '');
+  });
+
+  test('addTypo refuses a pair that would go round', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'a', 'b', 1, null);
+    assert.equal(mtf.addTypo(dict, 'b', 'a', 2, null), 'cycle');
+    assert.deepEqual(Object.keys(dict.typos), ['a']);
+  });
+
+  test('addTypo follows the correct tag when it is a typo too', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'b', 'c', 1, null);
+    mtf.addTypo(dict, 'a', 'b', 2, null);
+    assert.equal(dict.typos.a.to, 'c');
+  });
+
+  test('addTypo points older pairs at the new end', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'a', 'b', 1, null);
+    mtf.addTypo(dict, 'b', 'c', 2, null);
+    assert.equal(dict.typos.a.to, 'c');
+    assert.equal(mtf.replaceTypos('a b', dict.typos).text, 'c c');
+  });
+
+  test('addTypo replaces a pair for the same typo', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'a', 'b', 1, null);
+    assert.equal(mtf.addTypo(dict, 'a', 'c', 2, null), '');
+    assert.equal(dict.typos.a.to, 'c');
+  });
+
+  test('addTypo stops ignoring the typo', () => {
+    const dict = mtf.emptyDict();
+    mtf.ignoreTag(dict, 'a', 1);
+    mtf.addTypo(dict, 'a', 'b', 2, null);
+    assert.deepEqual(Object.keys(dict.ignored), []);
+  });
+
+  test('addTypo refuses a new pair when full, but not a known one', () => {
+    const dict = mtf.emptyDict();
+    for (let n = 0; n < mtf.MAX_ENTRIES; n++) {
+      dict.typos[`t${n}`] = {to: 'x', addedAt: 1, uses: 0, lastUsedAt: 0};
+    }
+    assert.equal(mtf.addTypo(dict, 'one_more', 'x', 2, null), 'full');
+    assert.equal(mtf.addTypo(dict, 't0', 'y', 2, null), '');
+  });
+
+  test('addWatch stores a pair even for a large tag', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.addWatch(dict, 'tatara_kogasa', 'kogal', 5), '');
+    assert.deepEqual({...dict.watches.tatara_kogasa},
+        {to: 'kogal', addedAt: 5});
+    assert.equal(mtf.addWatch(dict, 'a', 'a', 5), 'same');
+    assert.equal(mtf.addWatch(dict, 'A', 'b', 5), 'invalid');
+  });
+
+  test('ignoreTag and the removals', () => {
+    const dict = mtf.emptyDict();
+    assert.equal(mtf.ignoreTag(dict, 'rare_tag', 7), '');
+    assert.equal(dict.ignored.rare_tag, 7);
+    assert.equal(mtf.ignoreTag(dict, 'bad tag', 7), 'invalid');
+    mtf.addTypo(dict, 'a', 'b', 1, null);
+    mtf.addWatch(dict, 'c', 'd', 1);
+    mtf.unignoreTag(dict, 'rare_tag');
+    mtf.removeTypo(dict, 'a');
+    mtf.removeWatch(dict, 'c');
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(dict)),
+        {version: 1, typos: {}, watches: {}, ignored: {}});
+  });
+
+  test('noteUses counts on the pairs that exist', () => {
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'a', 'b', 1, null);
+    mtf.noteUses(dict, ['a', 'gone'], 50);
+    mtf.noteUses(dict, ['a'], 60);
+    assert.equal(dict.typos.a.uses, 2);
+    assert.equal(dict.typos.a.lastUsedAt, 60);
+  });
+});
+
+describe('storage', () => {
+  test('a dictionary comes back as it was stored', () => {
+    const storage = fakeStorage();
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'logn_hair', 'long_hair', 10, 1);
+    mtf.addWatch(dict, 'tatara_kogasa', 'kogal', 11);
+    mtf.ignoreTag(dict, 'rare_tag', 12);
+    assert.equal(mtf.saveDict(storage, dict), true);
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(mtf.loadDict(storage))),
+        JSON.parse(JSON.stringify(dict)));
+  });
+
+  test('nothing stored reads as an empty dictionary', () => {
+    assert.deepEqual(
+        JSON.parse(JSON.stringify(mtf.loadDict(fakeStorage()))),
+        {version: 1, typos: {}, watches: {}, ignored: {}});
+  });
+
+  test('text that is no JSON reads as an empty dictionary', () => {
+    const storage = fakeStorage();
+    storage.setItem(mtf.STORAGE_KEY, '{not json');
+    assert.deepEqual(Object.keys(mtf.loadDict(storage).typos), []);
+  });
+
+  test('storage that throws reads as empty and saves as false', () => {
+    const broken = {
+      getItem() {
+        throw new Error('denied');
+      },
+      setItem() {
+        throw new Error('full');
+      },
+    };
+    assert.deepEqual(Object.keys(mtf.loadDict(broken).typos), []);
+    assert.equal(mtf.saveDict(broken, mtf.emptyDict()), false);
+  });
+
+  test('sanitizeDict keeps only entries of the right shape', () => {
+    const dict = mtf.sanitizeDict({
+      version: 9,
+      typos: {
+        good: {to: 'fine', addedAt: 5, uses: 2, lastUsedAt: 6},
+        no_times: {to: 'fine'},
+        'bad name': {to: 'fine'},
+        bad_to: {to: 'Not A Tag'},
+        same: {to: 'same'},
+        not_object: 'fine',
+        negative: {to: 'fine', addedAt: -1, uses: 1.5, lastUsedAt: 'x'},
+      },
+      watches: {good: {to: 'fine', addedAt: 3}, bad: {to: 5}},
+      ignored: {good: 4, 'bad name': 4, odd_time: 'x'},
+      extra: true,
+    });
+    assert.deepEqual(JSON.parse(JSON.stringify(dict)), {
+      version: 1,
+      typos: {
+        good: {to: 'fine', addedAt: 5, uses: 2, lastUsedAt: 6},
+        no_times: {to: 'fine', addedAt: 0, uses: 0, lastUsedAt: 0},
+        negative: {to: 'fine', addedAt: 0, uses: 0, lastUsedAt: 0},
+      },
+      watches: {good: {to: 'fine', addedAt: 3}},
+      ignored: {good: 4, odd_time: 0},
+    });
+  });
+
+  test('sanitizeDict takes anything without throwing', () => {
+    for (const raw of [null, undefined, 5, 'x', [], {typos: []},
+      {typos: null, watches: 5, ignored: 'x'}]) {
+      assert.deepEqual(
+          JSON.parse(JSON.stringify(mtf.sanitizeDict(raw))),
+          {version: 1, typos: {}, watches: {}, ignored: {}});
+    }
+  });
+
+  test('sanitizeDict takes a stored __proto__ key as no entry', () => {
+    const dict = mtf.sanitizeDict(
+        JSON.parse('{"typos": {"__proto__": {"to": "fine"}}}'));
+    assert.deepEqual(Object.keys(dict.typos), []);
+    assert.equal(Object.getPrototypeOf(dict.typos), null);
+  });
+
+  test('sanitizeDict keeps at most the limit of entries', () => {
+    const typos = {};
+    for (let n = 0; n < mtf.MAX_ENTRIES + 50; n++) {
+      typos[`t${n}`] = {to: 'x'};
+    }
+    assert.equal(
+        Object.keys(mtf.sanitizeDict({typos}).typos).length,
+        mtf.MAX_ENTRIES);
+  });
+
+  test('updateDict keeps what another tab stored meanwhile', () => {
+    const storage = fakeStorage();
+    mtf.updateDict(storage, dict => mtf.addTypo(dict, 'a', 'b', 1, null));
+    // Another tab adds its own pair.
+    mtf.updateDict(storage, dict => mtf.addTypo(dict, 'c', 'd', 2, null));
+    const {dict, result, saved} =
+        mtf.updateDict(storage, dict => mtf.addWatch(dict, 'e', 'f', 3));
+    assert.equal(result, '');
+    assert.equal(saved, true);
+    assert.deepEqual(Object.keys(dict.typos), ['a', 'c']);
+    assert.deepEqual(Object.keys(mtf.loadDict(storage).watches), ['e']);
+  });
+});
