@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.15
+// @version      0.13.16
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -168,6 +168,9 @@
 
   /** @const {number} */
   const REQUEST_TIMEOUT_MS = 8000;
+
+  /** @const {number} The most of Danbooru's reason a refused fix shows. */
+  const REASON_MAX = 160;
 
   /**
    * @const {string} The OAuth app "Mistyped Tag Fixer Sync": its public
@@ -2425,12 +2428,23 @@
   /**
    * @return {function(string, !Object): !Promise<!Response>} The fetch
    *     that sends a request as the page does. In Firefox a userscript's
-   *     own fetch goes out as the extension, which Danbooru's CSRF check
-   *     refuses; `content.fetch` is the page's (as HighlightImportantTags
-   *     found).
+   *     own fetch goes out as the extension: Danbooru's session cookie
+   *     (SameSite=Lax; config/initializers/session_store.rb, 3315bd4)
+   *     does not go with its edits, so the CSRF check refuses them (403).
+   *     The page's own fetch, where the manager hands the page's window
+   *     over (Tampermonkey on Firefox for Android has no `content`, seen
+   *     2026-12-07), then `content.fetch` (as HighlightImportantTags
+   *     found), then the script's own.
    */
   function pageFetch() {
     /* global content */
+    const page = pageWindow();
+    if (page !== window && typeof page.fetch === 'function') {
+      // Made by the page's own JSON: Firefox lets a page read no object
+      // of a userscript's.
+      return (url, init) =>
+        page.fetch(url, page.JSON.parse(JSON.stringify(init)));
+    }
     return typeof content === 'object' && content &&
         typeof content.fetch === 'function' ?
       content.fetch.bind(content) : fetch;
@@ -4090,6 +4104,24 @@
   }
 
   /**
+   * @param {{status: number, data: *}} answer Danbooru's answer to an
+   *     edit it refused.
+   * @return {string} That in words, with Danbooru's own reason when its
+   *     error page gave one (`message`; ApplicationController
+   *     #render_error_page, 3315bd4), cut to REASON_MAX characters.
+   */
+  function refusalText({status, data}) {
+    const reason = isRecord(data) && typeof data.message === 'string' ?
+      data.message.replace(/\s+/g, ' ').trim() : '';
+    if (reason === '') {
+      return `Danbooru refused the edit (${status}).`;
+    }
+    const cut = reason.length > REASON_MAX ?
+      `${reason.slice(0, REASON_MAX - 1)}…` : reason;
+    return `Danbooru refused the edit (${status}): ${cut}`;
+  }
+
+  /**
    * Takes a typo off a post and puts the correct tag on. Danbooru
    * answers an edit in JSON with 200 even when it saved nothing, so the
    * post is read again to see what it holds: also after an edit that
@@ -4126,7 +4158,7 @@
       return failed('Too many edits. Try again in a while.');
     }
     if (put.status !== 0 && (put.status < 200 || put.status > 299)) {
-      return failed(`Danbooru refused the edit (${put.status}).`);
+      return failed(refusalText(put));
     }
     const read = await requestJson(
         `/posts/${postId}.json?only=id,tag_string`, {cache: 'no-store'});

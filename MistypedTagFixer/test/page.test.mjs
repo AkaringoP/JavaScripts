@@ -1445,6 +1445,30 @@ describe('fixing', {skip: SKIP}, () => {
     }
   });
 
+  test('a refused fix gives Danbooru\'s reason', async () => {
+    const {page, close} = await openPost(danbooru());
+    await page.route(`${ORIGIN}/posts/123.json`, route =>
+      route.request().method() === 'PUT' ?
+        route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: false,
+            error: 'ActionController::InvalidAuthenticityToken',
+            message: 'Can\'t verify  CSRF\ntoken authenticity.',
+          }),
+        }) :
+        route.fallback());
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await page.waitForSelector('.mtf-card button:text-is("Retry")');
+    assert.equal(
+        await page.textContent('.mtf-note'),
+        'Danbooru refused the edit (403): Can\'t verify CSRF token ' +
+            'authenticity.');
+    await close();
+  });
+
   test('Fix to another tag checks the typed tag with Danbooru', async () => {
     const check = [{name: 'very_long_hair', post_count: 900000}];
     const {page, asked, close} = await openPost(danbooru({check}));
@@ -3571,27 +3595,51 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
 
   /**
    * Runs the script as a manager with grants runs it: apart from the
-   * page, which it reaches as `unsafeWindow`, and with Firefox's
-   * `content` whose fetch goes out as the page. The stand-ins count
-   * what goes through them.
+   * page, which it reaches as `unsafeWindow` (unless `withPage` is
+   * false), and with Firefox's `content` whose fetch goes out as the
+   * page. The stand-ins count what goes through them; a request the
+   * page's fetch is given an object for that the page's JSON did not
+   * make is marked.
    *
    * @param {!Object} page
+   * @param {{withPage: (boolean|undefined)}=} options
    */
-  async function runSandboxed(page) {
+  async function runSandboxed(page, {withPage = true} = {}) {
     const source = fs.readFileSync(SCRIPT_PATH, 'utf8');
-    await page.evaluate(source => {
+    await page.evaluate(([source, withPage]) => {
       window.viaContent = [];
+      window.viaPage = [];
       window.viaUnsafe = [];
-      const unsafeWindow = new Proxy(window, {
+      const made = new WeakSet();
+      const pageJson = {
+        parse: text => {
+          const value = JSON.parse(text);
+          made.add(value);
+          return value;
+        },
+        stringify: JSON.stringify,
+      };
+      const pageFetch = (url, init) => {
+        window.viaPage.push(`${init.method ?? 'GET'} ${url}` +
+            (made.has(init) ? '' : ' (not the page\'s object)'));
+        return window.fetch(url, init);
+      };
+      const unsafeWindow = withPage ? new Proxy(window, {
         get(target, name) {
           if (name === 'Danbooru' || name === 'jQuery' || name === 'JSON') {
             window.viaUnsafe.push(String(name));
+          }
+          if (name === 'JSON') {
+            return pageJson;
+          }
+          if (name === 'fetch') {
+            return pageFetch;
           }
           const value = Reflect.get(target, name);
           return typeof value === 'function' && name !== 'Danbooru' &&
               name !== 'jQuery' ? value.bind(target) : value;
         },
-      });
+      }) : undefined;
       const content = {
         fetch: (url, init) => {
           window.viaContent.push(`${init.method ?? 'GET'} ${url}`);
@@ -3602,46 +3650,58 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
       const fetch = () => Promise.reject(new Error('not the page\'s fetch'));
       new Function('unsafeWindow', 'content', 'fetch', source)(
           unsafeWindow, content, fetch);
-    }, source);
+    }, [source, withPage]);
   }
 
-  test('Danbooru is asked as the page, with plain values', async () => {
-    const fixed = '1girl kogal solo';
-    const {page, asked, problems, close} = await open('/posts/123', {
-      html: postPage({tags: TAGS}),
-      dict: {...DICT, watches: {tatara_kogasa: {to: 'kogal', addedAt: 1}}},
-      api: (method, url) => method === 'PUT' ? {} :
-        url.pathname === '/posts/123.json' ?
-          {id: 123, tag_string: fixed} : undefined,
+  for (const [way, withPage] of [
+    ['the page\'s window', true],
+    ['content', false],
+  ]) {
+    test(`Danbooru is asked as the page through ${way}`, async () => {
+      const fixed = '1girl kogal solo';
+      const {page, asked, problems, close} = await open('/posts/123', {
+        html: postPage({tags: TAGS}),
+        dict: {
+          ...DICT,
+          watches: {tatara_kogasa: {to: 'kogal', addedAt: 1}},
+        },
+        api: (method, url) => method === 'PUT' ? {} :
+          url.pathname === '/posts/123.json' ?
+            {id: 123, tag_string: fixed} : undefined,
+      });
+      // The page as it is right after a save, and the script run apart.
+      await page.evaluate(([key, value]) => {
+        sessionStorage.setItem(key, JSON.stringify(value));
+        document.querySelectorAll('.mtf-toasts, .mtf-menu-layer')
+            .forEach(node => node.remove());
+      }, [PENDING_KEY, {
+        kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'], explicit: [],
+        picks: [], at: Date.now(),
+      }]);
+      await runSandboxed(page, {withPage});
+      // A change not saved yet keeps the page from reloading.
+      await page.fill(
+          '#post_tag_string', '1girl solo tatara_kogasa new_one');
+      await page.click('.mtf-card button:text-is("kogal")');
+      await page.waitForSelector('.mtf-card button:text-is("Reload")');
+      const {viaPage, viaContent} = await page.evaluate(
+          () => ({viaPage: window.viaPage, viaContent: window.viaContent}));
+      assert.deepEqual(withPage ? viaPage : viaContent, [
+        'GET https://danbooru.donmai.us/tags.json' +
+            '?search%5Bname_space%5D=kogal&only=name%2Ccategory&limit=1000',
+        'PUT https://danbooru.donmai.us/posts/123.json',
+        'GET https://danbooru.donmai.us/posts/123.json?only=id,tag_string',
+      ]);
+      assert.deepEqual(withPage ? viaContent : viaPage, []);
+      assert.deepEqual(asked.slice(-2), [
+        'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+            '&post%5Btag_string%5D=-tatara_kogasa+kogal',
+        '/posts/123.json?only=id,tag_string',
+      ]);
+      assert.deepEqual(problems, []);
+      await close();
     });
-    // The page as it is right after a save, and the script run apart.
-    await page.evaluate(([key, value]) => {
-      sessionStorage.setItem(key, JSON.stringify(value));
-      document.querySelectorAll('.mtf-toasts, .mtf-menu-layer')
-          .forEach(node => node.remove());
-    }, [PENDING_KEY, {
-      kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'], explicit: [],
-      picks: [], at: Date.now(),
-    }]);
-    await runSandboxed(page);
-    // A change not saved yet keeps the page from reloading.
-    await page.fill('#post_tag_string', '1girl solo tatara_kogasa new_one');
-    await page.click('.mtf-card button:text-is("kogal")');
-    await page.waitForSelector('.mtf-card button:text-is("Reload")');
-    assert.deepEqual(await page.evaluate(() => window.viaContent), [
-      'GET https://danbooru.donmai.us/tags.json' +
-          '?search%5Bname_space%5D=kogal&only=name%2Ccategory&limit=1000',
-      'PUT https://danbooru.donmai.us/posts/123.json',
-      'GET https://danbooru.donmai.us/posts/123.json?only=id,tag_string',
-    ]);
-    assert.deepEqual(asked.slice(-2), [
-      'PUT /posts/123.json post%5Bold_tag_string%5D=' +
-          '&post%5Btag_string%5D=-tatara_kogasa+kogal',
-      '/posts/123.json?only=id,tag_string',
-    ]);
-    assert.deepEqual(problems, []);
-    await close();
-  });
+  }
 
   test('the autocomplete is the page\'s', async () => {
     const {page, problems, close} = await open('/typo_list', {
