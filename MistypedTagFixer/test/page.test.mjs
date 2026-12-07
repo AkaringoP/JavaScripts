@@ -127,10 +127,13 @@ const PAGES = {
  *   tags: !Array<!Array<string|number>>,
  *   uploaderId: (number|undefined),
  *   notice: (string|undefined),
+ *   createdAt: (?number|undefined),
  * }} post `tags` lists each tag as [name, category, post count].
+ *     `createdAt` adds the post's date as the page shows it, to the
+ *     minute with an offset (time_tag; 3315bd4).
  * @return {string}
  */
-function postPage({tags, uploaderId = 7, notice = ''}) {
+function postPage({tags, uploaderId = 7, notice = '', createdAt = null}) {
   const escape = text => String(text)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   const names = escape(tags.map(tag => tag[0]).join(' '));
@@ -145,6 +148,9 @@ function postPage({tags, uploaderId = 7, notice = ''}) {
 <meta name="csrf-token" content="token-1">
 <body data-current-user-id="7">
 <div id="notice" class="notice"><span class="prose">${notice}</span></div>
+${createdAt === null ? '' : `<ul><li id="post-info-date">Date: <time
+    datetime="${new Date(createdAt).toISOString().slice(0, 16)}+00:00"
+    >a minute ago</time></li></ul>`}
 <section id="tag-list"><div class="tag-list categorized-tag-list">
   <ul class="general-tag-list">${entries}</ul>
 </div></section>
@@ -959,9 +965,19 @@ describe('detection', {skip: SKIP}, () => {
         [PLAIN_CARD]);
     await own.close();
 
+    // Made a minute ago (the page shows the minute): still the upload.
+    const fresh = await open('/posts/123', {
+      html: postPage({tags: TAGS, createdAt: Date.now() - 60 * 1000}),
+      pending: note,
+    });
+    assert.deepEqual(await cardTexts(fresh.page), [PLAIN_CARD]);
+    await fresh.close();
+
     for (const post of [
       {tags: TAGS, uploaderId: 8},
       {tags: TAGS, notice: 'Duplicate of post #123; merging tags'},
+      // An old post of the user's own: the upload merged into it.
+      {tags: TAGS, createdAt: Date.now() - 60 * 60 * 1000},
     ]) {
       const other = await open('/posts/123', {
         html: postPage(post),
@@ -1166,6 +1182,102 @@ describe('fixing', {skip: SKIP}, () => {
     await close();
   });
 
+  test('a fix waits to reload while another question is open',
+      async () => {
+        const tags = [
+          ['1girl', 0, 7000000],
+          ['logn_hair', 0, 1],
+          ['smlie', 0, 1],
+          ['solo', 0, 5000000],
+        ];
+        // The second edit also brings an implied tag.
+        const server = danbooru({reads: [
+          {id: 123, tag_string: '1girl long_hair smlie solo'},
+          {id: 123, tag_string: '1girl leg_hair long_hair solo hair'},
+        ]});
+        const {page, close} = await openPost(server, tags);
+        await stay(page);
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 2);
+        const first = page.locator('.mtf-card').nth(0);
+        const second = page.locator('.mtf-card').nth(1);
+        await first.locator('.mtf-chip:text-is("long_hair")').click();
+        await first.locator('button:text-is("Fix now")').click();
+        await first.locator('button:text-is("Reload")').waitFor();
+        assert.match(
+            await second.textContent(), /^smlie · new tag, 1 post/);
+        assert.deepEqual(await page.evaluate(() => ({
+          box: document.querySelector('#post_tag_string').value,
+          old: document.querySelector('#post_old_tag_string').value,
+          stayed: window.notReloaded,
+        })), {
+          box: '1girl long_hair smlie solo ',
+          old: '1girl long_hair smlie solo',
+          stayed: true,
+        });
+
+        // The last question answered: the page reloads.
+        await second.locator('.mtf-chip:text-is("leg_hair")').click();
+        await second.locator('button:text-is("Fix now")').click();
+        await reloaded(page);
+        await close();
+      });
+
+  test('a fix that waits gives an untouched form the new tags',
+      async () => {
+        const tags = [
+          ['1girl', 0, 7000000],
+          ['logn_hair', 0, 1],
+          ['smlie', 0, 1],
+          ['solo', 0, 5000000],
+        ];
+        const server = danbooru({reads: [
+          {id: 123, tag_string: '1girl long_hair smlie solo hair'},
+        ]});
+        const {page, close} = await openPost(server, tags);
+        await stay(page);
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 2);
+        const first = page.locator('.mtf-card').nth(0);
+        await first.locator('.mtf-chip:text-is("long_hair")').click();
+        await first.locator('button:text-is("Fix now")').click();
+        await first.locator('button:text-is("Reload")').waitFor();
+        // The implied tag goes at the end, so the form still has no
+        // changes of the user's.
+        assert.equal(
+            await page.inputValue('#post_tag_string'),
+            '1girl long_hair smlie solo hair ');
+        await close();
+      });
+
+  test('a correct tag that became an alias counts as its tag', async () => {
+    const reads = [{id: 123, tag_string: '1girl very_long_hair solo'}];
+    const base = danbooru({reads});
+    const api = (method, url, fields, request) =>
+      url.pathname === '/tag_aliases.json' ?
+        [{consequent_name: 'very_long_hair'}] :
+        base.api(method, url, fields, request);
+    const {page, asked, close} = await openPost({api});
+    await stay(page);
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await reloaded(page);
+    assert.equal(
+        asked.at(-1),
+        '/tag_aliases.json?search[antecedent_name]=long_hair' +
+            '&search[status]=active&only=consequent_name&limit=1');
+    await close();
+  });
+
+  test('an edit with no answer that is on the post is a fix', async () => {
+    const {page, close} = await openPost(danbooru({puts: ['abort']}));
+    await stay(page);
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await press(page, 'Fix now');
+    await reloaded(page);
+    await close();
+  });
+
   test('another field changed keeps the page too', async () => {
     for (const change of [
       page => page.fill('#post_source', 'https://example.com/'),
@@ -1217,7 +1329,8 @@ describe('fixing', {skip: SKIP}, () => {
     for (const [answers, words] of [
       [{puts: [403]}, 'Danbooru refused the edit (403).'],
       [{puts: [429]}, 'Too many edits. Try again in a while.'],
-      [{puts: ['abort']}, 'Could not reach Danbooru.'],
+      [{puts: ['abort'], reads: [{id: 123, tag_string: '1girl solo'}]},
+        'Could not reach Danbooru.'],
       [{reads: [500]}, 'Could not read the post to check the fix.'],
       [{reads: [{id: 123, tag_string: '1girl solo'}]},
         'logn_hair was removed, but long_hair was not added.'],

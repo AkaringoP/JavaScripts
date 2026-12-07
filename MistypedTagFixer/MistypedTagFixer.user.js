@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.9
+// @version      0.13.10
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -77,6 +77,13 @@
 
   /** @const {number} The same for an upload's note. */
   const UPLOAD_WINDOW_MS = 2 * 60 * 1000;
+  /**
+   * @const {number} How old, by Danbooru's clock, a post an upload's note
+   * is read on may be: an upload made it just now. Wider than the note's
+   * window, as the browser's clock and Danbooru's may differ, and the
+   * page gives the time to the minute.
+   */
+  const UPLOAD_POST_AGE_MS = 10 * 60 * 1000;
 
   /** @const {string} localStorage key of this browser's settings. */
   const SETTINGS_KEY = 'mtf:settings';
@@ -325,6 +332,12 @@
 
   /** @const {string} A tag list entry's post count; the number is its title. */
   const POST_COUNT_SELECTOR = '.post-count';
+
+  /**
+   * @const {string} When the post was made, to the minute
+   * (posts/show.html.erb, time_tag in application_helper.rb; 3315bd4).
+   */
+  const CREATED_SELECTOR = '#post-info-date time[datetime]';
 
   /** @const {string} The words of Danbooru's notice at the top of the page. */
   const NOTICE_SELECTOR = '#notice .prose';
@@ -2624,8 +2637,9 @@
 
   /**
    * A post's page, as far as detection reads it: the post's id and tags,
-   * who uploaded it, who is logged in (null when no one) and the words
-   * of Danbooru's notice.
+   * who uploaded it, who is logged in (null when no one), the words of
+   * Danbooru's notice and when the post was made (null when the page
+   * does not say).
    *
    * @typedef {{
    *   postId: number,
@@ -2633,6 +2647,7 @@
    *   uploaderId: ?number,
    *   userId: ?number,
    *   notice: string,
+   *   createdAt: ?number,
    * }}
    */
   let PostPage;
@@ -2642,10 +2657,12 @@
    *   - An edit: the post's tags that were not there before, when the
    *     note is this post's and at most EDIT_WINDOW_MS old.
    *   - An upload: all its tags, when the note is at most
-   *     UPLOAD_WINDOW_MS old and the post is the user's own upload. An
-   *     upload of a file that is already posted lands on that post with
-   *     "Duplicate of post #…" (PostsController#create); its tags are
-   *     not this upload's.
+   *     UPLOAD_WINDOW_MS old and the post is the user's own upload, made
+   *     at most UPLOAD_POST_AGE_MS ago (an upload left before Danbooru
+   *     answered leaves a note that another of the user's posts must not
+   *     take). An upload of a file that is already posted lands on that
+   *     post with "Duplicate of post #…" (PostsController#create); its
+   *     tags are not this upload's.
    * Tags written with a category prefix are left out either way.
    *
    * @param {?Pending} pending
@@ -2669,7 +2686,9 @@
       }
     } else if (age < 0 || age > UPLOAD_WINDOW_MS ||
         page.userId === null || page.uploaderId !== page.userId ||
-        page.notice.startsWith('Duplicate of post #')) {
+        page.notice.startsWith('Duplicate of post #') ||
+        (page.createdAt !== null &&
+            now - page.createdAt > UPLOAD_POST_AGE_MS)) {
       return [];
     }
     return page.tags.filter(tag => !skipped.has(tag));
@@ -3067,12 +3086,16 @@
       return null;
     }
     const notice = document.querySelector(NOTICE_SELECTOR);
+    const created = Date.parse(
+        document.querySelector(CREATED_SELECTOR)?.getAttribute('datetime') ??
+        '');
     return {
       postId,
       tags: splitTags(post.dataset.tags),
       uploaderId: idOf(post.dataset.uploaderId),
       userId: idOf(document.body.dataset.currentUserId),
       notice: notice ? notice.textContent.trim() : '',
+      createdAt: Number.isFinite(created) ? created : null,
     };
   }
 
@@ -3717,31 +3740,54 @@
   }
 
   /**
+   * @param {?Element} card A card that is done with: left out.
+   * @return {number} The questions still to answer: the cards shown,
+   *     but those that say a post was fixed, and those that wait.
+   */
+  function openQuestions(card) {
+    const shown = toasts ? [...toasts.list.children].filter(
+        other => other !== card && other.dataset.step !== 'fixed') : [];
+    return shown.length + waiting.length;
+  }
+
+  /**
    * After a post was fixed: reloads its page, which shows the new tag
-   * list. With unsaved changes in the edit form the page stays, and the
-   * form is given the fix instead.
+   * list. The page stays while other questions are open, as a reload
+   * would lose them (the submit's note is read once), and with unsaved
+   * changes in the edit form; the form is given the fix instead. A form
+   * that had no changes is given the post's new tags too, so that it
+   * still has none, and the last fix reloads.
    *
    * @param {number} postId
    * @param {string} typo
-   * @param {string} correct
+   * @param {string} put The tag that took the typo's place.
    * @param {string} tagString The post's tags after the fix.
+   * @param {?Element=} card The card that fixed it.
    * @return {boolean} Whether the page stays.
    */
-  function showFixed(postId, typo, correct, tagString) {
+  function showFixed(postId, typo, put, tagString, card = null) {
     const post = document.querySelector(POST_SELECTOR);
     if (!post || idOf(post.dataset.id) !== postId) {
       return true;
     }
     const box = document.querySelector(TAG_BOX_SELECTOR);
     const form = box ? box.form : null;
-    if (!form || !isFormDirty(form)) {
+    const clean = !form || !isFormDirty(form);
+    if (clean && openQuestions(card) === 0) {
       location.reload();
       return false;
     }
-    const pair = Object.create(null);
-    pair[typo] = {to: correct};
-    box.value = replaceTypos(box.value, pair).text;
-    const old = form.querySelector(OLD_TAGS_SELECTOR);
+    if (box) {
+      const pair = Object.create(null);
+      pair[typo] = {to: put};
+      const text = replaceTypos(box.value, pair).text;
+      // What the edit added besides (implied tags) goes at the end.
+      const have = new Set(splitTags(text));
+      const more = splitTags(tagString).filter(tag => !have.has(tag));
+      box.value = clean && more.length > 0 ?
+        `${text.trimEnd()} ${more.join(' ')} ` : text;
+    }
+    const old = form ? form.querySelector(OLD_TAGS_SELECTOR) : null;
     if (old) {
       old.value = tagString;
     }
@@ -3820,19 +3866,42 @@
   }
 
   /**
+   * @param {string} name
+   * @return {!Promise<?string>} The tag `name` is an alias of, when
+   *     Danbooru has such an alias in force; null otherwise or when it
+   *     could not be asked.
+   */
+  async function aliasOf(name) {
+    const params = new URLSearchParams({
+      'search[antecedent_name]': name,
+      'search[status]': 'active',
+      'only': 'consequent_name',
+      'limit': '1',
+    });
+    const {status, data} = await requestJson(`/tag_aliases.json?${params}`);
+    const row = status === 200 && Array.isArray(data) ? data[0] : null;
+    return isRecord(row) && isTagName(row.consequent_name) ?
+      row.consequent_name : null;
+  }
+
+  /**
    * Takes a typo off a post and puts the correct tag on. Danbooru
    * answers an edit in JSON with 200 even when it saved nothing, so the
-   * post is read again to see what it holds.
+   * post is read again to see what it holds: also after an edit that
+   * gave no answer in time, as it may have been saved all the same. A
+   * correct tag that is now an alias goes on as the tag it stands for
+   * (PostEdit#tag_names, TagAlias.to_aliased; 3315bd4).
    *
    * @param {number} postId
    * @param {string} typo
    * @param {string} correct
-   * @return {!Promise<{problem: string, tagString: string}>} `problem`
-   *     is '' when the post is fixed, else why it is not, in words for
-   *     the user.
+   * @return {!Promise<{problem: string, tagString: string, put: string}>}
+   *     `problem` is '' when the post is fixed, else why it is not, in
+   *     words for the user. `put`: the tag the post now has in the
+   *     typo's place (the correct tag, or the tag it is an alias of).
    */
   async function fixPost(postId, typo, correct) {
-    const failed = problem => ({problem, tagString: ''});
+    const failed = problem => ({problem, tagString: '', put: ''});
     const edit = fixTagString(typo, correct);
     if (edit === null) {
       return failed('These two tags cannot be swapped from here.');
@@ -3848,21 +3917,31 @@
         'post[tag_string]': edit,
       },
     });
-    if (put.status === 0) {
-      return failed('Could not reach Danbooru.');
-    }
     if (put.status === 429) {
       return failed('Too many edits. Try again in a while.');
     }
-    if (put.status < 200 || put.status > 299) {
+    if (put.status !== 0 && (put.status < 200 || put.status > 299)) {
       return failed(`Danbooru refused the edit (${put.status}).`);
     }
     const read = await requestJson(
         `/posts/${postId}.json?only=id,tag_string`, {cache: 'no-store'});
     const tagString = isRecord(read.data) ? read.data.tag_string : null;
-    const problem = fixProblem(tagString, typo, correct);
+    let added = correct;
+    let problem = fixProblem(tagString, typo, correct);
+    if (problem === 'correct-missing') {
+      const alias = await aliasOf(correct);
+      if (alias !== null && fixProblem(tagString, typo, alias) === '') {
+        added = alias;
+        problem = '';
+      }
+    }
     if (problem === '') {
-      return {problem: '', tagString};
+      return {problem: '', tagString, put: added};
+    }
+    // An edit that gave no answer and is not on the post: it may still
+    // come, and sending it again changes nothing more.
+    if (put.status === 0) {
+      return failed('Could not reach Danbooru.');
     }
     return failed({
       'unread': 'Could not read the post to check the fix.',
@@ -3973,6 +4052,7 @@
     const show = (name, content, buttons, focus = null) => {
       const hadFocus = card.contains(document.activeElement);
       step = name;
+      card.dataset.step = name;
       say('');
       detachAutocomplete(body);
       body.replaceChildren(...content);
@@ -4019,7 +4099,7 @@
   async function runFix(frame, postId, wrong, right) {
     frame.setBusy(true);
     frame.say('Fixing…', false);
-    const {problem, tagString} = await fixPost(postId, wrong, right);
+    const {problem, tagString, put} = await fixPost(postId, wrong, right);
     if (problem !== '') {
       frame.setBusy(false);
       frame.say(problem);
@@ -4030,7 +4110,7 @@
       if (frame.card.contains(document.activeElement)) {
         retry.focus();
       }
-    } else if (showFixed(postId, wrong, right, tagString)) {
+    } else if (showFixed(postId, wrong, put, tagString, frame.card)) {
       frame.setBusy(false);
       frame.show('fixed', ['Fixed. Reload to refresh the tag list.'], [
         frame.button('Reload', () => location.reload(), true),
