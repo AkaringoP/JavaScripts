@@ -1916,6 +1916,12 @@ describe('typo list', {skip: SKIP}, () => {
         ]);
         assert.ok(await section(page, 0).locator('.mtf-add input').first()
             .isVisible());
+        // A placeholder fits a phone's input; a screen reader hears more.
+        assert.deepEqual(
+            await page.locator('.mtf-add input').evaluateAll(inputs =>
+              inputs.map(input => [input.placeholder, input.ariaLabel])),
+            [['Typo', 'Typo'], ['Correct tag', 'Correct tag'],
+              ['Tag', 'Tag'], ['Meant tag', 'Tag you may have meant']]);
         assert.equal(
             await section(page, 0).locator('h2 + .mtf-muted')
                 .textContent(),

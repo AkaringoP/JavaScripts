@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.7
+// @version      0.13.8
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -4860,8 +4860,10 @@
      *
      * @param {{say: function(string, boolean=), fold: !HTMLElement}}
      *     section
-     * @param {string} first What the first input is for.
-     * @param {string} second What the second input is for.
+     * @param {string|!Array<string>} first What the first input is for:
+     *     one name, or the placeholder and the longer name a screen
+     *     reader says (a placeholder must fit a phone's narrow input).
+     * @param {string|!Array<string>} second The same, for the second.
      * @param {function(string, string, boolean): !Promise<{
      *   error: (string|undefined),
      *   ask: (string|undefined),
@@ -4871,14 +4873,17 @@
      *     ask before adding it anyway. `done`: what was added.
      */
     const addPairRow = (section, first, second, add) => {
-      const input = label => makeElement('input', {
-        'type': 'text',
-        'aria-label': label,
-        'placeholder': label,
-        'autocomplete': 'off',
-        'autocapitalize': 'off',
-        'spellcheck': 'false',
-      });
+      const input = names => {
+        const [placeholder, label = placeholder] = [names].flat();
+        return makeElement('input', {
+          'type': 'text',
+          'aria-label': label,
+          'placeholder': placeholder,
+          'autocomplete': 'off',
+          'autocapitalize': 'off',
+          'spellcheck': 'false',
+        });
+      };
       const inputs = [input(first), input(second)];
       /** @type {string} The pair the user was asked about, if any. */
       let asked = '';
@@ -4998,7 +5003,7 @@
         })),
         removeWatch);
     addPairRow(
-        watchSection, 'Tag', 'Tag you may have meant',
+        watchSection, 'Tag', ['Meant tag', 'Tag you may have meant'],
         async (tag, to, anyway) => {
           const checks = await checkTags([tag, to]);
           if (!anyway) {
