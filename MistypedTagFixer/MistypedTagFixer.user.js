@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.14
+// @version      0.13.15
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -295,6 +295,18 @@
   /** @const {number} A message on the typo list's page lasts this long. */
   const PAGE_TOAST_MS = 3000;
 
+  /**
+   * @const {number} How long a card that fixed a post says so before it
+   * leaves by itself.
+   */
+  const FIXED_HOLD_MS = 1000;
+
+  /** @const {number} How long a fixed card takes to slide away. */
+  const SLIDE_AWAY_MS = 220;
+
+  /** @const {number} Then how long the space it leaves takes to close. */
+  const SPACE_CLOSE_MS = 160;
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -446,6 +458,8 @@
   /* Leaves most of the page in sight; the rest scrolls. */
   max-height: 40vh;
   overflow-y: auto;
+  /* A card sliding away shows no scroll bar across. */
+  overflow-x: hidden;
   overscroll-behavior: contain;
 }
 
@@ -466,6 +480,11 @@
 
 .mtf-card + .mtf-card {
   border-top: 1px solid var(--default-border-color);
+}
+
+.mtf-card.mtf-leaving {
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .mtf-card.mtf-busy .mtf-card-actions,
@@ -3614,14 +3633,16 @@
     const tabStorage = storageOf('sessionStorage');
     let folded = isFolded(tabStorage);
     const render = () => {
-      const total = list.childElementCount + waiting.length;
-      const text = total === 1 ? '1 tag to check' : `${total} tags to check`;
+      const total = openQuestions(null);
+      const text = total === 0 ? 'No tags left to check' :
+        total === 1 ? '1 tag to check' : `${total} tags to check`;
       title.textContent = text;
       box.classList.toggle('mtf-folded', folded);
       for (const part of [title, link, fold, list]) {
         part.hidden = folded;
       }
-      closeAll.hidden = folded || total < 2;
+      closeAll.hidden =
+          folded || list.childElementCount + waiting.length < 2;
       pill.hidden = !folded;
       pill.textContent = text;
       pill.setAttribute('aria-label', `${text}: show`);
@@ -3666,12 +3687,15 @@
     return {box, list, render, stop};
   }
 
-  /** Shows the waiting questions, as many as the settings let. */
+  /**
+   * Shows the waiting questions, as many as the settings let. A card
+   * that says a post was fixed takes no place.
+   */
   function showWaiting() {
     const limit = readSettings(storageOf('localStorage')).questionsShown ||
         Infinity;
     while (waiting.length > 0 &&
-        (toasts ? toasts.list.childElementCount : 0) < limit) {
+        openQuestions(null) - waiting.length < limit) {
       if (!toasts) {
         toasts = makeToasts();
       }
@@ -3696,6 +3720,8 @@
     if (toasts) {
       removeToasts();
     }
+    fixedViews.clear();
+    reloadIfDone();
   }
 
   /**
@@ -3708,15 +3734,111 @@
     const hadFocus = card.contains(document.activeElement);
     detachAutocomplete(card);
     card.remove();
+    fixedViews.delete(card);
     showWaiting();
     if (toasts && toasts.list.childElementCount === 0) {
       removeToasts();
+    }
+    if (reloadIfDone()) {
+      return;
+    }
+    if (openQuestions(null) === 0) {
+      for (const view of fixedViews.values()) {
+        view();
+      }
     }
     const next =
         hadFocus && toasts ? toasts.list.querySelector('button') : null;
     if (next) {
       next.focus();
     }
+  }
+
+  /**
+   * Closes a card that says a post was fixed: it slides out sideways,
+   * then the space it leaves closes. Only a fade with reduced motion.
+   *
+   * @param {!HTMLElement} card
+   */
+  function slideAway(card) {
+    if (!card.isConnected || card.classList.contains('mtf-leaving')) {
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (!done) {
+        done = true;
+        if (card.isConnected) {
+          closeCard(card);
+        }
+      }
+    };
+    if (typeof card.animate !== 'function') {
+      finish();
+      return;
+    }
+    card.classList.add('mtf-leaving');
+    const still =
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const slide = card.animate(still ?
+      [{opacity: 1}, {opacity: 0}] :
+      [
+        {transform: 'none', opacity: 1},
+        {transform: 'translateX(100%)', opacity: 0},
+      ], {duration: SLIDE_AWAY_MS, easing: 'ease-in', fill: 'forwards'});
+    slide.finished.then(() => {
+      if (still || !card.isConnected) {
+        finish();
+        return;
+      }
+      const {height, paddingTop, paddingBottom, borderTopWidth} =
+          getComputedStyle(card);
+      card.animate([
+        {height, paddingTop, paddingBottom, borderTopWidth},
+        {
+          height: '0px',
+          paddingTop: '0px',
+          paddingBottom: '0px',
+          borderTopWidth: '0px',
+        },
+      ], {duration: SPACE_CLOSE_MS, easing: 'ease-out', fill: 'forwards'})
+          .finished.then(finish, finish);
+    }, finish);
+    // An animation in a tab out of sight may wait.
+    setTimeout(finish, SLIDE_AWAY_MS + SPACE_CLOSE_MS + 500);
+  }
+
+  /**
+   * @const {!Map<!Element, function()>} The cards that fixed a post and
+   * stay, as the edit form holds changes not saved yet, and how each
+   * shows itself again when no question is left.
+   */
+  const fixedViews = new Map();
+
+  /**
+   * @type {boolean} Whether a post was fixed on this page and the page
+   * stayed for the other questions.
+   */
+  let fixedHere = false;
+
+  /**
+   * Reloads the page, for its new tag list, once the last question after
+   * a fix is gone, unless the edit form holds changes not saved yet.
+   *
+   * @return {boolean} Whether it reloads.
+   */
+  function reloadIfDone() {
+    if (!fixedHere || openQuestions(null) > 0) {
+      return false;
+    }
+    const box = document.querySelector(TAG_BOX_SELECTOR);
+    const form = box ? box.form : null;
+    if (form && isFormDirty(form)) {
+      return false;
+    }
+    fixedHere = false;
+    location.reload();
+    return true;
   }
 
   /**
@@ -3835,27 +3957,31 @@
    * would lose them (the submit's note is read once), and with unsaved
    * changes in the edit form; the form is given the fix instead. A form
    * that had no changes is given the post's new tags too, so that it
-   * still has none, and the last fix reloads.
+   * still has none, and the page reloads when the last question is gone
+   * (reloadIfDone).
    *
    * @param {number} postId
    * @param {string} typo
    * @param {string} put The tag that took the typo's place.
    * @param {string} tagString The post's tags after the fix.
    * @param {?Element=} card The card that fixed it.
-   * @return {boolean} Whether the page stays.
+   * @return {string} `reload` when the page reloads, `stay` when it
+   *     stays with a form that has no changes (or none of this post),
+   *     `unsaved` when it stays for changes in the form.
    */
   function showFixed(postId, typo, put, tagString, card = null) {
     const post = document.querySelector(POST_SELECTOR);
     if (!post || idOf(post.dataset.id) !== postId) {
-      return true;
+      return 'stay';
     }
     const box = document.querySelector(TAG_BOX_SELECTOR);
     const form = box ? box.form : null;
     const clean = !form || !isFormDirty(form);
     if (clean && openQuestions(card) === 0) {
       location.reload();
-      return false;
+      return 'reload';
     }
+    fixedHere = true;
     if (box) {
       const pair = Object.create(null);
       pair[typo] = {to: put};
@@ -3871,7 +3997,7 @@
       old.value = tagString;
     }
     post.dataset.tags = tagString;
-    return true;
+    return clean ? 'stay' : 'unsaved';
   }
 
   /**
@@ -4123,7 +4249,8 @@
         ]);
     let step = '';
     let busy = false;
-    const close = () => closeCard(card);
+    // A card that fixed its post slides away.
+    const close = () => step === 'fixed' ? slideAway(card) : closeCard(card);
     const say = (text, isError = true) => {
       note.textContent = text;
       note.classList.toggle('mtf-note-plain', !isError);
@@ -4189,15 +4316,46 @@
       if (frame.card.contains(document.activeElement)) {
         retry.focus();
       }
-    } else if (showFixed(postId, wrong, put, tagString, frame.card)) {
-      frame.setBusy(false);
-      frame.show('fixed', ['Fixed. Reload to refresh the tag list.'], [
-        frame.button('Reload', () => location.reload(), true),
-        frame.button('Close', frame.close),
-      ]);
     } else {
-      frame.say('Fixed. Reloading…', false);
+      showFixedCard(
+          frame, showFixed(postId, wrong, put, tagString, frame.card));
     }
+  }
+
+  /**
+   * Shows on a card that its post was fixed. Its place goes to the next
+   * question at once. With the page staying for a form that has no
+   * changes, the card leaves by itself; with changes in the form, it
+   * stays, and offers to reload once no question is left.
+   *
+   * @param {!CardFrame} frame
+   * @param {string} outcome What showFixed did.
+   */
+  function showFixedCard(frame, outcome) {
+    if (outcome === 'reload') {
+      frame.say('Fixed. Reloading…', false);
+      return;
+    }
+    frame.setBusy(false);
+    if (outcome === 'stay') {
+      frame.show('fixed', ['Fixed.'], []);
+      showWaiting();
+      setTimeout(() => slideAway(frame.card), FIXED_HOLD_MS);
+      return;
+    }
+    const view = () => {
+      const alone = openQuestions(frame.card) === 0;
+      frame.show(
+          'fixed',
+          [alone ? 'Fixed. Reload to refresh the tag list.' : 'Fixed.'],
+          alone ? [
+            frame.button('Reload', () => location.reload(), true),
+            frame.button('Close', frame.close),
+          ] : [frame.button('Close', frame.close)]);
+    };
+    fixedViews.set(frame.card, view);
+    view();
+    showWaiting();
   }
 
   /**

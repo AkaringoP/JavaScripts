@@ -1200,10 +1200,14 @@ describe('fixing', {skip: SKIP}, () => {
         await page.waitForFunction(
             () => document.querySelectorAll('.mtf-card').length === 2);
         const first = page.locator('.mtf-card').nth(0);
-        const second = page.locator('.mtf-card').nth(1);
+        const second = page.locator('.mtf-card', {hasText: 'smlie'});
         await first.locator('.mtf-chip:text-is("long_hair")').click();
         await first.locator('button:text-is("Fix now")').click();
-        await first.locator('button:text-is("Reload")').waitFor();
+        await page.waitForSelector('.mtf-card[data-step="fixed"]');
+        assert.equal(
+            await cardText(page), 'logn_hair · new tag, 1 post×Fixed.');
+        assert.equal(
+            await page.textContent('.mtf-toasts-title'), '1 tag to check');
         assert.match(
             await second.textContent(), /^smlie · new tag, 1 post/);
         assert.deepEqual(await page.evaluate(() => ({
@@ -1215,6 +1219,11 @@ describe('fixing', {skip: SKIP}, () => {
           old: '1girl long_hair smlie solo',
           stayed: true,
         });
+        // The fixed card leaves by itself.
+        await page.waitForSelector('.mtf-card.mtf-leaving');
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 1);
+        assert.equal(await page.evaluate(() => window.notReloaded), true);
 
         // The last question answered: the page reloads.
         await second.locator('.mtf-chip:text-is("leg_hair")').click();
@@ -1241,12 +1250,102 @@ describe('fixing', {skip: SKIP}, () => {
         const first = page.locator('.mtf-card').nth(0);
         await first.locator('.mtf-chip:text-is("long_hair")').click();
         await first.locator('button:text-is("Fix now")').click();
-        await first.locator('button:text-is("Reload")').waitFor();
+        await page.waitForSelector('.mtf-card[data-step="fixed"]');
         // The implied tag goes at the end, so the form still has no
         // changes of the user's.
         assert.equal(
             await page.inputValue('#post_tag_string'),
             '1girl long_hair smlie solo hair ');
+        await close();
+      });
+
+  /** Two new tags that may be typos, and the post once one is fixed. */
+  const TWO_TYPOS = [
+    ['1girl', 0, 7000000],
+    ['logn_hair', 0, 1],
+    ['smlie', 0, 1],
+    ['solo', 0, 5000000],
+  ];
+  const ONE_FIXED = [{id: 123, tag_string: '1girl long_hair smlie solo'}];
+
+  test('a fixed card gives its place to the next question at once',
+      async () => {
+        const {page, reload, close} =
+            await openPost(danbooru({reads: ONE_FIXED}), TWO_TYPOS);
+        await page.evaluate(([key]) => {
+          localStorage.setItem(key, JSON.stringify({questionsShown: 1}));
+        }, [SETTINGS_KEY]);
+        await reload({kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+          explicit: [], at: Date.now()});
+        await page.waitForSelector('.mtf-card');
+        await stay(page);
+        const count = () => page.locator('.mtf-card').count();
+        assert.equal(await count(), 1);
+        assert.equal(
+            await page.textContent('.mtf-toasts-title'), '2 tags to check');
+        await page.click('.mtf-chip:text-is("long_hair")');
+        await press(page, 'Fix now');
+        await page.waitForSelector('.mtf-card[data-step="fixed"]');
+        assert.equal(await count(), 2);
+        assert.equal(
+            await page.textContent('.mtf-toasts-title'), '1 tag to check');
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 1);
+        assert.match(await cardText(page), /^smlie · new tag, 1 post/);
+        await close();
+      });
+
+  test('the last question closed after a fix reloads the page',
+      async () => {
+        const {page, close} =
+            await openPost(danbooru({reads: ONE_FIXED}), TWO_TYPOS);
+        await stay(page);
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 2);
+        await page.click('.mtf-chip:text-is("long_hair")');
+        await press(page, 'Fix now');
+        await page.waitForSelector('.mtf-card[data-step="fixed"]');
+        await page.locator('.mtf-card', {hasText: 'smlie'})
+            .locator('button:text-is("Don\'t ask again")').click();
+        await reloaded(page);
+        assert.ok(
+            Object.hasOwn((await storedDict(page)).ignored, 'smlie'));
+        await close();
+      });
+
+  test('with unsaved changes Reload is offered once no question is left',
+      async () => {
+        const {page, close} =
+            await openPost(danbooru({reads: ONE_FIXED}), TWO_TYPOS);
+        await stay(page);
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 2);
+        await page.fill('#post_tag_string', '1girl logn_hair smlie solo cat');
+        await page.click('.mtf-chip:text-is("long_hair")');
+        await press(page, 'Fix now');
+        await page.waitForSelector('.mtf-card[data-step="fixed"]');
+        assert.equal(
+            await cardText(page), 'logn_hair · new tag, 1 post×Fixed.Close');
+        assert.equal(
+            await page.textContent('.mtf-toasts-title'), '1 tag to check');
+        await page.locator('.mtf-card', {hasText: 'smlie'})
+            .locator('button:text-is("Don\'t ask again")').click();
+        await page.waitForSelector('.mtf-card button:text-is("Reload")');
+        assert.equal(
+            await cardText(page),
+            'logn_hair · new tag, 1 post×Fixed. Reload to refresh the tag ' +
+                'list.ReloadClose');
+        assert.equal(
+            await page.textContent('.mtf-toasts-title'),
+            'No tags left to check');
+        // Close slides it away, and the page stays with the changes.
+        await press(page, 'Close');
+        await page.waitForSelector('.mtf-card.mtf-leaving');
+        await page.waitForSelector('.mtf-toasts', {state: 'detached'});
+        assert.deepEqual(await page.evaluate(() => ({
+          box: document.querySelector('#post_tag_string').value,
+          stayed: window.notReloaded,
+        })), {box: '1girl long_hair smlie solo cat', stayed: true});
         await close();
       });
 
