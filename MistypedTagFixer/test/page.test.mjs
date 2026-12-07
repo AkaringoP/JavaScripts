@@ -242,6 +242,21 @@ async function useFakeGitHub(page, github, gm) {
   }, [GM_KEY, gm]);
 }
 
+/**
+ * Opens every folded section of the typo list's page.
+ *
+ * @param {!Object} page
+ */
+async function unfoldAll(page) {
+  await page.waitForSelector('.mtf-page');
+  await page.evaluate(() => {
+    for (const fold of document.querySelectorAll(
+        '.mtf-fold-section[aria-expanded="false"]')) {
+      fold.click();
+    }
+  });
+}
+
 let browser;
 
 before(async () => {
@@ -1664,7 +1679,7 @@ describe('typo list', {skip: SKIP}, () => {
       api: tagApi,
       ...options,
     });
-    await opened.page.waitForSelector('.mtf-page');
+    await unfoldAll(opened.page);
     return opened;
   }
 
@@ -1864,27 +1879,67 @@ describe('typo list', {skip: SKIP}, () => {
     await close();
   });
 
-  test('a folded section stays folded', async () => {
-    const {page, visit, close} = await openList();
-    const fold = page.locator('.mtf-fold-section').first();
-    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
-    await fold.click();
-    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
-    assert.ok(!await page.locator('#mtf-typos').isVisible());
-    assert.equal(await fold.textContent(), 'Typo pairs (3)');
-    await visit('/typo_list');
-    assert.deepEqual(
-        await page.locator('.mtf-fold-section').evaluateAll(
+  test('the lists start folded, and an opened one stays open',
+      async () => {
+        const {page, visit, close} = await open('/typo_list', {dict: LISTS});
+        await page.waitForSelector('.mtf-page');
+        const expanded = () => page.locator('.mtf-fold-section').evaluateAll(
             buttons => buttons.map(button =>
-              button.getAttribute('aria-expanded'))),
-        ['false', 'true', 'true', 'true']);
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Enter');
+              button.getAttribute('aria-expanded')));
+        assert.deepEqual(
+            await expanded(), ['false', 'false', 'false', 'false']);
+        // What a list does and its add row show all the same.
+        assert.deepEqual(await sections(page), [
+          ['Typo pairs (3)'], ['Watch pairs (1)'], ['Ignored tags (2)'],
+          ['Kept picks (1)'], ['Settings'], ['Sync'],
+        ]);
+        assert.ok(await section(page, 0).locator('.mtf-add input').first()
+            .isVisible());
+        assert.equal(
+            await section(page, 0).locator('h2 + .mtf-muted')
+                .textContent(),
+            'Replaced without asking when you submit.');
+        assert.equal(
+            await page.getAttribute('.mtf-fold-section', 'aria-controls'),
+            'mtf-typos');
+        await page.click('.mtf-fold-section');
+        assert.ok(await page.locator('#mtf-typos').isVisible());
+        await visit('/typo_list');
+        assert.deepEqual(
+            await expanded(), ['true', 'false', 'false', 'false']);
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Enter');
+        assert.deepEqual(
+            await expanded(), ['false', 'false', 'false', 'false']);
+        await close();
+      });
+
+  test('the filter is cleared by its button or Esc', async () => {
+    const {page, close} = await open('/typo_list', {dict: LISTS});
+    await page.waitForSelector('.mtf-page');
+    const clear = page.locator('.mtf-clear-filter');
+    assert.ok(!await clear.isVisible());
+    await page.fill('.mtf-filter', 'smile');
+    assert.ok(await clear.isVisible());
+    assert.equal(await clear.getAttribute('aria-label'), 'Clear the filter');
+    assert.deepEqual((await sections(page))[0], [
+      'Typo pairs (1 of 3)',
+      'smlie → smile · used onceRemove',
+    ]);
+    await clear.click();
+    assert.equal(await page.inputValue('.mtf-filter'), '');
     assert.equal(
-        await page.locator('.mtf-fold-section').first()
-            .getAttribute('aria-expanded'),
-        'true');
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-filter');
+    assert.ok(!await clear.isVisible());
+    // The lists fold again as they were.
+    assert.deepEqual((await sections(page))[0], ['Typo pairs (3)']);
+    await page.keyboard.type('kog');
+    assert.equal((await sections(page))[1][0], 'Watch pairs (1 of 1)');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.inputValue('.mtf-filter'), '');
+    assert.equal((await sections(page))[1][0], 'Watch pairs (1)');
     await close();
   });
 
@@ -2197,7 +2252,7 @@ describe('sync', {skip: SKIP}, () => {
       github,
       ...options,
     });
-    await opened.page.waitForSelector('.mtf-page');
+    await unfoldAll(opened.page);
     return opened;
   }
 
@@ -3189,6 +3244,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   test('a kept pick is removed in the typo list', async () => {
     const dict = {...NO_LISTS, picks: {'kog tatara_kogasa': 5}};
     const {page, close} = await open('/typo_list', {dict});
+    await unfoldAll(page);
     await page.click('button[aria-label="Remove kog tatara_kogasa"]');
     const {removed, ...rest} = await storedDict(page);
     const {removed: none, ...empty} = NO_LISTS;

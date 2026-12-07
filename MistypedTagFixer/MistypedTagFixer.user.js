@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.0
+// @version      0.13.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -97,10 +97,10 @@
   const FOLDED_KEY = 'mtf:folded';
 
   /**
-   * @const {string} localStorage key: the typo list's sections folded in
-   * this browser.
+   * @const {string} localStorage key: the typo list's sections opened in
+   * this browser (they start folded).
    */
-  const FOLDED_SECTIONS_KEY = 'mtf:folded-sections';
+  const OPEN_SECTIONS_KEY = 'mtf:open-sections';
 
   /**
    * @const {string} The typo list's page. Danbooru has no such route, so
@@ -636,7 +636,36 @@
   width: 100%;
   min-height: 32px;
   margin: 0;
+  padding-right: 32px;
   padding-left: 30px;
+}
+
+/* Ours clears the filter in every browser: not two of them. */
+.mtf-page input.mtf-filter::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.mtf-page button.mtf-clear-filter,
+.mtf-page button.mtf-clear-filter:hover,
+.mtf-page button.mtf-clear-filter:active {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  min-width: 28px;
+  min-height: 28px;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  translate: 0 -50%;
+  background: none;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+  font-size: 1.25rem;
+  line-height: 1;
+}
+
+.mtf-page button.mtf-clear-filter:hover {
+  color: var(--text-color);
 }
 
 .mtf-page .mtf-section-title {
@@ -684,8 +713,14 @@
   cursor: default;
 }
 
-.mtf-section-content > .mtf-muted:first-child {
+.mtf-page .mtf-section-title + .mtf-muted {
   margin-bottom: 0.375rem;
+}
+
+/* As tall as the text round it. */
+.mtf-page select.mtf-select {
+  height: auto;
+  font: inherit;
 }
 
 .mtf-setting {
@@ -875,7 +910,6 @@
   }
 
   .mtf-page button.mtf-fold-section,
-  .mtf-page select,
   .mtf-page .mtf-add input,
   .mtf-page input.mtf-filter {
     min-width: 44px;
@@ -883,13 +917,18 @@
   }
 
   /* Flat buttons, as on the cards; each reaches 6px up and down. */
-  .mtf-page button:not(.mtf-fold-section) {
+  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter) {
     position: relative;
     min-width: 44px;
     min-height: 2rem;
   }
 
-  .mtf-page button:not(.mtf-fold-section)::before {
+  .mtf-page button.mtf-clear-filter {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter)::before {
     content: '';
     position: absolute;
     inset: -6px 0;
@@ -3273,12 +3312,12 @@
 
   /**
    * @param {?Storage} storage
-   * @return {!Set<string>} The keys of the typo list's sections folded
+   * @return {!Set<string>} The keys of the typo list's sections opened
    *     in this browser.
    */
-  function readFoldedSections(storage) {
+  function readOpenSections(storage) {
     try {
-      const keys = JSON.parse(storage?.getItem(FOLDED_SECTIONS_KEY) ?? '[]');
+      const keys = JSON.parse(storage?.getItem(OPEN_SECTIONS_KEY) ?? '[]');
       return new Set(Array.isArray(keys) ?
         keys.filter(key => typeof key === 'string') : []);
     } catch (error) {
@@ -3290,11 +3329,11 @@
    * @param {?Storage} storage
    * @param {!Set<string>} keys
    */
-  function rememberFoldedSections(storage, keys) {
+  function rememberOpenSections(storage, keys) {
     try {
-      storage?.setItem(FOLDED_SECTIONS_KEY, JSON.stringify([...keys]));
+      storage?.setItem(OPEN_SECTIONS_KEY, JSON.stringify([...keys]));
     } catch (error) {
-      // Not remembered: the next visit shows them open.
+      // Not remembered: the next visit shows them folded.
     }
   }
 
@@ -4566,9 +4605,16 @@
       'autocapitalize': 'off',
       'spellcheck': 'false',
     });
+    const clear = makeElement('button', {
+      'type': 'button',
+      'class': 'mtf-clear-filter',
+      'aria-label': 'Clear the filter',
+      'title': 'Clear the filter',
+    }, ['×']);
     const page = makeElement('div', {'class': 'mtf-page'}, [
       makeElement('h1', {'class': 'mtf-page-title', 'text': 'Typo list'}),
-      makeElement('div', {'class': 'mtf-search'}, [makeSearchIcon(), filter]),
+      makeElement(
+          'div', {'class': 'mtf-search'}, [makeSearchIcon(), filter, clear]),
     ]);
 
     /** @type {boolean} Whether the page waits for Danbooru. */
@@ -4587,21 +4633,23 @@
 
     /** @const {!Array<function(!Dict, string)>} Draws each list again. */
     const drawers = [];
-    /** @const {!Set<string>} The keys of the sections folded. */
-    const folded = readFoldedSections(storage());
+    /** @const {!Set<string>} The keys of the sections opened. */
+    const opened = readOpenSections(storage());
     const render = () => {
       const dict = loadDict(storage());
       const query = normalizeTagName(filter.value);
+      clear.hidden = filter.value === '';
       for (const draw of drawers) {
         draw(dict, query);
       }
     };
 
     /**
-     * A list with its heading, which folds it, and a line for what went
-     * wrong. While a filter is typed every list shows what matches it.
+     * A section: its heading, which folds the list, what the list does
+     * and a line for what went wrong, then the list. The list starts
+     * folded; while a filter is typed every list shows what matches it.
      *
-     * @param {string} key The section's name in the folded ones kept.
+     * @param {string} key The section's name in the opened ones kept.
      * @param {string} title
      * @param {string} about What the list does, in a sentence.
      * @param {function(!Dict): !Array<{
@@ -4616,39 +4664,36 @@
      *   section: !HTMLElement,
      *   list: !HTMLElement,
      *   say: function(string, boolean=),
-     * }}
+     * }} `list` is the list that folds: what goes before it is shown
+     *     either way.
      */
     const makeSection = (key, title, about, entriesOf, remove) => {
       const count = makeElement('span', {'class': 'mtf-muted'});
       const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
-      const list = makeElement('ul', {'class': 'mtf-list'});
-      const content = makeElement(
-          'div', {'class': 'mtf-section-content', 'id': `mtf-${key}`}, [
-            makeElement('div', {'class': 'mtf-muted', 'text': about}),
-            note,
-            list,
-          ]);
+      const list = makeElement('ul', {'class': 'mtf-list', 'id': `mtf-${key}`});
       const fold = makeElement('button', {
         'type': 'button',
         'class': 'mtf-fold-section',
-        'aria-controls': content.id,
+        'aria-controls': list.id,
       }, [title, ' ', count]);
       const section = makeElement(
           'section', {'class': 'mtf-section', 'data-section': key}, [
             makeElement('h2', {'class': 'mtf-section-title'}, [fold]),
-            content,
+            makeElement('div', {'class': 'mtf-muted', 'text': about}),
+            note,
+            list,
           ]);
       const say = (text, isError = true) => {
         note.textContent = text;
         note.classList.toggle('mtf-note-plain', !isError);
       };
       fold.addEventListener('click', () => {
-        if (folded.has(key)) {
-          folded.delete(key);
+        if (opened.has(key)) {
+          opened.delete(key);
         } else {
-          folded.add(key);
+          opened.add(key);
         }
-        rememberFoldedSections(storage(), folded);
+        rememberOpenSections(storage(), opened);
         render();
       });
       drawers.push((dict, query) => {
@@ -4659,8 +4704,8 @@
         count.textContent = query === '' ? `(${all.length})` :
           `(${entries.length} of ${all.length})`;
         // A filter shows its matches in every list: folding waits.
-        const open = query !== '' || !folded.has(key);
-        content.hidden = !open;
+        const open = query !== '' || opened.has(key);
+        list.hidden = !open;
         fold.setAttribute('aria-expanded', String(open));
         fold.disabled = query !== '';
         list.replaceChildren(...entries.map(({name, content}, index) => {
@@ -4906,6 +4951,20 @@
     render();
 
     filter.addEventListener('input', render);
+    const clearFilter = () => {
+      filter.value = '';
+      render();
+      filter.focus();
+    };
+    clear.addEventListener('click', clearFilter);
+    // Esc empties the filter, as the browser's own search box does.
+    filter.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && filter.value !== '' &&
+          !event.isComposing) {
+        event.preventDefault();
+        clearFilter();
+      }
+    });
     // Keys typed on the page are the page's: Danbooru's shortcuts listen
     // on document.
     for (const type of ['keydown', 'keypress', 'keyup']) {
