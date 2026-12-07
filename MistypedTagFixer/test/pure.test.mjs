@@ -807,7 +807,7 @@ describe('detection', () => {
       'search[fuzzy_name_matches]': 're:zero',
       'search[order]': 'similarity',
       'search[hide_empty]': 'true',
-      'only': 'name,post_count,is_deprecated',
+      'only': 'name,post_count,is_deprecated,category',
       'limit': '10',
     });
   });
@@ -902,7 +902,7 @@ describe('detection', () => {
       'search[post_count]': '>100',
       'search[is_deprecated]': 'false',
       'search[order]': 'count',
-      'only': 'name,post_count',
+      'only': 'name,post_count,category',
       'limit': '1000',
     });
     const regex = tag => query(mtf.nearbyPath(tag))['search[name_regex]'];

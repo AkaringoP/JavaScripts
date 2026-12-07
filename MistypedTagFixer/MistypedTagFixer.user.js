@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.2
+// @version      0.12.3
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -127,6 +127,9 @@
 
   /** @const {number} Most other tags of the menu a pick keeps. */
   const MAX_PICK_OTHERS = 10;
+
+  /** @const {number} The most tags one lookup of categories asks for. */
+  const MAX_CATEGORY_NAMES = 100;
 
   /** @const {number} */
   const REQUEST_TIMEOUT_MS = 8000;
@@ -445,6 +448,44 @@
   font-weight: bold;
 }
 
+/*
+ * A tag's name in the box takes its category's colour, as Danbooru's tag
+ * lists do (040_colors.scss and tags.scss at 3315bd4); general until the
+ * category is known.
+ */
+.mtf-toasts [data-mtf-tag] {
+  --mtf-tag-color: var(--general-tag-color, var(--link-color));
+  --mtf-tag-hover-color: var(--general-tag-hover-color, var(--link-color));
+}
+
+.mtf-toasts [data-mtf-tag][data-category="1"] {
+  --mtf-tag-color: var(--artist-tag-color);
+  --mtf-tag-hover-color: var(--artist-tag-hover-color);
+}
+
+.mtf-toasts [data-mtf-tag][data-category="3"] {
+  --mtf-tag-color: var(--copyright-tag-color);
+  --mtf-tag-hover-color: var(--copyright-tag-hover-color);
+}
+
+.mtf-toasts [data-mtf-tag][data-category="4"] {
+  --mtf-tag-color: var(--character-tag-color);
+  --mtf-tag-hover-color: var(--character-tag-hover-color);
+}
+
+.mtf-toasts [data-mtf-tag][data-category="5"] {
+  --mtf-tag-color: var(--meta-tag-color);
+  --mtf-tag-hover-color: var(--meta-tag-hover-color);
+}
+
+.mtf-toasts :is(a.mtf-tag, a.mtf-tag:link, a.mtf-tag:visited, .mtf-name) {
+  color: var(--mtf-tag-color);
+}
+
+.mtf-toasts a.mtf-tag:hover {
+  color: var(--mtf-tag-hover-color);
+}
+
 .mtf-muted {
   /* Danbooru's muted grey alone reads 3:1 on the light theme's white. */
   color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
@@ -484,19 +525,19 @@
 .mtf-card button.mtf-chip:hover,
 .mtf-card button.mtf-chip:active {
   margin: 0.125rem 0.25rem 0.125rem 0;
-  border: 1px solid var(--link-color);
+  border: 1px solid var(--mtf-tag-color);
   border-radius: 0.25rem;
   padding: 0.125rem 0.375rem;
   background: none;
   box-shadow: none;
-  color: var(--link-color);
+  color: var(--mtf-tag-color);
   font-size: inherit;
   text-align: left;
   overflow-wrap: anywhere;
 }
 
 .mtf-card button.mtf-chip:hover {
-  background: color-mix(in srgb, var(--link-color) 12%, transparent);
+  background: color-mix(in srgb, var(--mtf-tag-color) 12%, transparent);
 }
 
 .mtf-arrow {
@@ -714,8 +755,15 @@ dialog.mtf-dialog::backdrop {
     inset: -6px 0;
   }
 
+  /* Flat buttons keep the cards short; each reaches 9px up and down. */
   .mtf-card button:not(.mtf-close) {
-    min-height: 2rem;
+    min-height: 1.625rem;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  .mtf-card button:not(.mtf-close)::before {
+    inset: -9px 0;
   }
 
   .mtf-toasts-head .mtf-open::before {
@@ -2565,7 +2613,7 @@ dialog.mtf-dialog::backdrop {
       'search[fuzzy_name_matches]': tag,
       'search[order]': 'similarity',
       'search[hide_empty]': 'true',
-      'only': 'name,post_count,is_deprecated',
+      'only': 'name,post_count,is_deprecated,category',
       'limit': '10',
     });
     return `/tags.json?${params}`;
@@ -2597,7 +2645,7 @@ dialog.mtf-dialog::backdrop {
       'search[post_count]': `>${NEARBY_MIN_POSTS}`,
       'search[is_deprecated]': 'false',
       'search[order]': 'count',
-      'only': 'name,post_count',
+      'only': 'name,post_count,category',
       'limit': '1000',
     });
     return `/tags.json?${params}`;
@@ -2836,6 +2884,9 @@ dialog.mtf-dialog::backdrop {
       console.warn('[MTF] the post\'s tag list was not found');
       return;
     }
+    for (const [name, {category}] of tags) {
+      tagCategories.set(name, category);
+    }
     const infoOf = tag => tags.get(tag) ?? null;
     const picks = openPicks(pending.picks, loadDict(storageOf('localStorage')))
         .filter(pick => added.includes(pick.chosen));
@@ -2899,7 +2950,94 @@ dialog.mtf-dialog::backdrop {
    * @return {!HTMLElement} A tag's name, set off from the words round it.
    */
   function makeTagName(tag) {
-    return makeElement('strong', {'class': 'mtf-name', 'text': tag});
+    return makeElement(
+        'strong', {'class': 'mtf-name', [TAG_ATTRIBUTE]: tag, 'text': tag});
+  }
+
+  /**
+   * @const {string} The attribute of an element in the box that shows a
+   * tag's name: the name, so the element takes its category's colour.
+   */
+  const TAG_ATTRIBUTE = 'data-mtf-tag';
+
+  /**
+   * @const {!Map<string, number>} The category of each tag whose category
+   * is known on this page: from the post's tag list and Danbooru's
+   * answers.
+   */
+  const tagCategories = new Map();
+
+  /** @const {!Set<string>} The names whose category was asked for. */
+  const categoriesAsked = new Set();
+
+  /** @type {number} The timer of the box's next colouring; 0 if none. */
+  let paintTimer = 0;
+
+  /**
+   * @param {*} rows An answer of /tags.json with `name` and `category`.
+   */
+  function noteCategories(rows) {
+    for (const row of Array.isArray(rows) ? rows : []) {
+      if (isRecord(row) && isTagName(row.name) &&
+          Number.isInteger(row.category)) {
+        tagCategories.set(row.name, row.category);
+      }
+    }
+  }
+
+  /**
+   * @param {!Array<string>} names
+   * @return {string} The request for the categories of the tags of
+   *     those names (Searchable's `name_space`).
+   */
+  function categoriesPath(names) {
+    const params = new URLSearchParams({
+      'search[name_space]': names.join(' '),
+      'only': 'name,category',
+      'limit': '1000',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /** Colours the box's tag names soon, once what changed it is in. */
+  function schedulePaint() {
+    if (paintTimer === 0) {
+      paintTimer = setTimeout(paintTags, 0);
+    }
+  }
+
+  /**
+   * Gives each tag name in the box its category (`data-category`), as
+   * Danbooru colours tags. Danbooru is asked once for those not known,
+   * MAX_CATEGORY_NAMES at a time; a name it does not answer for keeps
+   * the general colour.
+   */
+  function paintTags() {
+    paintTimer = 0;
+    if (!toasts) {
+      return;
+    }
+    const unknown = new Set();
+    for (const element of
+      toasts.box.querySelectorAll(`[${TAG_ATTRIBUTE}]`)) {
+      const name = element.getAttribute(TAG_ATTRIBUTE);
+      if (tagCategories.has(name)) {
+        element.dataset.category = String(tagCategories.get(name));
+      } else if (!categoriesAsked.has(name) && isTagName(name)) {
+        unknown.add(name);
+      }
+    }
+    const names = [...unknown].slice(0, MAX_CATEGORY_NAMES);
+    if (names.length === 0) {
+      return;
+    }
+    names.forEach(name => categoriesAsked.add(name));
+    requestJson(categoriesPath(names)).then(({status, data}) => {
+      if (status === 200) {
+        noteCategories(data);
+      }
+      schedulePaint();
+    });
   }
 
   /**
@@ -3361,9 +3499,12 @@ dialog.mtf-dialog::backdrop {
       requestJson(suggestionsPath(tag)),
       nearby ? requestJson(nearby) : {status: 0, data: null},
     ]);
-    return pickSuggestions(
-        similar.status === 200 ? similar.data : [],
-        near.status === 200 ? near.data : [], tag);
+    const rows = [
+      similar.status === 200 ? similar.data : [],
+      near.status === 200 ? near.data : [],
+    ];
+    rows.forEach(noteCategories);
+    return pickSuggestions(rows[0], rows[1], tag);
   }
 
   /**
@@ -3497,6 +3638,7 @@ dialog.mtf-dialog::backdrop {
               makeElement('a', {
                 'class': 'mtf-tag',
                 'href': `/posts?tags=${encodeURIComponent(tag)}`,
+                [TAG_ATTRIBUTE]: tag,
                 'text': tag,
               }),
               makeElement(
@@ -3522,6 +3664,7 @@ dialog.mtf-dialog::backdrop {
       detachAutocomplete(body);
       body.replaceChildren(...content);
       actions.replaceChildren(...buttons);
+      schedulePaint();
       if (hadFocus) {
         (focus ?? buttons[0] ?? closeButton).focus();
       }
@@ -3609,6 +3752,7 @@ dialog.mtf-dialog::backdrop {
   function makeSwapChip(frame, postId, tag, name) {
     const chip = frame.button(name, () => runFix(frame, postId, tag, name));
     chip.className = 'mtf-chip';
+    chip.setAttribute(TAG_ATTRIBUTE, name);
     chip.setAttribute('aria-label', `Swap for ${name}`);
     chip.title = `Swap for ${name}`;
     return chip;
@@ -3698,6 +3842,7 @@ dialog.mtf-dialog::backdrop {
       const chips = similar.map(name => {
         const chip = button(name, () => savePair(name));
         chip.className = 'mtf-chip';
+        chip.setAttribute(TAG_ATTRIBUTE, name);
         chip.setAttribute('aria-label', `Save ${name} as the correct tag`);
         chip.title = `Save ${name} as the correct tag`;
         return chip;

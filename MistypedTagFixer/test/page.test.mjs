@@ -231,13 +231,15 @@ after(async () => {
  *   html: (string|undefined),
  *   similar: (*|undefined),
  *   nearby: (*|undefined),
+ *   categories: (!Object<string, number>|undefined),
  *   api: (function(string, !URL, !URLSearchParams): *|undefined),
  * }=} options `dict` is what localStorage holds (a string is stored as
  *     it is), `pending` the note sessionStorage holds, `html` the page
  *     in place of the one PAGES has for the path, and `similar` the
  *     answer to a tag search (a number is an error status). `nearby`
  *     answers the search by first letters (`name_regex`), none by
- *     default. `api`
+ *     default. `categories` gives the categories a lookup of them
+ *     answers with, none by default. `api`
  *     answers a JSON request (its method, address and form fields) in
  *     place of `similar` when it returns anything: the JSON, a status
  *     number, or 'abort' for no answer.
@@ -246,12 +248,14 @@ after(async () => {
  *   posted: !Array<string>,
  *   asked: !Array<string>,
  *   nearby: !Array<string>,
+ *   categories: !Array<!Array<string>>,
  *   problems: !Array<string>,
  *   reload: function(*=): !Promise,
  *   close: function(): !Promise,
  * }>} `posted` collects the tag strings of the forms the page sends,
  *     `asked` the JSON requests it makes but the searches by first
- *     letters, which go in `nearby`, and `problems` its errors and
+ *     letters, which go in `nearby`, and the lookups of categories,
+ *     whose names go in `categories`, and `problems` its errors and
  *     console warnings. `reload` loads the page and the script again,
  *     with a new note when one is given.
  */
@@ -262,6 +266,7 @@ async function open(path, options = {}) {
   const posted = [];
   const asked = [];
   const nearby = [];
+  const categories = [];
   const problems = [];
   await context.route(`${ORIGIN}/**`, route => {
     const request = route.request();
@@ -276,6 +281,16 @@ async function open(path, options = {}) {
           contentType: 'application/json',
           body: JSON.stringify(answer),
         });
+    }
+    if (url.searchParams.get('only') === 'name,category') {
+      const names = url.searchParams.get('search[name_space]').split(' ');
+      categories.push(names);
+      const known = options.categories ?? {};
+      return route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify(names.filter(name => name in known)
+            .map(name => ({name, category: known[name]}))),
+      });
     }
     if (url.pathname.endsWith('.json')) {
       const method = request.method();
@@ -335,6 +350,7 @@ async function open(path, options = {}) {
     posted,
     asked,
     nearby,
+    categories,
     problems,
     reload: (note = null) => load(note),
     close: () => context.close(),
@@ -578,12 +594,30 @@ describe('detection', {skip: SKIP}, () => {
     assert.deepEqual(asked, [
       '/tags.json?search[fuzzy_name_matches]=logn_hair' +
           '&search[order]=similarity&search[hide_empty]=true' +
-          '&only=name,post_count,is_deprecated&limit=10',
+          '&only=name,post_count,is_deprecated,category&limit=10',
     ]);
     assert.equal(
         await page.evaluate(key => sessionStorage.getItem(key), PENDING_KEY),
         null);
     assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('similar tags come with their categories', async () => {
+    const {page, categories, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+      similar: SIMILAR.map(row => ({
+        ...row,
+        category: {long_hair: 4, leg_hair: 1}[row.name] ?? 0,
+      })),
+    });
+    await page.waitForSelector('.mtf-chip[data-category="4"]');
+    assert.deepEqual(
+        await page.locator('.mtf-card [data-mtf-tag]').evaluateAll(
+            elements => elements.map(element => element.dataset.category)),
+        ['0', '4', '1']);
+    assert.deepEqual(categories, []);
     await close();
   });
 
@@ -615,7 +649,7 @@ describe('detection', {skip: SKIP}, () => {
         assert.deepEqual(nearby, [
           '?search[name_regex]=^[sl].{1,5}$&search[post_count]=>100' +
               '&search[is_deprecated]=false&search[order]=count' +
-              '&only=name,post_count&limit=1000',
+              '&only=name,post_count,category&limit=1000',
         ]);
         await close();
       });
@@ -2713,6 +2747,55 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
+  test('tag names take their category\'s colour', async () => {
+    const {page, categories, close} = await openPost(
+        {categories: {kogal: 0, koga_mitsuki: 4, kogitsunemaru: 1}});
+    await page.waitForSelector('.mtf-chip[data-category="1"]');
+    await page.addStyleTag({content: ':root {' +
+        '--character-tag-color: rgb(1, 2, 3);' +
+        '--artist-tag-color: rgb(4, 5, 6);}'});
+    // The card's own tag is in the post's tag list; only the others
+    // are looked up, once.
+    assert.deepEqual(categories, [['kogal', 'koga_mitsuki', 'kogitsunemaru']]);
+    const colours = await page.locator('.mtf-card [data-mtf-tag]')
+        .evaluateAll(elements => elements.map(element => [
+          element.textContent,
+          element.dataset.category,
+          getComputedStyle(element).color,
+        ]));
+    assert.deepEqual(colours.slice(0, 1), [
+      ['tatara_kogasa', '4', 'rgb(1, 2, 3)'],
+    ]);
+    assert.deepEqual(colours.slice(1).map(([name, category]) =>
+      [name, category]), [
+      ['kogal', '0'],
+      ['koga_mitsuki', '4'],
+      ['kogitsunemaru', '1'],
+    ]);
+    assert.equal(colours[2][2], 'rgb(1, 2, 3)');
+    assert.equal(colours[3][2], 'rgb(4, 5, 6)');
+    assert.equal(
+        await page.locator('.mtf-chip').nth(2).evaluate(
+            chip => getComputedStyle(chip).borderTopColor),
+        'rgb(4, 5, 6)');
+    await close();
+  });
+
+  test('a failed lookup of categories leaves the general colour',
+      async () => {
+        const {page, categories, close} = await openPost({
+          api: (method, url) =>
+            url.searchParams.get('only') === 'name,category' ? 500 :
+              undefined,
+        });
+        await page.waitForSelector('.mtf-chip');
+        await page.waitForTimeout(300);
+        assert.equal(categories.length, 1);
+        assert.equal(
+            await page.locator('.mtf-chip[data-category]').count(), 0);
+        await close();
+      });
+
   test('a typed large tag is offered first, with Swap when alone',
       async () => {
         const large = [{name: 'shirt', post_count: 3102324}];
@@ -3027,6 +3110,8 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     await page.click('.mtf-card button:text-is("kogal")');
     await page.waitForSelector('.mtf-card button:text-is("Reload")');
     assert.deepEqual(await page.evaluate(() => window.viaContent), [
+      'GET https://danbooru.donmai.us/tags.json' +
+          '?search%5Bname_space%5D=kogal&only=name%2Ccategory&limit=1000',
       'PUT https://danbooru.donmai.us/posts/123.json',
       'GET https://danbooru.donmai.us/posts/123.json?only=id,tag_string',
     ]);
