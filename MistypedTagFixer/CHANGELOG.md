@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to **Danbooru Mistyped Tag Fixer** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-07
+
+First release.
+
+### Added
+- **Typo card.** Right after a save, a general tag the save added that is on 3 posts or fewer is asked about, with similar tags to pick from or a field for the correct tag (with Danbooru's autocomplete). The pair is saved, and **Fix now** takes the typo off the post and puts the correct tag on, leaving the other tags alone.
+- **Silent correction.** Saved typo pairs are replaced in the tag box when Submit or Update is pressed: upload form, post edit form, quick edit and the tag script. Only plain tags; `-typo`, `char:typo` and metatags stay as written.
+- **Watch pairs.** For two real tags that get mixed up: when the first is added, a card asks whether the second was meant, and swaps them on request. Nothing is replaced without asking.
+- **Pick card and kept picks.** When Tab or a tap took the autocomplete's first item and that tag does not start with the typed text, the other tags the menu had are offered after the save. **Don't ask again** keeps the pick.
+- **Ignored tags.** A typo card's **Don't ask again**.
+- **Questions box.** The cards of a save in one box at the top right, three at a time by default, foldable.
+- **Post lists.** Quick edit and the tag script are followed on `/posts`: one card for each tag whatever number of posts it went on, a fix for all of them, and the tag script corrected first.
+- **Typo list page** at `/typo_list`: the four lists with a filter, adding and removing, the setting for the questions shown at once, and sync.
+- **Sync through GitHub** (off until turned on): the lists in one secret Gist of the user's own GitHub account, by GitHub's device flow or a pasted token.
+
+### Permissions
+- The header asks for `GM_xmlhttpRequest`, `GM_getValue`, `GM_setValue`, `GM_deleteValue` and the hosts `github.com`, `api.github.com`, `gist.githubusercontent.com`, for sync only. A userscript manager may ask about them on install or update. With sync off the script talks to Danbooru only.
+
+### Known limits
+- Nothing is checked while typing.
+- A typo pair's first tag is checked to be no real tag (more than 3 posts) only when the pair is added. If the name becomes a real tag later, it is still replaced on submit; the pair's use count on the Typo list page is the only trace.
+- On a post list, a click whose answer comes back after a card's fix has finished is not fixed with the others.
+- Cost grows with the lists. Measured with all four lists at 2,000 entries and 5,000 remembered removals each (1.49 million characters, Chromium slowed 4 times): a submit takes about 0.6 s and showing the questions 0.5–0.7 s (0.05 s and 0.2 s with empty lists); the Typo list page opens 8,000 unfolded rows in 1.1 s, redraws them on every filter key, and takes 1.2 s for a removal. Worth another look when a list passes 1,000 entries.
+- The lists share Danbooru's `localStorage` (about 5.2 million characters) with other scripts on the site. Full lists reach that only with tag names of 60 characters on average; then saving says "Could not save this.", the form is still sent, and sync keeps failing.
+- No sharing of lists between people, and no export or import: sync is the one way from browser to browser.

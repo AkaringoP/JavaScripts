@@ -13,6 +13,7 @@ GitHub repository: `AkaringoP/JavaScripts`
 | GroupingTags | TS | Vite + vite-plugin-monkey | Tag grouping |
 | HighlightImportantTags | JS + TS server | None (single file); server: wrangler | Marks of a post's important tags (3 uploader + 7 community), shared through a Cloudflare Worker + D1 backend in `server/`; verification by a DMail to yourself (see `HighlightImportantTags/CLAUDE.md`) |
 | LocateInGallery | JS | None (single file) | Gallery page location finder |
+| MistypedTagFixer | JS | None (single file) | Asks about a tag made by a typo right after a save, fixes the post, and replaces remembered typos silently on submit; watch pairs and autocomplete picks are asked about only. Optional sync through the user's own GitHub Gist, so it has `GM_*` grants (see `MistypedTagFixer/CLAUDE.md`) |
 | MobileNoteAssist | JS | None (single file) | Mobile note assistant *(moved to AkaringoP/Danbooru-Mobile-Note-Assist — `.user.js` retained as transition stub for legacy install URL)* |
 | NextRandomPost | JS | None (single file) | Random post navigation |
 | PersonalFavoritePages | JS | None (transition files only) | Per-account list of saved Danbooru pages *(moved to AkaringoP/Danbooru-Personal-Favorite-Pages in v2.4.1 — the 1.1.1 file at the old install path and the 2.4.1 release in `transition/`, which `build.yml` puts on the `build` branch, are kept for older installs; see `PersonalFavoritePages/README.md`)* |
