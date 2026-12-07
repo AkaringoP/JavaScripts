@@ -1175,7 +1175,41 @@ describe('autocomplete picks', () => {
     assert.equal(mtf.blindPick('kog', []), null);
   });
 
-  test('blindPick takes an alias or a misspelling as the start', () => {
+  // What the site listed for `ichin` on 2026-12-07: two aliases first.
+  const ICHIN_MENU = [
+    item('asuna_(blue_archive)', {antecedent: 'ichinose_asuna'}),
+    item('asuna_(bunny)_(blue_archive)',
+        {antecedent: 'ichinose_asuna_(bunny)'}),
+    ...[
+      'ichinose_shiki', 'ichinose_uruha', 'ichinose_kotomi',
+      'ichinomiya_(blantte)', 'ichinose_minori', 'ichininmae_no_lady',
+      'ichinose_honami_(youjitsu)', 'ichinose_uruha_(6th_costume)',
+    ].map(name => item(name)),
+  ];
+
+  test('blindPick notes a tag found by the start of an alias', () => {
+    assert.deepEqual(mtf.blindPick('ichin', ICHIN_MENU), {
+      typed: 'ichin',
+      chosen: 'asuna_(blue_archive)',
+      others: [
+        'ichinose_shiki', 'ichinose_uruha', 'ichinose_kotomi',
+        'ichinomiya_(blantte)', 'ichinose_minori', 'ichininmae_no_lady',
+        'ichinose_honami_(youjitsu)', 'ichinose_uruha_(6th_costume)',
+      ],
+    });
+    // The site's `se`: school_uniform by seifuku.
+    assert.deepEqual(
+        mtf.blindPick('se', [
+          item('school_uniform', {antecedent: 'seifuku'}),
+          item('fate_(series)'),
+          item('sex'),
+          item('serafuku'),
+          item('cum', {antecedent: 'semen'}),
+        ]),
+        {typed: 'se', chosen: 'school_uniform', others: ['sex', 'serafuku']});
+  });
+
+  test('blindPick takes an alias or a misspelling typed in full', () => {
     assert.equal(
         mtf.blindPick('sakura', [
           item('cherry_blossoms', {antecedent: 'sakura'}),

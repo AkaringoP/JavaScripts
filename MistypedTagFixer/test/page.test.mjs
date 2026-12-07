@@ -2406,6 +2406,21 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
+  test('a tag found by the start of an alias is noted', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, [
+      ['asuna_(blue_archive)', 'tag-word', 'ichinose_asuna'],
+      'ichinose_shiki', 'ichinose_uruha',
+    ]);
+    assert.equal(await typeAndTab(page, 'ichin'), 'asuna_(blue_archive) ');
+    assert.deepEqual(await notedPicks(page), [{
+      typed: 'ichin',
+      chosen: 'asuna_(blue_archive)',
+      others: ['ichinose_shiki', 'ichinose_uruha'],
+    }]);
+    await close();
+  });
+
   test('the word the caret is in is the text', async () => {
     const {page, close} = await open('/posts/123');
     await addMenu(page, KOG_MENU);
@@ -2425,7 +2440,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       ['kog', {active: 0}, KOG_MENU, 'tatara_kogasa '],
       // The start of a tag.
       ['long_h', {}, ['long_hair', 'long_hair_between_eyes'], 'long_hair '],
-      // The start of an alias.
+      // An alias typed in full.
       ['sakura', {}, [['cherry_blossoms', 'tag-word', 'sakura'],
         'sakura_miko'], 'cherry_blossoms '],
       // A tag to take off, and one with a category.

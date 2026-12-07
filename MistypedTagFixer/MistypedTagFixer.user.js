@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.10.2
+// @version      0.10.3
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -1785,21 +1785,24 @@ dialog.mtf-dialog::backdrop {
    * What taking the first item of the menu for a typed text is worth
    * noting as. Completing the start of a tag is what the menu is for;
    * a tag that does not start with the text (it matched another of its
-   * words, or the menu was still an older text's) may not be the one
-   * meant.
+   * words or of an alias's, or the menu was still an older text's) may
+   * not be the one meant. An alias counts only when typed in full:
+   * `ichin` lists `ichinose_asuna → asuna_(blue_archive)` first, by its
+   * posts, above `ichinose_shiki` (AutocompleteService#tag_word_matches
+   * at 3315bd4), and the tag put in shows nothing of what was typed.
    *
    * @param {string} typed The text at the caret, in lower case.
    * @param {!Array<!MenuItem>} items The menu's items, in its order.
    * @return {?Pick} Null when the first item is no tag, starts with the
-   *     text (or the alias it was found by does), or nothing else could
-   *     have been meant: no other item starts with the text, which is
-   *     no tag's name itself.
+   *     text, was found by exactly that text (an alias or a
+   *     misspelling), or nothing else could have been meant: no other
+   *     item starts with the text, which is no tag's name itself.
    */
   function blindPick(typed, items) {
     const isTag = item => item.type.startsWith('tag') && isTagName(item.value);
     const first = items[0];
     if (!first || !isTypedText(typed) || !isTag(first) ||
-        first.value.startsWith(typed) || first.antecedent.startsWith(typed)) {
+        first.value.startsWith(typed) || first.antecedent === typed) {
       return null;
     }
     const others = items.filter(
