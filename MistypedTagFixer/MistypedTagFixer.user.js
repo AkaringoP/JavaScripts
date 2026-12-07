@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.14.2
+// @version      0.14.3
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -3556,6 +3556,14 @@
   const listQuestions = new Map();
 
   /**
+   * @const {!Map<string, {category: number, postCount: number}>} The
+   * tags Danbooru answered for on this page that cannot be typos: not
+   * general, or on more posts than a typo has. They are not looked up
+   * again, however many posts the tag script puts them on.
+   */
+  const settledTags = new Map();
+
+  /**
    * @param {!ListQuestion} question
    * @return {boolean} Whether it was answered or closed: its tag is not
    *     asked about again on this page.
@@ -3714,7 +3722,8 @@
     const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
         dict));
     const [info, largeTags] = await Promise.all([
-      lookUpTags([...new Set(fresh.flatMap(edit => edit.added))]),
+      lookUpTags([...new Set(fresh.flatMap(edit => edit.added))]
+          .filter(tag => !settledTags.has(tag))),
       typed.length === 0 ? new Set() :
         requestJson(largeTagsPath(typed)).then(({status, data}) =>
           largeTagsIn(status === 200 ? data : [], typed)),
@@ -3723,13 +3732,17 @@
     for (const tag of fresh.flatMap(edit => edit.added)) {
       spread.set(tag, (spread.get(tag) ?? 0) + 1);
     }
-    const infoOf = tag => {
-      const known = info.get(tag);
-      return known ? {
-        category: known.category,
-        postCount: Math.max(1, known.postCount - spread.get(tag) + 1),
-      } : null;
-    };
+    for (const [tag, {category, postCount}] of info) {
+      const seen = {
+        category,
+        postCount: Math.max(1, postCount - (spread.get(tag) ?? 0) + 1),
+      };
+      info.set(tag, seen);
+      if (category !== GENERAL_CATEGORY || seen.postCount > LOW_COUNT_MAX) {
+        settledTags.set(tag, seen);
+      }
+    }
+    const infoOf = tag => settledTags.get(tag) ?? info.get(tag) ?? null;
     /** @type {!Map<string, {kind: number, make: function(!CardTarget):
      *     !HTMLElement, posts: !Array<number>, script: boolean}>} */
     const groups = new Map();

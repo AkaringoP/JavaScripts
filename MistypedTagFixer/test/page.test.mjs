@@ -4112,6 +4112,27 @@ describe('post lists', {skip: SKIP}, () => {
         await close();
       });
 
+  test('a tag that is no typo is looked up once', async () => {
+    const server = listServer({tags: {long_hair: 5000}});
+    const {page, asked, close} = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+    });
+    await useListMode(page, 'tag-script');
+    await page.evaluate(() => {
+      localStorage.setItem('tag-script-1', 'long_hair');
+      window.useScript(1);
+    });
+    await settle(page);
+    await page.evaluate(() => window.useScript(2));
+    await settle(page);
+    assert.equal(asked.filter(
+        text => text.includes('only=name,post_count,category')).length, 1);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    await close();
+  });
+
   test('quick edit asks about what it added; other changes ask nothing',
       async () => {
         const server = listServer({tags: {smlie: 1}});
