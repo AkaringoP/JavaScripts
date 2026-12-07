@@ -4028,6 +4028,7 @@ describe('post lists', {skip: SKIP}, () => {
     await useListMode(page, 'tag-script');
     await page.evaluate(() => {
       localStorage.setItem('tag-script-1', 'tatara_kogasa');
+      localStorage.setItem('tag-script-2', 'tatara_kogasa umbrella');
       [1, 2].forEach(id => window.useScript(id));
     });
     await page.waitForSelector('.mtf-chip');
@@ -4041,6 +4042,9 @@ describe('post lists', {skip: SKIP}, () => {
         await page.textContent('.mtf-note'),
         'Not fixed on 1 of 2 posts. Danbooru refused the edit (403).');
     assert.equal(await stored(page, 'tag-script-1'), 'kogal');
+    // A script kept for later may hold the tag on purpose.
+    assert.equal(
+        await stored(page, 'tag-script-2'), 'tatara_kogasa umbrella');
     // Retry sends the edit that failed only.
     await page.click('.mtf-card button:text-is("Retry")');
     await page.waitForSelector('.mtf-toasts', {state: 'detached'});

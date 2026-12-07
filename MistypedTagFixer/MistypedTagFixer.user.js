@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.14.0
+// @version      0.14.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -3353,32 +3353,50 @@
 
   /**
    * @param {?Storage} storage
+   * @return {string} The key of the tag script in use.
+   */
+  function tagScriptKey(storage) {
+    try {
+      return `tag-script-${storage?.getItem(TAG_SCRIPT_ID_KEY) ?? '1'}`;
+    } catch (error) {
+      return 'tag-script-1';
+    }
+  }
+
+  /**
+   * @param {?Storage} storage
    * @return {string} The tag script in use: what a click in tag script
    *     mode sends.
    */
   function readTagScript(storage) {
     try {
-      const id = storage?.getItem(TAG_SCRIPT_ID_KEY) ?? '1';
-      return storage?.getItem(`tag-script-${id}`) ?? '';
+      return storage?.getItem(tagScriptKey(storage)) ?? '';
     } catch (error) {
       return '';
     }
   }
 
   /**
-   * Rewrites the stored tag scripts, and the field when it shows one.
+   * Rewrites the stored tag scripts, and the field, which shows the one
+   * in use.
    *
    * @param {function(string): {text: string, used: !Array<string>}}
    *     rewrite replaceTypos with the pairs to apply.
-   * @param {boolean} evenTyping Whether the field changes while it has
-   *     the focus too (its own blur corrects it otherwise).
+   * @param {boolean} inUseOnly Whether only the tag script in use
+   *     changes, not those kept for later; the field then changes while
+   *     it has the focus too (its own blur corrects it otherwise).
    * @return {!Array<string>} The pairs' first tags that were found.
    */
-  function rewriteTagScripts(rewrite, evenTyping) {
+  function rewriteTagScripts(rewrite, inUseOnly) {
     const storage = storageOf('localStorage');
     const used = new Set();
     try {
-      for (const key of storage ? tagScriptKeys(storage) : []) {
+      const keys = !storage ? [] :
+        inUseOnly ? [tagScriptKey(storage)] : tagScriptKeys(storage);
+      for (const key of keys) {
+        if (storage.getItem(key) === null) {
+          continue;
+        }
         const old = storage.getItem(key) ?? '';
         const {text, used: found} = rewrite(old);
         if (text !== old) {
@@ -3387,7 +3405,7 @@
         }
       }
       const field = document.querySelector(TAG_SCRIPT_SELECTOR);
-      if (field && (evenTyping || field !== document.activeElement)) {
+      if (field && (inUseOnly || field !== document.activeElement)) {
         const {text, used: found} = rewrite(field.value);
         if (text !== field.value) {
           field.value = text;
@@ -3458,7 +3476,10 @@
   }
 
   /**
-   * From a card: puts one tag in place of another in the tag scripts.
+   * From a card: puts one tag in place of another in the tag script in
+   * use. The scripts kept for later stay: a watched or picked tag is a
+   * real tag, which another script may hold on purpose (a typo pair
+   * corrects them all, correctTagScripts).
    *
    * @param {string} wrong
    * @param {string} right
