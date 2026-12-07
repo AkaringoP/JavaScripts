@@ -2268,6 +2268,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   const KOG_PICK = {
     typed: 'kog',
     chosen: 'tatara_kogasa',
+    meant: '',
     others: [
       'kogal', 'koga_mitsuki', 'kogitsunemaru', 'koganei_niko',
       'kogure_ruka', 'koga_koharu', 'kogami_akira', 'kogatarou',
@@ -2402,7 +2403,10 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.equal(await typeAndTab(page, 'Kogal'), 'tatara_kogasa ');
     assert.deepEqual(
         await notedPicks(page),
-        [{typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']}]);
+        [{
+          typed: 'kogal', chosen: 'tatara_kogasa', meant: '',
+          others: ['kogal'],
+        }]);
     await close();
   });
 
@@ -2416,8 +2420,34 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(await notedPicks(page), [{
       typed: 'ichin',
       chosen: 'asuna_(blue_archive)',
+      meant: '',
       others: ['ichinose_shiki', 'ichinose_uruha'],
     }]);
+    await close();
+  });
+
+  test('a kept pick for the text has another tag noted', async () => {
+    const {page, close} = await open('/posts/123', {
+      dict: {...NO_LISTS, picks: {'kotone shiomi_kotone': 1}},
+    });
+    await addMenu(page, ['fujita_kotone', 'shiomi_kotone', 'kotone_a']);
+    assert.equal(await typeAndTab(page, 'kotone'), 'fujita_kotone ');
+    assert.deepEqual(await notedPicks(page), [{
+      typed: 'kotone',
+      chosen: 'fujita_kotone',
+      meant: 'shiomi_kotone',
+      others: ['shiomi_kotone', 'kotone_a'],
+    }]);
+    await close();
+  });
+
+  test('the kept tag, by a longer text, is not noted', async () => {
+    const {page, close} = await open('/posts/123', {
+      dict: {...NO_LISTS, picks: {'kog tatara_kogasa': 1}},
+    });
+    await addMenu(page, KOG_MENU);
+    assert.equal(await typeAndTab(page, 'kogas'), 'tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), []);
     await close();
   });
 
@@ -2728,14 +2758,21 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.waitForTimeout(100);
         assert.deepEqual(await cardTexts(page), []);
         assert.deepEqual(asked, []);
-        // Other text for the same tag is another pick.
+        // A longer text is not asked about either; a shorter one is.
         await reload({
           kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
           explicit: [], picks: [{...KOG_PICK, typed: 'koga'}],
           at: Date.now(),
         });
+        await page.waitForTimeout(100);
+        assert.deepEqual(await cardTexts(page), []);
+        await reload({
+          kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+          explicit: [], picks: [{...KOG_PICK, typed: 'ko'}],
+          at: Date.now(),
+        });
         await page.waitForSelector('.mtf-card');
-        assert.match((await cardTexts(page))[0], /you typed koga×/);
+        assert.match((await cardTexts(page))[0], /you typed ko×/);
         await close();
       });
 

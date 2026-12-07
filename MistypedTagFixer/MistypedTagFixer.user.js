@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.10.3
+// @version      0.11.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -687,6 +687,9 @@ dialog.mtf-dialog::backdrop {
 
   /** @const {!RegExp} */
   const WHITESPACE = /\s/;
+
+  /** A character between two words of a tag (Tag::WORD_DELIMITERS). */
+  const WORD_DELIMITER = /[ _+:;!./()-]/;
 
   // --- STYLE INJECTION ---
 
@@ -1461,7 +1464,8 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * Remembers that an autocomplete pick was meant.
+   * Remembers that an autocomplete pick was meant: the text puts in
+   * that tag, and in place of any other kept for the same text.
    *
    * @param {!Dict} dict
    * @param {string} typed
@@ -1476,6 +1480,13 @@ dialog.mtf-dialog::backdrop {
     }
     if (!hasRoomFor(dict.picks, key)) {
       return 'full';
+    }
+    // One tag a text puts in: a pick kept for another before (the
+    // menu's order changed) goes.
+    for (const other of Object.keys(dict.picks)) {
+      if (other !== key && readPickKey(other)?.typed === typed) {
+        removePick(dict, other, now);
+      }
     }
     dict.picks[key] = now;
     delete dict.removed.picks[key];
@@ -1757,12 +1768,21 @@ dialog.mtf-dialog::backdrop {
   /**
    * A tag the autocomplete put into the tag box when Tab was pressed
    * with no item of its menu pointed at, in place of text the tag does
-   * not start with.
+   * not start with, or in place of the tag a kept pick says the text
+   * puts in.
    *   - `typed`: the text it replaced.
    *   - `chosen`: the tag, the menu's first item.
-   *   - `others`: the menu's other tags that do start with that text.
+   *   - `meant`: the tag a kept pick says the text puts in ('' when
+   *     none does).
+   *   - `others`: the menu's other tags that start with that text or
+   *     have it as a word (menuMatches).
    *
-   * @typedef {{typed: string, chosen: string, others: !Array<string>}}
+   * @typedef {{
+   *   typed: string,
+   *   chosen: string,
+   *   meant: string,
+   *   others: !Array<string>,
+   * }}
    */
   let Pick;
 
@@ -1782,6 +1802,52 @@ dialog.mtf-dialog::backdrop {
   let MenuItem;
 
   /**
+   * @param {string} name A tag.
+   * @param {string} text Typed text.
+   * @return {boolean} Whether the tag is one the text may have been
+   *     meant for: it starts with the text, or has the text as a word
+   *     of its own (`shiomi_kotone` for `kotone`), split as
+   *     Tag.split_words splits a tag (tag.rb at 3315bd4).
+   */
+  function menuMatches(name, text) {
+    if (name.startsWith(text)) {
+      return true;
+    }
+    for (let at = name.indexOf(text, 1); at > 0;
+      at = name.indexOf(text, at + 1)) {
+      const end = at + text.length;
+      if (WORD_DELIMITER.test(name[at - 1]) &&
+          (end === name.length || WORD_DELIMITER.test(name[end]))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * @param {!Object<string, number>} picks The kept picks (Dict.picks).
+   * @param {string} typed
+   * @return {?{typed: string, chosen: string}} The kept pick whose text
+   *     the typed text starts with: the longest such text, of two the
+   *     one kept last. A pick kept for `kog` speaks for `kogas` too, as
+   *     a longer text only narrows the menu.
+   */
+  function keptPickFor(picks, typed) {
+    let best = null;
+    let bestAt = 0;
+    for (const [key, at] of Object.entries(picks)) {
+      const pick = readPickKey(key);
+      if (pick && typed.startsWith(pick.typed) &&
+          (!best || pick.typed.length > best.typed.length ||
+              pick.typed.length === best.typed.length && at > bestAt)) {
+        best = pick;
+        bestAt = at;
+      }
+    }
+    return best;
+  }
+
+  /**
    * What taking the first item of the menu for a typed text is worth
    * noting as. Completing the start of a tag is what the menu is for;
    * a tag that does not start with the text (it matched another of its
@@ -1790,27 +1856,39 @@ dialog.mtf-dialog::backdrop {
    * `ichin` lists `ichinose_asuna → asuna_(blue_archive)` first, by its
    * posts, above `ichinose_shiki` (AutocompleteService#tag_word_matches
    * at 3315bd4), and the tag put in shows nothing of what was typed.
+   * A kept pick for the text says what it puts in: that tag is not
+   * asked about, and any other is, as the menu's order changes with
+   * the tags' posts (`kotone` put in shiomi_kotone until fujita_kotone
+   * had more).
    *
    * @param {string} typed The text at the caret, in lower case.
    * @param {!Array<!MenuItem>} items The menu's items, in its order.
-   * @return {?Pick} Null when the first item is no tag, starts with the
-   *     text, was found by exactly that text (an alias or a
+   * @param {!Object<string, number>=} picks The kept picks.
+   * @return {?Pick} Null when the first item is no tag, is the tag a
+   *     kept pick says the text puts in, or with no such pick: starts
+   *     with the text, was found by exactly that text (an alias or a
    *     misspelling), or nothing else could have been meant: no other
-   *     item starts with the text, which is no tag's name itself.
+   *     item matches the text, which is no tag's name itself.
    */
-  function blindPick(typed, items) {
+  function blindPick(typed, items, picks = {}) {
     const isTag = item => item.type.startsWith('tag') && isTagName(item.value);
     const first = items[0];
-    if (!first || !isTypedText(typed) || !isTag(first) ||
-        first.value.startsWith(typed) || first.antecedent === typed) {
+    if (!first || !isTypedText(typed) || !isTag(first)) {
+      return null;
+    }
+    const kept = keptPickFor(picks, typed);
+    const meant = kept ? kept.chosen : '';
+    if (meant === first.value || !meant &&
+        (first.value.startsWith(typed) || first.antecedent === typed)) {
       return null;
     }
     const others = items.filter(
         item => isTag(item) && !item.deprecated &&
-            item.value !== first.value && item.value.startsWith(typed));
-    return others.length === 0 && !isTagName(typed) ? null : {
+            item.value !== first.value && menuMatches(item.value, typed));
+    return !meant && others.length === 0 && !isTagName(typed) ? null : {
       typed,
       chosen: first.value,
+      meant,
       others: [...new Set(others.map(item => item.value))]
           .slice(0, MAX_PICK_OTHERS),
     };
@@ -1831,6 +1909,7 @@ dialog.mtf-dialog::backdrop {
         picks.push({
           typed: pick.typed,
           chosen: pick.chosen,
+          meant: isTagName(pick.meant) ? pick.meant : '',
           others: pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS),
         });
       }
@@ -2023,7 +2102,8 @@ dialog.mtf-dialog::backdrop {
       if (!menu || menu.querySelector(MENU_ACTIVE_SELECTOR)) {
         return;
       }
-      const pick = blindPick(wordAtCaret(box), readMenu(menu));
+      const pick = blindPick(wordAtCaret(box), readMenu(menu),
+          loadDict(storageOf('localStorage')).picks);
       if (!pick) {
         return;
       }
@@ -2261,12 +2341,13 @@ dialog.mtf-dialog::backdrop {
    * @param {!Array<!Pick>} picks
    * @param {!Dict} dict
    * @return {!Array<!Pick>} The picks still to be asked about: neither
-   *     kept before nor of an ignored tag.
+   *     of an ignored tag nor the tag a kept pick says their text puts
+   *     in (keptPickFor).
    */
   function openPicks(picks, dict) {
     return picks.filter(
         pick => !Object.hasOwn(dict.ignored, pick.chosen) &&
-            !Object.hasOwn(dict.picks, pickKey(pick.typed, pick.chosen)));
+            keptPickFor(dict.picks, pick.typed)?.chosen !== pick.chosen);
   }
 
   /**
@@ -2318,10 +2399,11 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * Picks the added tags to ask about because of how the autocomplete
-   * put them in. The tags that may have been meant: the typed text
-   * itself when it is a large tag, then the menu's other tags that
-   * start with it. Those on the post already are left out (both were
-   * meant), and with none left there is nothing to ask.
+   * put them in. The tags that may have been meant: the tag a kept pick
+   * says the text puts in, the typed text itself when it is a large
+   * tag, then the menu's other tags that match it. Those on the post
+   * already are left out (both were meant), and with none left there
+   * is nothing to ask.
    *
    * @param {!Array<string>} added
    * @param {!Array<string>} postTags All the post's tags.
@@ -2338,6 +2420,7 @@ dialog.mtf-dialog::backdrop {
     for (const pick of openPicks(picks, dict)) {
       const {typed, chosen} = pick;
       const candidates = [
+        ...(pick.meant ? [pick.meant] : []),
         ...(largeTags.has(typed) ? [typed] : []),
         ...pick.others,
       ].filter((name, index, all) => name !== chosen && !onPost.has(name) &&
@@ -4194,8 +4277,8 @@ dialog.mtf-dialog::backdrop {
 
     const pickSection = makeSection(
         'Kept picks',
-        'Typing the first and taking the second from the autocomplete ' +
-            'is not asked about.',
+        'Text that starts with the first is meant to take the second ' +
+            'from the autocomplete. Another tag it takes is asked about.',
         dict => Object.keys(dict.picks).map(key => {
           const {typed, chosen} = readPickKey(key);
           return {name: key, content: pairContent(typed, chosen)};
@@ -5509,6 +5592,8 @@ dialog.mtf-dialog::backdrop {
       addedTags,
       addWatch,
       blindPick,
+      keptPickFor,
+      menuMatches,
       callApi,
       checkedTag,
       createSyncGist,

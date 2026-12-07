@@ -1145,6 +1145,7 @@ describe('autocomplete picks', () => {
   const KOG_PICK = {
     typed: 'kog',
     chosen: 'tatara_kogasa',
+    meant: '',
     others: [
       'kogal', 'koga_mitsuki', 'kogitsunemaru', 'koganei_niko',
       'kogure_ruka', 'koga_koharu', 'kogami_akira', 'kogatarou',
@@ -1158,12 +1159,14 @@ describe('autocomplete picks', () => {
   test('blindPick notes a whole tag that an older menu replaced', () => {
     // The menu is still the one for `kog`.
     assert.deepEqual(
-        mtf.blindPick('kogal', KOG_MENU),
-        {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']});
+        mtf.blindPick('kogal', KOG_MENU), {
+          typed: 'kogal', chosen: 'tatara_kogasa', meant: '',
+          others: ['kogal'],
+        });
     // The typed tag is not in the menu at all: it is looked up later.
     assert.deepEqual(
         mtf.blindPick('shirt', [item('tatara_kogasa'), item('kogal')]),
-        {typed: 'shirt', chosen: 'tatara_kogasa', others: []});
+        {typed: 'shirt', chosen: 'tatara_kogasa', meant: '', others: []});
   });
 
   test('blindPick leaves a completed start alone', () => {
@@ -1191,6 +1194,7 @@ describe('autocomplete picks', () => {
     assert.deepEqual(mtf.blindPick('ichin', ICHIN_MENU), {
       typed: 'ichin',
       chosen: 'asuna_(blue_archive)',
+      meant: '',
       others: [
         'ichinose_shiki', 'ichinose_uruha', 'ichinose_kotomi',
         'ichinomiya_(blantte)', 'ichinose_minori', 'ichininmae_no_lady',
@@ -1206,7 +1210,10 @@ describe('autocomplete picks', () => {
           item('serafuku'),
           item('cum', {antecedent: 'semen'}),
         ]),
-        {typed: 'se', chosen: 'school_uniform', others: ['sex', 'serafuku']});
+        {
+          typed: 'se', chosen: 'school_uniform', meant: '',
+          others: ['sex', 'serafuku'],
+        });
   });
 
   test('blindPick takes an alias or a misspelling typed in full', () => {
@@ -1272,7 +1279,7 @@ describe('autocomplete picks', () => {
           isUpload: true, postId: null, oldTagString: null,
           text: 'long_hair', picks,
         }, 9).picks,
-        [{typed: 'ha', chosen: 'long_hair', others: ['hat']}]);
+        [{typed: 'ha', chosen: 'long_hair', meant: '', others: ['hat']}]);
   });
 
   test('sanitizePending keeps only picks of the right shape', () => {
@@ -1295,7 +1302,7 @@ describe('autocomplete picks', () => {
     assert.equal(pending.picks.length, 20);
     assert.deepEqual(
         pending.picks[0],
-        {typed: 'kog', chosen: 'tatara_kogasa', others: ['kogal']});
+        {typed: 'kog', chosen: 'tatara_kogasa', meant: '', others: ['kogal']});
     assert.deepEqual(
         mtf.sanitizePending({kind: 'upload', at: 1, picks: 'x'}).picks, []);
   });
@@ -1323,9 +1330,129 @@ describe('autocomplete picks', () => {
     mtf.keepPick(dict, 'kog', 'tatara_kogasa', 1);
     mtf.ignoreTag(dict, 'long_hair', 1);
     assert.deepEqual(mtf.openPicks([KOG_PICK, other], dict), []);
-    // Another text for the same tag is another pick.
-    const again = {...KOG_PICK, typed: 'koga'};
-    assert.deepEqual(mtf.openPicks([again], dict), [again]);
+    // A longer text only narrows the menu: the kept pick speaks for
+    // it. A shorter one may have meant another tag.
+    const longer = {...KOG_PICK, typed: 'kogas'};
+    const shorter = {...KOG_PICK, typed: 'ko'};
+    assert.deepEqual(mtf.openPicks([longer, shorter], dict), [shorter]);
+    // A pick kept for a longer text speaks for that text.
+    mtf.keepPick(dict, 'kogas', 'kogasa-san\'s_father', 2);
+    assert.deepEqual(mtf.openPicks([longer], dict), [longer]);
+  });
+
+  test('menuMatches: the start of a tag or a word of its own', () => {
+    for (const name of [
+      'kotone_(blue_archive)', 'shiomi_kotone', 'tsunose_kotone',
+      'a_kotone_(x)', 'kotonex_kotone',
+    ]) {
+      assert.equal(mtf.menuMatches(name, 'kotone'), true, name);
+    }
+    for (const name of ['kotonoha_akane', 'akotone', 'shiomi_kotonex']) {
+      assert.equal(mtf.menuMatches(name, 'kotone'), false, name);
+    }
+    assert.equal(mtf.menuMatches('tsukioka_kogane', 'kog'), false);
+    assert.equal(mtf.menuMatches('kogal', 'kog'), true);
+  });
+
+  // What the site listed for `kotone` on 2026-12-07: fujita_kotone had
+  // just come above shiomi_kotone.
+  const KOTONE_MENU = [
+    item('fujita_kotone'),
+    item('shiomi_kotone'),
+    item('lyra_(pokemon)', {antecedent: 'kotone_(pokemon)'}),
+    item('kotone_(blue_archive)'),
+    item('tsunose_kotone'),
+    item('kotone_(kotone11152)'),
+    item('tenjin_kotone'),
+    item('kotone_a'),
+  ];
+
+  test('blindPick offers the tags that have the text as a word', () => {
+    assert.deepEqual(mtf.blindPick('kotone', KOTONE_MENU), {
+      typed: 'kotone',
+      chosen: 'fujita_kotone',
+      meant: '',
+      others: [
+        'shiomi_kotone', 'kotone_(blue_archive)', 'tsunose_kotone',
+        'kotone_(kotone11152)', 'tenjin_kotone', 'kotone_a',
+      ],
+    });
+  });
+
+  test('keptPickFor takes the longest kept text, then the latest', () => {
+    const picks = {
+      'ko kimono': 1,
+      'kot shiomi_kotone': 2,
+      'kot fujita_kotone': 3,
+      'kotone_b shiomi_kotone': 4,
+      'bad': 5,
+    };
+    assert.deepEqual(
+        plain(mtf.keptPickFor(picks, 'kotone')),
+        {typed: 'kot', chosen: 'fujita_kotone'});
+    assert.deepEqual(
+        plain(mtf.keptPickFor(picks, 'ko')), {typed: 'ko', chosen: 'kimono'});
+    assert.equal(mtf.keptPickFor(picks, 'k'), null);
+    assert.equal(mtf.keptPickFor({}, 'kotone'), null);
+  });
+
+  test('blindPick follows a kept pick for the text', () => {
+    // shiomi_kotone was kept for `kotone` while it came first.
+    const picks = {'kotone shiomi_kotone': 1};
+    assert.deepEqual(mtf.blindPick('kotone', KOTONE_MENU, picks), {
+      typed: 'kotone',
+      chosen: 'fujita_kotone',
+      meant: 'shiomi_kotone',
+      others: [
+        'shiomi_kotone', 'kotone_(blue_archive)', 'tsunose_kotone',
+        'kotone_(kotone11152)', 'tenjin_kotone', 'kotone_a',
+      ],
+    });
+    // The kept tag is put in, by this text or a longer one.
+    assert.equal(
+        mtf.blindPick('kotone', [item('shiomi_kotone')], picks), null);
+    assert.equal(
+        mtf.blindPick('kogas', KOG_MENU, {'kog tatara_kogasa': 1}), null);
+    // Another tag that starts with the text is asked about too.
+    assert.deepEqual(
+        mtf.blindPick('kog', [item('kogal'), item('tatara_kogasa')],
+            {'kog tatara_kogasa': 1}),
+        {typed: 'kog', chosen: 'kogal', meant: 'tatara_kogasa', others: []});
+    // What is no tag is not.
+    assert.equal(
+        mtf.blindPick('kog', [item('kogal', {type: 'user'})],
+            {'kog tatara_kogasa': 1}),
+        null);
+  });
+
+  test('keepPick takes the place of the text\'s other pick', () => {
+    const dict = mtf.emptyDict();
+    mtf.keepPick(dict, 'kotone', 'shiomi_kotone', 1);
+    mtf.keepPick(dict, 'koto', 'shiomi_kotone', 1);
+    mtf.keepPick(dict, 'kotone', 'fujita_kotone', 2);
+    assert.deepEqual(
+        plain(dict.picks),
+        {'koto shiomi_kotone': 1, 'kotone fujita_kotone': 2});
+    assert.deepEqual(
+        plain(dict.removed.picks), {'kotone shiomi_kotone': 2});
+  });
+
+  test('findPicked offers the kept tag first', () => {
+    const pick = {
+      typed: 'kotone', chosen: 'fujita_kotone', meant: 'shiomi_kotone',
+      others: ['shiomi_kotone', 'kotone_(blue_archive)', 'tsunose_kotone'],
+    };
+    assert.deepEqual(
+        plain(mtf.findPicked(
+            ['fujita_kotone'], ['fujita_kotone'], [pick], mtf.emptyDict(),
+            new Set(['kotone']))),
+        [{
+          tag: 'fujita_kotone',
+          typed: 'kotone',
+          candidates: [
+            'shiomi_kotone', 'kotone', 'kotone_(blue_archive)',
+          ],
+        }]);
   });
 
   test('typedToCheck names the texts that may be tags not in the menu', () => {
