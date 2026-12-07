@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.6
+// @version      0.13.7
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -578,6 +578,14 @@
   width: 100%;
 }
 
+/* Safari on iOS zooms in on a focused input whose text is under 16px:
+   ours are never smaller, wherever they are. */
+.mtf-card input.mtf-input,
+.mtf-page .mtf-add input,
+.mtf-page input.mtf-filter {
+  font-size: max(16px, 1em);
+}
+
 .mtf-name {
   overflow-wrap: anywhere;
 }
@@ -1038,19 +1046,6 @@
     content: '';
     position: absolute;
     inset: -6px 0;
-  }
-
-  /* Smaller text makes a phone's browser zoom in on a focused input
-     (Safari on iOS; Chrome and Firefox on Android do not). A list's
-     add row takes Danbooru's 14px, as the text round it asks. */
-  .mtf-card input.mtf-input,
-  .mtf-page .mtf-add input,
-  .mtf-page input.mtf-filter {
-    font-size: 16px;
-  }
-
-  .mtf-page .mtf-add-pair input {
-    font-size: var(--text-md);
   }
 }
 `;
