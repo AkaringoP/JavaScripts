@@ -1944,12 +1944,25 @@ describe('sync', {skip: SKIP}, () => {
     await page.keyboard.press('Enter');
     await page.waitForSelector('.mtf-code:not(:empty)');
     assert.equal(await page.textContent('.mtf-code'), USER_CODE);
+    // The code is copied as it shows, and a message says so.
+    await page.waitForSelector('.mtf-dialog .mtf-dialog-toast');
+    assert.deepEqual(await page.evaluate(() => window.__copied), [USER_CODE]);
+    assert.equal(await page.textContent('.mtf-dialog-toast'),
+        'Copied the code. Paste it on GitHub.');
+    assert.equal(await page.getAttribute('.mtf-dialog-toast', 'role'),
+        'status');
     assert.equal(await page.evaluate(() => document.activeElement.textContent),
         'Open GitHub');
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.__opened),
         ['https://github.com/login/device']);
-    assert.deepEqual(await page.evaluate(() => window.__copied), [USER_CODE]);
+    await syncSection(page).locator('button', {hasText: 'Copy code'})
+        .click();
+    assert.deepEqual(await page.evaluate(() => window.__copied),
+        [USER_CODE, USER_CODE]);
+    assert.equal(await page.locator('.mtf-dialog-toast').count(), 1);
+    await page.waitForSelector('.mtf-dialog-toast', {state: 'detached',
+      timeout: 5000});
     // GitHub is asked again after 5 s; the token comes then.
     await page.waitForFunction(() => document.querySelector(
         '.mtf-dialog .mtf-section:last-child').textContent
@@ -1977,16 +1990,14 @@ describe('sync', {skip: SKIP}, () => {
             {hasText: 'Turn on sync…'}).click();
         assert.equal(await syncText(page),
             'SyncKeeps your lists the same in every browser you use, ' +
-            'through your own GitHub account (a free one will do).' +
-            'A secret Gist is made in your GitHub account to hold your ' +
-            'lists. A Gist is a small file GitHub keeps for you.' +
-            'Only you can change or delete it. A secret Gist opens for ' +
-            'anyone who has its link: never share that link.' +
-            'Your lists leave this browser only for that Gist, and only ' +
-            'while sync is on.' +
-            'Each browser connects once, the same way; it finds the lists ' +
-            'your other browsers synced.' +
+            'through a secret Gist in your own GitHub account. ' +
+            'How sync works' +
             'Connect with GitHubUse a token insteadCancel');
+        assert.deepEqual(await syncSection(page).locator('a').evaluate(
+            link => [link.href, link.target, link.rel]),
+        ['https://github.com/AkaringoP/JavaScripts/blob/main/' +
+            'MistypedTagFixer/README.md#sync-through-github', '_blank',
+        'noopener noreferrer']);
         await syncSection(page).locator('button', {hasText: 'Cancel'})
             .click();
         assert.ok(await syncSection(page).locator('button',
@@ -2025,12 +2036,31 @@ describe('sync', {skip: SKIP}, () => {
         await syncSection(page).locator('button',
             {hasText: 'Connect again…'}).click();
         assert.equal(await syncText(page),
-            'SyncConnect GitHub again to keep syncing: the token sync uses ' +
-            'was revoked or cannot use your Gists. Your Gist and your ' +
-            'lists stay as they are.' +
+            'SyncThe token sync uses was revoked or cannot use your ' +
+            'Gists: connect GitHub again. Your Gist and your lists stay ' +
+            'as they are. How sync works' +
             'Connect with GitHubUse a token insteadCancel');
         await close();
       });
+
+  test('a code that could not be copied is to be typed in', async () => {
+    const github = new FakeGitHub();
+    const {page, close} = await openList(github);
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => {
+        throw new Error('NotAllowedError');
+      };
+    });
+    await syncSection(page).locator('button',
+        {hasText: 'Turn on sync…'}).click();
+    await syncSection(page).locator('button',
+        {hasText: 'Connect with GitHub'}).click();
+    await page.waitForSelector('.mtf-dialog .mtf-dialog-toast');
+    assert.equal(await page.textContent('.mtf-dialog-toast'),
+        'Could not copy the code: type it in on GitHub.');
+    assert.equal(await page.textContent('.mtf-code'), USER_CODE);
+    await close();
+  });
 
   test('a pasted token is taken only when it is one', async () => {
     const github = new FakeGitHub();

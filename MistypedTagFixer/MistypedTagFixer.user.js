@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.10.1
+// @version      0.10.2
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -231,6 +231,13 @@
    *     for Sync now or connecting again.
    */
   const SYNC_USER_ERRORS = ['auth', 'permission', 'version', 'format'];
+
+  /** @const {string} The README's part on sync: how it works, in full. */
+  const SYNC_HELP = 'https://github.com/AkaringoP/JavaScripts/blob/main/' +
+      'MistypedTagFixer/README.md#sync-through-github';
+
+  /** @const {number} A message over the typo list window lasts this long. */
+  const DIALOG_TOAST_MS = 3000;
 
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
@@ -584,14 +591,21 @@ dialog.mtf-dialog::backdrop {
   margin: 0.5rem 0;
 }
 
-.mtf-dialog .mtf-points {
-  margin: 0.25rem 0;
-  padding-left: 1.25rem;
-  list-style: disc;
-}
-
-.mtf-dialog .mtf-points li {
-  margin: 0.25rem 0;
+.mtf-dialog-toast {
+  position: fixed;
+  right: 0;
+  bottom: 1.5rem;
+  left: 0;
+  box-sizing: border-box;
+  width: fit-content;
+  max-width: calc(100vw - 2rem);
+  margin: 0 auto;
+  border-radius: 0.25rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--text-color);
+  color: var(--body-background-color);
+  box-shadow: var(--shadow-lg);
+  pointer-events: none;
 }
 
 /* The rules above give these boxes a display of their own. */
@@ -3554,10 +3568,11 @@ dialog.mtf-dialog::backdrop {
    *
    * @param {function(): boolean} isOpen Whether the window is still open.
    * @param {function()} onListChanged A sync changed the lists here.
+   * @param {function(string)} toast Shows a short message over the window.
    * @return {{section: !HTMLElement, dispose: function()}} `dispose`
    *     stops following sync (the window closed).
    */
-  function makeSyncSection(isOpen, onListChanged) {
+  function makeSyncSection(isOpen, onListChanged, toast) {
     const storage = () => storageOf('localStorage');
     const content = makeElement('div');
     const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
@@ -3728,29 +3743,16 @@ dialog.mtf-dialog::backdrop {
       attempt++;
       step = 'connect';
       say('');
-      const point = (text) => makeElement('li', {'text': text});
-      const intro = again ? [
-        makeElement('p', {'text': 'Connect GitHub again to keep ' +
-          'syncing: the token sync uses was revoked or cannot use your ' +
-          'Gists. Your Gist and your lists stay as they are.'}),
-      ] : [
-        makeElement('p', {'text': 'Keeps your lists the same in every ' +
-          'browser you use, through your own GitHub account (a free one ' +
-          'will do).'}),
-        makeElement('ul', {'class': 'mtf-points'}, [
-          point('A secret Gist is made in your GitHub account to hold ' +
-              'your lists. A Gist is a small file GitHub keeps for you.'),
-          point('Only you can change or delete it. A secret Gist opens ' +
-              'for anyone who has its link: never share that link.'),
-          point('Your lists leave this browser only for that Gist, and ' +
-              'only while sync is on.'),
-          point('Each browser connects once, the same way; it finds the ' +
-              'lists your other browsers synced.'),
-        ]),
-      ];
+      const intro = again ?
+        'The token sync uses was revoked or cannot use your Gists: ' +
+            'connect GitHub again. Your Gist and your lists stay as they ' +
+            'are. ' :
+        'Keeps your lists the same in every browser you use, through a ' +
+            'secret Gist in your own GitHub account. ';
       const withGitHub =
           makeButton('Connect with GitHub', () => showCode(), true);
-      content.replaceChildren(...intro,
+      content.replaceChildren(
+          makeElement('p', {}, [intro, link('How sync works', SYNC_HELP)]),
           makeElement('div', {'class': 'mtf-actions'}, [
             withGitHub,
             makeButton('Use a token instead', () => pasteToken()),
@@ -3829,20 +3831,23 @@ dialog.mtf-dialog::backdrop {
       }
       if (mine !== attempt || !isOpen()) return;
       code.textContent = grant.userCode;
-      const copy = () => navigator.clipboard?.writeText(grant.userCode)
-          .then(() => true, () => false) ?? Promise.resolve(false);
+      const copy = async () => {
+        try {
+          await navigator.clipboard.writeText(grant.userCode);
+          toast('Copied the code. Paste it on GitHub.');
+        } catch (error) {
+          toast('Could not copy the code: type it in on GitHub.');
+        }
+      };
       openGitHub.disabled = false;
       copyCode.disabled = false;
       openGitHub.addEventListener('click', () => {
-        // The code goes along on the clipboard; it stays shown here too.
-        copy();
         window.open(grant.page, '_blank', 'noopener,noreferrer');
       });
-      copyCode.addEventListener('click', async () => {
-        say(await copy() ? 'Copied the code.' : 'Could not copy: type it ' +
-            'in.', false);
-      });
+      copyCode.addEventListener('click', copy);
       openGitHub.focus();
+      // The code goes on the clipboard at once; it stays shown here too.
+      copy();
       say('Waiting for GitHub…', false);
       let token;
       try {
@@ -4194,8 +4199,19 @@ dialog.mtf-dialog::backdrop {
         }),
         removePick);
 
+    /** @type {number} The timer that takes the window's toast away. */
+    let toastTimer = 0;
+    const toast = text => {
+      dialog.querySelector('.mtf-dialog-toast')?.remove();
+      clearTimeout(toastTimer);
+      const shown = makeElement(
+          'div', {'class': 'mtf-dialog-toast', 'role': 'status', text});
+      // Inside the window: a modal window is drawn over anything else.
+      dialog.append(shown);
+      toastTimer = setTimeout(() => shown.remove(), DIALOG_TOAST_MS);
+    };
     const syncSection =
-        makeSyncSection(() => dictWindow === dialog, render);
+        makeSyncSection(() => dictWindow === dialog, render, toast);
     body.append(
         typoSection.section, watchSection.section, ignoredSection.section,
         pickSection.section, syncSection.section);
