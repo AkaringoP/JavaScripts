@@ -3889,9 +3889,11 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
                       Object.prototype}` :
                   args[2].className}`);
           }
-          return args[0] === 'instance' ? null : undefined;
+          return args[0] === 'instance' ? null :
+            args[0] === 'widget' ? [window.menu] : undefined;
         },
       });
+      window.menu = document.createElement('ul');
       jQuery.fn = {autocomplete: true};
       window.jQuery = jQuery;
     });
@@ -3909,6 +3911,29 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     ]);
     assert.ok((await page.evaluate(() => window.viaUnsafe))
         .includes('JSON'));
+
+    // The menu is no taller than the room under the input, so that it
+    // never lies over the input; with little room there it opens above.
+    const roomUnder = () => page.evaluate(() => {
+      const input = document.querySelector('.mtf-add-pair input');
+      const room = Math.floor(
+          window.innerHeight - input.getBoundingClientRect().bottom - 8);
+      return [window.menu.style.maxHeight, `${room}px`];
+    });
+    const [max, room] = await roomUnder();
+    assert.equal(max, room);
+    await page.evaluate(() => {
+      const input = document.querySelector('.mtf-add-pair input');
+      document.body.style.paddingTop = `${window.innerHeight -
+          input.getBoundingClientRect().bottom - 60}px`;
+      window.attached.length = 0;
+    });
+    await page.keyboard.type('k');
+    const [maxAbove, roomBelow] = await roomUnder();
+    assert.equal(roomBelow, '52px');
+    assert.ok(parseInt(maxAbove, 10) > 160, maxAbove);
+    assert.deepEqual(await page.evaluate(() => window.attached.slice(-1)),
+        ['position left bottom|true']);
     assert.deepEqual(problems, []);
     await close();
   });

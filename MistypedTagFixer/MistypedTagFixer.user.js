@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.14.3
+// @version      0.14.4
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -317,6 +317,16 @@
    */
   const LIST_BATCH_MS = 1500;
 
+  /**
+   * @const {number} The least room, in pixels, an autocomplete menu
+   * opens into on its own side of the input; with less, it opens on the
+   * side with more.
+   */
+  const MENU_MIN_PX = 160;
+
+  /** @const {number} The room left between a menu and the window's edge. */
+  const MENU_GAP_PX = 8;
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -505,6 +515,14 @@
 
 .mtf-menu-layer > * {
   pointer-events: auto;
+}
+
+/* A menu taller than the room by its input scrolls (fitMenu). */
+.mtf-menu-layer > ul.ui-autocomplete,
+.mtf-page ul.ui-autocomplete {
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .mtf-card {
@@ -4502,17 +4520,57 @@
         return;
       }
       new Autocomplete(input, 'tag');
-      // Made by the page's own JSON, so the page can read it where the
-      // script runs apart from it (Firefox lets a page read no object
-      // of a userscript's).
-      const position = page.JSON.parse(JSON.stringify(upwards ?
-        {my: 'left bottom', at: 'left top', collision: 'flipfit'} :
-        {my: 'left top', at: 'left bottom', collision: 'flipfit'}));
       jQuery(input).autocomplete('option', 'appendTo', layer);
-      jQuery(input).autocomplete('option', 'position', position);
+      fitMenu(input, upwards);
+      // Before each search: the menu is placed when its items come.
+      const fit = () => {
+        try {
+          fitMenu(input, upwards);
+        } catch (error) {
+          // The autocomplete was taken off (detachAutocomplete).
+        }
+      };
+      input.addEventListener('input', fit);
+      input.addEventListener('keydown', fit);
     } catch (error) {
       console.warn('[MTF] no autocomplete for the input:', error);
     }
+  }
+
+  /**
+   * Keeps an input's autocomplete menu beside the input: the menu is as
+   * tall as the room the window has on its side at most, and scrolls
+   * past that. jQuery UI would otherwise move a menu that does not fit
+   * over the input (collision `fit`). With little room on its own side
+   * the menu opens on the other when that has more.
+   *
+   * @param {!HTMLInputElement} input One with an autocomplete.
+   * @param {boolean} upwards Whether the menu opens above by choice.
+   */
+  function fitMenu(input, upwards) {
+    const page = pageWindow();
+    const rect = input.getBoundingClientRect();
+    // What is in sight: less than the window with a phone's keyboard up.
+    const view = window.visualViewport;
+    const top = view ? view.offsetTop : 0;
+    const height = view ? view.height : window.innerHeight;
+    const above = rect.top - top;
+    const below = top + height - rect.bottom;
+    const [own, other] = upwards ? [above, below] : [below, above];
+    const up = own >= MENU_MIN_PX || own >= other ? upwards : !upwards;
+    const room = Math.max((up ? above : below) - MENU_GAP_PX, 0);
+    const widget = page.jQuery(input).autocomplete('widget');
+    const menu = widget ? widget[0] : null;
+    if (menu) {
+      menu.style.maxHeight = `${Math.floor(room)}px`;
+    }
+    // Made by the page's own JSON, so the page can read it where the
+    // script runs apart from it (Firefox lets a page read no object
+    // of a userscript's).
+    const position = page.JSON.parse(JSON.stringify(up ?
+      {my: 'left bottom', at: 'left top', collision: 'fit none'} :
+      {my: 'left top', at: 'left bottom', collision: 'fit none'}));
+    page.jQuery(input).autocomplete('option', 'position', position);
   }
 
   /**
