@@ -1,13 +1,15 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.5
+// @version      0.13.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
 // @match        *://danbooru.donmai.us/posts*
 // @match        *://danbooru.donmai.us/uploads/*
 // @match        *://danbooru.donmai.us/upload_media_assets/*
+// @match        *://danbooru.donmai.us/typo_list*
+// @match        *://danbooru.donmai.us/static/site_map*
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/MistypedTagFixer/MistypedTagFixer.user.js
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/MistypedTagFixer/MistypedTagFixer.user.js
@@ -18,6 +20,7 @@
 // @connect      github.com
 // @connect      api.github.com
 // @connect      gist.githubusercontent.com
+// @run-at       document-start
 // @sandbox      JavaScript
 // ==/UserScript==
 
@@ -92,6 +95,31 @@
    * in this tab, so it opens folded.
    */
   const FOLDED_KEY = 'mtf:folded';
+
+  /**
+   * @const {string} localStorage key: the typo list's sections folded in
+   * this browser.
+   */
+  const FOLDED_SECTIONS_KEY = 'mtf:folded-sections';
+
+  /**
+   * @const {string} The typo list's page. Danbooru has no such route, so
+   * it answers with its 404 page, which the script draws over.
+   */
+  const LIST_PATH = '/typo_list';
+
+  /** @const {string} The typo list's tab title. */
+  const LIST_TITLE = 'Typo list | Danbooru';
+
+  /** @const {string} The id of the style that hides the 404 at first. */
+  const LIST_CLOAK_ID = 'mtf-list-cloak';
+
+  /** @const {string} Hides the 404 page's content until the list shows. */
+  const LIST_CLOAK_CSS =
+      '#a-not-found:not(.mtf-ready) > * { display: none !important; }';
+
+  /** @const {string} */
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
   /** @const {string} Danbooru's notice at the top of the page. */
   const NOTICE_BOX_SELECTOR = '#notice';
@@ -257,8 +285,8 @@
   const SYNC_HELP = 'https://github.com/AkaringoP/JavaScripts/blob/main/' +
       'MistypedTagFixer/README.md#sync-through-github';
 
-  /** @const {number} A message over the typo list window lasts this long. */
-  const DIALOG_TOAST_MS = 3000;
+  /** @const {number} A message on the typo list's page lasts this long. */
+  const PAGE_TOAST_MS = 3000;
 
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
@@ -491,9 +519,9 @@
   color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
 }
 
-:is(.mtf-card, .mtf-dialog) button.mtf-close,
-:is(.mtf-card, .mtf-dialog) button.mtf-close:hover,
-:is(.mtf-card, .mtf-dialog) button.mtf-close:active,
+.mtf-card button.mtf-close,
+.mtf-card button.mtf-close:hover,
+.mtf-card button.mtf-close:active,
 .mtf-toasts-head button.mtf-head-button,
 .mtf-toasts-head button.mtf-head-button:hover,
 .mtf-toasts-head button.mtf-head-button:active {
@@ -508,7 +536,7 @@
   line-height: 1;
 }
 
-:is(.mtf-card, .mtf-dialog) button.mtf-close:hover,
+.mtf-card button.mtf-close:hover,
 .mtf-toasts-head button.mtf-head-button:hover {
   color: var(--text-color);
 }
@@ -573,59 +601,103 @@
   gap: 0.5rem;
 }
 
-dialog.mtf-dialog {
+.mtf-page {
+  max-width: 48rem;
+}
+
+.mtf-page .mtf-page-title {
+  margin: 0 0 0.75rem;
+}
+
+/* A filter in Danbooru's square box, with a magnifier in it. */
+.mtf-search {
+  position: relative;
+  max-width: 24rem;
+  margin-bottom: 1rem;
+}
+
+.mtf-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  width: 16px;
+  height: 16px;
+  translate: 0 -50%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+  pointer-events: none;
+}
+
+.mtf-page input.mtf-filter {
   box-sizing: border-box;
-  width: 40rem;
-  max-width: calc(100vw - 2rem);
-  max-height: calc(100vh - 2rem);
-  /* The autocomplete menus hang out of it; its body scrolls. */
-  overflow: visible;
-  border: 1px solid var(--default-border-color);
-  border-radius: 0.5rem;
-  padding: 0;
-  background: var(--card-background-color);
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding-left: 30px;
+}
+
+.mtf-page .mtf-section-title {
+  margin: 0 0 0.25rem;
+  font-size: 1.125rem;
+}
+
+/* A section's heading folds it: the whole line, with a chevron. */
+.mtf-page button.mtf-fold-section,
+.mtf-page button.mtf-fold-section:hover,
+.mtf-page button.mtf-fold-section:active {
+  display: flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  padding: 0.25rem 0;
+  background: none;
+  box-shadow: none;
   color: var(--text-color);
-  box-shadow: var(--shadow-lg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-dialog.mtf-dialog[open] {
+.mtf-page button.mtf-fold-section::before {
+  content: '';
+  flex: none;
+  width: 0.4em;
+  height: 0.4em;
+  margin: 0 0.4em 0 0.1em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  rotate: -45deg;
+  translate: 0 -0.1em;
+  transition: rotate 140ms;
+}
+
+.mtf-page button.mtf-fold-section[aria-expanded="true"]::before {
+  rotate: 45deg;
+}
+
+.mtf-page button.mtf-fold-section:disabled {
+  cursor: default;
+}
+
+.mtf-section-content > .mtf-muted:first-child {
+  margin-bottom: 0.375rem;
+}
+
+.mtf-setting {
   display: flex;
-  flex-direction: column;
-}
-
-dialog.mtf-dialog::backdrop {
-  background: rgb(0 0 0 / 50%);
-}
-
-.mtf-dialog-head {
-  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  border-bottom: 1px solid var(--default-border-color);
-  padding: 0.5rem 0.75rem;
-}
-
-.mtf-dialog .mtf-dialog-title {
-  flex: 1;
-  margin: 0;
-  font-size: 1.1rem;
-  font-weight: bold;
-}
-
-.mtf-dialog-body {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 0.75rem;
+  margin: 0.5rem 0 0.25rem;
 }
 
 .mtf-section + .mtf-section {
   margin-top: 1.25rem;
-}
-
-.mtf-dialog .mtf-section-title {
-  margin: 0;
-  font-size: 1rem;
-  font-weight: bold;
 }
 
 .mtf-add {
@@ -636,25 +708,25 @@ dialog.mtf-dialog::backdrop {
   margin: 0.5rem 0;
 }
 
-.mtf-dialog .mtf-add input {
+.mtf-page .mtf-add input {
   box-sizing: border-box;
   flex: 1 1 8rem;
   width: auto;
   min-width: 0;
 }
 
-.mtf-dialog.mtf-busy .mtf-add,
-.mtf-dialog.mtf-busy .mtf-actions {
+.mtf-page.mtf-busy .mtf-add,
+.mtf-page.mtf-busy .mtf-actions {
   opacity: 0.6;
 }
 
-.mtf-dialog .mtf-list {
+.mtf-page .mtf-list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
-.mtf-dialog .mtf-list li {
+.mtf-page .mtf-list li {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -677,7 +749,7 @@ dialog.mtf-dialog::backdrop {
   margin: 0.5rem 0;
 }
 
-.mtf-dialog .mtf-section p {
+.mtf-page .mtf-section p {
   margin: 0.25rem 0;
 }
 
@@ -706,7 +778,7 @@ dialog.mtf-dialog::backdrop {
   margin: 0.5rem 0;
 }
 
-.mtf-dialog-toast {
+.mtf-page-toast {
   position: fixed;
   right: 0;
   bottom: 1.5rem;
@@ -724,7 +796,7 @@ dialog.mtf-dialog::backdrop {
 }
 
 /* The rules above give these boxes a display of their own. */
-.mtf-dialog [hidden] {
+.mtf-page [hidden] {
   display: none !important;
 }
 
@@ -802,21 +874,31 @@ dialog.mtf-dialog::backdrop {
     min-height: 2.5rem;
   }
 
-  dialog.mtf-dialog {
-    max-width: calc(100vw - 1rem);
-    max-height: calc(100vh - 1rem);
-  }
-
-  .mtf-dialog button,
-  .mtf-dialog button.mtf-close,
-  .mtf-dialog .mtf-add input {
+  .mtf-page button.mtf-fold-section,
+  .mtf-page select,
+  .mtf-page .mtf-add input,
+  .mtf-page input.mtf-filter {
     min-width: 44px;
     min-height: 44px;
   }
 
+  /* Flat buttons, as on the cards; each reaches 6px up and down. */
+  .mtf-page button:not(.mtf-fold-section) {
+    position: relative;
+    min-width: 44px;
+    min-height: 2rem;
+  }
+
+  .mtf-page button:not(.mtf-fold-section)::before {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+
   /* Smaller text makes a phone's browser zoom in on a focused input. */
   .mtf-card input.mtf-input,
-  .mtf-dialog .mtf-add input {
+  .mtf-page .mtf-add input,
+  .mtf-page input.mtf-filter {
     font-size: 16px;
   }
 }
@@ -3176,6 +3258,47 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {?Storage} storage
+   * @param {!Settings} settings
+   * @return {boolean} Whether they were saved.
+   */
+  function saveSettings(storage, settings) {
+    try {
+      storage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @return {!Set<string>} The keys of the typo list's sections folded
+   *     in this browser.
+   */
+  function readFoldedSections(storage) {
+    try {
+      const keys = JSON.parse(storage?.getItem(FOLDED_SECTIONS_KEY) ?? '[]');
+      return new Set(Array.isArray(keys) ?
+        keys.filter(key => typeof key === 'string') : []);
+    } catch (error) {
+      return new Set();
+    }
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @param {!Set<string>} keys
+   */
+  function rememberFoldedSections(storage, keys) {
+    try {
+      storage?.setItem(FOLDED_SECTIONS_KEY, JSON.stringify([...keys]));
+    } catch (error) {
+      // Not remembered: the next visit shows them open.
+    }
+  }
+
+  /**
    * Keeps the box below Danbooru's notice while it shows (it is fixed to
    * the top of the window too, and above the box), and in the visible
    * part of a zoomed window.
@@ -3588,13 +3711,14 @@ dialog.mtf-dialog::backdrop {
 
   /** @return {!HTMLElement} A link that opens the typo list. */
   function makeListLink() {
-    const link = makeElement(
-        'a', {'class': 'mtf-open', 'href': '#', 'text': 'Typo list'});
-    link.addEventListener('click', event => {
-      event.preventDefault();
-      openDictWindow();
+    // A new tab: the form's tags stay as they are.
+    return makeElement('a', {
+      'class': 'mtf-open',
+      'href': LIST_PATH,
+      'target': '_blank',
+      'rel': 'noopener',
+      'text': 'Typo list',
     });
-    return link;
   }
 
   /**
@@ -4027,9 +4151,6 @@ dialog.mtf-dialog::backdrop {
 
   // --- TYPO LIST ---
 
-  /** @type {?HTMLDialogElement} The typo list's window, while it is open. */
-  let dictWindow = null;
-
   /**
    * Looks tags up on Danbooru.
    *
@@ -4102,22 +4223,20 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * The typo list window's Sync section: off, it says the lists are kept
-   * in this browser only and offers to connect GitHub; on, it shows the
+   * The typo list's Sync section: off, it says the lists are kept in
+   * this browser only and offers to connect GitHub; on, it shows the
    * account and the last sync, with Sync now and Turn off.
    *
-   * @param {function(): boolean} isOpen Whether the window is still open.
    * @param {function()} onListChanged A sync changed the lists here.
-   * @param {function(string)} toast Shows a short message over the window.
-   * @return {{section: !HTMLElement, dispose: function()}} `dispose`
-   *     stops following sync (the window closed).
+   * @param {function(string)} toast Shows a short message on the page.
+   * @return {!HTMLElement}
    */
-  function makeSyncSection(isOpen, onListChanged, toast) {
+  function makeSyncSection(onListChanged, toast) {
     const storage = () => storageOf('localStorage');
     const content = makeElement('div');
     const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
     const section = makeElement('section', {'class': 'mtf-section'}, [
-      makeElement('h3', {'class': 'mtf-section-title', 'text': 'Sync'}),
+      makeElement('h2', {'class': 'mtf-section-title', 'text': 'Sync'}),
       note,
       content,
     ]);
@@ -4182,7 +4301,6 @@ dialog.mtf-dialog::backdrop {
     const syncNow = async () => {
       say('');
       const outcome = await runSync('now');
-      if (!isOpen()) return;
       if (outcome.status === 'done') {
         say(outcome.changed ? 'Synced: the lists here changed.' :
           'Synced: nothing new.', false);
@@ -4219,7 +4337,7 @@ dialog.mtf-dialog::backdrop {
             syncErrorText(error.failure, error.extra) : 'Try again.'}`);
         }
         working = false;
-        if (isOpen()) draw();
+        draw();
       });
       content.replaceChildren(
           makeElement('p', {'text': 'Turn sync off in this browser? Your ' +
@@ -4244,7 +4362,7 @@ dialog.mtf-dialog::backdrop {
       working = true;
       try {
         const outcome = await connectSync(token);
-        if (mine !== attempt || !isOpen()) return;
+        if (mine !== attempt) return;
         if (outcome.status === 'done') {
           step = 'view';
           say(outcome.changed ? 'Sync is on: the lists here now hold ' +
@@ -4254,14 +4372,14 @@ dialog.mtf-dialog::backdrop {
           say(`Sync could not start. ${syncErrorText(outcome.error)}`);
         }
       } catch (error) {
-        if (mine === attempt && isOpen()) {
+        if (mine === attempt) {
           step = 'view';
           say(`Sync could not start. ${error instanceof GitHubError ?
             syncErrorText(error.failure, error.extra) : 'Try again.'}`);
         }
       } finally {
         working = false;
-        if (mine === attempt && isOpen()) draw();
+        if (mine === attempt) draw();
       }
     };
 
@@ -4363,13 +4481,13 @@ dialog.mtf-dialog::backdrop {
       try {
         grant = await requestDeviceCode();
       } catch (error) {
-        if (mine === attempt && isOpen()) {
+        if (mine === attempt) {
           say(`GitHub gave no code. ${error instanceof GitHubError ?
             syncErrorText(error.failure, error.extra) : 'Try again.'}`);
         }
         return;
       }
-      if (mine !== attempt || !isOpen()) return;
+      if (mine !== attempt) return;
       code.textContent = grant.userCode;
       const copy = async () => {
         try {
@@ -4392,9 +4510,9 @@ dialog.mtf-dialog::backdrop {
       let token;
       try {
         token = await waitForToken(grant,
-            () => mine !== attempt || !isOpen());
+            () => mine !== attempt);
       } catch (error) {
-        if (mine !== attempt || !isOpen()) return;
+        if (mine !== attempt) return;
         if (error instanceof DeviceFlowError) {
           say(error.end === 'denied' ? 'GitHub was not allowed to connect.' :
             'The code ran out. Try again.');
@@ -4418,7 +4536,6 @@ dialog.mtf-dialog::backdrop {
     };
 
     const listener = (changed) => {
-      if (!isOpen()) return;
       if (changed) onListChanged();
       if (step === 'view') drawView();
     };
@@ -4428,47 +4545,38 @@ dialog.mtf-dialog::backdrop {
     };
     window.addEventListener('storage', onStorage);
     draw();
-    return {
-      section,
-      dispose: () => {
-        attempt++;
-        syncListeners.delete(listener);
-        window.removeEventListener('storage', onStorage);
-      },
-    };
+    return section;
   }
 
   /**
-   * Opens the typo list: the typo pairs, the watch pairs, the ignored
-   * tags and the kept autocomplete picks, each with a way to remove an
-   * entry, and the pairs with a way to add one.
+   * @return {!HTMLElement} The typo list's page: a filter, then the typo
+   *     pairs, the watch pairs, the ignored tags and the kept
+   *     autocomplete picks, each in a section that folds, with a way to
+   *     remove an entry and, for the pairs, to add one; then this
+   *     browser's settings and sync.
    */
-  function openDictWindow() {
-    if (dictWindow) {
-      return;
-    }
+  function makeListPage() {
     const storage = () => storageOf('localStorage');
-    const closeButton = makeElement(
-        'button',
-        {'type': 'button', 'class': 'mtf-close', 'aria-label': 'Close'},
-        ['×']);
-    const body = makeElement('div', {'class': 'mtf-dialog-body'});
-    const dialog = makeElement(
-        'dialog', {'class': 'mtf-dialog', 'aria-label': 'Typo list'}, [
-          makeElement('div', {'class': 'mtf-dialog-head'}, [
-            makeElement(
-                'h2', {'class': 'mtf-dialog-title', 'text': 'Typo list'}),
-            closeButton,
-          ]),
-          body,
-        ]);
+    const filter = makeElement('input', {
+      'type': 'search',
+      'class': 'mtf-filter',
+      'aria-label': 'Filter',
+      'placeholder': 'Filter by tag',
+      'autocomplete': 'off',
+      'autocapitalize': 'off',
+      'spellcheck': 'false',
+    });
+    const page = makeElement('div', {'class': 'mtf-page'}, [
+      makeElement('h1', {'class': 'mtf-page-title', 'text': 'Typo list'}),
+      makeElement('div', {'class': 'mtf-search'}, [makeSearchIcon(), filter]),
+    ]);
 
-    /** @type {boolean} Whether the window waits for Danbooru. */
+    /** @type {boolean} Whether the page waits for Danbooru. */
     let busy = false;
     const setBusy = value => {
       busy = value;
-      dialog.classList.toggle('mtf-busy', value);
-      dialog.setAttribute('aria-busy', String(value));
+      page.classList.toggle('mtf-busy', value);
+      page.setAttribute('aria-busy', String(value));
     };
     const button = (text, onClick, primary = false) =>
       makeButton(text, () => {
@@ -4477,25 +4585,31 @@ dialog.mtf-dialog::backdrop {
         }
       }, primary);
 
-    /** @const {!Array<function(!Dict)>} Draws each list again. */
+    /** @const {!Array<function(!Dict, string)>} Draws each list again. */
     const drawers = [];
+    /** @const {!Set<string>} The keys of the sections folded. */
+    const folded = readFoldedSections(storage());
     const render = () => {
       const dict = loadDict(storage());
+      const query = normalizeTagName(filter.value);
       for (const draw of drawers) {
-        draw(dict);
+        draw(dict, query);
       }
     };
 
     /**
-     * A list with its heading, and a line for what went wrong.
+     * A list with its heading, which folds it, and a line for what went
+     * wrong. While a filter is typed every list shows what matches it.
      *
+     * @param {string} key The section's name in the folded ones kept.
      * @param {string} title
      * @param {string} about What the list does, in a sentence.
      * @param {function(!Dict): !Array<{
      *   name: string,
+     *   tags: !Array<string>,
      *   content: !Array<!Node|string>,
-     * }>} entriesOf The list's entries: the tag each goes by and what
-     *     its row shows.
+     * }>} entriesOf The list's entries: the tag each goes by, the tags
+     *     the filter looks in and what its row shows.
      * @param {function(!Dict, string, number)} remove Takes an entry
      *     out.
      * @return {{
@@ -4504,24 +4618,51 @@ dialog.mtf-dialog::backdrop {
      *   say: function(string, boolean=),
      * }}
      */
-    const makeSection = (title, about, entriesOf, remove) => {
+    const makeSection = (key, title, about, entriesOf, remove) => {
       const count = makeElement('span', {'class': 'mtf-muted'});
       const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
       const list = makeElement('ul', {'class': 'mtf-list'});
-      const section = makeElement('section', {'class': 'mtf-section'}, [
-        makeElement('h3', {'class': 'mtf-section-title'}, [title, ' ', count]),
-        makeElement('div', {'class': 'mtf-muted', 'text': about}),
-        note,
-        list,
-      ]);
+      const content = makeElement(
+          'div', {'class': 'mtf-section-content', 'id': `mtf-${key}`}, [
+            makeElement('div', {'class': 'mtf-muted', 'text': about}),
+            note,
+            list,
+          ]);
+      const fold = makeElement('button', {
+        'type': 'button',
+        'class': 'mtf-fold-section',
+        'aria-controls': content.id,
+      }, [title, ' ', count]);
+      const section = makeElement(
+          'section', {'class': 'mtf-section', 'data-section': key}, [
+            makeElement('h2', {'class': 'mtf-section-title'}, [fold]),
+            content,
+          ]);
       const say = (text, isError = true) => {
         note.textContent = text;
         note.classList.toggle('mtf-note-plain', !isError);
       };
-      drawers.push(dict => {
-        const entries = entriesOf(dict)
+      fold.addEventListener('click', () => {
+        if (folded.has(key)) {
+          folded.delete(key);
+        } else {
+          folded.add(key);
+        }
+        rememberFoldedSections(storage(), folded);
+        render();
+      });
+      drawers.push((dict, query) => {
+        const all = entriesOf(dict)
             .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-        count.textContent = `(${entries.length})`;
+        const entries = query === '' ? all :
+          all.filter(entry => entry.tags.some(tag => tag.includes(query)));
+        count.textContent = query === '' ? `(${all.length})` :
+          `(${entries.length} of ${all.length})`;
+        // A filter shows its matches in every list: folding waits.
+        const open = query !== '' || !folded.has(key);
+        content.hidden = !open;
+        fold.setAttribute('aria-expanded', String(open));
+        fold.disabled = query !== '';
         list.replaceChildren(...entries.map(({name, content}, index) => {
           const removeButton = button('Remove', () => {
             const {saved} = updateDict(
@@ -4531,8 +4672,7 @@ dialog.mtf-dialog::backdrop {
             // The focus stays in the list: on the row that took the
             // removed one's place.
             const buttons = list.querySelectorAll('button');
-            (buttons[Math.min(index, buttons.length - 1)] ?? closeButton)
-                .focus();
+            (buttons[Math.min(index, buttons.length - 1)] ?? fold).focus();
           });
           removeButton.setAttribute('aria-label', `Remove ${name}`);
           return makeElement('li', {}, [
@@ -4541,8 +4681,10 @@ dialog.mtf-dialog::backdrop {
           ]);
         }));
         if (entries.length === 0) {
-          list.append(makeElement(
-              'li', {'class': 'mtf-muted', 'text': 'None yet.'}));
+          list.append(makeElement('li', {
+            'class': 'mtf-muted',
+            'text': all.length === 0 ? 'None yet.' : 'No matches.',
+          }));
         }
       });
       return {section, list, say};
@@ -4614,7 +4756,7 @@ dialog.mtf-dialog::backdrop {
       };
       const addButton = button('Add', submit, true);
       for (const field of inputs) {
-        attachAutocomplete(field, dialog, false);
+        attachAutocomplete(field, page, false);
         // After the autocomplete's own listener, as in the cards.
         field.addEventListener('keydown', event => {
           if (event.key === 'Enter' && !busy &&
@@ -4640,9 +4782,10 @@ dialog.mtf-dialog::backdrop {
       [makeTagName(from), ' → ', makeTagName(to)];
 
     const typoSection = makeSection(
-        'Typo pairs', 'Replaced without asking when you submit.',
+        'typos', 'Typo pairs', 'Replaced without asking when you submit.',
         dict => Object.entries(dict.typos).map(([name, entry]) => ({
           name,
+          tags: [name, entry.to],
           content: [
             ...pairContent(name, entry.to),
             makeElement(
@@ -4681,11 +4824,12 @@ dialog.mtf-dialog::backdrop {
     });
 
     const watchSection = makeSection(
-        'Watch pairs',
+        'watches', 'Watch pairs',
         'When you add the first tag, a card asks whether you meant the ' +
             'second. Nothing is replaced.',
         dict => Object.entries(dict.watches).map(([name, entry]) => ({
           name,
+          tags: [name, entry.to],
           content: pairContent(name, entry.to),
         })),
         removeWatch);
@@ -4724,69 +4868,230 @@ dialog.mtf-dialog::backdrop {
         });
 
     const ignoredSection = makeSection(
-        'Ignored tags', 'Never asked about. Remove one to be asked again.',
+        'ignored', 'Ignored tags',
+        'Never asked about. Remove one to be asked again.',
         dict => Object.keys(dict.ignored).map(
-            name => ({name, content: [makeTagName(name)]})),
+            name => ({name, tags: [name], content: [makeTagName(name)]})),
         unignoreTag);
 
     const pickSection = makeSection(
-        'Kept picks',
+        'picks', 'Kept picks',
         'Text that starts with the first is meant to take the second ' +
             'from the autocomplete. Another tag it takes is asked about.',
         dict => Object.keys(dict.picks).map(key => {
           const {typed, chosen} = readPickKey(key);
-          return {name: key, content: pairContent(typed, chosen)};
+          return {
+            name: key,
+            tags: [typed, chosen],
+            content: pairContent(typed, chosen),
+          };
         }),
         removePick);
 
-    /** @type {number} The timer that takes the window's toast away. */
+    /** @type {number} The timer that takes the page's toast away. */
     let toastTimer = 0;
     const toast = text => {
-      dialog.querySelector('.mtf-dialog-toast')?.remove();
+      page.querySelector('.mtf-page-toast')?.remove();
       clearTimeout(toastTimer);
       const shown = makeElement(
-          'div', {'class': 'mtf-dialog-toast', 'role': 'status', text});
-      // Inside the window: a modal window is drawn over anything else.
-      dialog.append(shown);
-      toastTimer = setTimeout(() => shown.remove(), DIALOG_TOAST_MS);
+          'div', {'class': 'mtf-page-toast', 'role': 'status', text});
+      page.append(shown);
+      toastTimer = setTimeout(() => shown.remove(), PAGE_TOAST_MS);
     };
-    const syncSection =
-        makeSyncSection(() => dictWindow === dialog, render, toast);
-    body.append(
+    const settings = makeSettingsSection();
+    const syncSection = makeSyncSection(render, toast);
+    page.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        pickSection.section, syncSection.section);
+        pickSection.section, settings.section, syncSection);
     render();
 
-    // Keys typed in the window are the window's: Danbooru's shortcuts
-    // listen on document.
+    filter.addEventListener('input', render);
+    // Keys typed on the page are the page's: Danbooru's shortcuts listen
+    // on document.
     for (const type of ['keydown', 'keypress', 'keyup']) {
-      dialog.addEventListener(type, event => event.stopPropagation());
+      page.addEventListener(type, event => event.stopPropagation());
     }
-    closeButton.addEventListener('click', () => dialog.close());
-    // A press on the backdrop lands on the dialog itself.
-    let pressedOutside = false;
-    dialog.addEventListener('pointerdown', event => {
-      pressedOutside = event.target === dialog;
-    });
-    dialog.addEventListener('click', event => {
-      if (event.target === dialog && pressedOutside) {
-        dialog.close();
+    // What another tab saves: a card's answer, a sync.
+    window.addEventListener('storage', event => {
+      if (event.key === STORAGE_KEY || event.key === null) {
+        render();
+      }
+      if (event.key === SETTINGS_KEY || event.key === null) {
+        settings.draw();
       }
     });
-    dialog.addEventListener('close', () => {
-      syncSection.dispose();
-      detachAutocomplete(dialog);
-      dialog.remove();
-      dictWindow = null;
+    return page;
+  }
+
+  /**
+   * @return {{section: !HTMLElement, draw: function()}} The typo list's
+   *     Settings section: this browser's settings, saved as they change.
+   *     `draw` shows them as saved.
+   */
+  function makeSettingsSection() {
+    const storage = () => storageOf('localStorage');
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const shown = makeElement(
+        'select', {'id': 'mtf-questions-shown', 'class': 'mtf-select'},
+        QUESTION_LIMITS.map(limit => makeElement('option', {
+          'value': String(limit),
+          'text': limit === 0 ? 'All' : String(limit),
+        })));
+    const section = makeElement(
+        'section', {'class': 'mtf-section', 'data-section': 'settings'}, [
+          makeElement('h2', {'class': 'mtf-section-title', 'text': 'Settings'}),
+          makeElement('div', {
+            'class': 'mtf-muted',
+            'text': 'Kept in this browser only: they are not synced.',
+          }),
+          note,
+          makeElement('div', {'class': 'mtf-setting'}, [
+            makeElement('label', {
+              'for': shown.id,
+              'text': 'Questions shown at once',
+            }),
+            shown,
+          ]),
+          makeElement('div', {
+            'class': 'mtf-muted',
+            'text': 'After a save, the rest wait until one is answered.',
+          }),
+        ]);
+    const draw = () => {
+      shown.value = String(readSettings(storage()).questionsShown);
+    };
+    shown.addEventListener('change', () => {
+      const saved = saveSettings(storage(), {
+        ...readSettings(storage()),
+        questionsShown: Number(shown.value),
+      });
+      note.textContent = saved ? '' : 'Could not save this.';
+      if (!saved) {
+        draw();
+      }
     });
-    document.body.append(dialog);
-    dictWindow = dialog;
+    draw();
+    return {section, draw};
+  }
+
+  /**
+   * @return {!SVGElement} A magnifier, as in Danbooru's search boxes.
+   */
+  function makeSearchIcon() {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'mtf-search-icon');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const [name, attributes] of [
+      ['circle', {cx: '10.5', cy: '10.5', r: '6.5'}],
+      ['path', {d: 'M15.5 15.5L20 20'}],
+    ]) {
+      const shape = document.createElementNS(SVG_NS, name);
+      for (const [key, value] of Object.entries(attributes)) {
+        shape.setAttribute(key, value);
+      }
+      svg.append(shape);
+    }
+    return svg;
+  }
+
+  /**
+   * The typo list's tab title before the page took it, so it can be
+   * given back when the page stands down.
+   *
+   * @type {?string}
+   */
+  let titleBeforeList = null;
+
+  /**
+   * At document-start on the typo list's page: hides Danbooru's 404
+   * until the list takes its place, and names the tab the moment the
+   * parser makes its <title>, so "Page not found" never shows.
+   */
+  function cloakListPage() {
+    const apply = () => {
+      const parent = document.head ?? document.documentElement;
+      if (parent && !document.getElementById(LIST_CLOAK_ID)) {
+        const style = document.createElement('style');
+        style.id = LIST_CLOAK_ID;
+        style.textContent = LIST_CLOAK_CSS;
+        parent.append(style);
+      }
+      if (document.querySelector('title') && document.title !== LIST_TITLE) {
+        titleBeforeList ??= document.title;
+        document.title = LIST_TITLE;
+      }
+      return Boolean(parent) && document.title === LIST_TITLE;
+    };
+    if (apply()) {
+      return;
+    }
+    const observer = new MutationObserver(() => {
+      if (apply()) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, {childList: true, subtree: true});
+    document.addEventListener('DOMContentLoaded', () => {
+      apply();
+      observer.disconnect();
+    }, {once: true});
+  }
+
+  /**
+   * Draws the typo list over Danbooru's 404 page at LIST_PATH (Danbooru
+   * has no such route: routes.rb's `*other` at 3315bd4). Stands down
+   * when the page is no longer a 404.
+   */
+  function initListPage() {
+    const root = document.getElementById('a-not-found');
+    if (!root) {
+      console.warn(`[MTF] ${LIST_PATH} is not a 404 page any more; ` +
+          'the typo list is not drawn');
+      document.getElementById(LIST_CLOAK_ID)?.remove();
+      if (titleBeforeList !== null) {
+        document.title = titleBeforeList;
+      }
+      return;
+    }
+    document.title = LIST_TITLE;
     try {
-      dialog.showModal();
+      root.replaceChildren(makeListPage());
     } catch (error) {
-      console.warn('[MTF] the typo list did not open:', error);
-      dialog.remove();
-      dictWindow = null;
+      console.error('[MTF] the typo list could not be drawn:', error);
+      root.replaceChildren(makeElement('p', {
+        'text': 'The typo list could not be shown. The browser console ' +
+            'has the details.',
+      }));
+    } finally {
+      // Lifts LIST_CLOAK_CSS.
+      root.classList.add('mtf-ready');
+    }
+  }
+
+  /**
+   * Lists the typo list in the site map's Profile section, under "Saved
+   * searches" (static/site_map.html.erb at 3315bd4).
+   */
+  function addSiteMapLink() {
+    if (document.querySelector('.mtf-site-map-link')) {
+      return;
+    }
+    const heading = [...document.querySelectorAll('ul > li > h2')]
+        .find(h2 => h2.textContent.trim() === 'Profile');
+    const list = heading?.closest('ul');
+    if (!list) {
+      console.warn('[MTF] the site map\'s Profile section was not found');
+      return;
+    }
+    const item = makeElement('li', {'class': 'mtf-site-map-link'}, [
+      makeElement('a', {'href': LIST_PATH, 'text': 'Typo list'}),
+    ]);
+    const searches = list.querySelector('a[href="/saved_searches"]');
+    if (searches) {
+      searches.closest('li').after(item);
+    } else {
+      list.append(item);
     }
   }
 
@@ -4840,8 +5145,8 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * Why waiting for the device flow ended without a token: 'denied' on
-   * GitHub, 'expired' (the code ran out) or 'cancelled' (the window was
-   * closed).
+   * GitHub, 'expired' (the code ran out) or 'cancelled' (the Sync
+   * section went another way).
    */
   class DeviceFlowError extends Error {
     /** @param {string} end */
@@ -5064,8 +5369,8 @@ dialog.mtf-dialog::backdrop {
 
   // GitHub's device flow: the OAuth app's client id alone (no secret),
   // scope `gist`, a token that does not expire and no refresh token. The
-  // person enters the code on github.com/login/device; the window asks
-  // every `interval` seconds meanwhile, and only while it is open.
+  // person enters the code on github.com/login/device; the Sync section
+  // asks every `interval` seconds meanwhile, while it shows the code.
 
   /**
    * A form POST to github.com, answered as JSON.
@@ -5863,8 +6168,8 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * @type {!Set<function(boolean)>} Told when a sync of this tab starts or
-   *     ends, and whether it changed the lists here (the typo list
-   *     window's Sync section).
+   *     ends, and whether it changed the lists here (the typo list's
+   *     Sync section).
    */
   const syncListeners = new Set();
 
@@ -5987,12 +6292,21 @@ dialog.mtf-dialog::backdrop {
 
   // --- INIT ---
 
-  /** Starts the script on a Danbooru page. */
+  /** Starts the script on a Danbooru page, once it is parsed. */
   function init() {
     injectStyles();
     document.addEventListener('submit', onSubmit, true);
     document.addEventListener('click', onClick, true);
     document.addEventListener('keydown', onKeydown, true);
+    if (location.pathname === LIST_PATH) {
+      initListPage();
+    } else if (location.pathname === '/static/site_map') {
+      try {
+        addSiteMapLink();
+      } catch (error) {
+        console.warn('[MTF] no link in the site map:', error);
+      }
+    }
     try {
       addListLinks();
     } catch (error) {
@@ -6130,5 +6444,14 @@ dialog.mtf-dialog::backdrop {
     return;
   }
 
-  init();
+  // At document-start (@run-at): only the typo list's cloak and title
+  // now; the rest once the page is parsed.
+  if (location.pathname === LIST_PATH) {
+    cloakListPage();
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, {once: true});
+  } else {
+    init();
+  }
 })();

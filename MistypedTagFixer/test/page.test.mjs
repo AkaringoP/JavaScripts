@@ -78,10 +78,45 @@ const INDEX_PAGE = `<!doctype html><title>posts</title>
 </div>
 </body>`;
 
+/**
+ * static/not_found.html.erb in the default layout: what Danbooru answers
+ * for a path it has no route for (routes.rb's `*other`), /typo_list too.
+ */
+const NOT_FOUND_PAGE = `<!doctype html><title>Page not found | Danbooru</title>
+<body data-current-user-id="1">
+<div id="page"><div id="c-static"><div id="a-not-found">
+  <div class="flex flex-col gap-4 items-center">
+    <h1>Page not found</h1>
+    <p>Nobody here but us chickens!</p>
+    <a href="javascript:history.back()">Return to previous page</a>
+  </div>
+</div></div></div>
+</body>`;
+
+/** static/site_map.html.erb, logged in, cut short. */
+const SITE_MAP_PAGE = `<!doctype html><title>Site Map | Danbooru</title>
+<body data-current-user-id="1">
+<div id="c-static"><div id="a-site-map">
+  <section><ul>
+    <li><h2>Posts</h2></li>
+    <li><a href="/posts">Posts</a></li>
+  </ul></section>
+  <section><ul>
+    <li><h2>Profile</h2></li>
+    <li><a href="/profile">Profile</a></li>
+    <li><a href="/favorite_groups">Favorite groups</a></li>
+    <li><a href="/saved_searches">Saved searches</a></li>
+    <li><a href="/user_upgrades/new">Upgrade account</a></li>
+  </ul></section>
+</div></div>
+</body>`;
+
 const PAGES = {
   '/posts/123': EDIT_PAGE,
   '/uploads/5': UPLOAD_PAGE,
   '/posts': INDEX_PAGE,
+  '/typo_list': NOT_FOUND_PAGE,
+  '/static/site_map': SITE_MAP_PAGE,
 };
 
 /**
@@ -251,13 +286,15 @@ after(async () => {
  *   categories: !Array<!Array<string>>,
  *   problems: !Array<string>,
  *   reload: function(*=): !Promise,
+ *   visit: function(string): !Promise,
  *   close: function(): !Promise,
  * }>} `posted` collects the tag strings of the forms the page sends,
  *     `asked` the JSON requests it makes but the searches by first
  *     letters, which go in `nearby`, and the lookups of categories,
  *     whose names go in `categories`, and `problems` its errors and
  *     console warnings. `reload` loads the page and the script again,
- *     with a new note when one is given.
+ *     with a new note when one is given; `visit` goes to another
+ *     path and runs the script there.
  */
 async function open(path, options = {}) {
   const {dict = DICT, pending = null, html = null, similar = []} = options;
@@ -347,6 +384,10 @@ async function open(path, options = {}) {
   await load(pending);
   return {
     page,
+    visit: async next => {
+      await page.goto(ORIGIN + next);
+      await page.addScriptTag({path: SCRIPT_PATH});
+    },
     posted,
     asked,
     nearby,
@@ -1613,36 +1654,32 @@ describe('typo list', {skip: SKIP}, () => {
   }
 
   /**
-   * @param {!Object=} options open's, over a post's page with nothing
-   *     to ask about.
-   * @return {!Promise<!Object>} What open gives, with the window open.
+   * @param {!Object=} options open's.
+   * @return {!Promise<!Object>} What open gives, on the typo list's
+   *     page.
    */
   async function openList(options = {}) {
-    const opened = await open('/posts/123', {
-      html: postPage({tags: TAGS}),
+    const opened = await open('/typo_list', {
       dict: LISTS,
       api: tagApi,
       ...options,
     });
-    await opened.page.click('[data-tag-counter] .mtf-open');
-    await opened.page.waitForSelector('dialog.mtf-dialog[open]');
+    await opened.page.waitForSelector('.mtf-page');
     return opened;
   }
 
   const storedDict = page => page.evaluate(
       key => JSON.parse(localStorage.getItem(key)), STORAGE_KEY);
-  /** The window is taken off the page a moment after it closes. */
-  const closed = page =>
-    page.waitForSelector('dialog.mtf-dialog', {state: 'detached'});
   /**
    * @param {!Object} page
    * @return {!Promise<!Array<!Array<string>>>} Each section's heading
-   *     and rows.
+   *     and the rows it shows.
    */
   const sections = page => page.locator('.mtf-section').evaluateAll(
       list => list.map(section => [
-        section.querySelector('h3').textContent,
+        section.querySelector('h2').textContent,
         ...[...section.querySelectorAll('.mtf-list li')]
+            .filter(row => row.checkVisibility())
             .map(row => row.textContent),
       ]));
   const section = (page, index) => page.locator('.mtf-section').nth(index);
@@ -1662,13 +1699,15 @@ describe('typo list', {skip: SKIP}, () => {
     await inputs.nth(1).fill(second);
     await section(page, index).locator('.mtf-add button').click();
     await page.waitForFunction(
-        () => !document.querySelector('.mtf-dialog.mtf-busy'));
+        () => !document.querySelector('.mtf-page.mtf-busy'));
   }
 
-  test('the link by the tag counter opens the lists', async () => {
+  test('the typo list is a page over Danbooru\'s 404', async () => {
     const {page, asked, problems, close} = await openList();
-    assert.equal(
-        await page.textContent('[data-tag-counter]'), 'Typo list · ');
+    assert.equal(await page.title(), 'Typo list | Danbooru');
+    assert.equal(await page.textContent('#a-not-found h1'), 'Typo list');
+    assert.ok(await page.evaluate(() =>
+      document.querySelector('#a-not-found').classList.contains('mtf-ready')));
     assert.deepEqual(await sections(page), [
       ['Typo pairs (3)',
         'bleu_eyes → blue_eyes · not used yetRemove',
@@ -1677,20 +1716,77 @@ describe('typo list', {skip: SKIP}, () => {
       ['Watch pairs (1)', 'tatara_kogasa → kogalRemove'],
       ['Ignored tags (2)', 'another_rare_tagRemove', 'rare_tagRemove'],
       ['Kept picks (1)', 'kog → tatara_kogasaRemove'],
+      ['Settings'],
       ['Sync'],
     ]);
-    assert.equal(
-        await page.evaluate(() => document.querySelector('.mtf-dialog')
-            .matches(':modal')),
-        true);
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
     await close();
   });
 
-  test('Danbooru\'s counter keeps the link', async () => {
-    const {page, close} = await openList();
-    await page.keyboard.press('Escape');
+  test('at document-start the 404 never shows', async () => {
+    const context = await browser.newContext();
+    await context.route(`${ORIGIN}/**`, route => route.fulfill({
+      contentType: 'text/html',
+      body: PAGES[new URL(route.request().url()).pathname],
+    }));
+    // As a manager runs it with @run-at document-start: before the page
+    // is parsed.
+    await context.addInitScript({path: SCRIPT_PATH});
+    const page = await context.newPage();
+    const seen = [];
+    page.on('console', message => seen.push(message.text()));
+    await page.addInitScript(() => {
+      // What the parser has made by the time <title> is in.
+      new MutationObserver((records, observer) => {
+        const notFound = document.querySelector('#a-not-found h1');
+        if (notFound) {
+          console.log(`404 heading shown: ${notFound.checkVisibility()}`);
+          console.log(`title: ${document.title}`);
+          observer.disconnect();
+        }
+      }).observe(document, {childList: true, subtree: true});
+    });
+    await page.goto(`${ORIGIN}/typo_list`);
+    await page.waitForSelector('.mtf-page');
+    assert.deepEqual(seen, [
+      '404 heading shown: false',
+      'title: Typo list | Danbooru',
+    ]);
+    assert.equal(await page.title(), 'Typo list | Danbooru');
+    // Elsewhere the script waits for the page as before.
+    await page.goto(`${ORIGIN}/uploads/5`);
+    await page.waitForSelector('[data-tag-counter] .mtf-open');
+    assert.equal(await page.title(), 'upload');
+    await context.close();
+  });
+
+  test('a page that is no longer a 404 is left alone', async () => {
+    const {page, problems, close} = await open('/typo_list', {
+      html: '<!doctype html><title>Typo List | Danbooru</title>' +
+          '<body data-current-user-id="1"><h1>Danbooru\'s own</h1></body>',
+    });
+    assert.equal(await page.locator('.mtf-page').count(), 0);
+    assert.equal(await page.title(), 'Typo List | Danbooru');
+    assert.equal(await page.locator('#mtf-list-cloak').count(), 0);
+    assert.deepEqual(problems, [
+      '[MTF] /typo_list is not a 404 page any more; the typo list is ' +
+          'not drawn',
+    ]);
+    await close();
+  });
+
+  test('the forms link to the page in a new tab', async () => {
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      dict: LISTS,
+    });
+    assert.equal(
+        await page.textContent('[data-tag-counter]'), 'Typo list · ');
+    assert.deepEqual(
+        await page.locator('[data-tag-counter] .mtf-open').evaluate(
+            link => [link.getAttribute('href'), link.target, link.rel]),
+        ['/typo_list', '_blank', 'noopener']);
     await page.evaluate(() => {
       // TagCounter#update.
       document.querySelector('[data-tag-counter] .tag-count').textContent =
@@ -1699,56 +1795,135 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(
         await page.textContent('[data-tag-counter]'),
         'Typo list · 2 / 20 tags');
-    await page.click('[data-tag-counter] .mtf-open');
-    assert.equal(await page.locator('dialog.mtf-dialog[open]').count(), 1);
-    assert.equal(page.url(), `${ORIGIN}/posts/123`);
     await close();
   });
 
   test('the upload form has the link too', async () => {
     const {page, close} = await open('/uploads/5', {dict: LISTS});
-    await page.click('[data-tag-counter] .mtf-open');
-    assert.equal(await page.locator('dialog.mtf-dialog[open]').count(), 1);
+    assert.equal(
+        await page.getAttribute('[data-tag-counter] .mtf-open', 'href'),
+        '/typo_list');
     await close();
   });
 
-  test('a card\'s link opens the lists, and they close again', async () => {
+  test('the box of questions links to the page', async () => {
     const {page, close} = await open('/posts/123', {
       html: postPage({tags: [['logn_hair', 0, 1], ...TAGS]}),
       pending: {kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
         explicit: [], at: Date.now()},
       dict: {...LISTS, typos: {}},
     });
-    await page.click('.mtf-toasts .mtf-open');
-    await page.waitForSelector('dialog.mtf-dialog[open]');
-    // A second press opens no second window.
-    await page.evaluate(
-        () => document.querySelector('.mtf-toasts .mtf-open').click());
-    assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
-    await page.keyboard.press('Escape');
-    await closed(page);
+    await page.waitForSelector('.mtf-toasts .mtf-open');
+    assert.deepEqual(
+        await page.locator('.mtf-toasts .mtf-open').evaluate(
+            link => [link.getAttribute('href'), link.target]),
+        ['/typo_list', '_blank']);
+    await close();
+  });
+
+  test('the site map lists the page under Profile', async () => {
+    const {page, problems, close} = await open('/static/site_map');
+    assert.deepEqual(
+        await page.locator('ul:has(h2:text-is("Profile")) a')
+            .allTextContents(),
+        ['Profile', 'Favorite groups', 'Saved searches', 'Typo list',
+          'Upgrade account']);
     assert.equal(
-        await page.evaluate(() => document.activeElement.className),
-        'mtf-open');
-    // The × and a press beside the window close it too.
-    await page.click('.mtf-toasts .mtf-open');
-    await page.click('.mtf-dialog .mtf-close');
-    await closed(page);
-    await page.click('.mtf-toasts .mtf-open');
-    await page.click('.mtf-dialog-title');
-    assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
-    // A press that starts in the window and ends beside it is none.
-    await page.mouse.move(500, 300);
-    await page.mouse.down();
-    await page.mouse.move(5, 5);
-    await page.mouse.up();
-    // The window leaves the page a moment after it closes: ask it.
+        await page.getAttribute('.mtf-site-map-link a', 'href'),
+        '/typo_list');
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a filter shows the matches of every list', async () => {
+    const {page, close} = await openList();
+    await page.click('.mtf-fold-section:has-text("Ignored tags")');
+    await page.fill('.mtf-filter', 'Kog');
+    assert.deepEqual(await sections(page), [
+      ['Typo pairs (0 of 3)', 'No matches.'],
+      ['Watch pairs (1 of 1)', 'tatara_kogasa → kogalRemove'],
+      ['Ignored tags (0 of 2)', 'No matches.'],
+      ['Kept picks (1 of 1)', 'kog → tatara_kogasaRemove'],
+      ['Settings'],
+      ['Sync'],
+    ]);
+    // Both tags of a pair are looked in, spaces read as underscores.
+    await page.fill('.mtf-filter', 'long hair');
+    assert.deepEqual((await sections(page))[0], [
+      'Typo pairs (1 of 3)',
+      'logn_hair → long_hair · used 3 timesRemove',
+    ]);
+    // Folding waits while a filter is typed.
+    assert.ok(await page.locator('.mtf-fold-section').nth(2).isDisabled());
+    await page.fill('.mtf-filter', '');
+    assert.deepEqual((await sections(page))[2], ['Ignored tags (2)']);
     assert.equal(
+        await page.locator('.mtf-fold-section').nth(2)
+            .getAttribute('aria-expanded'),
+        'false');
+    await close();
+  });
+
+  test('a folded section stays folded', async () => {
+    const {page, visit, close} = await openList();
+    const fold = page.locator('.mtf-fold-section').first();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+    await fold.click();
+    assert.equal(await fold.getAttribute('aria-expanded'), 'false');
+    assert.ok(!await page.locator('#mtf-typos').isVisible());
+    assert.equal(await fold.textContent(), 'Typo pairs (3)');
+    await visit('/typo_list');
+    assert.deepEqual(
+        await page.locator('.mtf-fold-section').evaluateAll(
+            buttons => buttons.map(button =>
+              button.getAttribute('aria-expanded'))),
+        ['false', 'true', 'true', 'true']);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    assert.equal(
+        await page.locator('.mtf-fold-section').first()
+            .getAttribute('aria-expanded'),
+        'true');
+    await close();
+  });
+
+  test('the settings are saved as they change', async () => {
+    const {page, visit, close} = await openList();
+    const select = page.locator('#mtf-questions-shown');
+    assert.equal(await select.inputValue(), '3');
+    assert.deepEqual(
+        await select.locator('option').allTextContents(),
+        ['1', '2', '3', '5', 'All']);
+    assert.equal(
+        await page.textContent('label[for="mtf-questions-shown"]'),
+        'Questions shown at once');
+    await select.selectOption({label: 'All'});
+    assert.deepEqual(
         await page.evaluate(
-            () => document.querySelector('dialog.mtf-dialog').open),
-        true);
-    await page.mouse.click(5, 5);
-    await closed(page);
+            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
+        {questionsShown: 0});
+    await visit('/typo_list');
+    assert.equal(await select.inputValue(), '0');
+    await close();
+  });
+
+  test('a change made in another tab shows', async () => {
+    const {page, close} = await openList();
+    const other = await page.context().newPage();
+    await other.goto(`${ORIGIN}/posts`);
+    await other.evaluate(([key, settingsKey]) => {
+      const dict = JSON.parse(localStorage.getItem(key));
+      dict.ignored.new_tag = 20;
+      localStorage.setItem(key, JSON.stringify(dict));
+      localStorage.setItem(settingsKey, JSON.stringify({questionsShown: 1}));
+    }, [STORAGE_KEY, SETTINGS_KEY]);
+    await page.waitForFunction(() =>
+      document.querySelectorAll('.mtf-section')[2].textContent
+          .includes('new_tag'));
+    assert.equal((await sections(page))[2][0], 'Ignored tags (3)');
+    assert.equal(
+        await page.locator('#mtf-questions-shown').inputValue(), '1');
     await close();
   });
 
@@ -1953,7 +2128,7 @@ describe('typo list', {skip: SKIP}, () => {
         await close();
       });
 
-  test('names are shown as text, and keys stay in the window',
+  test('names are shown as text, and keys stay on the page',
       async () => {
         const dict = {...LISTS, typos: {
           '<b>x</b>': {to: '<i>y</i>', addedAt: 1, uses: 0, lastUsedAt: 0},
@@ -1963,7 +2138,7 @@ describe('typo list', {skip: SKIP}, () => {
           'Typo pairs (1)', '<b>x</b> → <i>y</i> · not used yetRemove',
         ]);
         assert.equal(
-            await page.locator('.mtf-dialog :is(b, i, img)').count(), 0);
+            await page.locator('.mtf-page :is(b, i, img)').count(), 0);
         await page.evaluate(() => {
           window.heard = [];
           for (const type of ['keydown', 'keypress', 'keyup']) {
@@ -1980,13 +2155,13 @@ describe('typo list', {skip: SKIP}, () => {
         await close();
       });
 
-  test('a pair added in the window is used on the next submit',
+  test('a pair added on the page is used on the next submit',
       async () => {
-        const {page, posted, close} = await openList({dict: {
+        const {page, posted, visit, close} = await openList({dict: {
           version: 1, typos: {}, watches: {}, ignored: {}, picks: {},
         }});
         await addPair(page, 0, 'few_posts', 'smile');
-        await page.keyboard.press('Escape');
+        await visit('/posts/123');
         await page.fill('#post_tag_string', '1girl few_posts solo');
         await page.click('#form input[type="submit"]');
         await page.waitForURL(url => true, {waitUntil: 'load'});
@@ -2013,17 +2188,16 @@ describe('sync', {skip: SKIP}, () => {
   /**
    * @param {!FakeGitHub} github
    * @param {!Object=} options open's.
-   * @return {!Promise<!Object>} What open gives, with the typo list open.
+   * @return {!Promise<!Object>} What open gives, on the typo list's
+   *     page.
    */
   async function openList(github, options = {}) {
-    const opened = await open('/posts/123', {
-      html: postPage({tags: [['1girl', 0, 7000000]]}),
+    const opened = await open('/typo_list', {
       dict: ONE_TYPO,
       github,
       ...options,
     });
-    await opened.page.click('[data-tag-counter] .mtf-open');
-    await opened.page.waitForSelector('dialog.mtf-dialog[open]');
+    await opened.page.waitForSelector('.mtf-page');
     return opened;
   }
 
@@ -2039,21 +2213,21 @@ describe('sync', {skip: SKIP}, () => {
   };
   /** Waits for the sync of this tab to end, and its row to be drawn. */
   const settled = page => page.waitForFunction(() =>
-    !document.querySelector('.mtf-dialog .mtf-section:last-child')
+    !document.querySelector('.mtf-page .mtf-section:last-child')
         ?.textContent.includes('Syncing…') &&
     localStorage.getItem('mtf:sync-lease') === null);
 
   test('off, the lists are kept here and nothing asks GitHub',
       async () => {
         const github = new FakeGitHub();
-        const {page, problems, close} = await openList(github);
+        const {page, problems, visit, close} = await openList(github);
         assert.equal(await syncText(page),
             'SyncYour lists are kept in this browser only. Connect a ' +
             'GitHub account to keep them the same in every browser you ' +
             'use: once connected, they sync by themselves.Turn on sync…');
         await page.locator('.mtf-section').first()
             .locator('button', {hasText: 'Remove'}).click();
-        await page.keyboard.press('Escape');
+        await visit('/posts/123');
         await page.fill('#post_tag_string', 'logn_hair kog');
         await page.click('#form input[type=submit]');
         await page.waitForFunction(() => document.title === 'saved');
@@ -2084,11 +2258,11 @@ describe('sync', {skip: SKIP}, () => {
     await page.waitForSelector('.mtf-code:not(:empty)');
     assert.equal(await page.textContent('.mtf-code'), USER_CODE);
     // The code is copied as it shows, and a message says so.
-    await page.waitForSelector('.mtf-dialog .mtf-dialog-toast');
+    await page.waitForSelector('.mtf-page .mtf-page-toast');
     assert.deepEqual(await page.evaluate(() => window.__copied), [USER_CODE]);
-    assert.equal(await page.textContent('.mtf-dialog-toast'),
+    assert.equal(await page.textContent('.mtf-page-toast'),
         'Copied the code. Paste it on GitHub.');
-    assert.equal(await page.getAttribute('.mtf-dialog-toast', 'role'),
+    assert.equal(await page.getAttribute('.mtf-page-toast', 'role'),
         'status');
     assert.equal(await page.evaluate(() => document.activeElement.textContent),
         'Open GitHub');
@@ -2099,12 +2273,12 @@ describe('sync', {skip: SKIP}, () => {
         .click();
     assert.deepEqual(await page.evaluate(() => window.__copied),
         [USER_CODE, USER_CODE]);
-    assert.equal(await page.locator('.mtf-dialog-toast').count(), 1);
-    await page.waitForSelector('.mtf-dialog-toast', {state: 'detached',
+    assert.equal(await page.locator('.mtf-page-toast').count(), 1);
+    await page.waitForSelector('.mtf-page-toast', {state: 'detached',
       timeout: 5000});
     // GitHub is asked again after 5 s; the token comes then.
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-child').textContent
         .includes('Sync is on.'), null, {timeout: 15000});
     await settled(page);
     const text = await syncText(page);
@@ -2171,7 +2345,7 @@ describe('sync', {skip: SKIP}, () => {
         const {page, close} = await openList(github, {gm: CONNECTED});
         await settled(page);
         await page.waitForFunction(() => document.querySelector(
-            '.mtf-dialog .mtf-section:last-child .mtf-error'));
+            '.mtf-page .mtf-section:last-child .mtf-error'));
         await syncSection(page).locator('button',
             {hasText: 'Connect again…'}).click();
         assert.equal(await syncText(page),
@@ -2194,8 +2368,8 @@ describe('sync', {skip: SKIP}, () => {
         {hasText: 'Turn on sync…'}).click();
     await syncSection(page).locator('button',
         {hasText: 'Connect with GitHub'}).click();
-    await page.waitForSelector('.mtf-dialog .mtf-dialog-toast');
-    assert.equal(await page.textContent('.mtf-dialog-toast'),
+    await page.waitForSelector('.mtf-page .mtf-page-toast');
+    assert.equal(await page.textContent('.mtf-page-toast'),
         'Could not copy the code: type it in on GitHub.');
     assert.equal(await page.textContent('.mtf-code'), USER_CODE);
     await close();
@@ -2231,7 +2405,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-child').textContent
         .includes('Sync is on.'));
     assert.equal(github.gists.size, 1);
     await close();
@@ -2249,7 +2423,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-child .mtf-note').textContent
         .startsWith('Sync could not start.'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Sync could not start. GitHub did not accept the token: it was ' +
@@ -2300,7 +2474,7 @@ describe('sync', {skip: SKIP}, () => {
     gist.revision++;
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-child .mtf-note').textContent
         .startsWith('Synced'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Synced: the lists here changed.');
@@ -2308,7 +2482,7 @@ describe('sync', {skip: SKIP}, () => {
         .locator('.mtf-list li').allTextContents(), ['rare_tagRemove']);
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
         'Synced: nothing new.');
     await close();
   });
@@ -2338,7 +2512,7 @@ describe('sync', {skip: SKIP}, () => {
     const {page, close} = await openList(github, {gm: CONNECTED});
     await settled(page);
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child .mtf-error'));
+        '.mtf-page .mtf-section:last-child .mtf-error'));
     assert.equal(await syncSection(page).locator('.mtf-error').textContent(),
         'GitHub did not accept the token: it was revoked or has expired. ' +
         'Connect again.');
@@ -2363,36 +2537,19 @@ describe('sync', {skip: SKIP}, () => {
         .click();
     // A click made up by a page's script does nothing.
     await page.evaluate(() => [...document.querySelectorAll(
-        '.mtf-dialog button')].find(button =>
+        '.mtf-page button')].find(button =>
       button.textContent === 'Turn off').click());
     assert.equal((await gmValues(page))['mtf:sync'].token, TOKEN);
     await syncSection(page).locator('input[type=checkbox]').check();
     await syncSection(page).locator('button', {hasText: /^Turn off$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-dialog .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
         'Sync is off, and the synced Gist is deleted.');
     assert.equal(github.gists.size, 0);
     assert.deepEqual(await gmValues(page), {});
     assert.ok(await syncSection(page).locator('button',
         {hasText: 'Turn on sync…'}).isVisible());
-    await close();
-  });
-
-  test('closing the window stops waiting for GitHub', async () => {
-    const github = new FakeGitHub();
-    const {page, close} = await openList(github);
-    await syncSection(page).locator('button',
-        {hasText: 'Turn on sync…'}).click();
-    await syncSection(page).locator('button',
-        {hasText: 'Connect with GitHub'}).click();
-    await page.waitForSelector('.mtf-code:not(:empty)');
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('dialog.mtf-dialog', {state: 'detached'});
-    await page.waitForTimeout(6000);
-    assert.deepEqual(github.forms.map(form => form.path),
-        ['/login/device/code']);
-    assert.deepEqual(await gmValues(page), {});
     await close();
   });
 });
@@ -3031,8 +3188,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
 
   test('a kept pick is removed in the typo list', async () => {
     const dict = {...NO_LISTS, picks: {'kog tatara_kogasa': 5}};
-    const {page, close} = await open('/uploads/5', {dict});
-    await page.click('.mtf-open');
+    const {page, close} = await open('/typo_list', {dict});
     await page.click('button[aria-label="Remove kog tatara_kogasa"]');
     const {removed, ...rest} = await storedDict(page);
     const {removed: none, ...empty} = NO_LISTS;
@@ -3130,12 +3286,14 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
   });
 
   test('the autocomplete is the page\'s', async () => {
-    const {page, problems, close} = await open('/uploads/5', {
+    const {page, problems, close} = await open('/typo_list', {
       dict: {...DICT, typos: {}},
     });
     await page.evaluate(() => {
-      document.querySelector('.mtf-open')?.remove();
-      document.querySelector('[data-tag-counter]').textContent = '';
+      // The page as Danbooru sends it, for the script run apart.
+      const root = document.querySelector('#a-not-found');
+      root.classList.remove('mtf-ready');
+      root.replaceChildren();
       // Danbooru's Autocomplete and jQuery UI, as far as the script
       // uses them.
       window.attached = [];
@@ -3162,11 +3320,11 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
       window.jQuery = jQuery;
     });
     await runSandboxed(page);
-    await page.click('.mtf-open');
+    await page.waitForSelector('.mtf-page');
     const attached = await page.evaluate(() => window.attached);
     assert.deepEqual(attached.slice(0, 3), [
       'Typo tag',
-      'appendTo mtf-dialog',
+      'appendTo mtf-page',
       'position left top|true',
     ]);
     assert.ok((await page.evaluate(() => window.viaUnsafe))

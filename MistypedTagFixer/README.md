@@ -15,13 +15,14 @@ you turn it on, and once on it runs by itself.
 
 ### Turning it on
 
-1. On an edit or upload form, open **Typo list** (by the tag counter) and
-   go to **Sync** at the bottom.
+1. Open the **Typo list** page (`/typo_list`: the link by the tag counter
+   of an edit or upload form, or the site map's Profile section) and go to
+   **Sync** at the bottom.
 2. Press **Turn on sync…**, then **Connect with GitHub**.
 3. A code shows, and it is copied for you. Press **Open GitHub**, sign in,
    enter the code (paste it, or type it if pasting fills only the first
    box) and allow **Mistyped Tag Fixer Sync**.
-4. Back on Danbooru the window says **Sync is on.**
+4. Back on Danbooru the page says **Sync is on.**
 
 Do the same once in each browser. A browser that connects finds the lists
 your other browsers synced and adds its own.
@@ -59,7 +60,7 @@ that a browser that was away for a while does not bring the entry back.
 
 ### When something goes wrong
 
-The window shows the last sync and, if it failed, why.
+The Typo list page shows the last sync and, if it failed, why.
 
 - GitHub could not be reached, or had trouble: sync tries again by itself,
   waiting longer each time (up to an hour).
