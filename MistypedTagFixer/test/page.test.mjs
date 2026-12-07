@@ -1725,12 +1725,12 @@ describe('typo list', {skip: SKIP}, () => {
       document.querySelector('#a-not-found').classList.contains('mtf-ready')));
     assert.deepEqual(await sections(page), [
       ['Typo pairs (3)',
-        'bleu_eyes → blue_eyes · not used yetRemove',
-        'logn_hair → long_hair · used 3 timesRemove',
-        'smlie → smile · used onceRemove'],
-      ['Watch pairs (1)', 'tatara_kogasa → kogalRemove'],
-      ['Ignored tags (2)', 'another_rare_tagRemove', 'rare_tagRemove'],
-      ['Kept picks (1)', 'kog → tatara_kogasaRemove'],
+        'bleu_eyes → blue_eyes · not used yet',
+        'logn_hair → long_hair · used 3 times',
+        'smlie → smile · used once'],
+      ['Watch pairs (1)', 'tatara_kogasa → kogal'],
+      ['Ignored tags (2)', 'another_rare_tag', 'rare_tag'],
+      ['Kept picks (1)', 'kog → tatara_kogasa'],
       ['Settings'],
       ['Sync'],
     ]);
@@ -1738,6 +1738,14 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(
         await page.getAttribute('button[aria-label="Remove smlie"]', 'class'),
         'button-outline-danger button-sm mtf-remove');
+    // A small round icon, named for its row.
+    assert.deepEqual(
+        await page.locator('button[aria-label="Remove smlie"]').evaluate(
+            button => [button.title, button.textContent,
+              button.querySelectorAll('svg.mtf-icon-trash').length,
+              getComputedStyle(button).borderRadius,
+              button.getBoundingClientRect().width]),
+        ['Remove', '', 1, '50%', 26]);
     assert.equal(
         await page.locator('#mtf-typos').evaluate(
             list => getComputedStyle(list).overflowY),
@@ -1864,9 +1872,9 @@ describe('typo list', {skip: SKIP}, () => {
     await page.fill('.mtf-filter', 'Kog');
     assert.deepEqual(await sections(page), [
       ['Typo pairs (0 of 3)', 'No matches.'],
-      ['Watch pairs (1 of 1)', 'tatara_kogasa → kogalRemove'],
+      ['Watch pairs (1 of 1)', 'tatara_kogasa → kogal'],
       ['Ignored tags (0 of 2)', 'No matches.'],
-      ['Kept picks (1 of 1)', 'kog → tatara_kogasaRemove'],
+      ['Kept picks (1 of 1)', 'kog → tatara_kogasa'],
       ['Settings'],
       ['Sync'],
     ]);
@@ -1874,7 +1882,7 @@ describe('typo list', {skip: SKIP}, () => {
     await page.fill('.mtf-filter', 'long hair');
     assert.deepEqual((await sections(page))[0], [
       'Typo pairs (1 of 3)',
-      'logn_hair → long_hair · used 3 timesRemove',
+      'logn_hair → long_hair · used 3 times',
     ]);
     // Folding waits while a filter is typed.
     assert.ok(await page.locator('.mtf-fold-section').nth(2).isDisabled());
@@ -1933,7 +1941,7 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(await clear.getAttribute('aria-label'), 'Clear the filter');
     assert.deepEqual((await sections(page))[0], [
       'Typo pairs (1 of 3)',
-      'smlie → smile · used onceRemove',
+      'smlie → smile · used once',
     ]);
     await clear.click();
     assert.equal(await page.inputValue('.mtf-filter'), '');
@@ -1996,8 +2004,8 @@ describe('typo list', {skip: SKIP}, () => {
     await page.click('button[aria-label="Remove logn_hair"]');
     assert.deepEqual((await sections(page))[0], [
       'Typo pairs (2)',
-      'bleu_eyes → blue_eyes · not used yetRemove',
-      'smlie → smile · used onceRemove',
+      'bleu_eyes → blue_eyes · not used yet',
+      'smlie → smile · used once',
     ]);
     // The focus is on the row that took its place.
     assert.equal(
@@ -2146,8 +2154,8 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(await noteOf(page, 1), 'Added: long_hair → blue_eyes');
     assert.deepEqual((await sections(page))[1], [
       'Watch pairs (2)',
-      'long_hair → blue_eyesRemove',
-      'tatara_kogasa → kogalRemove',
+      'long_hair → blue_eyes',
+      'tatara_kogasa → kogal',
     ]);
     assert.deepEqual(
         (await storedDict(page)).watches.long_hair.to, 'blue_eyes');
@@ -2198,7 +2206,7 @@ describe('typo list', {skip: SKIP}, () => {
         }, ignored: {'<img/src=x>': 1}};
         const {page, posted, close} = await openList({dict});
         assert.deepEqual((await sections(page))[0], [
-          'Typo pairs (1)', '<b>x</b> → <i>y</i> · not used yetRemove',
+          'Typo pairs (1)', '<b>x</b> → <i>y</i> · not used yet',
         ]);
         assert.equal(
             await page.locator('.mtf-page :is(b, i, img)').count(), 0);
@@ -2289,7 +2297,7 @@ describe('sync', {skip: SKIP}, () => {
             'GitHub account to keep them the same in every browser you ' +
             'use: once connected, they sync by themselves.Turn on sync…');
         await page.locator('.mtf-section').first()
-            .locator('button', {hasText: 'Remove'}).click();
+            .locator('button.mtf-remove').click();
         await visit('/posts/123');
         await page.fill('#post_tag_string', 'logn_hair kog');
         await page.click('#form input[type=submit]');
@@ -2542,7 +2550,7 @@ describe('sync', {skip: SKIP}, () => {
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Synced: the lists here changed.');
     assert.deepEqual(await page.locator('.mtf-section').nth(2)
-        .locator('.mtf-list li').allTextContents(), ['rare_tagRemove']);
+        .locator('.mtf-list li').allTextContents(), ['rare_tag']);
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
         '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
@@ -2558,7 +2566,7 @@ describe('sync', {skip: SKIP}, () => {
       github.seen.filter(seen => seen.method === 'PATCH').length;
     assert.equal(writes(), 0);
     await page.locator('.mtf-section').first()
-        .locator('button', {hasText: 'Remove'}).click();
+        .locator('button.mtf-remove').click();
     for (let waited = 0; writes() === 0 && waited < 15000; waited += 100) {
       await page.waitForTimeout(100);
     }
