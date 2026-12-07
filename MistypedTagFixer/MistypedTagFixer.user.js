@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.1
+// @version      0.12.2
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -497,6 +497,11 @@
 
 .mtf-card button.mtf-chip:hover {
   background: color-mix(in srgb, var(--link-color) 12%, transparent);
+}
+
+.mtf-arrow {
+  margin-right: 0.375rem;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
 }
 
 .mtf-card input.mtf-input {
@@ -2758,7 +2763,7 @@ dialog.mtf-dialog::backdrop {
    * @return {string} A suspect's post count in words.
    */
   function countText(postCount) {
-    return postCount === 1 ? 'new tag (1 post)' : `${postCount} posts`;
+    return postCount === 1 ? 'new tag, 1 post' : `${postCount} posts`;
   }
 
   /**
@@ -3581,6 +3586,35 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {!Array<!HTMLElement>} chips
+   * @return {!Array<!Node>} A card's line of the tags that may have been
+   *     meant: an arrow from the card's tag, then the chips. The box says
+   *     what is asked; each card names its tags only.
+   */
+  function candidateLine(chips) {
+    return [
+      makeElement(
+          'span', {'class': 'mtf-arrow', 'aria-hidden': 'true', 'text': '→'}),
+      ...chips,
+    ];
+  }
+
+  /**
+   * @param {!CardFrame} frame
+   * @param {number} postId
+   * @param {string} tag The tag on the post.
+   * @param {string} name A tag that may have been meant.
+   * @return {!HTMLButtonElement} A chip that swaps the two on the post.
+   */
+  function makeSwapChip(frame, postId, tag, name) {
+    const chip = frame.button(name, () => runFix(frame, postId, tag, name));
+    chip.className = 'mtf-chip';
+    chip.setAttribute('aria-label', `Swap for ${name}`);
+    chip.title = `Swap for ${name}`;
+    return chip;
+  }
+
+  /**
    * @param {{tag: string, to: string}} watch A watch pair whose first
    *     tag was added.
    * @param {number} postId The post it was added to.
@@ -3590,7 +3624,8 @@ dialog.mtf-dialog::backdrop {
    */
   function makeWatchCard(watch, postId) {
     const {tag, to} = watch;
-    const frame = makeCardFrame(`Did you mean ${to}? ${tag}`, tag, 'added');
+    const frame =
+        makeCardFrame(`Did you mean ${to}? ${tag}`, tag, 'watch pair');
     const stop = () => {
       const {saved} = updateDict(storageOf('localStorage'), dict => {
         // Only the pair the card asked about: it may be another by now.
@@ -3604,8 +3639,7 @@ dialog.mtf-dialog::backdrop {
         frame.say('Could not save this.');
       }
     };
-    frame.show('ask', ['Did you mean ', makeTagName(to), '?'], [
-      frame.button('Swap', () => runFix(frame, postId, tag, to), true),
+    frame.show('ask', candidateLine([makeSwapChip(frame, postId, tag, to)]), [
       frame.button('Keep', frame.close),
       frame.button('Stop asking', stop),
     ]);
@@ -3623,7 +3657,7 @@ dialog.mtf-dialog::backdrop {
   function makePickCard(question, postId) {
     const {tag, typed, candidates} = question;
     const frame = makeCardFrame(
-        `Did you mean another tag? ${tag}`, tag, `you typed ${typed}`);
+        `Did you mean another tag? ${tag}`, tag, `typed ${typed}`);
     const remember = change => () => {
       const {result, saved} =
           updateDict(storageOf('localStorage'), change);
@@ -3638,22 +3672,9 @@ dialog.mtf-dialog::backdrop {
         'Keep', remember(dict => keepPick(dict, typed, tag, Date.now())));
     const stop = frame.button(
         'Stop asking', remember(dict => ignoreTag(dict, tag, Date.now())));
-    const swap = name => () => runFix(frame, postId, tag, name);
-    if (candidates.length === 1) {
-      frame.show(
-          'ask', ['Did you mean ', makeTagName(candidates[0]), '?'],
-          [frame.button('Swap', swap(candidates[0]), true), keep, stop]);
-      return frame.card;
-    }
-    const chips = candidates.map(name => {
-      const chip = frame.button(name, swap(name));
-      chip.className = 'mtf-chip';
-      // A chip swaps at once, as Swap does.
-      chip.setAttribute('aria-label', `Swap for ${name}`);
-      chip.title = `Swap for ${name}`;
-      return chip;
-    });
-    frame.show('ask', ['Did you mean one of these? ', ...chips], [keep, stop]);
+    const chips =
+        candidates.map(name => makeSwapChip(frame, postId, tag, name));
+    frame.show('ask', candidateLine(chips), [keep, stop]);
     return frame.card;
   }
 
@@ -3677,13 +3698,15 @@ dialog.mtf-dialog::backdrop {
       const chips = similar.map(name => {
         const chip = button(name, () => savePair(name));
         chip.className = 'mtf-chip';
+        chip.setAttribute('aria-label', `Save ${name} as the correct tag`);
+        chip.title = `Save ${name} as the correct tag`;
         return chip;
       });
-      const label = chips.length > 0 ?
-        [makeElement('span', {'class': 'mtf-muted', 'text': 'Did you mean '})] :
-        [];
-      show('ask', ['Typo? ', ...label, ...chips], [
-        button('Fix…', () => showInput(similar[0] ?? ''), true),
+      // Before Danbooru answers, or with nothing close: the line names
+      // what the card is about.
+      show('ask', chips.length > 0 ? candidateLine(chips) : ['Typo?'], [
+        button(chips.length > 0 ? 'Fix to another tag…' : 'Fix…',
+            () => showInput(''), true),
         button('Don\'t ask again', ignore),
       ]);
     };

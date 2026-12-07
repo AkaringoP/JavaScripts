@@ -536,7 +536,7 @@ describe('submit', {skip: SKIP}, () => {
 
 describe('detection', {skip: SKIP}, () => {
   const PLAIN_CARD =
-      'logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again';
+      'logn_hair · new tag, 1 post×Typo?Fix…Don\'t ask again';
 
   const TAGS = [
     ['1girl', 0, 7000000],
@@ -569,8 +569,8 @@ describe('detection', {skip: SKIP}, () => {
     });
     await page.waitForSelector('.mtf-chip');
     assert.deepEqual(await cardTexts(page), [
-      'logn_hair · new tag (1 post)×Typo? Did you mean long_hairleg_hair' +
-          'Fix…Don\'t ask again',
+      'logn_hair · new tag, 1 post×→long_hairleg_hair' +
+          'Fix to another tag…Don\'t ask again',
     ]);
     assert.equal(
         await page.getAttribute('.mtf-tag', 'href'),
@@ -664,7 +664,7 @@ describe('detection', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             await cardTexts(page),
-            ['few_posts · 3 posts×Typo? Fix…Don\'t ask again']);
+            ['few_posts · 3 posts×Typo?Fix…Don\'t ask again']);
         assert.equal(asked.length, 1);
         await close();
       });
@@ -1012,7 +1012,7 @@ describe('fixing', {skip: SKIP}, () => {
         await page.click('.mtf-chip:text-is("long_hair")');
         assert.equal(
             await cardText(page),
-            'logn_hair · new tag (1 post)×Saved: logn_hair → long_hair' +
+            'logn_hair · new tag, 1 post×Saved: logn_hair → long_hair' +
                 'Fix this post now?Fix nowNot now');
         const dict = await storedDict(page);
         assert.equal(dict.typos.logn_hair.to, 'long_hair');
@@ -1058,7 +1058,7 @@ describe('fixing', {skip: SKIP}, () => {
     await page.waitForSelector('.mtf-card button:text-is("Reload")');
     assert.equal(
         await cardText(page),
-        'logn_hair · new tag (1 post)×Fixed. Reload to refresh the tag ' +
+        'logn_hair · new tag, 1 post×Fixed. Reload to refresh the tag ' +
             'list.ReloadClose');
     assert.deepEqual(await page.evaluate(() => ({
       box: document.querySelector('#post_tag_string').value,
@@ -1143,15 +1143,15 @@ describe('fixing', {skip: SKIP}, () => {
     }
   });
 
-  test('Fix… takes a typed tag, checked with Danbooru', async () => {
+  test('Fix to another tag checks the typed tag with Danbooru', async () => {
     const check = [{name: 'very_long_hair', post_count: 900000}];
     const {page, asked, close} = await openPost(danbooru({check}));
-    await press(page, 'Fix…');
+    // Not one of the chips: the input starts empty.
+    await press(page, 'Fix to another tag…');
     assert.deepEqual(await page.evaluate(() => {
       const input = document.activeElement;
-      return [input.className, input.value,
-        input.selectionStart, input.selectionEnd];
-    }), ['mtf-input', 'long_hair', 0, 9]);
+      return [input.className, input.value];
+    }), ['mtf-input', '']);
     await page.keyboard.type('Very Long_Hair ');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.mtf-card button:text-is("Fix now")');
@@ -1174,7 +1174,7 @@ describe('fixing', {skip: SKIP}, () => {
       {name: 'long_hair', post_count: 6481879, is_deprecated: false},
     ];
     const {page, close} = await openPost(danbooru({check}));
-    await press(page, 'Fix…');
+    await press(page, 'Fix to another tag…');
     await page.fill('.mtf-input', 'longhair');
     await press(page, 'OK');
     await page.waitForSelector('.mtf-card button:text-is("Fix now")');
@@ -1192,7 +1192,7 @@ describe('fixing', {skip: SKIP}, () => {
       [500, 'Could not check lnog_hair. Use it anyway?'],
     ]) {
       const {page, close} = await openPost(danbooru({check}));
-      await press(page, 'Fix…');
+      await press(page, 'Fix to another tag…');
       await page.fill('.mtf-input', 'lnog_hair');
       await page.keyboard.press('Enter');
       await page.waitForSelector(
@@ -1212,7 +1212,7 @@ describe('fixing', {skip: SKIP}, () => {
       lnog_hair: {to: 'long_hair', addedAt: 1, uses: 0, lastUsedAt: 0},
     }};
     const {page, asked, close} = await openPost({...danbooru(), dict});
-    await press(page, 'Fix…');
+    await press(page, 'Fix to another tag…');
     await page.fill('.mtf-input', 'lnog_hair');
     await page.keyboard.press('Enter');
     await page.waitForSelector('.mtf-card button:text-is("Fix now")');
@@ -1226,7 +1226,7 @@ describe('fixing', {skip: SKIP}, () => {
     const {page, close} = await openPost(danbooru());
     const buttons = () => page.locator('.mtf-card-actions button')
         .evaluateAll(list => list.map(button => button.textContent));
-    await press(page, 'Fix…');
+    await press(page, 'Fix to another tag…');
     await page.fill('.mtf-input', 'lnog_hair');
     await press(page, 'OK');
     await page.waitForSelector('.mtf-card button:text-is("Use it anyway")');
@@ -1242,7 +1242,8 @@ describe('fixing', {skip: SKIP}, () => {
     await page.keyboard.type('x');
     assert.deepEqual(await buttons(), ['OK', 'Back']);
     await press(page, 'Back');
-    assert.deepEqual(await buttons(), ['Fix…', 'Don\'t ask again']);
+    assert.deepEqual(
+        await buttons(), ['Fix to another tag…', 'Don\'t ask again']);
     await close();
   });
 
@@ -1255,7 +1256,7 @@ describe('fixing', {skip: SKIP}, () => {
       ...danbooru({check}),
       dict,
     });
-    await press(page, 'Fix…');
+    await press(page, 'Fix to another tag…');
     for (const [typed, words] of [
       ['  ', 'Enter the correct tag.'],
       ['Logn Hair', 'That is the same tag.'],
@@ -1304,12 +1305,12 @@ describe('fixing', {skip: SKIP}, () => {
         document.addEventListener(type, () => window.heard.push(type));
       }
     });
-    await press(page, 'Fix…');
+    await press(page, 'Fix to another tag…');
     await page.keyboard.type('ea');
     await page.keyboard.press('Escape');
     assert.equal(
         await page.evaluate(() => document.activeElement.textContent),
-        'Fix…');
+        'Fix to another tag…');
     await page.keyboard.press('Tab');
     await page.keyboard.type('f');
     assert.deepEqual(await page.evaluate(() => window.heard), []);
@@ -1362,8 +1363,7 @@ describe('watch pairs', {skip: SKIP}, () => {
     picks: {},
     removed: NO_REMOVALS,
   };
-  const WATCH_CARD = 'tatara_kogasa · added×Did you mean kogal?' +
-      'SwapKeepStop asking';
+  const WATCH_CARD = 'tatara_kogasa · watch pair×→kogalKeepStop asking';
 
   /**
    * @param {!Object=} options open's, over a post that just got a
@@ -1409,7 +1409,7 @@ describe('watch pairs', {skip: SKIP}, () => {
         {}, TAGS, ['tatara_kogasa', 'kogla']);
     assert.deepEqual(await cardTexts(page), [
       WATCH_CARD,
-      'kogla · added×Did you mean kogal?SwapKeepStop asking',
+      'kogla · watch pair×→kogalKeepStop asking',
     ]);
     await close();
   });
@@ -1482,7 +1482,7 @@ describe('watch pairs', {skip: SKIP}, () => {
         await page.evaluate(() => {
           window.notReloaded = true;
         });
-        await press(page, 'Swap');
+        await press(page, 'kogal');
         await page.waitForFunction(() => !window.notReloaded);
         assert.deepEqual(asked, [
           'PUT /posts/123.json post%5Bold_tag_string%5D=' +
@@ -1505,7 +1505,7 @@ describe('watch pairs', {skip: SKIP}, () => {
     await page.evaluate(() => {
       window.notReloaded = true;
     });
-    await press(page, 'Swap');
+    await press(page, 'kogal');
     await page.waitForSelector('.mtf-card button:text-is("Retry")');
     assert.equal(
         await page.textContent('.mtf-note'),
@@ -2644,8 +2644,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     ['tatara_kogasa', 4, 18956],
     ['solo', 0, 5000000],
   ];
-  const PICK_CARD = 'tatara_kogasa · you typed kog×Did you mean one of ' +
-      'these? kogalkoga_mitsukikogitsunemaruKeepStop asking';
+  const PICK_CARD = 'tatara_kogasa · typed kog×' +
+      '→kogalkoga_mitsukikogitsunemaruKeepStop asking';
   const LOOKUP = '/tags.json?search[name_space]=kog&search[post_count]=>100' +
       '&search[is_deprecated]=false&only=name,post_count&limit=1000';
 
@@ -2720,8 +2720,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         const {page, asked, close} = await openPost({similar: large}, [pick]);
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(await cardTexts(page), [
-          'tatara_kogasa · you typed shirt×Did you mean shirt?' +
-              'SwapKeepStop asking',
+          'tatara_kogasa · typed shirt×→shirtKeepStop asking',
         ]);
         assert.deepEqual(asked, [LOOKUP.replace('=kog&', '=shirt&')]);
         await close();
@@ -2730,7 +2729,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await both.page.waitForSelector('.mtf-card');
         assert.match(
             (await cardTexts(both.page))[0],
-            /Did you mean one of these\? kogkogalkoga_mitsukiKeep/);
+            /→kogkogalkoga_mitsukiKeep/);
         await both.close();
       });
 
@@ -2738,8 +2737,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const pick = {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']};
     const {page, asked, problems, close} = await openPost({}, [pick]);
     assert.deepEqual(await cardTexts(page), [
-      'tatara_kogasa · you typed kogal×Did you mean kogal?' +
-          'SwapKeepStop asking',
+      'tatara_kogasa · typed kogal×→kogalKeepStop asking',
     ]);
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
@@ -2776,8 +2774,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             (await cardTexts(page)).map(text => text.split('×')[0]),
-            ['tatara_kogasa · you typed kog',
-              'logn_hair · new tag (1 post)']);
+            ['tatara_kogasa · typed kog',
+              'logn_hair · new tag, 1 post']);
         await close();
       });
 
@@ -2798,14 +2796,14 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             (await cardTexts(page)).map(text => text.split('×')[0]),
-            ['hat · added', 'tatara_kogasa · you typed kog',
-              'kogla · you typed ko']);
+            ['hat · watch pair', 'tatara_kogasa · typed kog',
+              'kogla · typed ko']);
         // The fourth card waits its turn: the typo's.
         await page.click('.mtf-card .mtf-close');
         assert.deepEqual(
             (await cardTexts(page)).map(text => text.split('×')[0]),
-            ['tatara_kogasa · you typed kog', 'kogla · you typed ko',
-              'logn_hair · new tag (1 post)']);
+            ['tatara_kogasa · typed kog', 'kogla · typed ko',
+              'logn_hair · new tag, 1 post']);
         await close();
       });
 
@@ -2830,14 +2828,14 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('Swap swaps the one tag meant', async () => {
+  test('the one tag meant is swapped in', async () => {
     const pick = {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']};
     const {page, asked, close} = await openPost({
       api: (method, url) => method === 'PUT' ? {} :
         url.pathname === '/posts/123.json' ?
           {id: 123, tag_string: '1girl kogal solo'} : undefined,
     }, [pick]);
-    await press(page, 'Swap');
+    await press(page, 'kogal');
     await page.waitForFunction(() => document.title === 'post' &&
         !document.querySelector('.mtf-card'));
     assert.match(asked[0], /tag_string%5D=-tatara_kogasa\+kogal$/);
@@ -2877,7 +2875,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           at: Date.now(),
         });
         await page.waitForSelector('.mtf-card');
-        assert.match((await cardTexts(page))[0], /you typed ko×/);
+        assert.match((await cardTexts(page))[0], /typed ko×/);
         await close();
       });
 
@@ -2938,7 +2936,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const {page, problems, close} = await openPost({}, [pick]);
     await page.waitForSelector('.mtf-card');
     assert.equal(await page.locator('.mtf-card b, .mtf-card img').count(), 0);
-    assert.match((await cardTexts(page))[0], /you typed <b>x<\/b>×/);
+    assert.match((await cardTexts(page))[0], /typed <b>x<\/b>×/);
     assert.deepEqual(problems, []);
     await close();
   });
@@ -3026,7 +3024,7 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     await runSandboxed(page);
     // A change not saved yet keeps the page from reloading.
     await page.fill('#post_tag_string', '1girl solo tatara_kogasa new_one');
-    await page.click('.mtf-card button:text-is("Swap")');
+    await page.click('.mtf-card button:text-is("kogal")');
     await page.waitForSelector('.mtf-card button:text-is("Reload")');
     assert.deepEqual(await page.evaluate(() => window.viaContent), [
       'PUT https://danbooru.donmai.us/posts/123.json',
