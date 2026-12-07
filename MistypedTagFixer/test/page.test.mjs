@@ -3539,6 +3539,10 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     });
     await runSandboxed(page);
     await page.waitForSelector('.mtf-page');
+    // Not before the input is focused: Danbooru may not have made the
+    // autocomplete its own yet.
+    assert.deepEqual(await page.evaluate(() => window.attached), []);
+    await page.focus('.mtf-add-pair input');
     const attached = await page.evaluate(() => window.attached);
     assert.deepEqual(attached.slice(0, 3), [
       'Typo tag',

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.10
+// @version      0.13.11
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -3662,7 +3662,12 @@
 
   /**
    * Gives an input Danbooru's own tag autocomplete, when the page has
-   * it; the input works without.
+   * it; the input works without. Not before the input is first
+   * focused: Danbooru makes jQuery UI's autocomplete its own (its menu's
+   * look and items, Autocomplete.initializeAll) once jQuery has the page
+   * ready, which can come after this script starts (document-start), and
+   * an autocomplete made before is jQuery UI's plain one (autocomplete.js
+   * at 3315bd4; unchanged at 61ca1b8).
    *
    * @param {!HTMLInputElement} input
    * @param {?HTMLElement} layer Where the menu goes.
@@ -3670,6 +3675,21 @@
    *     for the cards at the bottom of the window.
    */
   function attachAutocomplete(input, layer, upwards) {
+    if (document.activeElement === input) {
+      attachAutocompleteNow(input, layer, upwards);
+    } else {
+      input.addEventListener(
+          'focus', () => attachAutocompleteNow(input, layer, upwards),
+          {once: true});
+    }
+  }
+
+  /**
+   * @param {!HTMLInputElement} input
+   * @param {?HTMLElement} layer
+   * @param {boolean} upwards
+   */
+  function attachAutocompleteNow(input, layer, upwards) {
     try {
       const page = pageWindow();
       const Autocomplete = page.Danbooru && page.Danbooru.Autocomplete;
