@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.16
+// @version      0.14.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -310,6 +310,13 @@
   /** @const {number} Then how long the space it leaves takes to close. */
   const SPACE_CLOSE_MS = 160;
 
+  /**
+   * @const {number} On a post list, the edits that come this close
+   * together are asked about together, so that a tag put on many posts
+   * makes one card.
+   */
+  const LIST_BATCH_MS = 1500;
+
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
 
@@ -334,6 +341,29 @@
    * from a click handler on it (post_mode_menu.js), with no submit event.
    */
   const QUICK_EDIT_SUBMIT_SELECTOR = '#quick-edit-form input[type="submit"]';
+
+  /** @const {string} A post list's mode menu, with the tag script field. */
+  const MODE_BOX_SELECTOR = '#mode-box';
+
+  /**
+   * @const {string} The tag script field. Danbooru keeps what it holds in
+   * localStorage when it loses the focus, and sends the stored script
+   * when a preview is clicked in tag script mode (post_mode_menu.js).
+   */
+  const TAG_SCRIPT_SELECTOR = 'input#tag-script-field';
+
+  /** @const {!RegExp} The localStorage keys of the tag scripts. */
+  const TAG_SCRIPT_KEY = /^tag-script-\d+$/;
+
+  /** @const {string} The localStorage key of the tag script in use. */
+  const TAG_SCRIPT_ID_KEY = 'current_tag_script_id';
+
+  /**
+   * @const {string} A post's preview on a list (post_preview_component):
+   * quick edit and the tag script give it the post's new tags in place
+   * (posts/update.js.erb).
+   */
+  const PREVIEW_SELECTOR = 'article.post-preview[data-id]';
 
   // posts/show.html.erb, posts_helper.rb (image_container_data_attributes),
   // categorized_tag_list_entry_component.html.erb and
@@ -2504,10 +2534,17 @@
   }
 
   /**
-   * @const {!Map<string, !Pick>} The picks noted on this page, by their
-   * tags, the oldest first.
+   * @const {!Map<string, !Pick>} The picks noted on this page in a tag
+   * box, by their tags, the oldest first.
    */
   const picked = new Map();
+
+  /**
+   * @const {!Map<string, !Pick>} The picks noted on this page in the tag
+   * script field, as `picked`. They count while the script holds their
+   * tag.
+   */
+  const scriptPicked = new Map();
 
   /**
    * @param {!HTMLTextAreaElement} box
@@ -2539,7 +2576,8 @@
   }
 
   /**
-   * A key went down. Notes the pick when it is Tab in a tag box while
+   * A key went down. Notes the pick when it is Tab in a tag box (or the
+   * tag script field) while
    * the autocomplete menu is open with none of its items pointed at:
    * Danbooru then takes the first one (Autocomplete.onTab). Runs in the
    * capture phase on `document`, so before Danbooru's handler on the
@@ -2553,8 +2591,7 @@
       const box = event.target;
       if (event.key !== 'Tab' || event.isComposing || event.shiftKey ||
           event.ctrlKey || event.altKey || event.metaKey ||
-          !(box instanceof HTMLTextAreaElement) ||
-          !box.matches(TAG_BOX_SELECTOR)) {
+          !isPickField(box)) {
         return;
       }
       const menu = [...document.querySelectorAll(MENU_SELECTOR)]
@@ -2588,23 +2625,36 @@
     // box; a menu of another field (a card's) is not the tag box's.
     const active = document.activeElement;
     const boxes = document.querySelectorAll(TAG_BOX_SELECTOR);
-    const box = active instanceof HTMLTextAreaElement &&
-        active.matches(TAG_BOX_SELECTOR) ? active :
+    const box = isPickField(active) ? active :
       !active?.matches('input, textarea') && boxes.length === 1 ?
         boxes[0] : null;
-    if (box instanceof HTMLTextAreaElement) {
+    if (box) {
       notePick(box, menu);
     }
   }
 
   /**
+   * @param {*} field
+   * @return {boolean} Whether picks are noted in it: a tag box, or the
+   *     tag script field.
+   */
+  function isPickField(field) {
+    return field instanceof HTMLTextAreaElement &&
+        field.matches(TAG_BOX_SELECTOR) ||
+      field instanceof HTMLInputElement && field.matches(TAG_SCRIPT_SELECTOR);
+  }
+
+  /**
    * Notes the autocomplete's pick of its first item, when it is one to
-   * ask about (blindPick).
+   * ask about (blindPick): a tag box's in `picked`, the tag script's in
+   * `scriptPicked`.
    *
-   * @param {!HTMLTextAreaElement} box
+   * @param {!HTMLTextAreaElement|!HTMLInputElement} box
    * @param {!Element} menu
    */
   function notePick(box, menu) {
+    const notes =
+        box.matches(TAG_SCRIPT_SELECTOR) ? scriptPicked : picked;
     const pick = blindPick(wordAtCaret(box), readMenu(menu),
         loadDict(storageOf('localStorage')).picks);
     if (!pick) {
@@ -2619,10 +2669,10 @@
       const start = before.length - pick.chosen.length - 1;
       if (before.endsWith(`${pick.chosen} `) &&
           (start === 0 || WHITESPACE.test(before[start - 1]))) {
-        picked.delete(pick.chosen);
-        picked.set(pick.chosen, pick);
-        if (picked.size > MAX_PICKS) {
-          picked.delete(picked.keys().next().value);
+        notes.delete(pick.chosen);
+        notes.set(pick.chosen, pick);
+        if (notes.size > MAX_PICKS) {
+          notes.delete(notes.keys().next().value);
         }
       }
     }, 0);
@@ -2671,6 +2721,7 @@
         button.form.querySelector(TAG_BOX_SELECTOR) : null;
       if (box) {
         correctTagBox(box);
+        noteQuickEdit(button.form, box);
       }
     } catch (error) {
       console.warn('[MTF] quick edit not handled:', error);
@@ -3253,6 +3304,516 @@
     }).catch(error => console.warn('[MTF] detection failed:', error));
   }
 
+  // --- POST LISTS ---
+
+  /**
+   * @const {!Map<number, !Pending>} The quick edits sent from this page,
+   * by their posts, until the post's preview shows the new tags.
+   */
+  const quickEdits = new Map();
+
+  /**
+   * Quick edit's Update was clicked: notes what was sent, for the
+   * preview that changes next, as a submit's note is for the page that
+   * opens next. The picks of the box go with it.
+   *
+   * @param {!HTMLFormElement} form
+   * @param {!HTMLTextAreaElement} box
+   */
+  function noteQuickEdit(form, box) {
+    const postId = idOf(form.dataset.postId);
+    const old = form.querySelector(OLD_TAGS_SELECTOR);
+    const note = postId === null ? null : makePending({
+      isUpload: false,
+      postId,
+      oldTagString: old ? old.value : null,
+      text: box.value,
+      picks: [...picked.values()],
+    }, Date.now());
+    picked.clear();
+    if (note) {
+      quickEdits.set(postId, note);
+    }
+  }
+
+  /**
+   * @param {!Storage} storage
+   * @return {!Array<string>} The keys of the tag scripts Danbooru keeps.
+   */
+  function tagScriptKeys(storage) {
+    const keys = [];
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index);
+      if (key && TAG_SCRIPT_KEY.test(key)) {
+        keys.push(key);
+      }
+    }
+    return keys;
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @return {string} The tag script in use: what a click in tag script
+   *     mode sends.
+   */
+  function readTagScript(storage) {
+    try {
+      const id = storage?.getItem(TAG_SCRIPT_ID_KEY) ?? '1';
+      return storage?.getItem(`tag-script-${id}`) ?? '';
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /**
+   * Rewrites the stored tag scripts, and the field when it shows one.
+   *
+   * @param {function(string): {text: string, used: !Array<string>}}
+   *     rewrite replaceTypos with the pairs to apply.
+   * @param {boolean} evenTyping Whether the field changes while it has
+   *     the focus too (its own blur corrects it otherwise).
+   * @return {!Array<string>} The pairs' first tags that were found.
+   */
+  function rewriteTagScripts(rewrite, evenTyping) {
+    const storage = storageOf('localStorage');
+    const used = new Set();
+    try {
+      for (const key of storage ? tagScriptKeys(storage) : []) {
+        const old = storage.getItem(key) ?? '';
+        const {text, used: found} = rewrite(old);
+        if (text !== old) {
+          storage.setItem(key, text);
+          found.forEach(tag => used.add(tag));
+        }
+      }
+      const field = document.querySelector(TAG_SCRIPT_SELECTOR);
+      if (field && (evenTyping || field !== document.activeElement)) {
+        const {text, used: found} = rewrite(field.value);
+        if (text !== field.value) {
+          field.value = text;
+          found.forEach(tag => used.add(tag));
+        }
+      }
+    } catch (error) {
+      console.warn('[MTF] tag scripts not corrected:', error);
+    }
+    return [...used];
+  }
+
+  /**
+   * Replaces the remembered typos in the tag scripts, as correctTagBox
+   * does in a tag box: the script then sends the correct tags, however
+   * many posts it is used on.
+   */
+  function correctTagScripts() {
+    const storage = storageOf('localStorage');
+    const typos = loadDict(storage).typos;
+    if (!storage || Object.keys(typos).length === 0) {
+      return;
+    }
+    const used =
+        rewriteTagScripts(text => replaceTypos(text, typos), false);
+    if (used.length > 0) {
+      updateDict(storage, dict => noteUses(dict, used, Date.now()));
+      console.debug('[MTF] corrected the tag script:', used.join(', '));
+    }
+  }
+
+  /** @type {number} The timer of correctTagScripts after a change. */
+  let scriptTimer = 0;
+
+  /** Corrects the tag scripts soon: the typo pairs changed. */
+  function scheduleScriptCorrection() {
+    if (scriptTimer === 0) {
+      scriptTimer = setTimeout(() => {
+        scriptTimer = 0;
+        correctTagScripts();
+      }, 0);
+    }
+  }
+
+  /**
+   * The tag script field is losing the focus. Runs in the capture phase
+   * on `document`, so before Danbooru's handler on the field stores it.
+   *
+   * @param {!Event} event
+   */
+  function onScriptBlur(event) {
+    try {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) ||
+          !field.matches(TAG_SCRIPT_SELECTOR)) {
+        return;
+      }
+      const storage = storageOf('localStorage');
+      const {text, used} =
+          replaceTypos(field.value, loadDict(storage).typos);
+      if (used.length > 0) {
+        field.value = text;
+        updateDict(storage, dict => noteUses(dict, used, Date.now()));
+      }
+    } catch (error) {
+      console.warn('[MTF] tag script not corrected:', error);
+    }
+  }
+
+  /**
+   * From a card: puts one tag in place of another in the tag scripts.
+   *
+   * @param {string} wrong
+   * @param {string} right
+   */
+  function swapInTagScripts(wrong, right) {
+    const pair = Object.create(null);
+    pair[wrong] = {to: right};
+    rewriteTagScripts(text => replaceTypos(text, pair), true);
+  }
+
+  /**
+   * @const {!WeakMap<!Element, string>} The tags this script gave a
+   * preview, which are no edit to ask about.
+   */
+  const ownTagWrites = new WeakMap();
+
+  /**
+   * Gives a post's preview the post's tags after a fix, as Danbooru does
+   * after an edit, so that quick edit starts from them.
+   *
+   * @param {number} postId
+   * @param {string} tagString
+   */
+  function showPreviewTags(postId, tagString) {
+    if (typeof tagString !== 'string') {
+      return;
+    }
+    for (const preview of document.querySelectorAll(PREVIEW_SELECTOR)) {
+      if (idOf(preview.dataset.id) === postId) {
+        ownTagWrites.set(preview, tagString);
+        preview.setAttribute('data-tags', tagString);
+        try {
+          // jQuery keeps what it read of data-tags (open_edit).
+          pageWindow().jQuery?.(preview).removeData('tags');
+        } catch (error) {
+          // No jQuery: nothing kept.
+        }
+      }
+    }
+  }
+
+  /**
+   * An edit seen on a post list, until it is asked about.
+   *
+   * @typedef {{
+   *   old: !Set<string>,
+   *   tags: !Array<string>,
+   *   explicit: !Set<string>,
+   *   picks: !Array<!Pick>,
+   *   script: boolean,
+   * }}
+   */
+  let ListChange;
+
+  /** @const {!Map<number, !ListChange>} The edits not asked about yet. */
+  const listChanges = new Map();
+
+  /** @type {number} The timer of askAboutList. */
+  let listTimer = 0;
+
+  /**
+   * A question on a post list: one for each tag, whatever number of
+   * posts it went on. `make` is its card's maker while it waits.
+   *
+   * @typedef {{
+   *   target: !CardTarget,
+   *   make: function(): !HTMLElement,
+   *   card: ?HTMLElement,
+   * }}
+   */
+  let ListQuestion;
+
+  /** @const {!Map<string, !ListQuestion>} The questions of this page. */
+  const listQuestions = new Map();
+
+  /**
+   * @param {!ListQuestion} question
+   * @return {boolean} Whether it was answered or closed: its tag is not
+   *     asked about again on this page.
+   */
+  function isAnswered(question) {
+    return question.target.done || (question.card ?
+      !question.card.isConnected : !waiting.includes(question.make));
+  }
+
+  /**
+   * @param {!ListQuestion} question
+   * @param {number} postId A post the tag went on too.
+   * @param {boolean} script Whether the tag script put it there.
+   */
+  function joinQuestion(question, postId, script) {
+    const {target} = question;
+    if (!target.posts.includes(postId)) {
+      target.posts.push(postId);
+    }
+    target.script ||= script;
+    target.joined();
+    toasts?.render();
+  }
+
+  /**
+   * @param {number} postId
+   * @return {?{explicit: !Array<string>, picks: !Array<!Pick>,
+   *     script: boolean}} What made the post's preview change: the tag
+   *     script, in tag script mode, or a quick edit sent from this
+   *     page; null for anything else.
+   */
+  function sourceOfChange(postId) {
+    const quick = quickEdits.get(postId);
+    quickEdits.delete(postId);
+    if (document.body.dataset.modeMenu === 'tag-script') {
+      const script = readTagScript(storageOf('localStorage'));
+      const words = new Set(splitTags(script));
+      return {
+        explicit: explicitNames(script),
+        picks: [...scriptPicked.values()]
+            .filter(pick => words.has(pick.chosen)),
+        script: true,
+      };
+    }
+    if (quick && quick.kind === 'edit' &&
+        Date.now() - quick.at <= EDIT_WINDOW_MS) {
+      return {explicit: quick.explicit, picks: quick.picks, script: false};
+    }
+    return null;
+  }
+
+  /**
+   * A preview took new tags: notes the edit, to ask about with those
+   * that come close after it.
+   *
+   * @param {number} postId
+   * @param {string} oldTagString
+   * @param {string} tagString
+   */
+  function notePreviewChange(postId, oldTagString, tagString) {
+    const known = listChanges.get(postId);
+    if (known) {
+      known.tags = splitTags(tagString);
+    } else {
+      const source = sourceOfChange(postId);
+      if (!source) {
+        return;
+      }
+      listChanges.set(postId, {
+        old: new Set(splitTags(oldTagString)),
+        tags: splitTags(tagString),
+        explicit: new Set(source.explicit),
+        picks: source.picks,
+        script: source.script,
+      });
+    }
+    clearTimeout(listTimer);
+    listTimer = setTimeout(() => {
+      askAboutList().catch(
+          error => console.warn('[MTF] detection failed:', error));
+    }, LIST_BATCH_MS);
+  }
+
+  /**
+   * @param {!Array<string>} names
+   * @return {!Promise<!Map<string, {category: number, postCount: number}>>}
+   *     The category and post count of those of the tags Danbooru
+   *     answered for, MAX_CATEGORY_NAMES at a time.
+   */
+  async function lookUpTags(names) {
+    const info = new Map();
+    for (let at = 0; at < names.length; at += MAX_CATEGORY_NAMES) {
+      const params = new URLSearchParams({
+        'search[name_space]': names.slice(at, at + MAX_CATEGORY_NAMES)
+            .join(' '),
+        'only': 'name,post_count,category',
+        'limit': '1000',
+      });
+      const {status, data} = await requestJson(`/tags.json?${params}`);
+      if (status !== 200 || !Array.isArray(data)) {
+        continue;
+      }
+      noteCategories(data);
+      for (const row of data) {
+        if (isRecord(row) && isTagName(row.name) &&
+            Number.isInteger(row.category) &&
+            Number.isSafeInteger(row.post_count)) {
+          info.set(row.name,
+              {category: row.category, postCount: row.post_count});
+        }
+      }
+    }
+    return info;
+  }
+
+  /**
+   * Asks about the edits seen on a post list, as askAbout does on a
+   * post's page, with one card for each tag: a tag that went on more
+   * posts makes one card for them all, and a tag already asked about on
+   * this page adds its posts to that card while it is open, and asks
+   * nothing once it was answered. A tag counts its posts as if it went
+   * on one post only, so that a typo the tag script put on many posts
+   * is still a tag with few.
+   */
+  async function askAboutList() {
+    listTimer = 0;
+    const edits = [];
+    for (const [postId, change] of listChanges) {
+      const added = change.tags.filter(
+          tag => !change.old.has(tag) && !change.explicit.has(tag));
+      if (added.length > 0) {
+        edits.push({postId, ...change, added});
+      }
+    }
+    listChanges.clear();
+    const fresh = edits.map(edit => ({...edit, added: edit.added.filter(
+        tag => !addToQuestion(tag, edit.postId, edit.script))}))
+        .filter(edit => edit.added.length > 0);
+    if (fresh.length === 0) {
+      return;
+    }
+    const dict = loadDict(storageOf('localStorage'));
+    const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
+        dict));
+    const [info, largeTags] = await Promise.all([
+      lookUpTags([...new Set(fresh.flatMap(edit => edit.added))]),
+      typed.length === 0 ? new Set() :
+        requestJson(largeTagsPath(typed)).then(({status, data}) =>
+          largeTagsIn(status === 200 ? data : [], typed)),
+    ]);
+    const spread = new Map();
+    for (const tag of fresh.flatMap(edit => edit.added)) {
+      spread.set(tag, (spread.get(tag) ?? 0) + 1);
+    }
+    const infoOf = tag => {
+      const known = info.get(tag);
+      return known ? {
+        category: known.category,
+        postCount: Math.max(1, known.postCount - spread.get(tag) + 1),
+      } : null;
+    };
+    /** @type {!Map<string, {kind: number, make: function(!CardTarget):
+     *     !HTMLElement, posts: !Array<number>, script: boolean}>} */
+    const groups = new Map();
+    for (const edit of fresh) {
+      const add = (tag, kind, make) => {
+        if (!groups.has(tag)) {
+          groups.set(tag, {kind, make, posts: [], script: false});
+        }
+        const group = groups.get(tag);
+        group.posts.push(edit.postId);
+        group.script ||= edit.script;
+      };
+      const watched = findWatched(edit.added, edit.tags, dict);
+      for (const watch of watched) {
+        add(watch.tag, 0, target => makeWatchCard(watch, target));
+      }
+      const asked = new Set(watched.map(watch => watch.tag));
+      for (const question of findPicked(
+          edit.added, edit.tags, edit.picks, dict, largeTags)) {
+        if (!asked.has(question.tag)) {
+          add(question.tag, 1, target => makePickCard(question, target));
+          asked.add(question.tag);
+        }
+      }
+      const rest = edit.added.filter(tag => !asked.has(tag));
+      for (const suspect of findSuspects(rest, infoOf, dict)) {
+        add(suspect.tag, 2, target => makeTypoCard(suspect, target));
+      }
+    }
+    const ordered = [...groups].sort((a, b) => a[1].kind - b[1].kind);
+    for (const [tag, group] of ordered) {
+      // Another batch may have asked about it while Danbooru answered.
+      const asked = group.posts.filter(
+          postId => addToQuestion(tag, postId, group.script));
+      if (asked.length > 0) {
+        continue;
+      }
+      const question = {
+        target: makeTarget(group.posts, true, group.script),
+        make: () => null,
+        card: null,
+      };
+      question.make = () => {
+        question.card = group.make(question.target);
+        return question.card;
+      };
+      listQuestions.set(tag, question);
+      waiting.push(question.make);
+    }
+    showWaiting();
+  }
+
+  /**
+   * @param {string} tag
+   * @param {number} postId
+   * @param {boolean} script
+   * @return {boolean} Whether the page asked about the tag already: the
+   *     post joins the question while it is open.
+   */
+  function addToQuestion(tag, postId, script) {
+    const question = listQuestions.get(tag);
+    if (!question) {
+      return false;
+    }
+    if (!isAnswered(question)) {
+      joinQuestion(question, postId, script);
+    }
+    return true;
+  }
+
+  /** Follows the previews of a post list: their tags after an edit. */
+  function watchPreviews() {
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        const preview = record.target;
+        if (!(preview instanceof Element) ||
+            !preview.matches(PREVIEW_SELECTOR)) {
+          continue;
+        }
+        const tags = preview.getAttribute('data-tags') ?? '';
+        if (ownTagWrites.get(preview) === tags) {
+          ownTagWrites.delete(preview);
+          continue;
+        }
+        const postId = idOf(preview.dataset.id);
+        if (postId !== null && record.oldValue !== tags) {
+          notePreviewChange(postId, record.oldValue ?? '', tags);
+        }
+      }
+    });
+    observer.observe(document.body, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-tags'],
+      attributeOldValue: true,
+    });
+  }
+
+  /**
+   * On a post list with Danbooru's mode menu: corrects the tag scripts,
+   * now and whenever the typo pairs change, and asks about what quick
+   * edit and the tag script put on the posts.
+   */
+  function initPostList() {
+    if (!document.querySelector(MODE_BOX_SELECTOR)) {
+      return;
+    }
+    correctTagScripts();
+    document.addEventListener('blur', onScriptBlur, true);
+    window.addEventListener('storage', event => {
+      if (event.key === STORAGE_KEY) {
+        scheduleScriptCorrection();
+      }
+    });
+    dictSaveListeners.add(scheduleScriptCorrection);
+    watchPreviews();
+  }
+
   // --- CARDS ---
 
   /**
@@ -3473,9 +4034,10 @@
   function askAbout(
       postId, added, postTags, infoOf, picks = [], largeTags = new Set()) {
     const dict = loadDict(storageOf('localStorage'));
+    const target = () => makeTarget([postId]);
     const watched = findWatched(added, postTags, dict);
     for (const watch of watched) {
-      waiting.push(() => makeWatchCard(watch, postId));
+      waiting.push(() => makeWatchCard(watch, target()));
     }
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
@@ -3483,12 +4045,12 @@
     const questions = findPicked(added, postTags, picks, dict, largeTags)
         .filter(question => !asked.has(question.tag));
     for (const question of questions) {
-      waiting.push(() => makePickCard(question, postId));
+      waiting.push(() => makePickCard(question, target()));
       asked.add(question.tag);
     }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
-      waiting.push(() => makeTypoCard(suspect, postId));
+      waiting.push(() => makeTypoCard(suspect, target()));
     }
     showWaiting();
   }
@@ -4132,13 +4694,15 @@
    * @param {number} postId
    * @param {string} typo
    * @param {string} correct
-   * @return {!Promise<{problem: string, tagString: string, put: string}>}
-   *     `problem` is '' when the post is fixed, else why it is not, in
-   *     words for the user. `put`: the tag the post now has in the
-   *     typo's place (the correct tag, or the tag it is an alias of).
+   * @return {!Promise<{problem: string, tagString: string, put: string,
+   *     later: boolean}>} `problem` is '' when the post is fixed, else
+   *     why it is not, in words for the user. `put`: the tag the post now
+   *     has in the typo's place (the correct tag, or the tag it is an
+   *     alias of). `later`: Danbooru asked for a pause (429).
    */
   async function fixPost(postId, typo, correct) {
-    const failed = problem => ({problem, tagString: '', put: ''});
+    const failed = (problem, later = false) =>
+      ({problem, tagString: '', put: '', later});
     const edit = fixTagString(typo, correct);
     if (edit === null) {
       return failed('These two tags cannot be swapped from here.');
@@ -4155,7 +4719,7 @@
       },
     });
     if (put.status === 429) {
-      return failed('Too many edits. Try again in a while.');
+      return failed('Too many edits. Try again in a while.', true);
     }
     if (put.status !== 0 && (put.status < 200 || put.status > 299)) {
       return failed(refusalText(put));
@@ -4173,7 +4737,7 @@
       }
     }
     if (problem === '') {
-      return {problem: '', tagString, put: added};
+      return {problem: '', tagString, put: added, later: false};
     }
     // An edit that gave no answer and is not on the post: it may still
     // come, and sending it again changes nothing more.
@@ -4241,6 +4805,7 @@
    *   setBusy: function(boolean),
    *   isBusy: function(): boolean,
    *   button: function(string, function(), boolean=): !HTMLButtonElement,
+   *   setAbout: function(string),
    * }}
    */
   let CardFrame;
@@ -4253,6 +4818,8 @@
    *     it is answered or closed.
    */
   function makeCardFrame(label, tag, about) {
+    const aboutLine =
+        makeElement('span', {'class': 'mtf-muted', 'text': ` · ${about}`});
     const body = makeElement('div', {'class': 'mtf-card-body'});
     const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
     const actions = makeElement('div', {'class': 'mtf-card-actions'});
@@ -4270,8 +4837,7 @@
                 [TAG_ATTRIBUTE]: tag,
                 'text': tag,
               }),
-              makeElement(
-                  'span', {'class': 'mtf-muted', 'text': ` · ${about}`}),
+              aboutLine,
             ]),
             closeButton,
           ]),
@@ -4322,35 +4888,147 @@
       setBusy,
       isBusy: () => busy,
       button,
+      setAbout: text => {
+        aboutLine.textContent = ` · ${text}`;
+      },
     };
   }
 
   /**
-   * From a card: takes one tag off the post, puts another on, and shows
-   * how it went.
+   * The posts a card asks about, and where they are shown.
+   *   - `posts`: their ids, the first first. On a post list more join
+   *     while the card is open (the same tag put on more posts).
+   *   - `fixed`: those a fix reached.
+   *   - `onList`: whether they are on a post list (quick edit, tag
+   *     script), not on their own page.
+   *   - `script`: whether the tag script put the tag in, so a fix
+   *     changes the script too.
+   *   - `done`: no more posts join (the card was answered).
+   *   - `joined`: tells the card that posts joined.
+   *
+   * @typedef {{
+   *   posts: !Array<number>,
+   *   fixed: !Set<number>,
+   *   onList: boolean,
+   *   script: boolean,
+   *   done: boolean,
+   *   joined: function(),
+   * }}
+   */
+  let CardTarget;
+
+  /**
+   * @param {!Array<number>} posts
+   * @param {boolean=} onList
+   * @param {boolean=} script
+   * @return {!CardTarget}
+   */
+  function makeTarget(posts, onList = false, script = false) {
+    return {
+      posts: [...posts],
+      fixed: new Set(),
+      onList,
+      script,
+      done: false,
+      joined: () => {},
+    };
+  }
+
+  /**
+   * @param {string} base What a card says after its tag for one post.
+   * @param {!CardTarget} target
+   * @return {string} That, and on how many posts when more than one.
+   */
+  function aboutText(base, target) {
+    const count = target.posts.length;
+    if (count < 2) {
+      return base;
+    }
+    return base ? `${base} · on ${count} posts` : `on ${count} posts`;
+  }
+
+  /**
+   * From a card: takes one tag off its posts, puts another on, and shows
+   * how it went. On a post's page, the page follows (showFixed). On a
+   * post list, the tag script is changed first when it put the tag in,
+   * so that the posts it is used on meanwhile get the right tag; then
+   * the posts are fixed one after another, those that join on the way
+   * too, and each preview takes its new tags.
    *
    * @param {!CardFrame} frame
-   * @param {number} postId
+   * @param {!CardTarget} target
    * @param {string} wrong The tag to take off.
    * @param {string} right The tag to put on.
    */
-  async function runFix(frame, postId, wrong, right) {
+  async function runFix(frame, target, wrong, right) {
     frame.setBusy(true);
-    frame.say('Fixing…', false);
-    const {problem, tagString, put} = await fixPost(postId, wrong, right);
-    if (problem !== '') {
-      frame.setBusy(false);
-      frame.say(problem);
-      const retry = frame.button(
-          'Retry', () => runFix(frame, postId, wrong, right), true);
-      frame.actions.replaceChildren(
-          retry, frame.button('Not now', frame.close));
-      if (frame.card.contains(document.activeElement)) {
-        retry.focus();
+    if (!target.onList) {
+      const postId = target.posts[0];
+      frame.say('Fixing…', false);
+      const {problem, tagString, put} = await fixPost(postId, wrong, right);
+      if (problem !== '') {
+        showFixFailed(frame, target, wrong, right, problem);
+      } else {
+        target.fixed.add(postId);
+        target.done = true;
+        showFixedCard(
+            frame, showFixed(postId, wrong, put, tagString, frame.card));
       }
-    } else {
-      showFixedCard(
-          frame, showFixed(postId, wrong, put, tagString, frame.card));
+      return;
+    }
+    if (target.script) {
+      swapInTagScripts(wrong, right);
+    }
+    let failed = 0;
+    let problem = '';
+    for (let index = 0; index < target.posts.length; index++) {
+      const postId = target.posts[index];
+      if (target.fixed.has(postId)) {
+        continue;
+      }
+      const count = target.posts.length;
+      frame.say(count < 2 ? 'Fixing…' :
+        `Fixing ${target.fixed.size + failed + 1} / ${count}…`, false);
+      const result = await fixPost(postId, wrong, right);
+      if (result.problem !== '') {
+        failed++;
+        problem ||= result.problem;
+        if (result.later) {
+          // Danbooru wants a pause: the others would fail the same way.
+          failed = count - target.fixed.size;
+          break;
+        }
+        continue;
+      }
+      target.fixed.add(postId);
+      showPreviewTags(postId, result.tagString);
+    }
+    if (failed > 0) {
+      const count = target.posts.length;
+      showFixFailed(frame, target, wrong, right, count < 2 ? problem :
+        `Not fixed on ${failed} of ${count} posts. ${problem}`);
+      return;
+    }
+    target.done = true;
+    showFixedCard(frame, 'stay');
+  }
+
+  /**
+   * @param {!CardFrame} frame
+   * @param {!CardTarget} target
+   * @param {string} wrong
+   * @param {string} right
+   * @param {string} problem What went wrong, in words.
+   */
+  function showFixFailed(frame, target, wrong, right, problem) {
+    frame.setBusy(false);
+    frame.say(problem);
+    const retry = frame.button(
+        'Retry', () => runFix(frame, target, wrong, right), true);
+    frame.actions.replaceChildren(
+        retry, frame.button('Not now', frame.close));
+    if (frame.card.contains(document.activeElement)) {
+      retry.focus();
     }
   }
 
@@ -4406,13 +5084,13 @@
 
   /**
    * @param {!CardFrame} frame
-   * @param {number} postId
-   * @param {string} tag The tag on the post.
+   * @param {!CardTarget} target
+   * @param {string} tag The tag on the posts.
    * @param {string} name A tag that may have been meant.
-   * @return {!HTMLButtonElement} A chip that swaps the two on the post.
+   * @return {!HTMLButtonElement} A chip that swaps the two on the posts.
    */
-  function makeSwapChip(frame, postId, tag, name) {
-    const chip = frame.button(name, () => runFix(frame, postId, tag, name));
+  function makeSwapChip(frame, target, tag, name) {
+    const chip = frame.button(name, () => runFix(frame, target, tag, name));
     chip.className = 'mtf-chip';
     chip.setAttribute(TAG_ATTRIBUTE, name);
     chip.setAttribute('aria-label', `Swap for ${name}`);
@@ -4423,15 +5101,16 @@
   /**
    * @param {{tag: string, to: string}} watch A watch pair whose first
    *     tag was added.
-   * @param {number} postId The post it was added to.
+   * @param {!CardTarget} target The posts it was added to.
    * @return {!HTMLElement} The card that asks whether the other tag was
-   *     meant, and swaps the two on the post when it was. Nothing is
+   *     meant, and swaps the two on the posts when it was. Nothing is
    *     remembered: the next time is asked about again.
    */
-  function makeWatchCard(watch, postId) {
+  function makeWatchCard(watch, target) {
     const {tag, to} = watch;
-    const frame =
-        makeCardFrame(`Did you mean ${to}? ${tag}`, tag, 'watch pair');
+    const frame = makeCardFrame(
+        `Did you mean ${to}? ${tag}`, tag, aboutText('watch pair', target));
+    target.joined = () => frame.setAbout(aboutText('watch pair', target));
     const stop = () => {
       const {saved} = updateDict(storageOf('localStorage'), dict => {
         // Only the pair the card asked about: it may be another by now.
@@ -4445,7 +5124,7 @@
         frame.say('Could not save this.');
       }
     };
-    frame.show('ask', candidateLine([makeSwapChip(frame, postId, tag, to)]), [
+    frame.show('ask', candidateLine([makeSwapChip(frame, target, tag, to)]), [
       frame.button('Keep', frame.close),
       asStop(frame.button('Stop watching', stop)),
     ]);
@@ -4454,7 +5133,7 @@
 
   /**
    * @param {!PickQuestion} question
-   * @param {number} postId The post the tag was added to.
+   * @param {!CardTarget} target The posts the tag was added to.
    * @return {!HTMLElement} The card that asks whether another tag was
    *     meant than the one the autocomplete put in, and swaps the two
    *     on the post when one was. The same text putting in the same
@@ -4462,10 +5141,12 @@
    *     again the next time, Don't ask again remembers that this text
    *     puts in this tag (keepPick, the Picks list).
    */
-  function makePickCard(question, postId) {
+  function makePickCard(question, target) {
     const {tag, typed, candidates} = question;
-    const frame = makeCardFrame(
-        `Did you mean another tag? ${tag}`, tag, `typed ${typed}`);
+    const frame = makeCardFrame(`Did you mean another tag? ${tag}`, tag,
+        aboutText(`typed ${typed}`, target));
+    target.joined =
+        () => frame.setAbout(aboutText(`typed ${typed}`, target));
     const stop = asStop(frame.button('Don\'t ask again', () => {
       const {result, saved} = updateDict(
           storageOf('localStorage'),
@@ -4479,7 +5160,7 @@
     }));
     stop.title = `Don't ask again when ${typed} puts in ${tag}`;
     const chips =
-        candidates.map(name => makeSwapChip(frame, postId, tag, name));
+        candidates.map(name => makeSwapChip(frame, target, tag, name));
     frame.show('ask', candidateLine(chips), [
       frame.button('Dismiss', frame.close),
       stop,
@@ -4489,15 +5170,24 @@
 
   /**
    * @param {!Suspect} suspect
-   * @param {number} postId The post the tag was added to.
+   * @param {!CardTarget} target The posts the tag was added to.
    * @return {!HTMLElement} The card that asks whether the tag is a typo,
    *     takes the correct tag, remembers the pair and offers to fix the
-   *     post.
+   *     posts.
    */
-  function makeTypoCard(suspect, postId) {
+  function makeTypoCard(suspect, target) {
     const {tag, postCount} = suspect;
-    const frame = makeCardFrame(`Typo? ${tag}`, tag, countText(postCount));
+    // With more posts than one, their count says enough.
+    const about = () =>
+      aboutText(target.posts.length < 2 ? countText(postCount) : '', target);
+    const frame = makeCardFrame(`Typo? ${tag}`, tag, about());
     const {card, actions, say, show, setBusy, button} = frame;
+    /** @type {function()} Brings the last step's words up to date. */
+    let refresh = () => {};
+    target.joined = () => {
+      frame.setAbout(about());
+      refresh();
+    };
 
     /** @type {!Array<string>} The similar tags, once Danbooru answered. */
     let similar = [];
@@ -4647,6 +5337,13 @@
      */
     const showConfirm = correct => {
       const others = postCount - 1;
+      const ask = makeElement('div');
+      refresh = () => {
+        const count = target.posts.length;
+        ask.textContent = count < 2 ?
+          'Fix this post now?' : `Fix these ${count} posts now?`;
+      };
+      refresh();
       const content = [
         makeElement('div', {}, [
           'Saved: ', makeTagName(tag), ' → ', makeTagName(correct),
@@ -4661,8 +5358,8 @@
           }),
         ]));
       }
-      content.push(makeElement('div', {'text': 'Fix this post now?'}));
-      const fix = () => runFix(frame, postId, tag, correct);
+      content.push(ask);
+      const fix = () => runFix(frame, target, tag, correct);
       show('confirm', content, [
         button('Fix now', fix, true),
         button('Not now', frame.close),
@@ -6914,6 +7611,11 @@
       detectOnLoad();
     } catch (error) {
       console.warn('[MTF] detection failed:', error);
+    }
+    try {
+      initPostList();
+    } catch (error) {
+      console.warn('[MTF] the post list is not followed:', error);
     }
     try {
       startSync();

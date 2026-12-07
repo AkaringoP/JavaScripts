@@ -111,6 +111,140 @@ const SITE_MAP_PAGE = `<!doctype html><title>Site Map | Danbooru</title>
 </div></div>
 </body>`;
 
+/**
+ * posts/index.html.erb with the mode menu, four previews
+ * (post_preview_component) and the quick edit form, cut short.
+ */
+const LIST_PAGE = `<!doctype html><title>posts</title>
+<body data-current-user-id="1" data-mode-menu="view">
+<section id="mode-box">
+  <h2>Mode</h2>
+  <form action="/"><select name="mode">
+    <option value="view">View</option>
+    <option value="edit">Edit</option>
+    <option value="tag-script">Tag script</option>
+  </select></form>
+  <input id="tag-script-field" data-autocomplete="tag-edit"
+      placeholder="Enter tag script">
+</section>
+<div id="posts">
+  <article id="post_1" class="post-preview" data-id="1"
+      data-tags="1girl solo"><a href="/posts/1">1</a></article>
+  <article id="post_2" class="post-preview" data-id="2"
+      data-tags="1girl solo"><a href="/posts/2">2</a></article>
+  <article id="post_3" class="post-preview" data-id="3"
+      data-tags="1girl solo"><a href="/posts/3">3</a></article>
+  <article id="post_4" class="post-preview" data-id="4"
+      data-tags="1girl solo"><a href="/posts/4">4</a></article>
+</div>
+<div id="quick-edit-div">
+<form id="quick-edit-form" class="simple_form edit_post" action="/posts"
+    accept-charset="UTF-8" method="post">
+  <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
+      value="">
+  <textarea name="post[tag_string]" id="post_tag_string"></textarea>
+  <input type="submit" name="commit" value="Update">
+  <button name="cancel" type="button">Cancel</button>
+</form>
+</div>
+</body>`;
+
+/**
+ * Danbooru for a post list: the tags' counts and categories, and the
+ * posts' edits and reads, the edits applied to the posts it keeps.
+ *
+ * @param {{
+ *   tags: (!Object<string, number>|undefined),
+ *   fails: (!Object<number, !Array<number>>|undefined),
+ * }=} options `tags`: the general tags Danbooru knows, with their
+ *     counts; `fails`: for a post, the statuses its next edits answer.
+ * @return {{api: function(string, !URL, !URLSearchParams): *,
+ *     posts: !Object<number, string>}}
+ */
+function listServer({tags = {}, fails = {}} = {}) {
+  const posts = {1: '1girl solo', 2: '1girl solo', 3: '1girl solo',
+    4: '1girl solo'};
+  const api = (method, url, fields) => {
+    const match = /^\/posts\/(\d+)\.json$/.exec(url.pathname);
+    if (match && method === 'PUT') {
+      const id = Number(match[1]);
+      if (fails[id]?.length) {
+        return fails[id].shift();
+      }
+      const words = new Set(posts[id].split(' '));
+      for (const term of fields.get('post[tag_string]').split(' ')) {
+        if (term.startsWith('-')) {
+          words.delete(term.slice(1));
+        } else {
+          words.add(term);
+        }
+      }
+      posts[id] = [...words].sort().join(' ');
+      return {};
+    }
+    if (match) {
+      const id = Number(match[1]);
+      return {id, tag_string: posts[id]};
+    }
+    if (url.searchParams.get('only') === 'name,post_count,category') {
+      const names = url.searchParams.get('search[name_space]').split(' ');
+      return names.filter(name => name in tags)
+          .map(name => ({name, post_count: tags[name], category: 0}));
+    }
+    return undefined;
+  };
+  return {api, posts};
+}
+
+/**
+ * Gives a post list's page Danbooru's side of the mode menu: the mode,
+ * the tag script field kept as it loses the focus, a click in tag script
+ * mode (`useScript(id)`, as Post.tag) and quick edit's Update, each
+ * giving the preview the post's new tags as posts/update.js.erb does.
+ * The tag script in use is `tag-script-1`.
+ *
+ * @param {!Object} page
+ * @param {string} mode `edit` or `tag-script`.
+ */
+async function useListMode(page, mode) {
+  await page.evaluate(mode => {
+    document.body.dataset.modeMenu = mode;
+    localStorage.setItem('current_tag_script_id', '1');
+    const field = document.querySelector('#tag-script-field');
+    field.addEventListener('blur', () =>
+      localStorage.setItem('tag-script-1', field.value));
+    const apply = (id, text) => {
+      const preview = document.querySelector(`#post_${id}`);
+      const words = new Set(preview.dataset.tags.split(' '));
+      for (const term of text.split(/\s+/).filter(Boolean)) {
+        if (term.startsWith('-')) {
+          words.delete(term.slice(1));
+        } else {
+          words.add(term);
+        }
+      }
+      preview.setAttribute('data-tags', [...words].sort().join(' '));
+    };
+    window.useScript = id =>
+      apply(id, localStorage.getItem('tag-script-1') ?? '');
+    window.openEdit = id => {
+      const form = document.querySelector('#quick-edit-form');
+      form.dataset.postId = String(id);
+      const tags = document.querySelector(`#post_${id}`).dataset.tags;
+      document.querySelector('#post_old_tag_string').value = tags;
+      document.querySelector('#post_tag_string').value = `${tags} `;
+    };
+    document.addEventListener('click', event => {
+      if (event.target.matches('#quick-edit-form input[type=submit]')) {
+        event.preventDefault();
+        const form = event.target.form;
+        apply(form.dataset.postId,
+            document.querySelector('#post_tag_string').value);
+      }
+    });
+  }, mode);
+}
+
 const PAGES = {
   '/posts/123': EDIT_PAGE,
   '/uploads/5': UPLOAD_PAGE,
@@ -3583,6 +3717,30 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         ['No picks yet', true, true, true]);
     await close();
   });
+  test('a pick in the tag script field is asked about on the posts',
+      async () => {
+        const server = listServer({tags: {tatara_kogasa: 30000}});
+        const {page, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+        });
+        await useListMode(page, 'tag-script');
+        await addMenu(page, KOG_MENU, '#tag-script-field');
+        await page.focus('#tag-script-field');
+        await page.keyboard.type('kog');
+        await page.evaluate(() => window.showMenu());
+        await page.keyboard.press('Tab');
+        assert.equal(
+            await page.inputValue('#tag-script-field'), 'tatara_kogasa ');
+        await page.focus('#post_tag_string');
+        await page.evaluate(() => [1, 2].forEach(id => window.useScript(id)));
+        await page.waitForSelector('.mtf-chip');
+        assert.match(
+            await page.locator('.mtf-card').first().textContent(),
+            /^tatara_kogasa · typed kog · on 2 posts×→kogal/);
+        await close();
+      });
 });
 
 describe('in the manager\'s sandbox', {skip: SKIP}, () => {
@@ -3755,3 +3913,174 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     await close();
   });
 });
+
+describe('post lists', {skip: SKIP}, () => {
+  const NO_LISTS = {version: 1, typos: {}, watches: {}, ignored: {},
+    picks: {}, removed: NO_REMOVALS};
+  const SIMILAR = [
+    {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+    {name: 'smile', post_count: 3000000, is_deprecated: false},
+  ];
+  const stored = (page, key) =>
+    page.evaluate(key => localStorage.getItem(key), key);
+  const cardText = page => page.locator('.mtf-card').first()
+      .evaluate(card => card.textContent.replace(/\s+/g, ' '));
+  const previewTags = page => page.evaluate(() =>
+    [...document.querySelectorAll('.post-preview')]
+        .map(preview => preview.dataset.tags));
+  // Longer than the wait that groups edits.
+  const settle = page => page.waitForTimeout(1900);
+
+  test('the tag scripts are corrected', async () => {
+    const {page, reload, close} = await open('/posts', {html: LIST_PAGE});
+    await page.evaluate(() => {
+      localStorage.setItem('tag-script-1', 'logn_hair smile');
+      localStorage.setItem('tag-script-2', '-logn_hair char:logn_hair');
+    });
+    await reload();
+    assert.equal(await stored(page, 'tag-script-1'), 'long_hair smile');
+    // A removal and a tag with a category are left as written.
+    assert.equal(
+        await stored(page, 'tag-script-2'), '-logn_hair char:logn_hair');
+    const dict = JSON.parse(await stored(page, STORAGE_KEY));
+    assert.equal(dict.typos.logn_hair.uses, 1);
+
+    // What is typed is corrected before Danbooru keeps it.
+    await useListMode(page, 'tag-script');
+    await page.fill('#tag-script-field', 'cat logn_hair');
+    await page.focus('#post_tag_string');
+    assert.equal(await stored(page, 'tag-script-1'), 'cat long_hair');
+    assert.equal(
+        await page.inputValue('#tag-script-field'), 'cat long_hair');
+
+    // A pair added in another tab corrects them too.
+    const other = await page.context().newPage();
+    await other.goto(`${ORIGIN}/posts/123`);
+    await other.evaluate(key => {
+      const dict = JSON.parse(localStorage.getItem(key));
+      dict.typos.smlie = {to: 'smile', addedAt: 2, uses: 0, lastUsedAt: 0};
+      localStorage.setItem('tag-script-3', 'smlie');
+      localStorage.setItem(key, JSON.stringify(dict));
+    }, STORAGE_KEY);
+    await page.waitForFunction(
+        () => localStorage.getItem('tag-script-3') === 'smile');
+    await close();
+  });
+
+  test('a typo the tag script put on many posts is asked about once',
+      async () => {
+        const server = listServer({tags: {logn_hair: 3}});
+        const {page, asked, problems, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+          similar: SIMILAR,
+        });
+        await useListMode(page, 'tag-script');
+        await page.evaluate(() => {
+          window.notReloaded = true;
+          localStorage.setItem('tag-script-1', 'logn_hair');
+          [1, 2, 3].forEach(id => window.useScript(id));
+        });
+        await page.waitForSelector('.mtf-chip');
+        assert.equal(await page.locator('.mtf-card').count(), 1);
+        assert.match(await cardText(page), /^logn_hair · on 3 posts×/);
+        // One lookup for the posts' new tags.
+        assert.equal(asked.filter(
+            text => text.includes('only=name,post_count,category')).length,
+        1);
+
+        // Another post joins the open card.
+        await page.evaluate(() => window.useScript(4));
+        await page.waitForFunction(() => document.querySelector('.mtf-card')
+            .textContent.includes('on 4 posts'));
+
+        // Saving the pair corrects the script.
+        await page.click('.mtf-chip:text-is("long_hair")');
+        assert.match(await cardText(page), /Fix these 4 posts now\?/);
+        await page.waitForFunction(
+            () => localStorage.getItem('tag-script-1') === 'long_hair');
+        await page.click('.mtf-card button:text-is("Fix now")');
+        await page.waitForSelector('.mtf-toasts', {state: 'detached'});
+        assert.deepEqual(
+            asked.filter(text => text.startsWith('PUT')),
+            [1, 2, 3, 4].map(id => `PUT /posts/${id}.json ` +
+                'post%5Bold_tag_string%5D=' +
+                '&post%5Btag_string%5D=-logn_hair+long_hair'));
+        assert.deepEqual(
+            await previewTags(page), Array(4).fill('1girl long_hair solo'));
+        // The previews' new tags ask nothing, and the page stays.
+        await settle(page);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        assert.equal(await page.evaluate(() => window.notReloaded), true);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('a watch pair\'s fix changes the tag script first', async () => {
+    const server = listServer({fails: {2: [403]}});
+    const {page, asked, close} = await open('/posts', {
+      html: LIST_PAGE,
+      dict: {...NO_LISTS,
+        watches: {tatara_kogasa: {to: 'kogal', addedAt: 1, at: 1}}},
+      api: server.api,
+    });
+    await useListMode(page, 'tag-script');
+    await page.evaluate(() => {
+      localStorage.setItem('tag-script-1', 'tatara_kogasa');
+      [1, 2].forEach(id => window.useScript(id));
+    });
+    await page.waitForSelector('.mtf-chip');
+    assert.equal(
+        await cardText(page),
+        'tatara_kogasa · watch pair · on 2 posts×→kogal' +
+            'KeepStop watching');
+    await page.click('.mtf-chip:text-is("kogal")');
+    await page.waitForSelector('.mtf-card button:text-is("Retry")');
+    assert.equal(
+        await page.textContent('.mtf-note'),
+        'Not fixed on 1 of 2 posts. Danbooru refused the edit (403).');
+    assert.equal(await stored(page, 'tag-script-1'), 'kogal');
+    // Retry sends the edit that failed only.
+    await page.click('.mtf-card button:text-is("Retry")');
+    await page.waitForSelector('.mtf-toasts', {state: 'detached'});
+    assert.deepEqual(
+        asked.filter(text => text.startsWith('PUT'))
+            .map(text => text.split(' ')[1]),
+        ['/posts/1.json', '/posts/2.json', '/posts/2.json']);
+    assert.deepEqual(server.posts[2], '1girl kogal solo');
+    await close();
+  });
+
+  test('quick edit asks about what it added; other changes ask nothing',
+      async () => {
+        const server = listServer({tags: {smlie: 1}});
+        const {page, asked, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+          similar: SIMILAR,
+        });
+        await useListMode(page, 'edit');
+        // A preview that changes with no quick edit sent: post 2 is not
+        // asked about with post 1.
+        await page.evaluate(() => document.querySelector('#post_2')
+            .setAttribute('data-tags', '1girl smlie solo'));
+        await page.evaluate(() => window.openEdit(1));
+        await page.fill('#post_tag_string', '1girl solo smlie');
+        await page.click('#quick-edit-form input[type=submit]');
+        await page.waitForSelector('.mtf-chip');
+        assert.equal(await page.locator('.mtf-card').count(), 1);
+        assert.match(await cardText(page), /^smlie · new tag, 1 post×/);
+        await page.click('.mtf-chip:text-is("smile")');
+        await page.click('.mtf-card button:text-is("Fix now")');
+        await page.waitForSelector('.mtf-toasts', {state: 'detached'});
+        assert.deepEqual(asked.filter(text => text.startsWith('PUT')), [
+          'PUT /posts/1.json post%5Bold_tag_string%5D=' +
+              '&post%5Btag_string%5D=-smlie+smile',
+        ]);
+        assert.equal((await previewTags(page))[0], '1girl smile solo');
+        await close();
+      });
+});
+
