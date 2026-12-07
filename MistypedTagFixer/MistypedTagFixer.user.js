@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.3
+// @version      0.13.4
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -624,6 +624,11 @@
   stroke-linejoin: round;
 }
 
+.mtf-icon-filled {
+  fill: currentColor;
+  stroke: none;
+}
+
 .mtf-search .mtf-icon-search {
   position: absolute;
   top: 50%;
@@ -682,7 +687,7 @@
   font-size: var(--text-lg);
 }
 
-/* Remove: a trash can in a small red ring. */
+/* Remove: Danbooru's trash can in grey, red under the pointer. */
 .mtf-page button.mtf-remove,
 .mtf-page button.mtf-remove:hover,
 .mtf-page button.mtf-remove:active {
@@ -690,17 +695,32 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 1.75rem;
+  height: 1.75rem;
   min-width: 0;
   min-height: 0;
+  border: none;
   border-radius: 50%;
   padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+}
+
+.mtf-page button.mtf-remove:hover,
+.mtf-page button.mtf-remove:focus-visible {
+  background: color-mix(in srgb, var(--error-color) 12%, transparent);
+  color: var(--error-color);
+}
+
+.mtf-page button.mtf-remove:active {
+  background: color-mix(in srgb, var(--error-color) 22%, transparent);
+  color: var(--error-color);
 }
 
 .mtf-page button.mtf-remove .mtf-icon {
-  width: 0.9375rem;
-  height: 0.9375rem;
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 /* A section's heading folds it: the whole line, with a chevron. */
@@ -959,11 +979,9 @@
     min-height: 2rem;
   }
 
-  /* The ring stays small; a finger gets 44px round it. */
+  /* The icon stays small; a finger gets 44px round it. */
   .mtf-page button.mtf-remove {
     position: relative;
-    width: 1.75rem;
-    height: 1.75rem;
   }
 
   .mtf-page button.mtf-remove::before {
@@ -4759,7 +4777,7 @@
         fold.setAttribute('aria-expanded', String(open));
         fold.disabled = query !== '';
         list.replaceChildren(...entries.map(({name, content}, index) => {
-          const removeButton = asStop(button('Remove', () => {
+          const removeButton = button('Remove', () => {
             const {saved} = updateDict(
                 storage(), dict => remove(dict, name, Date.now()));
             say(saved ? '' : 'Could not save this.');
@@ -4768,8 +4786,8 @@
             // removed one's place.
             const buttons = list.querySelectorAll('button');
             (buttons[Math.min(index, buttons.length - 1)] ?? fold).focus();
-          }));
-          removeButton.classList.add('mtf-remove');
+          });
+          removeButton.className = 'mtf-remove';
           removeButton.replaceChildren(makeIcon('trash'));
           removeButton.setAttribute('aria-label', `Remove ${name}`);
           removeButton.title = 'Remove';
@@ -5087,20 +5105,31 @@
   }
 
   /**
-   * @const {!Object<string, !Array<!Array<string|!Object<string, string>>>>}
-   * The shapes of the icons, drawn in lines on a 24 by 24 grid: the
-   * filter's magnifier and Remove's trash can.
+   * @const {!Object<string, {viewBox: string, filled: boolean,
+   *     shapes: !Array<!Array<string|!Object<string, string>>>}>}
+   * The icons: the filter's magnifier, drawn in lines, and Remove's
+   * trash can, Danbooru's own (delete_icon in icon_helper.rb, the
+   * symbol "delete" in public/images/icons.svg; danbooru/danbooru
+   * 3315bd4).
    */
   const ICONS = {
-    search: [
-      ['circle', {cx: '10.5', cy: '10.5', r: '6.5'}],
-      ['path', {d: 'M15.5 15.5L20 20'}],
-    ],
-    trash: [
-      ['path', {d: 'M4 7h16M10 11v6M14 11v6'}],
-      ['path', {d: 'M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2'}],
-      ['path', {d: 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12'}],
-    ],
+    search: {
+      viewBox: '0 0 24 24',
+      filled: false,
+      shapes: [
+        ['circle', {cx: '10.5', cy: '10.5', r: '6.5'}],
+        ['path', {d: 'M15.5 15.5L20 20'}],
+      ],
+    },
+    trash: {
+      viewBox: '0 0 448 512',
+      filled: true,
+      shapes: [['path', {d: 'M135.2 17.7L128 32H32C14.3 32 0 46.3 0 64' +
+          'S14.3 96 32 96H416c17.7 0 32-14.3 32-32s-14.3-32-32-32H320' +
+          'l-7.2-14.3C307.4 6.8 296.3 0 284.2 0H163.8c-12.1 0-23.2 ' +
+          '6.8-28.6 17.7zM416 128H32L53.2 467c1.6 25.3 22.6 45 47.9 45' +
+          'H346.9c25.3 0 46.3-19.7 47.9-45L416 128z'}]],
+    },
   };
 
   /**
@@ -5109,10 +5138,12 @@
    */
   function makeIcon(name) {
     const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('class', `mtf-icon mtf-icon-${name}`);
-    svg.setAttribute('viewBox', '0 0 24 24');
+    const {viewBox, filled, shapes} = ICONS[name];
+    svg.setAttribute('class', `mtf-icon mtf-icon-${name}` +
+        (filled ? ' mtf-icon-filled' : ''));
+    svg.setAttribute('viewBox', viewBox);
     svg.setAttribute('aria-hidden', 'true');
-    for (const [shapeName, attributes] of ICONS[name]) {
+    for (const [shapeName, attributes] of shapes) {
       const shape = document.createElementNS(SVG_NS, shapeName);
       for (const [key, value] of Object.entries(attributes)) {
         shape.setAttribute(key, value);

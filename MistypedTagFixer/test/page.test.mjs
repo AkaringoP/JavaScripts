@@ -1734,18 +1734,19 @@ describe('typo list', {skip: SKIP}, () => {
       ['Settings'],
       ['Sync'],
     ]);
-    // Remove is outlined in red; a long list scrolls in its section.
-    assert.equal(
-        await page.getAttribute('button[aria-label="Remove smlie"]', 'class'),
-        'button-outline-danger button-sm mtf-remove');
-    // A small round icon, named for its row.
+    // Remove is Danbooru's trash can, a round icon with no border,
+    // named for its row (its colours take Danbooru's stylesheet, which
+    // this page lacks); a long list scrolls in its section.
     assert.deepEqual(
         await page.locator('button[aria-label="Remove smlie"]').evaluate(
-            button => [button.title, button.textContent,
-              button.querySelectorAll('svg.mtf-icon-trash').length,
-              getComputedStyle(button).borderRadius,
-              button.getBoundingClientRect().width]),
-        ['Remove', '', 1, '50%', 26]);
+            button => {
+              const style = getComputedStyle(button);
+              return [button.className, button.title, button.textContent,
+                button.querySelectorAll('svg.mtf-icon-trash').length,
+                style.borderRadius, style.borderStyle,
+                button.getBoundingClientRect().width];
+            }),
+        ['mtf-remove', 'Remove', '', 1, '50%', 'none', 28]);
     assert.equal(
         await page.locator('#mtf-typos').evaluate(
             list => getComputedStyle(list).overflowY),
