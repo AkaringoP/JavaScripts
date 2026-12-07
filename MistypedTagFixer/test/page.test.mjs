@@ -4056,6 +4056,62 @@ describe('post lists', {skip: SKIP}, () => {
     await close();
   });
 
+  test('a post tagged just before the fix is fixed with the others',
+      async () => {
+        const server = listServer();
+        const {page, asked, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: {...NO_LISTS,
+            watches: {tatara_kogasa: {to: 'kogal', addedAt: 1, at: 1}}},
+          api: server.api,
+        });
+        await useListMode(page, 'tag-script');
+        await page.evaluate(() => {
+          localStorage.setItem('tag-script-1', 'tatara_kogasa');
+          window.useScript(1);
+        });
+        await page.waitForSelector('.mtf-chip');
+        // Post 2 is not on the card yet when the fix is asked for.
+        await page.evaluate(() => window.useScript(2));
+        await page.click('.mtf-chip:text-is("kogal")');
+        await page.waitForSelector('.mtf-toasts', {state: 'detached'});
+        assert.deepEqual(
+            asked.filter(text => text.startsWith('PUT'))
+                .map(text => text.split(' ')[1]),
+            ['/posts/1.json', '/posts/2.json']);
+        assert.deepEqual(
+            (await previewTags(page)).slice(0, 2),
+            Array(2).fill('1girl kogal solo'));
+        // Nothing is asked about post 2 afterwards.
+        await settle(page);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        await close();
+      });
+
+  test('the card comes while the posts are still being tagged',
+      async () => {
+        const server = listServer({tags: {logn_hair: 4}});
+        const {page, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+          similar: SIMILAR,
+        });
+        await useListMode(page, 'tag-script');
+        await page.evaluate(() => {
+          localStorage.setItem('tag-script-1', 'logn_hair');
+          // A post a second: never a pause as long as the wait.
+          [1, 2, 3, 4].forEach((id, index) =>
+            setTimeout(() => window.useScript(id), index * 1000));
+        });
+        await page.waitForSelector('.mtf-card');
+        assert.doesNotMatch(await cardText(page), /on 4 posts/);
+        await page.waitForFunction(() => document.querySelector('.mtf-card')
+            .textContent.includes('on 4 posts'));
+        assert.equal(await page.locator('.mtf-card').count(), 1);
+        await close();
+      });
+
   test('quick edit asks about what it added; other changes ask nothing',
       async () => {
         const server = listServer({tags: {smlie: 1}});

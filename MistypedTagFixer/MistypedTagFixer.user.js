@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.14.1
+// @version      0.14.2
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -311,9 +311,9 @@
   const SPACE_CLOSE_MS = 160;
 
   /**
-   * @const {number} On a post list, the edits that come this close
-   * together are asked about together, so that a tag put on many posts
-   * makes one card.
+   * @const {number} On a post list, the edits that come within this
+   * long of the first are asked about together, so that a tag put on
+   * many posts makes one card. Those that come later join it.
    */
   const LIST_BATCH_MS = 1500;
 
@@ -3632,11 +3632,25 @@
         script: source.script,
       });
     }
+    // From the first edit, not the last: clicks that keep coming do
+    // not hold the question back.
+    if (listTimer === 0) {
+      listTimer = setTimeout(askAboutListNow, LIST_BATCH_MS);
+    }
+  }
+
+  /**
+   * Asks about the edits seen so far, without waiting for more. The
+   * posts of a tag with an open question have joined it when this
+   * returns.
+   */
+  function askAboutListNow() {
     clearTimeout(listTimer);
-    listTimer = setTimeout(() => {
+    listTimer = 0;
+    if (listChanges.size > 0) {
       askAboutList().catch(
           error => console.warn('[MTF] detection failed:', error));
-    }, LIST_BATCH_MS);
+    }
   }
 
   /**
@@ -3681,7 +3695,6 @@
    * is still a tag with few.
    */
   async function askAboutList() {
-    listTimer = 0;
     const edits = [];
     for (const [postId, change] of listChanges) {
       const added = change.tags.filter(
@@ -5002,7 +5015,15 @@
     }
     let failed = 0;
     let problem = '';
-    for (let index = 0; index < target.posts.length; index++) {
+    for (let index = 0; ; index++) {
+      if (index >= target.posts.length) {
+        // The edits seen meanwhile and not asked about yet: their posts
+        // join now, or the card would be answered without them.
+        askAboutListNow();
+        if (index >= target.posts.length) {
+          break;
+        }
+      }
       const postId = target.posts[index];
       if (target.fixed.has(postId)) {
         continue;
