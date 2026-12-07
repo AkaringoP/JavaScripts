@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.13
+// @version      0.13.14
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -2273,16 +2273,21 @@
    * A kept pick for the text says what it puts in: that tag is not
    * asked about, and any other is, as the menu's order changes with
    * the tags' posts (`kotone` put in shiomi_kotone until fujita_kotone
-   * had more).
+   * had more); typed longer than the kept text, a tag the text starts
+   * is the one meant (`kogal` after `kog` was kept). The first item's
+   * own tag with a qualifier (`tatara_kogasa_(umbrella)` for
+   * tatara_kogasa) is no other tag that may have been meant: it is the
+   * same name, narrowed.
    *
    * @param {string} typed The text at the caret, in lower case.
    * @param {!Array<!MenuItem>} items The menu's items, in its order.
    * @param {!Object<string, number>=} picks The kept picks.
    * @return {?Pick} Null when the first item is no tag, is the tag a
-   *     kept pick says the text puts in, or with no such pick: starts
-   *     with the text, was found by exactly that text (an alias or a
-   *     misspelling), or nothing else could have been meant: no other
-   *     item matches the text, which is no tag's name itself.
+   *     kept pick says the text puts in, or, unless a kept pick is for
+   *     exactly this text, starts with the text or was found by exactly
+   *     that text (an alias or a misspelling); or with no kept pick when
+   *     nothing else could have been meant: no other item matches the
+   *     text, which is no tag's name itself.
    */
   function blindPick(typed, items, picks = {}) {
     const isTag = item => item.type.startsWith('tag') && isTagName(item.value);
@@ -2292,13 +2297,21 @@
     }
     const kept = keptPickFor(picks, typed);
     const meant = kept ? kept.chosen : '';
-    if (meant === first.value || !meant &&
-        (first.value.startsWith(typed) || first.antecedent === typed)) {
+    // Typed as the kept pick was, the text puts in the kept tag: any
+    // other tag is asked about. Typed longer, it narrows the menu on
+    // purpose, and a tag it starts (or the alias typed in full) is the
+    // one meant.
+    const completes =
+        first.value.startsWith(typed) || first.antecedent === typed;
+    if (meant === first.value ||
+        completes && (!kept || kept.typed !== typed)) {
       return null;
     }
     const others = items.filter(
         item => isTag(item) && !item.deprecated &&
-            item.value !== first.value && menuMatches(item.value, typed));
+            item.value !== first.value &&
+            !item.value.startsWith(`${first.value}_(`) &&
+            menuMatches(item.value, typed));
     return !meant && others.length === 0 && !isTagName(typed) ? null : {
       typed,
       chosen: first.value,

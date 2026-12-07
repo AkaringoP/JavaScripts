@@ -1262,6 +1262,44 @@ describe('autocomplete picks', () => {
     assert.deepEqual(pick.others.slice(0, 3), ['kogal', 'ko_0', 'ko_1']);
   });
 
+  test('blindPick: a kept pick asks nothing of a tag the text starts',
+      () => {
+        const kept = {'kog tatara_kogasa': 5};
+        // kogal typed in full after kog was kept for tatara_kogasa.
+        assert.equal(
+            mtf.blindPick('kogal', [item('kogal'), item('tatara_kogasa')],
+                kept),
+            null);
+        // The menu's order changed: another tag is asked about.
+        assert.deepEqual(
+            mtf.blindPick(
+                'kotone', [item('fujita_kotone'), item('shiomi_kotone')],
+                {'kotone shiomi_kotone': 5}),
+            {
+              typed: 'kotone', chosen: 'fujita_kotone',
+              meant: 'shiomi_kotone', others: ['shiomi_kotone'],
+            });
+      });
+
+  test('blindPick: the first tag with a qualifier is no other tag', () => {
+    // What the site listed for `kogasa` on 2026-12-07.
+    assert.deepEqual(
+        plain(mtf.blindPick('kogasa', [
+          item('tatara_kogasa'),
+          item('tatara_kogasa_(umbrella)'),
+          item('tatara_kogasa_(cosplay)'),
+          item('tatara_kogasa_(beach_umbrella_castaway)'),
+          item('tatara_kogasa_(umbrella)_(cosplay)'),
+        ])).others,
+        []);
+    // Another tag of the same name with a qualifier still is.
+    assert.deepEqual(
+        mtf.blindPick(
+            'asuna', [item('yuuki_asuna'), item('asuna_(blue_archive)')])
+            .others,
+        ['asuna_(blue_archive)']);
+  });
+
   test('makePending carries the picks whose tags are still there', () => {
     const picks = [
       KOG_PICK,
