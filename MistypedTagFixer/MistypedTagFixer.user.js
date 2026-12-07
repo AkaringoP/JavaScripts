@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.1
+// @version      0.13.2
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -668,9 +668,21 @@
   color: var(--text-color);
 }
 
+/* A step under Danbooru's 14px; what a list does in its fine print. */
+.mtf-page .mtf-section {
+  font-size: 0.8125rem;
+}
+
 .mtf-page .mtf-section-title {
   margin: 0 0 0.25rem;
-  font-size: 1.125rem;
+  font-size: var(--text-lg);
+}
+
+.mtf-page button.mtf-remove {
+  flex: none;
+  border-radius: 999px;
+  padding-right: 0.75rem;
+  padding-left: 0.75rem;
 }
 
 /* A section's heading folds it: the whole line, with a chevron. */
@@ -715,6 +727,7 @@
 
 .mtf-page .mtf-section-title + .mtf-muted {
   margin-bottom: 0.375rem;
+  font-size: var(--text-sm);
 }
 
 /* As tall as the text round it. */
@@ -755,8 +768,13 @@
   opacity: 0.6;
 }
 
+/* A long list scrolls inside its section, which its line closes. */
 .mtf-page .mtf-list {
+  max-height: min(20rem, 60vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   margin: 0;
+  border-bottom: 1px solid var(--default-border-color);
   padding: 0;
   list-style: none;
 }
@@ -4709,7 +4727,7 @@
         fold.setAttribute('aria-expanded', String(open));
         fold.disabled = query !== '';
         list.replaceChildren(...entries.map(({name, content}, index) => {
-          const removeButton = button('Remove', () => {
+          const removeButton = asStop(button('Remove', () => {
             const {saved} = updateDict(
                 storage(), dict => remove(dict, name, Date.now()));
             say(saved ? '' : 'Could not save this.');
@@ -4718,7 +4736,8 @@
             // removed one's place.
             const buttons = list.querySelectorAll('button');
             (buttons[Math.min(index, buttons.length - 1)] ?? fold).focus();
-          });
+          }));
+          removeButton.classList.add('mtf-remove');
           removeButton.setAttribute('aria-label', `Remove ${name}`);
           return makeElement('li', {}, [
             makeElement('span', {'class': 'mtf-pair'}, content),

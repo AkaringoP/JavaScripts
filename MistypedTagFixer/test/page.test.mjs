@@ -1734,6 +1734,14 @@ describe('typo list', {skip: SKIP}, () => {
       ['Settings'],
       ['Sync'],
     ]);
+    // Remove is outlined in red; a long list scrolls in its section.
+    assert.equal(
+        await page.getAttribute('button[aria-label="Remove smlie"]', 'class'),
+        'button-outline-danger button-sm mtf-remove');
+    assert.equal(
+        await page.locator('#mtf-typos').evaluate(
+            list => getComputedStyle(list).overflowY),
+        'auto');
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
     await close();
