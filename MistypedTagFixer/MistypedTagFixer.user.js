@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.4
+// @version      0.13.5
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -723,23 +723,37 @@
   height: 0.875rem;
 }
 
-/* A section's heading folds it: the whole line, with a chevron. */
+/* The bar the list folds under, where the list starts: a chevron and
+   the count, the whole width. */
 .mtf-page button.mtf-fold-section,
 .mtf-page button.mtf-fold-section:hover,
 .mtf-page button.mtf-fold-section:active {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.25rem;
+  box-sizing: border-box;
   width: 100%;
   margin: 0;
   border: 0;
-  padding: 0.25rem 0;
+  border-block: 1px solid var(--default-border-color);
+  border-radius: 0;
+  padding: 0.375rem 0.25rem;
   background: none;
   box-shadow: none;
-  color: var(--text-color);
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.mtf-page button.mtf-fold-section:not(:disabled):hover {
+  background: var(--table-row-hover-background);
+  color: var(--text-color);
+}
+
+/* Open, the bar's line is the first row's. */
+.mtf-page .mtf-list li:first-child {
+  border-top: 0;
 }
 
 .mtf-page button.mtf-fold-section::before {
@@ -751,16 +765,24 @@
   border-right: 2px solid currentColor;
   border-bottom: 2px solid currentColor;
   rotate: -45deg;
-  translate: 0 -0.1em;
-  transition: rotate 140ms;
+  transition: rotate 140ms, translate 140ms;
 }
 
 .mtf-page button.mtf-fold-section[aria-expanded="true"]::before {
   rotate: 45deg;
+  translate: 0 -0.15em;
 }
 
 .mtf-page button.mtf-fold-section:disabled {
   cursor: default;
+}
+
+.mtf-page button.mtf-fold-section:disabled::before {
+  visibility: hidden;
+}
+
+.mtf-page button.mtf-fold-section[aria-expanded="true"]:disabled::before {
+  visibility: visible;
 }
 
 .mtf-page .mtf-section-title + .mtf-muted {
@@ -4713,12 +4735,15 @@
     };
 
     /**
-     * A section: its heading, which folds the list, what the list does
-     * and a line for what went wrong, then the list. The list starts
-     * folded; while a filter is typed every list shows what matches it.
+     * A section: its heading, what the list does and a line for what
+     * went wrong, then the list, under a bar that folds it and counts
+     * its entries. The list starts folded; while a filter is typed every
+     * list shows what matches it.
      *
      * @param {string} key The section's name in the opened ones kept.
      * @param {string} title
+     * @param {!Array<string>} nouns What an entry is called, one and
+     *     more: the bar counts them.
      * @param {string} about What the list does, in a sentence.
      * @param {function(!Dict): !Array<{
      *   name: string,
@@ -4730,27 +4755,34 @@
      *     out.
      * @return {{
      *   section: !HTMLElement,
-     *   list: !HTMLElement,
+     *   fold: !HTMLElement,
      *   say: function(string, boolean=),
-     * }} `list` is the list that folds: what goes before it is shown
-     *     either way.
+     * }} `fold` is the bar the list folds under: what goes before it is
+     *     shown either way.
      */
-    const makeSection = (key, title, about, entriesOf, remove) => {
-      const count = makeElement('span', {'class': 'mtf-muted'});
+    const makeSection = (key, title, nouns, about, entriesOf, remove) => {
       const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
       const list = makeElement('ul', {'class': 'mtf-list', 'id': `mtf-${key}`});
       const fold = makeElement('button', {
         'type': 'button',
         'class': 'mtf-fold-section',
         'aria-controls': list.id,
-      }, [title, ' ', count]);
+      });
+      // Where the focus goes when the list's last row goes.
+      const heading = makeElement('h2', {
+        'class': 'mtf-section-title',
+        'text': title,
+        'tabindex': '-1',
+      });
       const section = makeElement(
           'section', {'class': 'mtf-section', 'data-section': key}, [
-            makeElement('h2', {'class': 'mtf-section-title'}, [fold]),
+            heading,
             makeElement('div', {'class': 'mtf-muted', 'text': about}),
             note,
+            fold,
             list,
           ]);
+      const counted = count => `${count} ${nouns[count === 1 ? 0 : 1]}`;
       const say = (text, isError = true) => {
         note.textContent = text;
         note.classList.toggle('mtf-note-plain', !isError);
@@ -4769,13 +4801,15 @@
             .sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
         const entries = query === '' ? all :
           all.filter(entry => entry.tags.some(tag => tag.includes(query)));
-        count.textContent = query === '' ? `(${all.length})` :
-          `(${entries.length} of ${all.length})`;
-        // A filter shows its matches in every list: folding waits.
-        const open = query !== '' || opened.has(key);
+        // A filter shows its matches in every list: folding waits. An
+        // empty list has nothing to show; the bar says so.
+        const open = entries.length > 0 && (query !== '' || opened.has(key));
+        fold.textContent = all.length === 0 ? `No ${nouns[1]} yet` :
+          query !== '' ? `${entries.length} of ${counted(all.length)} match` :
+          `${open ? 'Hide' : 'Show'} ${counted(all.length)}`;
         list.hidden = !open;
         fold.setAttribute('aria-expanded', String(open));
-        fold.disabled = query !== '';
+        fold.disabled = query !== '' || all.length === 0;
         list.replaceChildren(...entries.map(({name, content}, index) => {
           const removeButton = button('Remove', () => {
             const {saved} = updateDict(
@@ -4785,7 +4819,9 @@
             // The focus stays in the list: on the row that took the
             // removed one's place.
             const buttons = list.querySelectorAll('button');
-            (buttons[Math.min(index, buttons.length - 1)] ?? fold).focus();
+            const next = buttons[Math.min(index, buttons.length - 1)] ??
+                (fold.disabled ? heading : fold);
+            next.focus();
           });
           removeButton.className = 'mtf-remove';
           removeButton.replaceChildren(makeIcon('trash'));
@@ -4796,14 +4832,8 @@
             removeButton,
           ]);
         }));
-        if (entries.length === 0) {
-          list.append(makeElement('li', {
-            'class': 'mtf-muted',
-            'text': all.length === 0 ? 'None yet.' : 'No matches.',
-          }));
-        }
       });
-      return {section, list, say};
+      return {section, fold, say};
     };
 
     /**
@@ -4811,7 +4841,7 @@
      * are looked up on Danbooru first; one that has no posts is asked
      * about once (the button turns into "Add anyway").
      *
-     * @param {{say: function(string, boolean=), list: !HTMLElement}}
+     * @param {{say: function(string, boolean=), fold: !HTMLElement}}
      *     section
      * @param {string} first What the first input is for.
      * @param {string} second What the second input is for.
@@ -4889,7 +4919,7 @@
           }
         });
       }
-      section.list.before(makeElement(
+      section.fold.before(makeElement(
           'div', {'class': 'mtf-add'},
           [inputs[0], '→', inputs[1], addButton]));
     };
@@ -4898,7 +4928,8 @@
       [makeTagName(from), ' → ', makeTagName(to)];
 
     const typoSection = makeSection(
-        'typos', 'Typo pairs', 'Replaced without asking when you submit.',
+        'typos', 'Typo pairs', ['pair', 'pairs'],
+        'Replaced without asking when you submit.',
         dict => Object.entries(dict.typos).map(([name, entry]) => ({
           name,
           tags: [name, entry.to],
@@ -4940,7 +4971,7 @@
     });
 
     const watchSection = makeSection(
-        'watches', 'Watch pairs',
+        'watches', 'Watch pairs', ['pair', 'pairs'],
         'When you add the first tag, a card asks whether you meant the ' +
             'second. Nothing is replaced.',
         dict => Object.entries(dict.watches).map(([name, entry]) => ({
@@ -4984,14 +5015,14 @@
         });
 
     const ignoredSection = makeSection(
-        'ignored', 'Ignored tags',
+        'ignored', 'Ignored tags', ['tag', 'tags'],
         'Never asked about. Remove one to be asked again.',
         dict => Object.keys(dict.ignored).map(
             name => ({name, tags: [name], content: [makeTagName(name)]})),
         unignoreTag);
 
     const pickSection = makeSection(
-        'picks', 'Kept picks',
+        'picks', 'Kept picks', ['pick', 'picks'],
         'Text that starts with the first is meant to take the second ' +
             'from the autocomplete. Another tag it takes is asked about.',
         dict => Object.keys(dict.picks).map(key => {

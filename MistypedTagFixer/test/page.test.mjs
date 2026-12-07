@@ -1688,11 +1688,13 @@ describe('typo list', {skip: SKIP}, () => {
   /**
    * @param {!Object} page
    * @return {!Promise<!Array<!Array<string>>>} Each section's heading
-   *     and the rows it shows.
+   *     and its fold bar, then the rows it shows.
    */
   const sections = page => page.locator('.mtf-section').evaluateAll(
       list => list.map(section => [
-        section.querySelector('h2').textContent,
+        [section.querySelector('h2'),
+          section.querySelector('.mtf-fold-section')]
+            .filter(Boolean).map(part => part.textContent).join(' · '),
         ...[...section.querySelectorAll('.mtf-list li')]
             .filter(row => row.checkVisibility())
             .map(row => row.textContent),
@@ -1724,13 +1726,13 @@ describe('typo list', {skip: SKIP}, () => {
     assert.ok(await page.evaluate(() =>
       document.querySelector('#a-not-found').classList.contains('mtf-ready')));
     assert.deepEqual(await sections(page), [
-      ['Typo pairs (3)',
+      ['Typo pairs · Hide 3 pairs',
         'bleu_eyes → blue_eyes · not used yet',
         'logn_hair → long_hair · used 3 times',
         'smlie → smile · used once'],
-      ['Watch pairs (1)', 'tatara_kogasa → kogal'],
-      ['Ignored tags (2)', 'another_rare_tag', 'rare_tag'],
-      ['Kept picks (1)', 'kog → tatara_kogasa'],
+      ['Watch pairs · Hide 1 pair', 'tatara_kogasa → kogal'],
+      ['Ignored tags · Hide 2 tags', 'another_rare_tag', 'rare_tag'],
+      ['Kept picks · Hide 1 pick', 'kog → tatara_kogasa'],
       ['Settings'],
       ['Sync'],
     ]);
@@ -1869,26 +1871,27 @@ describe('typo list', {skip: SKIP}, () => {
 
   test('a filter shows the matches of every list', async () => {
     const {page, close} = await openList();
-    await page.click('.mtf-fold-section:has-text("Ignored tags")');
+    await page.locator('.mtf-fold-section').nth(2).click();
     await page.fill('.mtf-filter', 'Kog');
     assert.deepEqual(await sections(page), [
-      ['Typo pairs (0 of 3)', 'No matches.'],
-      ['Watch pairs (1 of 1)', 'tatara_kogasa → kogal'],
-      ['Ignored tags (0 of 2)', 'No matches.'],
-      ['Kept picks (1 of 1)', 'kog → tatara_kogasa'],
+      ['Typo pairs · 0 of 3 pairs match'],
+      ['Watch pairs · 1 of 1 pair match', 'tatara_kogasa → kogal'],
+      ['Ignored tags · 0 of 2 tags match'],
+      ['Kept picks · 1 of 1 pick match', 'kog → tatara_kogasa'],
       ['Settings'],
       ['Sync'],
     ]);
     // Both tags of a pair are looked in, spaces read as underscores.
     await page.fill('.mtf-filter', 'long hair');
     assert.deepEqual((await sections(page))[0], [
-      'Typo pairs (1 of 3)',
+      'Typo pairs · 1 of 3 pairs match',
       'logn_hair → long_hair · used 3 times',
     ]);
     // Folding waits while a filter is typed.
     assert.ok(await page.locator('.mtf-fold-section').nth(2).isDisabled());
     await page.fill('.mtf-filter', '');
-    assert.deepEqual((await sections(page))[2], ['Ignored tags (2)']);
+    assert.deepEqual(
+        (await sections(page))[2], ['Ignored tags · Show 2 tags']);
     assert.equal(
         await page.locator('.mtf-fold-section').nth(2)
             .getAttribute('aria-expanded'),
@@ -1907,8 +1910,9 @@ describe('typo list', {skip: SKIP}, () => {
             await expanded(), ['false', 'false', 'false', 'false']);
         // What a list does and its add row show all the same.
         assert.deepEqual(await sections(page), [
-          ['Typo pairs (3)'], ['Watch pairs (1)'], ['Ignored tags (2)'],
-          ['Kept picks (1)'], ['Settings'], ['Sync'],
+          ['Typo pairs · Show 3 pairs'], ['Watch pairs · Show 1 pair'],
+          ['Ignored tags · Show 2 tags'], ['Kept picks · Show 1 pick'],
+          ['Settings'], ['Sync'],
         ]);
         assert.ok(await section(page, 0).locator('.mtf-add input').first()
             .isVisible());
@@ -1924,8 +1928,13 @@ describe('typo list', {skip: SKIP}, () => {
         await visit('/typo_list');
         assert.deepEqual(
             await expanded(), ['true', 'false', 'false', 'false']);
-        await page.keyboard.press('Tab');
-        await page.keyboard.press('Tab');
+        // The bar comes after the add row, where the list starts.
+        assert.deepEqual(
+            await section(page, 0).locator(
+                ':scope > :is(h2, .mtf-muted, .mtf-add, .mtf-fold-section, ' +
+                'ul)').evaluateAll(parts => parts.map(part => part.tagName)),
+            ['H2', 'DIV', 'DIV', 'BUTTON', 'UL']);
+        await page.focus('.mtf-fold-section');
         await page.keyboard.press('Enter');
         assert.deepEqual(
             await expanded(), ['false', 'false', 'false', 'false']);
@@ -1941,7 +1950,7 @@ describe('typo list', {skip: SKIP}, () => {
     assert.ok(await clear.isVisible());
     assert.equal(await clear.getAttribute('aria-label'), 'Clear the filter');
     assert.deepEqual((await sections(page))[0], [
-      'Typo pairs (1 of 3)',
+      'Typo pairs · 1 of 3 pairs match',
       'smlie → smile · used once',
     ]);
     await clear.click();
@@ -1951,12 +1960,14 @@ describe('typo list', {skip: SKIP}, () => {
         'mtf-filter');
     assert.ok(!await clear.isVisible());
     // The lists fold again as they were.
-    assert.deepEqual((await sections(page))[0], ['Typo pairs (3)']);
+    assert.deepEqual(
+        (await sections(page))[0], ['Typo pairs · Show 3 pairs']);
     await page.keyboard.type('kog');
-    assert.equal((await sections(page))[1][0], 'Watch pairs (1 of 1)');
+    assert.equal(
+        (await sections(page))[1][0], 'Watch pairs · 1 of 1 pair match');
     await page.keyboard.press('Escape');
     assert.equal(await page.inputValue('.mtf-filter'), '');
-    assert.equal((await sections(page))[1][0], 'Watch pairs (1)');
+    assert.equal((await sections(page))[1][0], 'Watch pairs · Show 1 pair');
     await close();
   });
 
@@ -1993,7 +2004,7 @@ describe('typo list', {skip: SKIP}, () => {
     await page.waitForFunction(() =>
       document.querySelectorAll('.mtf-section')[2].textContent
           .includes('new_tag'));
-    assert.equal((await sections(page))[2][0], 'Ignored tags (3)');
+    assert.equal((await sections(page))[2][0], 'Ignored tags · Hide 3 tags');
     assert.equal(
         await page.locator('#mtf-questions-shown').inputValue(), '1');
     await close();
@@ -2004,7 +2015,7 @@ describe('typo list', {skip: SKIP}, () => {
     const started = Date.now();
     await page.click('button[aria-label="Remove logn_hair"]');
     assert.deepEqual((await sections(page))[0], [
-      'Typo pairs (2)',
+      'Typo pairs · Hide 2 pairs',
       'bleu_eyes → blue_eyes · not used yet',
       'smlie → smile · used once',
     ]);
@@ -2016,7 +2027,7 @@ describe('typo list', {skip: SKIP}, () => {
     await page.keyboard.press('Enter');
     await page.keyboard.press('Enter');
     assert.deepEqual(
-        (await sections(page))[0], ['Typo pairs (0)', 'None yet.']);
+        (await sections(page))[0], ['Typo pairs · No pairs yet']);
     await page.click('button[aria-label="Remove tatara_kogasa"]');
     await page.click('button[aria-label="Remove rare_tag"]');
     const {removed, ...rest} = await storedDict(page);
@@ -2056,7 +2067,7 @@ describe('typo list', {skip: SKIP}, () => {
     const dict = await storedDict(page);
     assert.equal(dict.typos.few_posts.to, 'long_hair');
     assert.ok(dict.typos.few_posts.addedAt >= started);
-    assert.equal((await sections(page))[0][0], 'Typo pairs (4)');
+    assert.equal((await sections(page))[0][0], 'Typo pairs · Hide 4 pairs');
     assert.deepEqual(await page.evaluate(() => {
       const inputs = [...document.querySelectorAll('.mtf-add input')];
       return [inputs[0].value, inputs[1].value,
@@ -2154,7 +2165,7 @@ describe('typo list', {skip: SKIP}, () => {
     await addPair(page, 1, 'LongHair', 'Blue Eyes');
     assert.equal(await noteOf(page, 1), 'Added: long_hair → blue_eyes');
     assert.deepEqual((await sections(page))[1], [
-      'Watch pairs (2)',
+      'Watch pairs · Hide 2 pairs',
       'long_hair → blue_eyes',
       'tatara_kogasa → kogal',
     ]);
@@ -2207,7 +2218,7 @@ describe('typo list', {skip: SKIP}, () => {
         }, ignored: {'<img/src=x>': 1}};
         const {page, posted, close} = await openList({dict});
         assert.deepEqual((await sections(page))[0], [
-          'Typo pairs (1)', '<b>x</b> → <i>y</i> · not used yet',
+          'Typo pairs · Hide 1 pair', '<b>x</b> → <i>y</i> · not used yet',
         ]);
         assert.equal(
             await page.locator('.mtf-page :is(b, i, img)').count(), 0);
@@ -3268,10 +3279,15 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(rest, empty);
     assert.deepEqual(Object.keys(removed.picks), ['kog tatara_kogasa']);
     assert.deepEqual({...removed, picks: {}}, none);
+    // The list is gone; the bar says so and the focus is on the heading.
     assert.deepEqual(
-        await page.locator('.mtf-section').nth(3).locator('li')
-            .allTextContents(),
-        ['None yet.']);
+        await page.locator('.mtf-section').nth(3).evaluate(section => [
+          section.querySelector('.mtf-fold-section').textContent,
+          section.querySelector('.mtf-fold-section').disabled,
+          section.querySelector('ul').hidden,
+          document.activeElement === section.querySelector('h2'),
+        ]),
+        ['No picks yet', true, true, true]);
     await close();
   });
 });
