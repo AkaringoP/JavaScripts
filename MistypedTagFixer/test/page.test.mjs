@@ -2741,11 +2741,11 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           'Swap for kogitsunemaru']);
     assert.equal(
         await page.getAttribute('.mtf-chip', 'title'), 'Swap for kogal');
-    // The button that stops the questions is Danbooru's red one.
+    // The button that stops the questions is outlined in Danbooru's red.
     assert.equal(
         await page.getAttribute(
             '.mtf-card button:text-is("Don\'t ask again")', 'class'),
-        'button-danger button-sm');
+        'button-outline-danger button-sm');
     // Whether the text itself is a large tag is asked once.
     assert.deepEqual(asked, [LOOKUP]);
     assert.deepEqual(problems, []);

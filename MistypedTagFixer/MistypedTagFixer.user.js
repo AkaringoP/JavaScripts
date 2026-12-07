@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.4
+// @version      0.12.5
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -2947,11 +2947,12 @@ dialog.mtf-dialog::backdrop {
 
   /**
    * @param {!HTMLButtonElement} button
-   * @return {!HTMLButtonElement} The button in Danbooru's red
-   *     (button-danger): a card's button that stops its questions.
+   * @return {!HTMLButtonElement} The button outlined in Danbooru's red
+   *     (button-outline-danger): a card's button that stops its
+   *     questions.
    */
   function asStop(button) {
-    button.className = 'button-danger button-sm';
+    button.className = 'button-outline-danger button-sm';
     return button;
   }
 
