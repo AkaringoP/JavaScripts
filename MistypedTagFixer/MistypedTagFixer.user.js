@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.0
+// @version      0.12.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -694,30 +694,59 @@ dialog.mtf-dialog::backdrop {
     left: auto;
   }
 
+  /*
+   * The controls look as they do on a computer, and still give a finger
+   * 44px: each reaches past its edges by a ::before, as far as it is
+   * short of that.
+   */
+  .mtf-toasts :is(button, .mtf-open) {
+    position: relative;
+  }
+
+  .mtf-toasts :is(button, .mtf-open)::before {
+    content: '';
+    position: absolute;
+    inset: -6px 0;
+  }
+
+  .mtf-card button:not(.mtf-close) {
+    min-height: 2rem;
+  }
+
+  .mtf-toasts-head .mtf-open::before {
+    inset: -12px -4px;
+  }
+
+  .mtf-toasts-head {
+    padding: 0.125rem 0.25rem 0.125rem 0.75rem;
+  }
+
   .mtf-toasts-head button.mtf-head-button,
-  .mtf-toasts button.mtf-pill {
-    min-width: 44px;
-    min-height: 44px;
-  }
-
-  /* The close button keeps its 44px without pushing the card's body down. */
   .mtf-card button.mtf-close {
-    margin-top: -0.625rem;
-    margin-bottom: -0.875rem;
+    min-width: 2.25rem;
+    min-height: 2.25rem;
   }
 
-  .mtf-card button,
-  .mtf-card button.mtf-close,
-  .mtf-card button.mtf-chip,
-  .mtf-card input.mtf-input {
-    min-width: 44px;
-    min-height: 44px;
+  .mtf-toasts-head button.mtf-head-button::before,
+  .mtf-card button.mtf-close::before {
+    inset: -4px;
   }
 
   .mtf-toasts-head .mtf-open {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
+    padding: 0 0.25rem;
+  }
+
+  /* The close button does not push the card's body down. */
+  .mtf-card button.mtf-close {
+    margin: -0.5rem -0.5rem -0.5rem 0;
+  }
+
+  .mtf-card button.mtf-chip {
+    min-width: 44px;
+  }
+
+  .mtf-card input.mtf-input {
+    min-height: 2.5rem;
   }
 
   dialog.mtf-dialog {
