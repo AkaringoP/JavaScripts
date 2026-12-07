@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.12
+// @version      0.13.13
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -95,7 +95,7 @@
   const QUESTION_LIMITS = [1, 2, 3, 5, 0];
 
   /** @const {!Settings} The settings of a browser that changed none. */
-  const DEFAULT_SETTINGS = Object.freeze({questionsShown: 3, askTaps: true});
+  const DEFAULT_SETTINGS = Object.freeze({questionsShown: 3});
 
   /**
    * @const {string} sessionStorage key: the box of questions was folded
@@ -2190,15 +2190,12 @@
    *     none does).
    *   - `others`: the menu's other tags that start with that text or
    *     have it as a word (menuMatches).
-   *   - `tapped`: true when the first item was clicked or tapped, not
-   *     taken by Tab (absent then).
    *
    * @typedef {{
    *   typed: string,
    *   chosen: string,
    *   meant: string,
    *   others: !Array<string>,
-   *   tapped: (boolean|undefined),
    * }}
    */
   let Pick;
@@ -2328,7 +2325,6 @@
           chosen: pick.chosen,
           meant: isTagName(pick.meant) ? pick.meant : '',
           others: pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS),
-          ...(pick.tapped === true ? {tapped: true} : {}),
         });
       }
     }
@@ -2520,7 +2516,7 @@
       if (!menu || menu.querySelector(MENU_ACTIVE_SELECTOR)) {
         return;
       }
-      notePick(box, menu, false);
+      notePick(box, menu);
     } catch (error) {
       console.warn('[MTF] autocomplete pick not noted:', error);
     }
@@ -2529,8 +2525,8 @@
   /**
    * An item of an autocomplete menu was clicked or tapped. On a phone
    * there is no Tab, and a tap on the menu's first item is what Tab is
-   * on a computer: it is noted as Tab's pick is, unless the settings say
-   * not to (`askTaps`). Any other item was picked by looking. Runs in
+   * on a computer: it is noted as Tab's pick is. Any other item was
+   * picked by looking. Runs in
    * the capture phase on `document`, before the menu's own handler puts
    * the tag in (jQuery UI's menu, Autocomplete's `select`).
    *
@@ -2538,8 +2534,7 @@
    */
   function noteTap(item) {
     const menu = item.closest(MENU_SELECTOR);
-    if (!menu || menu.querySelector(MENU_ITEM_SELECTOR) !== item ||
-        !readSettings(storageOf('localStorage')).askTaps) {
+    if (!menu || menu.querySelector(MENU_ITEM_SELECTOR) !== item) {
       return;
     }
     // The menu keeps the focus in its field (jQuery UI's menu cancels
@@ -2552,7 +2547,7 @@
       !active?.matches('input, textarea') && boxes.length === 1 ?
         boxes[0] : null;
     if (box instanceof HTMLTextAreaElement) {
-      notePick(box, menu, true);
+      notePick(box, menu);
     }
   }
 
@@ -2562,16 +2557,12 @@
    *
    * @param {!HTMLTextAreaElement} box
    * @param {!Element} menu
-   * @param {boolean} tapped Whether the item was clicked or tapped.
    */
-  function notePick(box, menu, tapped) {
+  function notePick(box, menu) {
     const pick = blindPick(wordAtCaret(box), readMenu(menu),
         loadDict(storageOf('localStorage')).picks);
     if (!pick) {
       return;
-    }
-    if (tapped) {
-      pick.tapped = true;
     }
     // Once Danbooru has put the tag in: the pick counts when its tag is
     // now the word before the caret. A word with an operator or a
@@ -2806,14 +2797,9 @@
   /**
    * An autocomplete pick to ask about: the tag that was added, what was
    * typed for it, and the tags that may have been meant, the likeliest
-   * first. `tapped`: the pick was a tap (Pick), absent else.
+   * first.
    *
-   * @typedef {{
-   *   tag: string,
-   *   typed: string,
-   *   candidates: !Array<string>,
-   *   tapped: (boolean|undefined),
-   * }}
+   * @typedef {{tag: string, typed: string, candidates: !Array<string>}}
    */
   let PickQuestion;
 
@@ -2910,7 +2896,6 @@
           tag: chosen,
           typed,
           candidates: candidates.slice(0, MAX_SUGGESTIONS),
-          ...(pick.tapped ? {tapped: true} : {}),
         });
       }
     }
@@ -3467,10 +3452,8 @@
    * as a phone may want fewer questions on the screen than a computer.
    *   - `questionsShown`: how many questions the box shows at once, one
    *     of QUESTION_LIMITS (0: all).
-   *   - `askTaps`: whether a tap on the autocomplete's first item is
-   *     asked about as Tab is (noteTap).
    *
-   * @typedef {{questionsShown: number, askTaps: boolean}}
+   * @typedef {{questionsShown: number}}
    */
   let Settings;
 
@@ -3487,12 +3470,9 @@
       // Not JSON: the defaults.
     }
     const shown = isRecord(raw) ? raw.questionsShown : undefined;
-    const askTaps = isRecord(raw) ? raw.askTaps : undefined;
     return {
       questionsShown: QUESTION_LIMITS.includes(shown) ?
         shown : DEFAULT_SETTINGS.questionsShown,
-      askTaps: typeof askTaps === 'boolean' ?
-        askTaps : DEFAULT_SETTINGS.askTaps,
     };
   }
 
@@ -4274,46 +4254,33 @@
    * @param {number} postId The post the tag was added to.
    * @return {!HTMLElement} The card that asks whether another tag was
    *     meant than the one the autocomplete put in, and swaps the two
-   *     on the post when one was. Keep remembers that this text is
-   *     typed for this tag; Don't ask again ignores the tag. A tap's
-   *     card can also stop the questions about taps (`askTaps`).
+   *     on the post when one was. The same text putting in the same
+   *     tag may be meant one time and a slip the next: Dismiss asks
+   *     again the next time, Don't ask again remembers that this text
+   *     puts in this tag (keepPick, the Picks list).
    */
   function makePickCard(question, postId) {
     const {tag, typed, candidates} = question;
     const frame = makeCardFrame(
         `Did you mean another tag? ${tag}`, tag, `typed ${typed}`);
-    const remember = change => () => {
-      const {result, saved} =
-          updateDict(storageOf('localStorage'), change);
+    const stop = asStop(frame.button('Don\'t ask again', () => {
+      const {result, saved} = updateDict(
+          storageOf('localStorage'),
+          dict => keepPick(dict, typed, tag, Date.now()));
       if (result === '' && saved) {
         frame.close();
       } else {
         frame.say(result === 'full' ?
           'That list is full.' : 'Could not save this.');
       }
-    };
-    const keep = frame.button(
-        'Keep', remember(dict => keepPick(dict, typed, tag, Date.now())));
-    const stop = asStop(frame.button('Don\'t ask again',
-        remember(dict => ignoreTag(dict, tag, Date.now()))));
+    }));
+    stop.title = `Don't ask again when ${typed} puts in ${tag}`;
     const chips =
         candidates.map(name => makeSwapChip(frame, postId, tag, name));
-    const buttons = [keep, stop];
-    if (question.tapped) {
-      const taps = frame.button('Don\'t ask for taps', () => {
-        const storage = storageOf('localStorage');
-        if (saveSettings(storage, {...readSettings(storage), askTaps: false})) {
-          frame.close();
-        } else {
-          frame.say('Could not save this.');
-        }
-      });
-      taps.title = 'Stop asking about tags put in by a tap on the ' +
-          'autocomplete\'s first item. The typo list\'s settings turn it ' +
-          'back on.';
-      buttons.push(taps);
-    }
-    frame.show('ask', candidateLine(chips), buttons);
+    frame.show('ask', candidateLine(chips), [
+      frame.button('Dismiss', frame.close),
+      stop,
+    ]);
     return frame.card;
   }
 
@@ -5337,8 +5304,6 @@
           'value': String(limit),
           'text': limit === 0 ? 'All' : String(limit),
         })));
-    const taps = makeElement(
-        'input', {'id': 'mtf-ask-taps', 'type': 'checkbox'});
     const section = makeElement(
         'section', {'class': 'mtf-section', 'data-section': 'settings'}, [
           makeElement('h2', {'class': 'mtf-section-title', 'text': 'Settings'}),
@@ -5358,32 +5323,10 @@
             'class': 'mtf-muted',
             'text': 'After a save, the rest wait until one is answered.',
           }),
-          makeElement('div', {'class': 'mtf-setting'}, [
-            taps,
-            makeElement('label', {
-              'for': taps.id,
-              'text': 'Ask about taps on the autocomplete',
-            }),
-          ]),
-          makeElement('div', {
-            'class': 'mtf-muted',
-            'text': 'A tap on its first item, in place of text the tag ' +
-                'does not start with, is asked about as Tab is.',
-          }),
         ]);
     const draw = () => {
-      const settings = readSettings(storage());
-      shown.value = String(settings.questionsShown);
-      taps.checked = settings.askTaps;
+      shown.value = String(readSettings(storage()).questionsShown);
     };
-    taps.addEventListener('change', () => {
-      const saved = saveSettings(
-          storage(), {...readSettings(storage()), askTaps: taps.checked});
-      note.textContent = saved ? '' : 'Could not save this.';
-      if (!saved) {
-        draw();
-      }
-    });
     shown.addEventListener('change', () => {
       const saved = saveSettings(storage(), {
         ...readSettings(storage()),

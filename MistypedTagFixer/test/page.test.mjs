@@ -2114,20 +2114,9 @@ describe('typo list', {skip: SKIP}, () => {
     assert.deepEqual(
         await page.evaluate(
             key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 0, askTaps: true});
-    const taps = page.locator('#mtf-ask-taps');
-    assert.equal(
-        await page.textContent('label[for="mtf-ask-taps"]'),
-        'Ask about taps on the autocomplete');
-    assert.equal(await taps.isChecked(), true);
-    await taps.uncheck();
-    assert.deepEqual(
-        await page.evaluate(
-            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 0, askTaps: false});
+        {questionsShown: 0});
     await visit('/typo_list');
     assert.equal(await select.inputValue(), '0');
-    assert.equal(await taps.isChecked(), false);
     await close();
   });
 
@@ -2936,35 +2925,24 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
     assert.equal(
         await page.inputValue('#post_tag_string'), '1girl tatara_kogasa ');
-    assert.deepEqual(await notedPicks(page), [{...KOG_PICK, tapped: true}]);
+    assert.deepEqual(await notedPicks(page), [KOG_PICK]);
     assert.deepEqual(problems, []);
     await close();
   });
 
-  test('a tap on another item, or with taps turned off, is not noted',
-      async () => {
-        const {page, close} = await open('/posts/123');
-        await addMenu(page, KOG_MENU);
-        await page.focus('#post_tag_string');
-        await page.keyboard.type('1girl kog');
-        await page.evaluate(() => window.showMenu());
-        await page.click('li.ui-menu-item >> nth=2');
-        assert.equal(
-            await page.inputValue('#post_tag_string'),
-            '1girl tsukioka_kogane ');
-        await page.evaluate(([key]) => localStorage.setItem(
-            key, JSON.stringify({questionsShown: 3, askTaps: false})),
-        [SETTINGS_KEY]);
-        await page.keyboard.type('kog');
-        await page.evaluate(() => window.showMenu());
-        await page.click('li.ui-menu-item >> nth=0');
-        await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
-        assert.equal(
-            await page.inputValue('#post_tag_string'),
-            '1girl tsukioka_kogane tatara_kogasa ');
-        assert.deepEqual(await notedPicks(page), []);
-        await close();
-      });
+  test('a tap on another item is not noted', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    await page.focus('#post_tag_string');
+    await page.keyboard.type('1girl kog');
+    await page.evaluate(() => window.showMenu());
+    await page.click('li.ui-menu-item >> nth=2');
+    assert.equal(
+        await page.inputValue('#post_tag_string'),
+        '1girl tsukioka_kogane ');
+    assert.deepEqual(await notedPicks(page), []);
+    await close();
+  });
 
   test('a whole tag that an older menu replaced is noted', async () => {
     const {page, close} = await open('/uploads/5');
@@ -3109,7 +3087,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     ['solo', 0, 5000000],
   ];
   const PICK_CARD = 'tatara_kogasa · typed kog×' +
-      '→kogalkoga_mitsukikogitsunemaruKeepDon\'t ask again';
+      '→kogalkoga_mitsukikogitsunemaruDismissDon\'t ask again';
   const LOOKUP = '/tags.json?search[name_space]=kog&search[post_count]=>100' +
       '&search[is_deprecated]=false&only=name,post_count&limit=1000';
 
@@ -3182,23 +3160,6 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('a tap\'s card can stop the questions about taps', async () => {
-    const {page, close} = await openPost({}, [{...KOG_PICK, tapped: true}]);
-    await page.waitForSelector('.mtf-card');
-    assert.deepEqual(
-        await cardTexts(page), [`${PICK_CARD}Don't ask for taps`]);
-    await press(page, 'Don\'t ask for taps');
-    assert.equal(await page.locator('.mtf-card').count(), 0);
-    assert.deepEqual(
-        await page.evaluate(
-            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 3, askTaps: false});
-    // The pick is neither kept nor its tag ignored.
-    assert.deepEqual((await storedDict(page)).picks, {});
-    assert.deepEqual((await storedDict(page)).ignored, {});
-    await close();
-  });
-
   test('tag names take their category\'s colour', async () => {
     const {page, categories, close} = await openPost(
         {categories: {kogal: 0, koga_mitsuki: 4, kogitsunemaru: 1}});
@@ -3255,7 +3216,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         const {page, asked, close} = await openPost({similar: large}, [pick]);
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(await cardTexts(page), [
-          'tatara_kogasa · typed shirt×→shirtKeepDon\'t ask again',
+          'tatara_kogasa · typed shirt×→shirtDismissDon\'t ask again',
         ]);
         assert.deepEqual(asked, [LOOKUP.replace('=kog&', '=shirt&')]);
         await close();
@@ -3264,7 +3225,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await both.page.waitForSelector('.mtf-card');
         assert.match(
             (await cardTexts(both.page))[0],
-            /→kogkogalkoga_mitsukiKeep/);
+            /→kogkogalkoga_mitsukiDismiss/);
         await both.close();
       });
 
@@ -3272,7 +3233,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const pick = {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']};
     const {page, asked, problems, close} = await openPost({}, [pick]);
     assert.deepEqual(await cardTexts(page), [
-      'tatara_kogasa · typed kogal×→kogalKeepDon\'t ask again',
+      'tatara_kogasa · typed kogal×→kogalDismissDon\'t ask again',
     ]);
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
@@ -3377,12 +3338,16 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('Keep remembers the pick, which is not asked about again',
-      async () => {
+  test('Don\'t ask again remembers the pick, which is not asked about ' +
+      'again', async () => {
         const started = Date.now();
         const {page, asked, reload, close} = await openPost();
         await page.waitForSelector('.mtf-card');
-        await press(page, 'Keep');
+        assert.equal(
+            await page.getAttribute(
+                '.mtf-card button:text-is("Don\'t ask again")', 'title'),
+            'Don\'t ask again when kog puts in tatara_kogasa');
+        await press(page, 'Don\'t ask again');
         assert.equal(await page.locator('.mtf-toasts').count(), 0);
         const dict = await storedDict(page);
         assert.deepEqual(Object.keys(dict.picks), ['kog tatara_kogasa']);
@@ -3414,24 +3379,23 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await close();
       });
 
-  test('Don\'t ask again ignores the tag', async () => {
-    const {page, asked, reload, close} = await openPost();
-    await page.waitForSelector('.mtf-card');
-    await press(page, 'Don\'t ask again');
-    assert.equal(await page.locator('.mtf-toasts').count(), 0);
-    const dict = await storedDict(page);
-    assert.deepEqual(Object.keys(dict.ignored), ['tatara_kogasa']);
-    assert.deepEqual(dict.picks, {});
-    asked.length = 0;
-    await reload({
-      kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
-      explicit: [], picks: [{...KOG_PICK, typed: 'koga'}], at: Date.now(),
-    });
-    await page.waitForTimeout(100);
-    assert.deepEqual(await cardTexts(page), []);
-    assert.deepEqual(asked, []);
-    await close();
-  });
+  test('Dismiss remembers nothing: the same pick is asked again',
+      async () => {
+        const {page, reload, close} = await openPost();
+        await page.waitForSelector('.mtf-card');
+        await press(page, 'Dismiss');
+        assert.equal(await page.locator('.mtf-toasts').count(), 0);
+        const dict = await storedDict(page);
+        assert.deepEqual(dict.picks, {});
+        assert.deepEqual(dict.ignored, {});
+        await reload({
+          kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+          explicit: [], picks: [KOG_PICK], at: Date.now(),
+        });
+        await page.waitForSelector('.mtf-card');
+        assert.deepEqual(await cardTexts(page), [PICK_CARD]);
+        await close();
+      });
 
   test('a pick that cannot be remembered says so', async () => {
     const {page, close} = await openPost();
@@ -3441,10 +3405,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         throw new Error('full');
       };
     });
-    await press(page, 'Keep');
+    await press(page, 'Don\'t ask again');
     assert.equal(
         await page.textContent('.mtf-card .mtf-note'), 'Could not save this.');
-    await press(page, 'Don\'t ask again');
     assert.equal(await page.locator('.mtf-card').count(), 1);
     await close();
   });
