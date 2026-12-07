@@ -2114,9 +2114,20 @@ describe('typo list', {skip: SKIP}, () => {
     assert.deepEqual(
         await page.evaluate(
             key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 0});
+        {questionsShown: 0, askTaps: true});
+    const taps = page.locator('#mtf-ask-taps');
+    assert.equal(
+        await page.textContent('label[for="mtf-ask-taps"]'),
+        'Ask about taps on the autocomplete');
+    assert.equal(await taps.isChecked(), true);
+    await taps.uncheck();
+    assert.deepEqual(
+        await page.evaluate(
+            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
+        {questionsShown: 0, askTaps: false});
     await visit('/typo_list');
     assert.equal(await select.inputValue(), '0');
+    assert.equal(await taps.isChecked(), false);
     await close();
   });
 
@@ -2789,7 +2800,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
    * Gives the page's tag box a stand-in for Danbooru's autocomplete:
    * the menu as autocomplete_component.html.erb draws it, hidden until
    * `showMenu()`, and Tab as Autocomplete.onTab and insertCompletion
-   * handle it (autocomplete.js at 3315bd4).
+   * handle it, and a click on an item as jQuery UI's menu does: its
+   * mousedown kept from taking the focus, and the click handled on the
+   * menu (autocomplete.js at 3315bd4).
    *
    * @param {!Object} page
    * @param {!Array<string|!Array<string>>} items Each a tag, or
@@ -2829,14 +2842,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         }
       };
       const box = document.querySelector(field);
-      box.addEventListener('keydown', event => {
-        if (event.key !== 'Tab' || event.shiftKey ||
-            menu.style.display === 'none') {
-          return;
-        }
-        const active = menu.querySelector('.ui-state-active');
-        const completion = (active ? active.closest('li') : menu.children[0])
-            .dataset.autocompleteValue;
+      const complete = completion => {
         const trim = text => text.replace(/^[ \t]+|[ \t]+$/gm, '');
         let caret = box.selectionStart;
         caret += box.value.substring(caret).match(/\S*/)[0].length;
@@ -2850,7 +2856,22 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         box.value = before + (after ? ' ' + after : '');
         box.selectionStart = box.selectionEnd = before.length;
         menu.style.display = 'none';
+      };
+      box.addEventListener('keydown', event => {
+        if (event.key !== 'Tab' || event.shiftKey ||
+            menu.style.display === 'none') {
+          return;
+        }
+        const active = menu.querySelector('.ui-state-active');
+        complete((active ? active.closest('li') : menu.children[0])
+            .dataset.autocompleteValue);
         event.preventDefault();
+      });
+      menu.addEventListener('mousedown', event => event.preventDefault());
+      menu.addEventListener('click', event => {
+        const li = event.target.closest('li');
+        li.firstChild.classList.add('ui-state-active');
+        complete(li.dataset.autocompleteValue);
       });
     }, [items, field]);
   }
@@ -2902,6 +2923,46 @@ describe('autocomplete picks', {skip: SKIP}, () => {
             await typeAndTab(page, '1girl kog'), '1girl tatara_kogasa ');
         assert.deepEqual(await notedPicks(page), [KOG_PICK]);
         assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('a tap on the first item is noted as Tab is', async () => {
+    const {page, problems, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    await page.focus('#post_tag_string');
+    await page.keyboard.type('1girl kog');
+    await page.evaluate(() => window.showMenu());
+    await page.click('li.ui-menu-item >> nth=0');
+    await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+    assert.equal(
+        await page.inputValue('#post_tag_string'), '1girl tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), [{...KOG_PICK, tapped: true}]);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a tap on another item, or with taps turned off, is not noted',
+      async () => {
+        const {page, close} = await open('/posts/123');
+        await addMenu(page, KOG_MENU);
+        await page.focus('#post_tag_string');
+        await page.keyboard.type('1girl kog');
+        await page.evaluate(() => window.showMenu());
+        await page.click('li.ui-menu-item >> nth=2');
+        assert.equal(
+            await page.inputValue('#post_tag_string'),
+            '1girl tsukioka_kogane ');
+        await page.evaluate(([key]) => localStorage.setItem(
+            key, JSON.stringify({questionsShown: 3, askTaps: false})),
+        [SETTINGS_KEY]);
+        await page.keyboard.type('kog');
+        await page.evaluate(() => window.showMenu());
+        await page.click('li.ui-menu-item >> nth=0');
+        await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+        assert.equal(
+            await page.inputValue('#post_tag_string'),
+            '1girl tsukioka_kogane tatara_kogasa ');
+        assert.deepEqual(await notedPicks(page), []);
         await close();
       });
 
@@ -3118,6 +3179,23 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     // Whether the text itself is a large tag is asked once.
     assert.deepEqual(asked, [LOOKUP]);
     assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a tap\'s card can stop the questions about taps', async () => {
+    const {page, close} = await openPost({}, [{...KOG_PICK, tapped: true}]);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(
+        await cardTexts(page), [`${PICK_CARD}Don't ask for taps`]);
+    await press(page, 'Don\'t ask for taps');
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(
+        await page.evaluate(
+            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
+        {questionsShown: 3, askTaps: false});
+    // The pick is neither kept nor its tag ignored.
+    assert.deepEqual((await storedDict(page)).picks, {});
+    assert.deepEqual((await storedDict(page)).ignored, {});
     await close();
   });
 

@@ -1309,14 +1309,17 @@ describe('autocomplete picks', () => {
 
   test('readSettings takes only known values', () => {
     const storage = value => ({getItem: () => value});
-    assert.deepEqual(plain(mtf.readSettings(null)), {questionsShown: 3});
+    const DEFAULTS = {questionsShown: 3, askTaps: true};
+    assert.deepEqual(plain(mtf.readSettings(null)), DEFAULTS);
     assert.deepEqual(
         plain(mtf.readSettings(storage('{"questionsShown":0}'))),
-        {questionsShown: 0});
-    for (const bad of ['{"questionsShown":4}', '{"questionsShown":"1"}',
-      '[]', 'not json', null]) {
-      assert.deepEqual(
-          plain(mtf.readSettings(storage(bad))), {questionsShown: 3}, bad);
+        {questionsShown: 0, askTaps: true});
+    assert.deepEqual(
+        plain(mtf.readSettings(storage('{"askTaps":false}'))),
+        {questionsShown: 3, askTaps: false});
+    for (const bad of ['{"questionsShown":4,"askTaps":"no"}',
+      '{"questionsShown":"1","askTaps":0}', '[]', 'not json', null]) {
+      assert.deepEqual(plain(mtf.readSettings(storage(bad))), DEFAULTS, bad);
     }
     assert.deepEqual(mtf.QUESTION_LIMITS, [1, 2, 3, 5, 0]);
   });
