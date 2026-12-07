@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.11.0
+// @version      0.12.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -75,8 +75,26 @@
   /** @const {number} The same for an upload's note. */
   const UPLOAD_WINDOW_MS = 2 * 60 * 1000;
 
-  /** @const {number} Most cards on the screen; the rest wait their turn. */
-  const MAX_CARDS = 3;
+  /** @const {string} localStorage key of this browser's settings. */
+  const SETTINGS_KEY = 'mtf:settings';
+
+  /**
+   * @const {!Array<number>} How many questions the box may show at once
+   * (0: all of them); the rest wait their turn.
+   */
+  const QUESTION_LIMITS = [1, 2, 3, 5, 0];
+
+  /** @const {!Settings} The settings of a browser that changed none. */
+  const DEFAULT_SETTINGS = Object.freeze({questionsShown: 3});
+
+  /**
+   * @const {string} sessionStorage key: the box of questions was folded
+   * in this tab, so it opens folded.
+   */
+  const FOLDED_KEY = 'mtf:folded';
+
+  /** @const {string} Danbooru's notice at the top of the page. */
+  const NOTICE_BOX_SELECTOR = '#notice';
 
   /** @const {number} Most similar tags a card names. */
   const MAX_SUGGESTIONS = 3;
@@ -316,18 +334,75 @@
   const GLOBAL_CSS = `
 .mtf-toasts {
   position: fixed;
+  /* Below Danbooru's notice while it shows (followTop). */
+  top: calc(0.5rem + var(--mtf-top, 0px));
   right: 1rem;
-  bottom: calc(1rem + var(--mtf-lift, 0px));
   /* Under Danbooru's dialogs (999) and its notice (9999). */
   z-index: 900;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
+  box-sizing: border-box;
   width: 22rem;
   max-width: calc(100vw - 2rem);
-  max-height: calc(100vh - 2rem - var(--mtf-lift, 0px));
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.5rem;
+  background: var(--card-background-color);
+  color: var(--text-color);
+  box-shadow: var(--shadow-lg);
+}
+
+.mtf-toasts.mtf-folded {
+  width: auto;
+}
+
+.mtf-toasts [hidden] {
+  display: none !important;
+}
+
+.mtf-toasts-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-bottom: 1px solid var(--default-border-color);
+}
+
+.mtf-toasts.mtf-folded .mtf-toasts-head {
+  border-bottom: 0;
+  padding: 0;
+}
+
+.mtf-toasts-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: bold;
+}
+
+.mtf-toasts-head .mtf-open {
+  flex: none;
+  font-size: 0.85em;
+}
+
+.mtf-toasts button.mtf-pill,
+.mtf-toasts button.mtf-pill:hover,
+.mtf-toasts button.mtf-pill:active {
+  border: 0;
+  border-radius: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  background: none;
+  box-shadow: none;
+  color: var(--text-color);
+  font-size: inherit;
+  font-weight: bold;
+}
+
+.mtf-toasts button.mtf-pill:hover {
+  color: var(--link-color);
+}
+
+.mtf-toasts-list {
+  /* Leaves most of the page in sight; the rest scrolls. */
+  max-height: 40vh;
   overflow-y: auto;
-  pointer-events: none;
+  overscroll-behavior: contain;
 }
 
 .mtf-menu-layer {
@@ -342,13 +417,11 @@
 }
 
 .mtf-card {
-  pointer-events: auto;
-  border: 1px solid var(--default-border-color);
-  border-radius: 0.5rem;
   padding: 0.5rem 0.75rem;
-  background: var(--card-background-color);
-  color: var(--text-color);
-  box-shadow: var(--shadow-lg);
+}
+
+.mtf-card + .mtf-card {
+  border-top: 1px solid var(--default-border-color);
 }
 
 .mtf-card.mtf-busy .mtf-card-actions,
@@ -379,7 +452,10 @@
 
 :is(.mtf-card, .mtf-dialog) button.mtf-close,
 :is(.mtf-card, .mtf-dialog) button.mtf-close:hover,
-:is(.mtf-card, .mtf-dialog) button.mtf-close:active {
+:is(.mtf-card, .mtf-dialog) button.mtf-close:active,
+.mtf-toasts-head button.mtf-head-button,
+.mtf-toasts-head button.mtf-head-button:hover,
+.mtf-toasts-head button.mtf-head-button:active {
   flex: none;
   margin: -0.25rem -0.5rem 0 0;
   border: 0;
@@ -391,8 +467,13 @@
   line-height: 1;
 }
 
-:is(.mtf-card, .mtf-dialog) button.mtf-close:hover {
+:is(.mtf-card, .mtf-dialog) button.mtf-close:hover,
+.mtf-toasts-head button.mtf-head-button:hover {
   color: var(--text-color);
+}
+
+.mtf-toasts-head button.mtf-head-button {
+  margin: 0;
 }
 
 .mtf-card-body {
@@ -440,22 +521,10 @@
   display: none;
 }
 
-.mtf-card-foot {
-  display: flex;
-  align-items: flex-end;
-  gap: 0.5rem;
-}
-
 .mtf-card-actions {
   display: flex;
-  flex: 1;
   flex-wrap: wrap;
   gap: 0.5rem;
-}
-
-.mtf-card .mtf-open {
-  flex: none;
-  font-size: 0.85em;
 }
 
 dialog.mtf-dialog {
@@ -616,10 +685,25 @@ dialog.mtf-dialog::backdrop {
 @media (max-width: 660px) {
   .mtf-toasts {
     right: 0.5rem;
-    bottom: 0.5rem;
     left: 0.5rem;
     width: auto;
     max-width: none;
+  }
+
+  .mtf-toasts.mtf-folded {
+    left: auto;
+  }
+
+  .mtf-toasts-head button.mtf-head-button,
+  .mtf-toasts button.mtf-pill {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* The close button keeps its 44px without pushing the card's body down. */
+  .mtf-card button.mtf-close {
+    margin-top: -0.625rem;
+    margin-bottom: -0.875rem;
   }
 
   .mtf-card button,
@@ -630,7 +714,7 @@ dialog.mtf-dialog::backdrop {
     min-height: 44px;
   }
 
-  .mtf-card .mtf-open {
+  .mtf-toasts-head .mtf-open {
     display: inline-flex;
     align-items: center;
     min-height: 44px;
@@ -2784,7 +2868,20 @@ dialog.mtf-dialog::backdrop {
     return makeElement('strong', {'class': 'mtf-name', 'text': tag});
   }
 
-  /** @type {?HTMLElement} The box the cards stack in, while there is one. */
+  /**
+   * The box the questions stack in, while there is one, and its parts.
+   *   - `box`: the box.
+   *   - `list`: the questions shown.
+   *   - `render`: brings the head up to date (count, folded or not).
+   *   - `stop`: stops following the page, as the box goes.
+   *
+   * @type {?{
+   *   box: !HTMLElement,
+   *   list: !HTMLElement,
+   *   render: function(),
+   *   stop: function(),
+   * }}
+   */
   let toasts = null;
 
   /**
@@ -2839,43 +2936,199 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
-   * Keeps the cards above the on-screen keyboard where the browser
-   * leaves them under it: lifts them by what the visible part of the
-   * window lacks at its bottom.
+   * This browser's settings, apart from the lists: they are not synced,
+   * as a phone may want fewer questions on the screen than a computer.
+   *   - `questionsShown`: how many questions the box shows at once, one
+   *     of QUESTION_LIMITS (0: all).
+   *
+   * @typedef {{questionsShown: number}}
    */
-  function followViewport() {
-    const viewport = window.visualViewport;
-    if (toasts && viewport) {
-      const hidden =
-          window.innerHeight - viewport.offsetTop - viewport.height;
-      toasts.style.setProperty('--mtf-lift', `${Math.max(0, hidden)}px`);
+  let Settings;
+
+  /**
+   * @param {?Storage} storage
+   * @return {!Settings} The settings saved there; the default for any
+   *     that is missing or not one of its values.
+   */
+  function readSettings(storage) {
+    let raw = null;
+    try {
+      raw = JSON.parse(storage?.getItem(SETTINGS_KEY) ?? 'null');
+    } catch (error) {
+      // Not JSON: the defaults.
+    }
+    const shown = isRecord(raw) ? raw.questionsShown : undefined;
+    return {
+      questionsShown: QUESTION_LIMITS.includes(shown) ?
+        shown : DEFAULT_SETTINGS.questionsShown,
+    };
+  }
+
+  /**
+   * @param {?Storage} storage
+   * @return {boolean} Whether the box was folded in this tab.
+   */
+  function isFolded(storage) {
+    try {
+      return storage?.getItem(FOLDED_KEY) === '1';
+    } catch (error) {
+      return false;
     }
   }
 
-  /** Shows the waiting suspects' cards, as many as fit. */
-  function showWaiting() {
-    while (waiting.length > 0 &&
-        (toasts ? toasts.childElementCount : 0) < MAX_CARDS) {
-      if (!toasts) {
-        toasts = makeElement('div', {
-          'class': 'mtf-toasts',
-          'role': 'region',
-          'aria-label': 'Mistyped Tag Fixer',
-        });
-        menuLayer = makeElement('div', {'class': 'mtf-menu-layer'});
-        // Keys typed in a card are the card's: Danbooru's shortcuts
-        // listen on document.
-        for (const type of ['keydown', 'keypress', 'keyup']) {
-          toasts.addEventListener(type, event => event.stopPropagation());
-        }
-        document.body.append(toasts, menuLayer);
-        if (window.visualViewport) {
-          window.visualViewport.addEventListener('resize', followViewport);
-          window.visualViewport.addEventListener('scroll', followViewport);
-        }
-        followViewport();
+  /**
+   * @param {?Storage} storage
+   * @param {boolean} folded
+   */
+  function rememberFolded(storage, folded) {
+    try {
+      if (folded) {
+        storage?.setItem(FOLDED_KEY, '1');
+      } else {
+        storage?.removeItem(FOLDED_KEY);
       }
-      toasts.append(waiting.shift()());
+    } catch (error) {
+      // Not remembered: the next box opens unfolded.
+    }
+  }
+
+  /**
+   * Keeps the box below Danbooru's notice while it shows (it is fixed to
+   * the top of the window too, and above the box), and in the visible
+   * part of a zoomed window.
+   *
+   * @param {!HTMLElement} box
+   */
+  function followTop(box) {
+    const notice = document.querySelector(NOTICE_BOX_SELECTOR);
+    const shown = notice && notice.getClientRects().length > 0 ?
+      notice.getBoundingClientRect() : null;
+    const top = Math.max(
+        shown && shown.height > 0 ? shown.bottom : 0,
+        window.visualViewport ? window.visualViewport.offsetTop : 0);
+    box.style.setProperty('--mtf-top', `${Math.round(top)}px`);
+  }
+
+  /**
+   * @return {{
+   *   box: !HTMLElement,
+   *   list: !HTMLElement,
+   *   render: function(),
+   *   stop: function(),
+   * }} The box of questions, made and put on the page.
+   */
+  function makeToasts() {
+    const title = makeElement('span', {'class': 'mtf-toasts-title'});
+    const link = makeListLink();
+    const fold = makeElement('button', {
+      'type': 'button',
+      'class': 'mtf-head-button mtf-fold',
+      'aria-label': 'Fold',
+      'title': 'Fold',
+    }, ['–']);
+    const closeAll = makeElement('button', {
+      'type': 'button',
+      'class': 'mtf-head-button mtf-close-all',
+      'aria-label': 'Close all',
+      'title': 'Close all',
+    }, ['×']);
+    const pill = makeElement(
+        'button', {'type': 'button', 'class': 'mtf-pill'});
+    const list = makeElement('div', {'class': 'mtf-toasts-list'});
+    const box = makeElement('div', {
+      'class': 'mtf-toasts',
+      'role': 'region',
+      'aria-label': 'Mistyped Tag Fixer',
+    }, [
+      makeElement(
+          'div', {'class': 'mtf-toasts-head'},
+          [title, link, fold, closeAll, pill]),
+      list,
+    ]);
+    const tabStorage = storageOf('sessionStorage');
+    let folded = isFolded(tabStorage);
+    const render = () => {
+      const total = list.childElementCount + waiting.length;
+      const text = total === 1 ? '1 tag to check' : `${total} tags to check`;
+      title.textContent = text;
+      box.classList.toggle('mtf-folded', folded);
+      for (const part of [title, link, fold, list]) {
+        part.hidden = folded;
+      }
+      closeAll.hidden = folded || total < 2;
+      pill.hidden = !folded;
+      pill.textContent = text;
+      pill.setAttribute('aria-label', `${text}: show`);
+    };
+    const setFolded = value => {
+      folded = value;
+      rememberFolded(tabStorage, value);
+      render();
+      (value ? pill : list.querySelector('button') ?? fold).focus();
+    };
+    fold.addEventListener('click', () => setFolded(true));
+    pill.addEventListener('click', () => setFolded(false));
+    closeAll.addEventListener('click', closeAllCards);
+    // Keys typed in a card are the card's: Danbooru's shortcuts listen
+    // on document.
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      box.addEventListener(type, event => event.stopPropagation());
+    }
+    menuLayer = makeElement('div', {'class': 'mtf-menu-layer'});
+    document.body.append(box, menuLayer);
+    const follow = () => followTop(box);
+    const observer = new MutationObserver(follow);
+    const notice = document.querySelector(NOTICE_BOX_SELECTOR);
+    if (notice) {
+      observer.observe(notice, {
+        attributes: true,
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
+    window.addEventListener('resize', follow);
+    window.visualViewport?.addEventListener('resize', follow);
+    window.visualViewport?.addEventListener('scroll', follow);
+    follow();
+    const stop = () => {
+      observer.disconnect();
+      window.removeEventListener('resize', follow);
+      window.visualViewport?.removeEventListener('resize', follow);
+      window.visualViewport?.removeEventListener('scroll', follow);
+    };
+    return {box, list, render, stop};
+  }
+
+  /** Shows the waiting questions, as many as the settings let. */
+  function showWaiting() {
+    const limit = readSettings(storageOf('localStorage')).questionsShown ||
+        Infinity;
+    while (waiting.length > 0 &&
+        (toasts ? toasts.list.childElementCount : 0) < limit) {
+      if (!toasts) {
+        toasts = makeToasts();
+      }
+      toasts.list.append(waiting.shift()());
+    }
+    toasts?.render();
+  }
+
+  /** Takes the box off the page, with its autocomplete menus. */
+  function removeToasts() {
+    detachAutocomplete(toasts.box);
+    toasts.stop();
+    toasts.box.remove();
+    menuLayer.remove();
+    toasts = null;
+    menuLayer = null;
+  }
+
+  /** Closes every question, shown or waiting: nothing is remembered. */
+  function closeAllCards() {
+    waiting.length = 0;
+    if (toasts) {
+      removeToasts();
     }
   }
 
@@ -2890,17 +3143,11 @@ dialog.mtf-dialog::backdrop {
     detachAutocomplete(card);
     card.remove();
     showWaiting();
-    if (toasts && toasts.childElementCount === 0) {
-      if (window.visualViewport) {
-        window.visualViewport.removeEventListener('resize', followViewport);
-        window.visualViewport.removeEventListener('scroll', followViewport);
-      }
-      toasts.remove();
-      menuLayer.remove();
-      toasts = null;
-      menuLayer = null;
+    if (toasts && toasts.list.childElementCount === 0) {
+      removeToasts();
     }
-    const next = hadFocus && toasts ? toasts.querySelector('button') : null;
+    const next =
+        hadFocus && toasts ? toasts.list.querySelector('button') : null;
     if (next) {
       next.focus();
     }
@@ -3225,8 +3472,7 @@ dialog.mtf-dialog::backdrop {
           ]),
           body,
           note,
-          makeElement(
-              'div', {'class': 'mtf-card-foot'}, [actions, makeListLink()]),
+          actions,
         ]);
     let step = '';
     let busy = false;
@@ -3490,7 +3736,7 @@ dialog.mtf-dialog::backdrop {
         button('OK', () => take(false), true),
         button('Back', showAsk),
       ];
-      attachAutocomplete(input, menuLayer, true);
+      attachAutocomplete(input, menuLayer, false);
       // After the autocomplete's own listener: Enter on a menu item
       // picks the item there, and is cancelled by the time it gets here.
       input.addEventListener('keydown', event => {
@@ -5574,6 +5820,8 @@ dialog.mtf-dialog::backdrop {
       REMOVED_KEEP_MS,
       MAX_TAG_LENGTH,
       PENDING_KEY,
+      QUESTION_LIMITS,
+      SETTINGS_KEY,
       STORAGE_KEY,
       SYNC_CONNECTION_KEY,
       SYNC_DEBOUNCE_MS,
@@ -5641,6 +5889,7 @@ dialog.mtf-dialog::backdrop {
       readSyncGist,
       readSyncState,
       releaseSync,
+      readSettings,
       removePick,
       requestDeviceCode,
       removeTypo,

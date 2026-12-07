@@ -23,6 +23,7 @@ const STORAGE_KEY = 'mtf:v1';
 /** A stored dictionary's record of removals, with none in it. */
 const NO_REMOVALS = {typos: {}, watches: {}, ignored: {}, picks: {}};
 const PENDING_KEY = 'mtf:pending';
+const SETTINGS_KEY = 'mtf:settings';
 
 let chromium = null;
 try {
@@ -535,7 +536,7 @@ describe('submit', {skip: SKIP}, () => {
 
 describe('detection', {skip: SKIP}, () => {
   const PLAIN_CARD =
-      'logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask againTypo list';
+      'logn_hair · new tag (1 post)×Typo? Fix…Don\'t ask again';
 
   const TAGS = [
     ['1girl', 0, 7000000],
@@ -569,7 +570,7 @@ describe('detection', {skip: SKIP}, () => {
     await page.waitForSelector('.mtf-chip');
     assert.deepEqual(await cardTexts(page), [
       'logn_hair · new tag (1 post)×Typo? Did you mean long_hairleg_hair' +
-          'Fix…Don\'t ask againTypo list',
+          'Fix…Don\'t ask again',
     ]);
     assert.equal(
         await page.getAttribute('.mtf-tag', 'href'),
@@ -663,7 +664,7 @@ describe('detection', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(
             await cardTexts(page),
-            ['few_posts · 3 posts×Typo? Fix…Don\'t ask againTypo list']);
+            ['few_posts · 3 posts×Typo? Fix…Don\'t ask again']);
         assert.equal(asked.length, 1);
         await close();
       });
@@ -725,6 +726,110 @@ describe('detection', {skip: SKIP}, () => {
     assert.deepEqual(Object.keys(dict.typos), ['logn_hair']);
     await reload(editNote());
     assert.equal(await page.locator('.mtf-card').count(), 0);
+    await close();
+  });
+
+  test('the box sits at the top right and names how many wait', async () => {
+    const names = ['aaa_1', 'bbb_2', 'ccc_3', 'ddd_4', 'eee_5'];
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: names.map(name => [name, 0, 1])}),
+      pending: editNote([]),
+    });
+    await page.setViewportSize({width: 1280, height: 800});
+    const box = await page.locator('.mtf-toasts').boundingBox();
+    assert.ok(box.y < 20 && 1280 - box.x - box.width < 30, JSON.stringify(box));
+    assert.equal(
+        await page.textContent('.mtf-toasts-title'), '5 tags to check');
+    await page.click('.mtf-card .mtf-close');
+    assert.equal(
+        await page.textContent('.mtf-toasts-title'), '4 tags to check');
+    // Close all takes those waiting too.
+    await page.click('.mtf-close-all');
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.equal(await page.locator('.mtf-menu-layer').count(), 0);
+    await close();
+  });
+
+  test('one question has no Close all', async () => {
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      pending: editNote(),
+    });
+    assert.equal(
+        await page.textContent('.mtf-toasts-title'), '1 tag to check');
+    assert.equal(await page.isVisible('.mtf-close-all'), false);
+    await close();
+  });
+
+  test('the box folds into a pill, and opens folded in the tab', async () => {
+    const names = ['aaa_1', 'bbb_2'];
+    const html = postPage({tags: names.map(name => [name, 0, 1])});
+    const {page, reload, close} = await open('/posts/123', {
+      html,
+      pending: editNote([]),
+    });
+    await page.click('.mtf-fold');
+    assert.equal(await page.isVisible('.mtf-card'), false);
+    assert.equal(await page.textContent('.mtf-pill'), '2 tags to check');
+    assert.equal(
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-pill');
+    await reload(editNote([]));
+    await page.waitForSelector('.mtf-pill');
+    assert.equal(await page.isVisible('.mtf-card'), false);
+    await page.focus('.mtf-pill');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.isVisible('.mtf-card'), true);
+    assert.equal(await page.isVisible('.mtf-pill'), false);
+    // The focus goes into the first question, as after a card closes.
+    assert.equal(
+        await page.evaluate(() => document.activeElement.className),
+        'mtf-close');
+    await reload(editNote([]));
+    await page.waitForSelector('.mtf-card');
+    assert.equal(await page.isVisible('.mtf-pill'), false);
+    await close();
+  });
+
+  test('the setting says how many questions show at once', async () => {
+    const names = ['aaa_1', 'bbb_2', 'ccc_3', 'ddd_4', 'eee_5'];
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: names.map(name => [name, 0, 1])}),
+      pending: editNote([]),
+    });
+    const shown = () => page.locator('.mtf-card').count();
+    assert.equal(await shown(), 3);
+    for (const [value, expected] of [[1, 1], [0, 5], [5, 5], [7, 3]]) {
+      await page.evaluate(([key, value]) => {
+        localStorage.setItem(key, JSON.stringify({questionsShown: value}));
+      }, [SETTINGS_KEY, value]);
+      await reload(editNote([]));
+      await page.waitForSelector('.mtf-card');
+      assert.equal(await shown(), expected, String(value));
+      assert.equal(
+          await page.textContent('.mtf-toasts-title'), '5 tags to check');
+    }
+    await close();
+  });
+
+  test('the box steps below Danbooru\'s notice while it shows', async () => {
+    const {page, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}).replace(
+          '<div id="notice" class="notice">',
+          '<div id="notice" class="notice" ' +
+              'style="position: fixed; top: 8px; left: 8px; right: 8px; ' +
+              'height: 40px">'),
+      pending: editNote(),
+    });
+    await page.waitForSelector('.mtf-card');
+    const top = async () =>
+      (await page.locator('.mtf-toasts').boundingBox()).y;
+    assert.ok(Math.abs(await top() - 56) < 2, String(await top()));
+    await page.evaluate(() => {
+      document.getElementById('notice').style.display = 'none';
+    });
+    await page.waitForFunction(() => document.querySelector('.mtf-toasts')
+        .getBoundingClientRect().top < 10);
     await close();
   });
 
@@ -908,7 +1013,7 @@ describe('fixing', {skip: SKIP}, () => {
         assert.equal(
             await cardText(page),
             'logn_hair · new tag (1 post)×Saved: logn_hair → long_hair' +
-                'Fix this post now?Fix nowNot nowTypo list');
+                'Fix this post now?Fix nowNot now');
         const dict = await storedDict(page);
         assert.equal(dict.typos.logn_hair.to, 'long_hair');
         assert.ok(dict.typos.logn_hair.addedAt >= started);
@@ -954,7 +1059,7 @@ describe('fixing', {skip: SKIP}, () => {
     assert.equal(
         await cardText(page),
         'logn_hair · new tag (1 post)×Fixed. Reload to refresh the tag ' +
-            'list.ReloadCloseTypo list');
+            'list.ReloadClose');
     assert.deepEqual(await page.evaluate(() => ({
       box: document.querySelector('#post_tag_string').value,
       old: document.querySelector('#post_old_tag_string').value,
@@ -1258,7 +1363,7 @@ describe('watch pairs', {skip: SKIP}, () => {
     removed: NO_REMOVALS,
   };
   const WATCH_CARD = 'tatara_kogasa · added×Did you mean kogal?' +
-      'SwapKeepStop askingTypo list';
+      'SwapKeepStop asking';
 
   /**
    * @param {!Object=} options open's, over a post that just got a
@@ -1304,7 +1409,7 @@ describe('watch pairs', {skip: SKIP}, () => {
         {}, TAGS, ['tatara_kogasa', 'kogla']);
     assert.deepEqual(await cardTexts(page), [
       WATCH_CARD,
-      'kogla · added×Did you mean kogal?SwapKeepStop askingTypo list',
+      'kogla · added×Did you mean kogal?SwapKeepStop asking',
     ]);
     await close();
   });
@@ -1580,11 +1685,11 @@ describe('typo list', {skip: SKIP}, () => {
         explicit: [], at: Date.now()},
       dict: {...LISTS, typos: {}},
     });
-    await page.click('.mtf-card .mtf-open');
+    await page.click('.mtf-toasts .mtf-open');
     await page.waitForSelector('dialog.mtf-dialog[open]');
     // A second press opens no second window.
     await page.evaluate(
-        () => document.querySelector('.mtf-card .mtf-open').click());
+        () => document.querySelector('.mtf-toasts .mtf-open').click());
     assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
     await page.keyboard.press('Escape');
     await closed(page);
@@ -1592,10 +1697,10 @@ describe('typo list', {skip: SKIP}, () => {
         await page.evaluate(() => document.activeElement.className),
         'mtf-open');
     // The × and a press beside the window close it too.
-    await page.click('.mtf-card .mtf-open');
+    await page.click('.mtf-toasts .mtf-open');
     await page.click('.mtf-dialog .mtf-close');
     await closed(page);
-    await page.click('.mtf-card .mtf-open');
+    await page.click('.mtf-toasts .mtf-open');
     await page.click('.mtf-dialog-title');
     assert.equal(await page.locator('dialog.mtf-dialog').count(), 1);
     // A press that starts in the window and ends beside it is none.
@@ -2540,7 +2645,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     ['solo', 0, 5000000],
   ];
   const PICK_CARD = 'tatara_kogasa · you typed kog×Did you mean one of ' +
-      'these? kogalkoga_mitsukikogitsunemaruKeepStop askingTypo list';
+      'these? kogalkoga_mitsukikogitsunemaruKeepStop asking';
   const LOOKUP = '/tags.json?search[name_space]=kog&search[post_count]=>100' +
       '&search[is_deprecated]=false&only=name,post_count&limit=1000';
 
@@ -2616,7 +2721,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(await cardTexts(page), [
           'tatara_kogasa · you typed shirt×Did you mean shirt?' +
-              'SwapKeepStop askingTypo list',
+              'SwapKeepStop asking',
         ]);
         assert.deepEqual(asked, [LOOKUP.replace('=kog&', '=shirt&')]);
         await close();
@@ -2634,7 +2739,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const {page, asked, problems, close} = await openPost({}, [pick]);
     assert.deepEqual(await cardTexts(page), [
       'tatara_kogasa · you typed kogal×Did you mean kogal?' +
-          'SwapKeepStop askingTypo list',
+          'SwapKeepStop asking',
     ]);
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
