@@ -939,13 +939,24 @@ describe('detection', () => {
 });
 
 describe('fixing a post', () => {
-  test('tagCheckPath asks for the tag and what it is an alias of', () => {
+  test('tagCheckPath asks for the tag of that name', () => {
     const [path, query] = mtf.tagCheckPath('k-on!_(x)&a').split('?');
     assert.equal(path, '/tags.json');
     assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {
-      'search[name_or_alias_matches]': 'k-on!_(x)&a',
+      'search[name]': 'k-on!_(x)&a',
       'only': 'name,post_count,is_deprecated',
-      'limit': '10',
+      'limit': '1',
+    });
+  });
+
+  test('aliasCheckPath asks for the tag the name is an alias of', () => {
+    const [path, query] = mtf.aliasCheckPath('k-on!_(x)&a').split('?');
+    assert.equal(path, '/tag_aliases.json');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(query)), {
+      'search[antecedent_name]': 'k-on!_(x)&a',
+      'search[status]': 'active',
+      'only': 'consequent_tag[name,post_count,is_deprecated]',
+      'limit': '1',
     });
   });
 

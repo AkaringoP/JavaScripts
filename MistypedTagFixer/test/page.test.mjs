@@ -1211,8 +1211,19 @@ describe('fixing', {skip: SKIP}, () => {
       if (url.pathname === '/posts/123.json') {
         return next(readAnswers);
       }
-      if (url.searchParams.has('search[name_or_alias_matches]')) {
-        return check;
+      // `check` holds the tag of the name asked for, and after it the
+      // tag an alias leads to from that name.
+      const name = url.searchParams.get('search[name]');
+      if (name !== null) {
+        return Array.isArray(check) ?
+          check.filter(row => row.name === name) : check;
+      }
+      const alias = url.searchParams.get('search[antecedent_name]');
+      if (alias !== null &&
+          url.searchParams.get('only') !== 'consequent_name') {
+        return Array.isArray(check) ?
+          check.filter(row => row.name !== alias)
+              .map(row => ({consequent_tag: row})) : check;
       }
       return undefined;
     };
@@ -1619,8 +1630,8 @@ describe('fixing', {skip: SKIP}, () => {
         (await storedDict(page)).typos.logn_hair.to, 'very_long_hair');
     assert.equal(
         asked[1],
-        '/tags.json?search[name_or_alias_matches]=very_long_hair' +
-            '&only=name,post_count,is_deprecated&limit=10');
+        '/tags.json?search[name]=very_long_hair' +
+            '&only=name,post_count,is_deprecated&limit=1');
     assert.equal(
         await page.evaluate(() => document.activeElement.textContent),
         'Fix now');
@@ -1628,7 +1639,7 @@ describe('fixing', {skip: SKIP}, () => {
   });
 
   test('an alias is saved as the tag it leads to', async () => {
-    // danbooru.donmai.us answers an aliased name with both tags.
+    // The aliased name's own tag, then the tag the alias leads to.
     const check = [
       {name: 'longhair', post_count: 0, is_deprecated: false},
       {name: 'long_hair', post_count: 6481879, is_deprecated: false},
@@ -2020,14 +2031,18 @@ describe('typo list', {skip: SKIP}, () => {
       post_count: Math.max(0, SITE[name] ?? 0),
       is_deprecated: (SITE[name] ?? 0) < 0,
     });
-    const one = url.searchParams.get('search[name_or_alias_matches]');
+    const one = url.searchParams.get('search[name]');
     if (one !== null) {
       if (one.startsWith('down_')) {
         return 500;
       }
-      const rows = one in SITE ? [row(one)] : [];
-      return one in ALIASES ?
-        [{name: one, post_count: 0}, row(ALIASES[one])] : rows;
+      return one in ALIASES ? [{name: one, post_count: 0}] :
+        one in SITE ? [row(one)] : [];
+    }
+    const alias = url.searchParams.get('search[antecedent_name]');
+    if (alias !== null) {
+      return alias in ALIASES ?
+        [{consequent_tag: row(ALIASES[alias])}] : [];
     }
     const many = url.searchParams.get('search[name_space]');
     if (many !== null) {
@@ -2444,11 +2459,16 @@ describe('typo list', {skip: SKIP}, () => {
     const started = Date.now();
     await addPair(page, 0, ' Few Posts ', 'LongHair');
     assert.equal(await noteOf(page, 0), 'Added: few_posts → long_hair');
+    // The typo's post count, and the correct tag: by its name first,
+    // then, as that has no posts, by the alias from it.
     assert.deepEqual(asked.sort(), [
-      '/tags.json?search[name_or_alias_matches]=few_posts' +
-          '&only=name,post_count,is_deprecated&limit=10',
-      '/tags.json?search[name_or_alias_matches]=longhair' +
-          '&only=name,post_count,is_deprecated&limit=10',
+      '/tag_aliases.json?search[antecedent_name]=longhair' +
+          '&search[status]=active' +
+          '&only=consequent_tag[name,post_count,is_deprecated]&limit=1',
+      '/tags.json?search[name]=few_posts' +
+          '&only=name,post_count,is_deprecated&limit=1',
+      '/tags.json?search[name]=longhair' +
+          '&only=name,post_count,is_deprecated&limit=1',
     ]);
     const dict = await storedDict(page);
     assert.equal(dict.typos.few_posts.to, 'long_hair');

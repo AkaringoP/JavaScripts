@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.14.4
+// @version      0.14.5
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -3139,21 +3139,38 @@
   /**
    * @param {string} name
    * @return {string} The request that tells whether `name` is a tag in
-   *     use, and which tag it is an alias of (Tag.search's
-   *     name_or_alias_matches: the tag of that name, and the tag an
-   *     active alias leads to from it; checked on the site 2026-12-06).
+   *     use: the tag of exactly that name (searchable.rb at 3315bd4).
+   *     Tag.search's name_or_alias_matches gives the tag and the tag an
+   *     alias leads to in one answer, but took 1.5 to 2 seconds on the
+   *     site where this and aliasCheckPath took 0.2 each (2026-12-07).
    */
   function tagCheckPath(name) {
     const params = new URLSearchParams({
-      'search[name_or_alias_matches]': name,
+      'search[name]': name,
       'only': 'name,post_count,is_deprecated',
-      'limit': '10',
+      'limit': '1',
     });
     return `/tags.json?${params}`;
   }
 
   /**
-   * Reads tagCheckPath's answer.
+   * @param {string} name
+   * @return {string} The request that gives the tag `name` is an alias
+   *     of, when Danbooru has such an alias in force, as tagCheckPath
+   *     gives a tag (checked on the site 2026-12-07).
+   */
+  function aliasCheckPath(name) {
+    const params = new URLSearchParams({
+      'search[antecedent_name]': name,
+      'search[status]': 'active',
+      'only': 'consequent_tag[name,post_count,is_deprecated]',
+      'limit': '1',
+    });
+    return `/tag_aliases.json?${params}`;
+  }
+
+  /**
+   * Reads tagCheckPath's answer, or the tags of aliasCheckPath's.
    *
    * @param {*} rows
    * @param {string} name What the user gave as the correct tag.
@@ -4752,6 +4769,47 @@
   }
 
   /**
+   * What Danbooru said of a tag's name: whether it answered, the post
+   * count of the tag of that name, and the tag to use (checkedTag).
+   *
+   * @typedef {{
+   *   ok: boolean,
+   *   postCount: number,
+   *   checked: {name: string, known: boolean},
+   * }}
+   */
+  let TagCheck;
+
+  /**
+   * Looks a tag up on Danbooru: the tag of that name, and only when
+   * that is not in use, the tag the name is an alias of.
+   *
+   * @param {string} name
+   * @param {boolean=} followAlias Whether an alias is looked for; not
+   *     when only the post count is wanted.
+   * @return {!Promise<!TagCheck>}
+   */
+  async function checkTag(name, followAlias = true) {
+    const unknown = {name, known: false};
+    const tag = await requestJson(tagCheckPath(name));
+    if (tag.status !== 200) {
+      return {ok: false, postCount: 0, checked: unknown};
+    }
+    const postCount = postCountIn(tag.data, name);
+    const checked = checkedTag(tag.data, name);
+    if (checked.known || !followAlias) {
+      return {ok: true, postCount, checked};
+    }
+    const alias = await requestJson(aliasCheckPath(name));
+    if (alias.status !== 200) {
+      return {ok: false, postCount, checked: unknown};
+    }
+    const tags = (Array.isArray(alias.data) ? alias.data : [])
+        .map(row => isRecord(row) ? row.consequent_tag : null);
+    return {ok: true, postCount, checked: checkedTag(tags, name)};
+  }
+
+  /**
    * @param {string} name
    * @return {!Promise<?string>} The tag `name` is an alias of, when
    *     Danbooru has such an alias in force; null otherwise or when it
@@ -5373,18 +5431,16 @@
         } else {
           setBusy(true);
           say('Checking…', false);
-          const {status, data} = await requestJson(tagCheckPath(name));
+          const {ok, checked} = await checkTag(name);
           setBusy(false);
           if (frame.step() !== 'input' || !card.isConnected) {
             return;
           }
-          const checked =
-              status === 200 ? checkedTag(data, name) : {name, known: false};
           if (checked.known) {
             savePair(checked.name);
             return;
           }
-          say(status === 200 ?
+          say(ok ?
             `${name} has no posts. Use it anyway?` :
             `Could not check ${name}. Use it anyway?`);
           const useIt = button('Use it anyway', () => take(true), true);
@@ -5492,25 +5548,13 @@
   // --- TYPO LIST ---
 
   /**
-   * Looks tags up on Danbooru.
+   * Looks tags up on Danbooru, all at once.
    *
    * @param {!Array<string>} names
-   * @return {!Promise<!Array<{
-   *   ok: boolean,
-   *   postCount: number,
-   *   checked: {name: string, known: boolean},
-   * }>>} For each name: whether Danbooru answered, the post count of
-   *     the tag of that name, and checkedTag's reading.
+   * @return {!Promise<!Array<!TagCheck>>} checkTag's answer for each.
    */
-  async function checkTags(names) {
-    const answers = await Promise.all(
-        names.map(name => requestJson(tagCheckPath(name))));
-    return answers.map(({status, data}, index) => ({
-      ok: status === 200,
-      postCount: postCountIn(data, names[index]),
-      checked: status === 200 ?
-        checkedTag(data, names[index]) : {name: names[index], known: false},
-    }));
+  function checkTags(names) {
+    return Promise.all(names.map(name => checkTag(name)));
   }
 
   /**
@@ -6164,7 +6208,8 @@
       // A saved typo given as the correct tag is followed to its own
       // correct tag (addTypo), not looked up.
       const isSaved = Object.hasOwn(loadDict(storage()).typos, to);
-      const [typed, meant] = await checkTags(isSaved ? [typo] : [typo, to]);
+      const [typed, meant] = await Promise.all(
+          [checkTag(typo, false), isSaved ? null : checkTag(to)]);
       if (!typed.ok) {
         return {error: `Could not check ${typo} with Danbooru. Try again.`};
       }
@@ -7844,6 +7889,7 @@
       syncFileText,
       syncForm,
       tagCheckPath,
+      aliasCheckPath,
       typedToCheck,
       tidyMerged,
       turnOffSync,
