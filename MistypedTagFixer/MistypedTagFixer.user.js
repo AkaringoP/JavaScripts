@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.5
+// @version      0.13.6
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -823,6 +823,16 @@
   min-width: 0;
 }
 
+/* A list's add row: two tags as wide as a tag needs, then Add, on one
+   line even on a phone. */
+.mtf-page .mtf-add-pair {
+  flex-wrap: nowrap;
+}
+
+.mtf-page .mtf-add-pair input {
+  flex: 0 1 12rem;
+}
+
 .mtf-page.mtf-busy .mtf-add,
 .mtf-page.mtf-busy .mtf-actions {
   opacity: 0.6;
@@ -994,6 +1004,12 @@
     min-height: 44px;
   }
 
+  /* A list's add row stays near the text round it. */
+  .mtf-page .mtf-add-pair input {
+    min-height: 2.25rem;
+    padding-block: 0;
+  }
+
   /* Flat buttons, as on the cards; each reaches 6px up and down. */
   .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter, .mtf-remove) {
     position: relative;
@@ -1024,11 +1040,17 @@
     inset: -6px 0;
   }
 
-  /* Smaller text makes a phone's browser zoom in on a focused input. */
+  /* Smaller text makes a phone's browser zoom in on a focused input
+     (Safari on iOS; Chrome and Firefox on Android do not). A list's
+     add row takes Danbooru's 14px, as the text round it asks. */
   .mtf-card input.mtf-input,
   .mtf-page .mtf-add input,
   .mtf-page input.mtf-filter {
     font-size: 16px;
+  }
+
+  .mtf-page .mtf-add-pair input {
+    font-size: var(--text-md);
   }
 }
 `;
@@ -4920,7 +4942,7 @@
         });
       }
       section.fold.before(makeElement(
-          'div', {'class': 'mtf-add'},
+          'div', {'class': 'mtf-add mtf-add-pair'},
           [inputs[0], '→', inputs[1], addButton]));
     };
 
