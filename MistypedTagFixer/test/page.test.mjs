@@ -1881,12 +1881,22 @@ describe('typo list', {skip: SKIP}, () => {
       ['Settings'],
       ['Sync'],
     ]);
+    // What matched is marked in each tag's name.
+    assert.deepEqual(
+        await page.locator('.mtf-list mark.mtf-match').evaluateAll(marks =>
+          marks.map(mark => mark.parentElement.innerHTML)),
+        ['tatara_<mark class="mtf-match">kog</mark>asa',
+          '<mark class="mtf-match">kog</mark>al',
+          '<mark class="mtf-match">kog</mark>',
+          'tatara_<mark class="mtf-match">kog</mark>asa']);
     // Both tags of a pair are looked in, spaces read as underscores.
     await page.fill('.mtf-filter', 'long hair');
     assert.deepEqual((await sections(page))[0], [
       'Typo pairs · 1 of 3 pairs match',
       'logn_hair → long_hair · used 3 times',
     ]);
+    assert.deepEqual(
+        await page.locator('.mtf-list mark').allTextContents(), ['long_hair']);
     // Folding waits while a filter is typed.
     assert.ok(await page.locator('.mtf-fold-section').nth(2).isDisabled());
     await page.fill('.mtf-filter', '');

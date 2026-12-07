@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.13.8
+// @version      0.13.9
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -844,6 +844,13 @@
 .mtf-page.mtf-busy .mtf-add,
 .mtf-page.mtf-busy .mtf-actions {
   opacity: 0.6;
+}
+
+/* What the filter found in a tag's name. */
+.mtf-page mark.mtf-match {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--link-color) 25%, transparent);
+  color: inherit;
 }
 
 /* A long list scrolls inside its section, which its line closes. */
@@ -3194,6 +3201,31 @@
   }
 
   /**
+   * Marks where a tag's name holds the filter's text: each place in a
+   * `mark`, the text round it as it was.
+   *
+   * @param {!Element} element A tag's name (makeTagName).
+   * @param {string} query The filter's text, as tag names are written.
+   */
+  function markMatches(element, query) {
+    const text = element.textContent;
+    const parts = [];
+    let from = 0;
+    for (let at = text.indexOf(query); query !== '' && at !== -1;
+      at = text.indexOf(query, from)) {
+      parts.push(text.slice(from, at), makeElement('mark', {
+        'class': 'mtf-match',
+        'text': text.slice(at, at + query.length),
+      }));
+      from = at + query.length;
+    }
+    if (parts.length > 0) {
+      parts.push(text.slice(from));
+      element.replaceChildren(...parts.filter(part => part !== ''));
+    }
+  }
+
+  /**
    * @const {string} The attribute of an element in the box that shows a
    * tag's name: the name, so the element takes its category's colour.
    */
@@ -4849,6 +4881,9 @@
             removeButton,
           ]);
         }));
+        for (const tag of list.querySelectorAll(`[${TAG_ATTRIBUTE}]`)) {
+          markMatches(tag, query);
+        }
       });
       return {section, fold, say};
     };
