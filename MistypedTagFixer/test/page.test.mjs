@@ -1397,7 +1397,7 @@ describe('watch pairs', {skip: SKIP}, () => {
     picks: {},
     removed: NO_REMOVALS,
   };
-  const WATCH_CARD = 'tatara_kogasa · watch pair×→kogalKeepStop asking';
+  const WATCH_CARD = 'tatara_kogasa · watch pair×→kogalKeepStop watching';
 
   /**
    * @param {!Object=} options open's, over a post that just got a
@@ -1443,7 +1443,7 @@ describe('watch pairs', {skip: SKIP}, () => {
         {}, TAGS, ['tatara_kogasa', 'kogla']);
     assert.deepEqual(await cardTexts(page), [
       WATCH_CARD,
-      'kogla · watch pair×→kogalKeepStop asking',
+      'kogla · watch pair×→kogalKeepStop watching',
     ]);
     await close();
   });
@@ -1482,16 +1482,16 @@ describe('watch pairs', {skip: SKIP}, () => {
     await close();
   });
 
-  test('Stop asking removes the pair', async () => {
+  test('Stop watching removes the pair', async () => {
     const {page, close} = await openPost();
-    await press(page, 'Stop asking');
+    await press(page, 'Stop watching');
     assert.equal(await page.locator('.mtf-toasts').count(), 0);
     assert.deepEqual(
         Object.keys((await storedDict(page)).watches), ['kogla']);
     await close();
   });
 
-  test('Stop asking leaves a pair that was changed meanwhile',
+  test('Stop watching leaves a pair that was changed meanwhile',
       async () => {
         const {page, close} = await openPost();
         const changed = {...WATCHING, watches: {
@@ -1500,7 +1500,7 @@ describe('watch pairs', {skip: SKIP}, () => {
         await page.evaluate(([key, value]) => {
           localStorage.setItem(key, JSON.stringify(value));
         }, [STORAGE_KEY, changed]);
-        await press(page, 'Stop asking');
+        await press(page, 'Stop watching');
         assert.deepEqual(await storedDict(page), changed);
         await close();
       });
@@ -2679,7 +2679,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     ['solo', 0, 5000000],
   ];
   const PICK_CARD = 'tatara_kogasa · typed kog×' +
-      '→kogalkoga_mitsukikogitsunemaruKeepStop asking';
+      '→kogalkoga_mitsukikogitsunemaruKeepDon\'t ask again';
   const LOOKUP = '/tags.json?search[name_space]=kog&search[post_count]=>100' +
       '&search[is_deprecated]=false&only=name,post_count&limit=1000';
 
@@ -2741,6 +2741,11 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           'Swap for kogitsunemaru']);
     assert.equal(
         await page.getAttribute('.mtf-chip', 'title'), 'Swap for kogal');
+    // The button that stops the questions is Danbooru's red one.
+    assert.equal(
+        await page.getAttribute(
+            '.mtf-card button:text-is("Don\'t ask again")', 'class'),
+        'button-danger button-sm');
     // Whether the text itself is a large tag is asked once.
     assert.deepEqual(asked, [LOOKUP]);
     assert.deepEqual(problems, []);
@@ -2803,7 +2808,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         const {page, asked, close} = await openPost({similar: large}, [pick]);
         await page.waitForSelector('.mtf-card');
         assert.deepEqual(await cardTexts(page), [
-          'tatara_kogasa · typed shirt×→shirtKeepStop asking',
+          'tatara_kogasa · typed shirt×→shirtKeepDon\'t ask again',
         ]);
         assert.deepEqual(asked, [LOOKUP.replace('=kog&', '=shirt&')]);
         await close();
@@ -2820,7 +2825,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const pick = {typed: 'kogal', chosen: 'tatara_kogasa', others: ['kogal']};
     const {page, asked, problems, close} = await openPost({}, [pick]);
     assert.deepEqual(await cardTexts(page), [
-      'tatara_kogasa · typed kogal×→kogalKeepStop asking',
+      'tatara_kogasa · typed kogal×→kogalKeepDon\'t ask again',
     ]);
     assert.deepEqual(asked, []);
     assert.deepEqual(problems, []);
@@ -2962,10 +2967,10 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await close();
       });
 
-  test('Stop asking ignores the tag', async () => {
+  test('Don\'t ask again ignores the tag', async () => {
     const {page, asked, reload, close} = await openPost();
     await page.waitForSelector('.mtf-card');
-    await press(page, 'Stop asking');
+    await press(page, 'Don\'t ask again');
     assert.equal(await page.locator('.mtf-toasts').count(), 0);
     const dict = await storedDict(page);
     assert.deepEqual(Object.keys(dict.ignored), ['tatara_kogasa']);
@@ -2992,7 +2997,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await press(page, 'Keep');
     assert.equal(
         await page.textContent('.mtf-card .mtf-note'), 'Could not save this.');
-    await press(page, 'Stop asking');
+    await press(page, 'Don\'t ask again');
     assert.equal(await page.locator('.mtf-card').count(), 1);
     await close();
   });

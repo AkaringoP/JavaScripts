@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      0.12.3
+// @version      0.12.4
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -2946,6 +2946,16 @@ dialog.mtf-dialog::backdrop {
   }
 
   /**
+   * @param {!HTMLButtonElement} button
+   * @return {!HTMLButtonElement} The button in Danbooru's red
+   *     (button-danger): a card's button that stops its questions.
+   */
+  function asStop(button) {
+    button.className = 'button-danger button-sm';
+    return button;
+  }
+
+  /**
    * @param {string} tag
    * @return {!HTMLElement} A tag's name, set off from the words round it.
    */
@@ -3785,7 +3795,7 @@ dialog.mtf-dialog::backdrop {
     };
     frame.show('ask', candidateLine([makeSwapChip(frame, postId, tag, to)]), [
       frame.button('Keep', frame.close),
-      frame.button('Stop asking', stop),
+      asStop(frame.button('Stop watching', stop)),
     ]);
     return frame.card;
   }
@@ -3796,7 +3806,7 @@ dialog.mtf-dialog::backdrop {
    * @return {!HTMLElement} The card that asks whether another tag was
    *     meant than the one the autocomplete put in, and swaps the two
    *     on the post when one was. Keep remembers that this text is
-   *     typed for this tag; Stop asking ignores the tag.
+   *     typed for this tag; Don't ask again ignores the tag.
    */
   function makePickCard(question, postId) {
     const {tag, typed, candidates} = question;
@@ -3814,8 +3824,8 @@ dialog.mtf-dialog::backdrop {
     };
     const keep = frame.button(
         'Keep', remember(dict => keepPick(dict, typed, tag, Date.now())));
-    const stop = frame.button(
-        'Stop asking', remember(dict => ignoreTag(dict, tag, Date.now())));
+    const stop = asStop(frame.button('Don\'t ask again',
+        remember(dict => ignoreTag(dict, tag, Date.now()))));
     const chips =
         candidates.map(name => makeSwapChip(frame, postId, tag, name));
     frame.show('ask', candidateLine(chips), [keep, stop]);
@@ -3852,7 +3862,7 @@ dialog.mtf-dialog::backdrop {
       show('ask', chips.length > 0 ? candidateLine(chips) : ['Typo?'], [
         button(chips.length > 0 ? 'Fix to another tag…' : 'Fix…',
             () => showInput(''), true),
-        button('Don\'t ask again', ignore),
+        asStop(button('Don\'t ask again', ignore)),
       ]);
     };
 
