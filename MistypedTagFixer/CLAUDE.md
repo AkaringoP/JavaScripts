@@ -1,0 +1,75 @@
+# MistypedTagFixer - Claude Instructions
+
+## Overview
+
+A userscript that asks about a tag made by a typo right after a save, fixes the post on request, and remembers the pair so the same typo is replaced silently on later submits. `@name` "Danbooru Mistyped Tag Fixer", code prefix `mtf`. Single file (`MistypedTagFixer.user.js`, about 7,800 lines, no build), `@run-at document-start`, `danbooru.donmai.us` only.
+
+The header grants `GM_xmlhttpRequest`, `GM_getValue`, `GM_setValue`, `GM_deleteValue` with `@connect` `github.com`, `api.github.com`, `gist.githubusercontent.com`, for sync only, so the script runs in the manager's sandbox: Danbooru's own `Danbooru.Autocomplete`, `jQuery` and `fetch` are reached through `unsafeWindow` (`pageWindow`, `pageFetch`).
+
+User guide: [README.md](README.md). Releases: [CHANGELOG.md](CHANGELOG.md). Design log: `TASK.md` (gitignored, local only); the decisions that matter are summarised here.
+
+## Working Principles (extends root [/CLAUDE.md])
+
+- **Self-verify after each edit**: the Evaluator Rubric below, not only at the end.
+- **Version bump on every functional change** (`@version`; patch = fix, minor = feature), with a `CHANGELOG.md` entry.
+- **Check the Danbooru source** before relying on its behaviour; the facts below were read at `AkaringoP/danbooru` `3315bd4` (the live site was `61ca1b8`, 2026-12-07) and each place in the code names its file.
+- **Phones are verified by the user** (Tampermonkey on Firefox for Android). There is no auto-update from a working branch: the user reinstalls from the branch's raw URL.
+- **Doc**: when what a user sees changes (a label, a message, a limit, a rule for asking), update `README.md`, which quotes the labels word for word.
+
+## Critical Rules (not mechanically enforced)
+
+- **A real tag is never replaced without asking.** Only `typos` are replaced silently (`replaceTypos`, on submit, in quick edit and in the tag scripts). `watches`, `picks` and `ignored` only decide what is asked. A typo pair's first tag must be on `LOW_COUNT_MAX` (3) posts or fewer when the pair is added (`typoPairProblem`).
+- **No `innerHTML`.** All DOM through `makeElement`; tag names and server answers go in as `textContent`.
+- **A tag written with a category prefix is left alone** (`char:foo`, `explicitNames`): neither corrected nor asked about. `-typo` and metatags are not touched either (`scanTerms`).
+- **The submit listener works synchronously and never calls `preventDefault`**: it runs in the capture phase on `document`, before BottomUpTagRemoval's and GroupingTags' handlers on the form, and gives the same result when called again.
+- **Edits are sent as the page** (`pageFetch`): in Firefox a userscript's own fetch goes out as the extension, without Danbooru's SameSite=Lax session cookie, and the CSRF check answers 403. Objects handed to the page are made by the page's own JSON (`page.JSON.parse(JSON.stringify(…))`): Firefox lets a page read no object of a userscript's.
+- **A fix is a delta edit**: `PUT /posts/<id>.json` with `post[old_tag_string]=''` and `post[tag_string]='-typo correct'` (`fixTagString`), then a read to check it (`fixProblem`); the PUT answers no tags.
+- **Sync** (the only way lists leave the browser; no export, import or sharing between people, user decisions D12, D14): off until turned on; the token lives only in the manager's storage (`GM_setValue`), never in `localStorage`, a log or an error message; only the user's own secret Gists that are no fork are read, written or deleted; what cannot be undone acts only on a real click (`isTrusted`); a pasted token is sent only when token-shaped. The OAuth app is a public client id with GitHub's device flow, no client secret.
+- **Requests to Danbooru only when a card comes or the user presses something.** Opening a post page asks nothing.
+- **CSS** in the one `GLOBAL_CSS` constant, prefix `mtf-`, colours from Danbooru's theme variables. Phone buttons 44px (by size or an overhanging `::before`).
+
+## How It Works
+
+| Part (section in the file) | What it does |
+|---|---|
+| `TAG TEXT` | `scanTerms`, `splitTags`, `replaceTypos`: reading a tag box as Danbooru's `PostEdit` does |
+| `DICTIONARY` | The lists in `localStorage` `mtf:v1` (`typos`, `watches`, `ignored`, `picks`, and `removed`, the removals kept a year for sync); `loadDict` / `updateDict`, every entry rebuilt by `sanitizeDict`; `MAX_ENTRIES` 2,000 a list |
+| `SUBMIT` | On submit: `correctTagBox`, and a note of the edit in `sessionStorage` (`makePending`: the post, its old tags, the picks) for the page that opens next. Autocomplete picks are noted on Tab or a tap of the first item (`blindPick`, `notePick`) |
+| `DETECTION` | `detectOnLoad` on the page after the save: the added tags (`addedTags`), then `askAbout`: `findWatched` > `findPicked` > `findSuspects` (general, `LOW_COUNT_MAX` posts or fewer, not ignored), one question a tag |
+| `POST LISTS` | `/posts` with `#mode-box`: the tag scripts corrected (`correctTagScripts`, on load, on the field's blur, when the typo pairs change); previews' `data-tags` followed by a MutationObserver (`watchPreviews`), a change counted only from the tag script (mode `tag-script`) or a quick edit noted on its click; edits within `LIST_BATCH_MS` of the first asked about together (`askAboutList`), one `ListQuestion` a tag, later posts joining it; a tag's count read as if it went on one post; tags that cannot be typos kept for the page (`settledTags`) |
+| `CARDS` | The questions box (`makeToasts`, `waiting`, `showWaiting`, setting `questionsShown`), the three cards (`makeWatchCard`, `makePickCard`, `makeTypoCard`) over a `CardTarget` (the posts a card is about), `runFix` (one post on its page, or every post of a list card with the tag script changed first), `fixPost`, the autocomplete on a card's input (`attachAutocomplete`, `fitMenu`) |
+| `TYPO LIST` | `/typo_list`, drawn over Danbooru's 404 page (`#a-not-found`; cloak and title at document-start, the rest on `DOMContentLoaded`): the four lists, filter, adding with a check of the tags (`checkTag`: the tag by its exact name, then its alias), settings, the sync section |
+| `GITHUB`, `GIST`, `SYNC` | Requests through `GM_xmlhttpRequest`, the device flow, one secret Gist with `mtf-sync.json`, merge by the later change per entry, the schedule (page open, tab back in view, every 5 minutes, 5 s after a change), one tab at a time |
+
+## Key Design Decisions
+
+- **Three cards, one question a tag**: watch pair > pick > typo. A fixed card takes no place in the box; on a post's page the page reloads once the last question is gone (not while the edit form is dirty).
+- **Picks** (`blindPick`): only the first item taken by Tab or a tap, and only when its tag does not start with the typed text (or the text is itself a large tag, `EXACT_FIRST_POSTS`). A kept pick says what a text puts in; another tag for that text is asked about, as the menu's order follows post counts.
+- **Post lists**: Danbooru changes a preview in place (`posts/update.js.erb`), so the previews' `data-tags` are the signal. The script's own writes after a fix are skipped (`ownTagWrites`). The wait runs from the first edit, so the card comes while posts are still being tagged; `runFix` takes in the edits not asked about yet before it ends (`askAboutListNow`). A watch pair's or a pick's fix changes the tag script in use only; a typo pair corrects them all.
+- **Tag checks are two exact searches**, not `search[name_or_alias_matches]`, which took 1.5–2 s on the site against 0.2 s each (2026-12-07).
+- **The autocomplete menu never lies over its input** (`fitMenu`): its height is the room on its side of the input, it scrolls past that, and it opens on the other side when that has more room.
+- **Sync merge**: per entry the later change wins, a removal included; removals are remembered `REMOVED_KEEP_MS` (a year), `MAX_REMOVED` a list. Times from the future are pulled back (`clampTimes`).
+
+## Danbooru markup and behaviour the script depends on (`3315bd4`)
+
+`form#form` with `#post_tag_string` and `#post_old_tag_string` (the upload form has no old tags); the post's tag list `li.tag-type-<n>[data-tag-name]` with `span.post-count[title]`; the post container's `data-id`, `data-tags`, `data-uploader-id`; `[data-tag-counter]` (the Typo list link goes in before `.tag-count`); jQuery UI's `ul.ui-autocomplete` with `li.ui-menu-item[data-autocomplete-value]`, `Autocomplete.onTab` taking the first item; `#mode-box`, `input#tag-script-field`, `localStorage` `tag-script-<id>` and `current_tag_script_id`, `body[data-mode-menu]`, `#quick-edit-form[data-post-id]`, `article.post-preview[data-id][data-tags]` (`post_mode_menu.js`, `posts.js`); `#a-not-found` (404 page); `/static/site_map`'s Profile list; `#notice`; the session cookie's `SameSite=Lax`; `/tags.json` (`search[name]`, `search[name_space]`, `search[fuzzy_name_matches]`) and `/tag_aliases.json` (`search[antecedent_name]`, `only=consequent_tag[…]`).
+
+## Evaluator Rubric (run before declaring done; from the repository root)
+
+| # | Gate | Command | Notes |
+|---|---|---|---|
+| G1 | Syntax | `node --check MistypedTagFixer/MistypedTagFixer.user.js` | |
+| G2 | Tests | `node --test --test-timeout=240000 "MistypedTagFixer/test/*.test.mjs"` | About 360 tests, 100 s. The page tests need Playwright with Chromium (skipped without) |
+| G3 | Line length | `awk 'length > 80 && FNR > 25 {print FNR}' MistypedTagFixer/MistypedTagFixer.user.js` prints nothing | The header's lines are exempt |
+| G4 | Behaviour | Manual: Tampermonkey on PC Chrome and Firefox for Android | User-run |
+
+## Testing Notes
+
+- `test/pure.test.mjs`: the pure functions. Under Node the script has no `document` and exports them (`ENTRY POINTS`); a function a test needs must be on that list.
+- `test/page.test.mjs`: the script in headless Chromium on stand-ins for Danbooru's pages (`open`, an `api` function answering its requests; `runSandboxed` runs it apart from the page as a manager does, with `unsafeWindow`). `LIST_PAGE`, `listServer` and `useListMode` are the post list with Danbooru's tag script and quick edit handlers.
+- `test/sync.test.mjs` with `test/fake-github.mjs`: GitHub's Gist API and device flow.
+- Real jQuery UI is not in the tests: layout of the autocomplete menu was checked once in headless Chromium with jQuery UI 1.14 (v0.14.4).
+
+## Known limits
+
+Listed in `CHANGELOG.md` under 1.0.0. Two improvements were left for when a list passes 1,000 entries: read the dictionary once a submit, and draw the Typo list page in parts with a delayed filter.
