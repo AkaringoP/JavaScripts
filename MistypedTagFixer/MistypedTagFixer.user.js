@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      1.0.3
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -4946,26 +4946,31 @@
       'rel': 'noopener',
       'text': 'Typo list',
     });
-    let byTouch = false;
+    // Firefox for Android keeps the keyboard of the tag box up over the
+    // new tab (seen 2026-12-08): the tab is there before the keyboard
+    // has gone down. So a tap while a field has the focus holds the link
+    // and opens the tab once the keyboard is down. Whether a field has
+    // the focus is read as the finger comes down: by the click the
+    // focus has left the field for the link. A mouse keeps the link's
+    // own click.
+    let typing = false;
     link.addEventListener('pointerdown', event => {
-      byTouch = event.pointerType === 'touch';
+      const field = document.activeElement;
+      typing = event.pointerType === 'touch' &&
+          field instanceof HTMLElement &&
+          field.matches('input, textarea, [contenteditable]');
     });
     link.addEventListener('click', event => {
-      // Firefox for Android keeps the keyboard of the tag box up over
-      // the new tab, also when the box gives the focus up in this same
-      // click (seen 2026-12-08): the tab is there before the keyboard
-      // hears of it. So on a tap while a field has the focus, the field
-      // gives it up and the tab opens once the keyboard is down. A mouse
-      // keeps the focus where it is, and the link works as it is.
-      const field = document.activeElement;
-      const typing = byTouch && field instanceof HTMLElement &&
-          field.matches('input, textarea, [contenteditable]');
-      byTouch = false;
-      if (typing) {
-        event.preventDefault();
-        field.blur();
-        openListWhenKeyboardIsDown();
+      if (!typing) {
+        return;
       }
+      typing = false;
+      event.preventDefault();
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement) {
+        focused.blur();
+      }
+      openListWhenKeyboardIsDown();
     });
     return link;
   }

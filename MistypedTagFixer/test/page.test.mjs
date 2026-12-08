@@ -2215,9 +2215,11 @@ describe('typo list', {skip: SKIP}, () => {
         await page.textContent('[data-tag-counter]'),
         'Typo list · 2 / 20 tags');
 
-    // A tap while the tag box has the focus: the box gives it up, and
-    // the tab opens once a phone's keyboard is down, not at once (the
-    // keyboard would stay up over it). A mouse leaves all as it is.
+    // A tap while the tag box has the focus: the tab opens once a
+    // phone's keyboard is down, not at once (the keyboard would stay up
+    // over it). As in a browser, the focus has gone to the link by the
+    // click, so the tap is told by where the focus was as the finger
+    // came down. A mouse leaves the link as it is.
     await page.evaluate(() => {
       window.opened = [];
       window.open = (...args) => {
@@ -2236,8 +2238,9 @@ describe('typo list', {skip: SKIP}, () => {
       }, {once: true});
       link.dispatchEvent(
           new PointerEvent('pointerdown', {pointerType, bubbles: true}));
+      link.focus();
       link.click();
-      return [document.activeElement === box, held, window.opened.length];
+      return [document.activeElement === link, held, window.opened.length];
     }, pointerType);
     assert.deepEqual(await press('mouse'), [true, false, 0]);
     assert.deepEqual(await press('touch'), [false, true, 0]);

@@ -5,10 +5,10 @@ All notable changes to **Danbooru Mistyped Tag Fixer** will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.2] - 2026-12-08
+## [1.0.3] - 2026-12-08
 
 ### Fixed
-- On a phone, tapping **Typo list** by the tag counter (or in the questions box) while typing tags opened the list in a new tab with the keyboard still up. On a tap while a field has the focus, the field now gives the focus up and the tab opens once the keyboard is down (half a second at most). A mouse click works as before. (1.0.1, which only took the focus out in the same tap, did not help and was not released.)
+- On a phone, tapping **Typo list** by the tag counter (or in the questions box) while typing tags opened the list in a new tab with the keyboard still up. A tap while a field has the focus now holds the link and opens the tab once the keyboard is down (half a second at most). A mouse click works as before. (1.0.1 and 1.0.2 looked for the focused field at the click, when the focus had already left it for the link, so they did nothing; neither was released.)
 
 ## [1.0.0] - 2026-12-07
 
