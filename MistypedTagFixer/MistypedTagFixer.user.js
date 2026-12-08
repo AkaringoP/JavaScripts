@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.1
+// @version      1.0.2
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -323,6 +323,12 @@
    * side with more.
    */
   const MENU_MIN_PX = 160;
+
+  /**
+   * @const {number} How long a tap on the Typo list link waits at most
+   * for a phone's keyboard to go down before the new tab opens.
+   */
+  const KEYBOARD_DOWN_MS = 500;
 
   /** @const {number} The room left between a menu and the window's edge. */
   const MENU_GAP_PX = 8;
@@ -4944,18 +4950,45 @@
     link.addEventListener('pointerdown', event => {
       byTouch = event.pointerType === 'touch';
     });
-    link.addEventListener('click', () => {
-      // A tap leaves the focus in the tag box, and Firefox for Android
-      // keeps its keyboard up over the new tab (seen 2026-12-08). The
-      // field gives the focus up first; a mouse keeps it where it is.
+    link.addEventListener('click', event => {
+      // Firefox for Android keeps the keyboard of the tag box up over
+      // the new tab, also when the box gives the focus up in this same
+      // click (seen 2026-12-08): the tab is there before the keyboard
+      // hears of it. So on a tap while a field has the focus, the field
+      // gives it up and the tab opens once the keyboard is down. A mouse
+      // keeps the focus where it is, and the link works as it is.
       const field = document.activeElement;
-      if (byTouch && field instanceof HTMLElement &&
-          field.matches('input, textarea, [contenteditable]')) {
-        field.blur();
-      }
+      const typing = byTouch && field instanceof HTMLElement &&
+          field.matches('input, textarea, [contenteditable]');
       byTouch = false;
+      if (typing) {
+        event.preventDefault();
+        field.blur();
+        openListWhenKeyboardIsDown();
+      }
     });
     return link;
+  }
+
+  /**
+   * Opens the typo list in a new tab once the window has its room back
+   * (the keyboard went down), or after KEYBOARD_DOWN_MS: soon enough
+   * after the tap for the browser to let the tab open.
+   */
+  function openListWhenKeyboardIsDown() {
+    const view = window.visualViewport;
+    let opened = false;
+    const open = () => {
+      if (opened) {
+        return;
+      }
+      opened = true;
+      clearTimeout(timer);
+      view?.removeEventListener('resize', open);
+      window.open(LIST_PATH, '_blank', 'noopener');
+    };
+    const timer = setTimeout(open, KEYBOARD_DOWN_MS);
+    view?.addEventListener('resize', open);
   }
 
   /**

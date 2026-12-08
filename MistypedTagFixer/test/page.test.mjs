@@ -2215,21 +2215,48 @@ describe('typo list', {skip: SKIP}, () => {
         await page.textContent('[data-tag-counter]'),
         'Typo list · 2 / 20 tags');
 
-    // A tap takes the focus out of the tag box, so that a phone's
-    // keyboard does not stay up over the new tab; a mouse leaves it.
+    // A tap while the tag box has the focus: the box gives it up, and
+    // the tab opens once a phone's keyboard is down, not at once (the
+    // keyboard would stay up over it). A mouse leaves all as it is.
+    await page.evaluate(() => {
+      window.opened = [];
+      window.open = (...args) => {
+        window.opened.push(args.join(' '));
+        return null;
+      };
+    });
     const press = pointerType => page.evaluate(pointerType => {
       const box = document.querySelector('#post_tag_string');
       const link = document.querySelector('[data-tag-counter] .mtf-open');
       box.focus();
-      link.addEventListener(
-          'click', event => event.preventDefault(), {once: true});
+      let held = false;
+      link.addEventListener('click', event => {
+        held = event.defaultPrevented;
+        event.preventDefault();
+      }, {once: true});
       link.dispatchEvent(
           new PointerEvent('pointerdown', {pointerType, bubbles: true}));
       link.click();
-      return document.activeElement === box;
+      return [document.activeElement === box, held, window.opened.length];
     }, pointerType);
-    assert.equal(await press('mouse'), true);
-    assert.equal(await press('touch'), false);
+    assert.deepEqual(await press('mouse'), [true, false, 0]);
+    assert.deepEqual(await press('touch'), [false, true, 0]);
+    await page.waitForFunction(() => window.opened.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.opened),
+        ['/typo_list _blank noopener']);
+    // With the focus in no field, a tap is the link's own.
+    assert.deepEqual(await page.evaluate(() => {
+      const link = document.querySelector('[data-tag-counter] .mtf-open');
+      let held = false;
+      link.addEventListener('click', event => {
+        held = event.defaultPrevented;
+        event.preventDefault();
+      }, {once: true});
+      link.dispatchEvent(new PointerEvent(
+          'pointerdown', {pointerType: 'touch', bubbles: true}));
+      link.click();
+      return [held, window.opened.length];
+    }), [false, 1]);
     await close();
   });
 
