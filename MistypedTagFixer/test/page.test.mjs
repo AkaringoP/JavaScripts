@@ -2214,6 +2214,22 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(
         await page.textContent('[data-tag-counter]'),
         'Typo list · 2 / 20 tags');
+
+    // A tap takes the focus out of the tag box, so that a phone's
+    // keyboard does not stay up over the new tab; a mouse leaves it.
+    const press = pointerType => page.evaluate(pointerType => {
+      const box = document.querySelector('#post_tag_string');
+      const link = document.querySelector('[data-tag-counter] .mtf-open');
+      box.focus();
+      link.addEventListener(
+          'click', event => event.preventDefault(), {once: true});
+      link.dispatchEvent(
+          new PointerEvent('pointerdown', {pointerType, bubbles: true}));
+      link.click();
+      return document.activeElement === box;
+    }, pointerType);
+    assert.equal(await press('mouse'), true);
+    assert.equal(await press('touch'), false);
     await close();
   });
 

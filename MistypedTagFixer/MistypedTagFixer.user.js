@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.0.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -4933,13 +4933,29 @@
   /** @return {!HTMLElement} A link that opens the typo list. */
   function makeListLink() {
     // A new tab: the form's tags stay as they are.
-    return makeElement('a', {
+    const link = makeElement('a', {
       'class': 'mtf-open',
       'href': LIST_PATH,
       'target': '_blank',
       'rel': 'noopener',
       'text': 'Typo list',
     });
+    let byTouch = false;
+    link.addEventListener('pointerdown', event => {
+      byTouch = event.pointerType === 'touch';
+    });
+    link.addEventListener('click', () => {
+      // A tap leaves the focus in the tag box, and Firefox for Android
+      // keeps its keyboard up over the new tab (seen 2026-12-08). The
+      // field gives the focus up first; a mouse keeps it where it is.
+      const field = document.activeElement;
+      if (byTouch && field instanceof HTMLElement &&
+          field.matches('input, textarea, [contenteditable]')) {
+        field.blur();
+      }
+      byTouch = false;
+    });
+    return link;
   }
 
   /**
