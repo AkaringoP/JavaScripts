@@ -26,7 +26,7 @@ Uses `GM_getValue`, `GM_setValue`, `GM_xmlhttpRequest`, `GM_deleteValue` via `@g
 ### Data Flow
 1. User edits tags with grouping syntax in textarea
 2. `parser.ts` parses groups on form submit
-3. Groups saved to IndexedDB via `db.ts`, tags flattened for Danbooru submission
+3. Groups saved to IndexedDB via `db.ts`, tags flattened for Danbooru submission, and the submit sent on with `form.requestSubmit` (see Key Rules)
 4. On page load, groups restored from IndexedDB and re-applied to textarea
 5. Optionally synced to GitHub Gist via `core/sync-manager.ts`
 
@@ -34,3 +34,4 @@ Uses `GM_getValue`, `GM_setValue`, `GM_xmlhttpRequest`, `GM_deleteValue` via `@g
 - Artist/Copyright/Meta tags cannot be grouped (validation enforced on submit)
 - The grouping syntax is `GroupName[ tag1 tag2 tag3 ]`
 - `dist/` output is a single bundled `.user.js` — do not edit directly
+- **The submit is handed on, never sent around the other listeners** (v1.0.1): the listener is on `document` in the capture phase, so it runs before any listener on the form (BottomUpTagRemoval's among them). It holds back only a submit whose text holds groups: it saves them, flattens the text, waits a task (`requestSubmit` does nothing inside the dispatch of a submit) and sends the form on with `requestSubmit(submitter)`, which its own listener lets pass (`isHandingOn`), so the listeners after it and Danbooru's rails-ujs see the tags Danbooru will get. Every other submit (the script off, no group syntax, or another script sending on text this script already flattened) goes on at once, untouched; the saved groups follow it after the dispatch, only when no listener cancelled it (`followPlainSubmit`). Holding back a submit another script sends on would bring it back to that script after it stopped expecting it: BottomUpTagRemoval would ask a second time. Up to v1.0 every submit was cancelled and sent with `form.submit()`, which fires no submit event, so BottomUpTagRemoval never ran on post pages, even with the toggle off.

@@ -276,16 +276,130 @@ function insertToggleButton() {
 }
 
 /**
+ * Waits for the next task: past the end of the event dispatch running now.
+ * @returns {Promise<void>}
+ */
+function nextTask(): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, 0));
+}
+
+/**
+ * Turns the form's submit button off while its groups are being saved, and
+ * back on.
+ * @param {HTMLFormElement} form - The tag form.
+ * @param {HTMLElement | null} submitter - The button the submit came from.
+ * @param {boolean} disabled - Whether to turn it off.
+ */
+function setSubmitDisabled(
+  form: HTMLFormElement,
+  submitter: HTMLElement | null,
+  disabled: boolean,
+): void {
+  const button =
+    submitter instanceof HTMLInputElement ||
+    submitter instanceof HTMLButtonElement
+      ? submitter
+      : (form.querySelector('input[type="submit"]') as HTMLInputElement | null);
+  if (button) button.disabled = disabled;
+}
+
+/**
+ * Keeps the saved groups in step with a submit that goes ahead as typed:
+ * with the script off, or with no group syntax left in the text.
+ * @param {number} postId - The post being edited.
+ * @param {string} text - The tags the form sends.
+ * @param {boolean} dropGroups - Whether to delete the post's groups (the
+ *     user took every group out of the text) rather than only take out
+ *     the tags the text no longer has.
+ */
+async function followPlainSubmit(
+  postId: number,
+  text: string,
+  dropGroups: boolean,
+): Promise<void> {
+  const dbData = await getPostTagData(postId);
+  if (!dbData || !dbData.groups) return;
+  if (dropGroups) {
+    await deletePostTagData(postId);
+    return;
+  }
+  const currentTags = text.split(/\s+/).filter(t => t.length > 0);
+  const {updatedGroups, changed} = removeMissingTagsFromGroups(
+    dbData.groups,
+    currentTags,
+  );
+  if (!changed) return;
+  if (Object.keys(updatedGroups).length > 0) {
+    await savePostTagData({
+      postId: postId,
+      updatedAt: Date.now(),
+      isImported: false,
+      groups: updatedGroups,
+    });
+  } else {
+    await deletePostTagData(postId);
+  }
+}
+
+/**
  * Sets up the submit event interception logic.
- * Handles validation of restricted tags and data persistence before form submission.
+ * Handles validation of restricted tags and data persistence before form
+ * submission.
+ *
+ * Only a submit whose text holds groups is held back: its groups are
+ * checked and saved, the text is flattened, and the submit is then sent on
+ * with `requestSubmit`, so the listeners after this one (other userscripts
+ * such as BottomUpTagRemoval, Danbooru's rails-ujs) see it with the tags
+ * Danbooru will get. Every other submit goes on at once, untouched: with
+ * the script off, and when another script sends on, after its own check,
+ * text this script already flattened. Holding that one back would make it
+ * arrive again after that script stopped expecting it.
  */
 function setupFormInterception() {
+  // Saving and flattening a form's groups.
   let isSubmitting = false;
+  // Sending a form on with requestSubmit: its submit passes through.
+  let isHandingOn = false;
+  // Forms whose groups were saved and text flattened on this page.
+  const flattenedForms = new WeakSet<HTMLFormElement>();
+
+  /**
+   * Sends the form on after its groups were saved.
+   * @param {HTMLFormElement} form - The tag form.
+   * @param {HTMLElement | null} submitter - The button the submit came from.
+   */
+  const handOn = (form: HTMLFormElement, submitter: HTMLElement | null) => {
+    if (typeof form.requestSubmit !== 'function') {
+      // No requestSubmit (Safari before 16): submit() sends no submit event
+      // and leaves the button's own name and value out.
+      const button = submitter as HTMLInputElement | null;
+      if (button && button.name) {
+        const hiddenInput = document.createElement('input');
+        hiddenInput.type = 'hidden';
+        hiddenInput.name = button.name;
+        hiddenInput.value = button.value;
+        form.appendChild(hiddenInput);
+      }
+      form.submit();
+      return;
+    }
+    isHandingOn = true;
+    try {
+      try {
+        form.requestSubmit(submitter);
+      } catch {
+        // Not one of this form's submit buttons.
+        form.requestSubmit();
+      }
+    } finally {
+      isHandingOn = false;
+    }
+  };
 
   document.addEventListener(
     'submit',
     async e => {
-      if (isSubmitting) return;
+      if (isHandingOn) return;
 
       const target = e.target as HTMLElement;
       if (!target) return;
@@ -295,191 +409,137 @@ function setupFormInterception() {
       ) as HTMLTextAreaElement;
       if (!input) return;
 
+      if (isSubmitting) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
+
       const form = target as HTMLFormElement;
       const text = input.value;
+      const postId = getPostId();
+      const enabled = isScriptEnabled();
+      const parsed = enabled ? parseGroupedTags(text) : null;
+
+      if (!parsed || Object.keys(parsed.groups).length === 0) {
+        // Nothing to flatten: the submit goes on as it is. The saved
+        // groups follow it once the dispatch is over and nothing stopped
+        // the submit (another script may take it and send it again).
+        const dropGroups = enabled && !flattenedForms.has(form);
+        setTimeout(() => {
+          if (e.defaultPrevented || !postId) return;
+          followPlainSubmit(postId, text, dropGroups).catch(err =>
+            console.error('GroupingTags: DB Sync Failed', err),
+          );
+        }, 0);
+        return;
+      }
 
       e.preventDefault();
       e.stopImmediatePropagation();
       isSubmitting = true;
 
-      if (e.submitter && e.submitter instanceof HTMLInputElement) {
-        e.submitter.disabled = true;
-      } else {
-        const submitBtn = form.querySelector(
-          'input[type="submit"]',
-        ) as HTMLInputElement;
-        if (submitBtn) {
-          submitBtn.disabled = true;
-        }
-      }
+      const submitter = e.submitter as HTMLElement | null;
+      setSubmitDisabled(form, submitter, true);
 
+      let ready = false;
       try {
-        const postId = getPostId();
-        const enabled = isScriptEnabled();
+        // Validation: Artist/Copyright/Meta checks
+        if (postId) {
+          try {
+            // Updated: Use Shared Sorter
+            await sortGroupTags(parsed.groups, postId);
 
-        if (enabled) {
-          const parsed = parseGroupedTags(text);
+            // sortGroupTags fetches /posts/ID.json as well; the browser's
+            // cache answers this second fetch.
+            const resp = await fetch(`/posts/${postId}.json`);
+            if (resp.ok) {
+              const data = await resp.json();
+              const postData = data.post || data;
 
-          // Validation: Artist/Copyright/Meta checks
-          if (postId && Object.keys(parsed.groups).length > 0) {
-            try {
-              // Updated: Use Shared Sorter
-              await sortGroupTags(parsed.groups, postId);
+              const restrictedTags = new Set([
+                ...(postData.tag_string_artist?.split(' ') || []),
+                ...(postData.tag_string_copyright?.split(' ') || []),
+                ...(postData.tag_string_meta?.split(' ') || []),
+              ]);
 
-              // Fetch for blocked tags check (Artist/Copy/Meta) - Is it redundant?
-              // sortGroupTags fetches /posts/ID.json.
-              // But we also need 'restrictedTags' (Artist/Copy/Meta).
-              // For efficiency, maybe we should expose a 'getPostMetadata' service?
-              // For now, let's keep the existing fetch for restricted tags separation
-              // OR simply trust the user won't group them?
-              // The original code did fetch to validate.
-              // Let's iterate restricted checks separately or modify sorter to return data?
-              // For minimal change risk, I will keep the restriction check separately for now,
-              // although it causes double fetch effectively.
-              // Wait, browser caching should handle the second fetch to same URL instantly.
-
-              const resp = await fetch(`/posts/${postId}.json`);
-              if (resp.ok) {
-                const data = await resp.json();
-                const postData = data.post || data;
-
-                const restrictedTags = new Set([
-                  ...(postData.tag_string_artist?.split(' ') || []),
-                  ...(postData.tag_string_copyright?.split(' ') || []),
-                  ...(postData.tag_string_meta?.split(' ') || []),
-                ]);
-
-                const invalidTags: string[] = [];
-                Object.values(parsed.groups).forEach(tags => {
-                  tags.forEach(tag => {
-                    if (restrictedTags.has(tag)) {
-                      invalidTags.push(tag);
-                    }
-                  });
-                });
-
-                if (invalidTags.length > 0) {
-                  const msg = `Error: Cannot group Artist/Copyright/Meta tags: ${invalidTags.slice(0, 3).join(', ')}${invalidTags.length > 3 ? '...' : ''}`;
-                  showToast(msg, 5000);
-
-                  // Reset state
-                  isSubmitting = false;
-                  if (e.submitter && e.submitter instanceof HTMLInputElement) {
-                    e.submitter.disabled = false;
-                  } else {
-                    const submitBtn = form.querySelector(
-                      'input[type="submit"]',
-                    ) as HTMLInputElement;
-                    if (submitBtn) submitBtn.disabled = false;
+              const invalidTags: string[] = [];
+              Object.values(parsed.groups).forEach(tags => {
+                tags.forEach(tag => {
+                  if (restrictedTags.has(tag)) {
+                    invalidTags.push(tag);
                   }
-                  return;
+                });
+              });
+
+              if (invalidTags.length > 0) {
+                const msg = `Error: Cannot group Artist/Copyright/Meta tags: ${invalidTags.slice(0, 3).join(', ')}${invalidTags.length > 3 ? '...' : ''}`;
+                showToast(msg, 5000);
+                return;
+              }
+            }
+          } catch (validationErr) {
+            console.warn(
+              'GroupingTags: Validation/Sorting fetch failed.',
+              validationErr,
+            );
+          }
+
+          try {
+            // Smart Logic: Check if content actually changed
+            let isImportedState = false; // Default: Mine
+            try {
+              const existingData = await getPostTagData(postId);
+              if (existingData) {
+                const isSame =
+                  JSON.stringify(existingData.groups) ===
+                  JSON.stringify(parsed.groups);
+                if (isSame) {
+                  // Content unchanged -> Maintain existing ownership status
+                  isImportedState = existingData.isImported || false;
                 }
               }
-            } catch (validationErr) {
+            } catch (e) {
               console.warn(
-                'GroupingTags: Validation/Sorting fetch failed.',
-                validationErr,
+                'GroupingTags: Failed to check existing data for smart save',
+                e,
               );
             }
-          }
 
-          if (postId) {
-            try {
-              if (Object.keys(parsed.groups).length > 0) {
-                // Smart Logic: Check if content actually changed
-                let isImportedState = false; // Default: Mine
-                try {
-                  const existingData = await getPostTagData(postId);
-                  if (existingData) {
-                    const isSame =
-                      JSON.stringify(existingData.groups) ===
-                      JSON.stringify(parsed.groups);
-                    if (isSame) {
-                      // Content unchanged -> Maintain existing ownership status
-                      isImportedState = existingData.isImported || false;
-                    }
-                  }
-                } catch (e) {
-                  console.warn(
-                    'GroupingTags: Failed to check existing data for smart save',
-                    e,
-                  );
-                }
-
-                await savePostTagData({
-                  postId: postId,
-                  updatedAt: Date.now(),
-                  isImported: isImportedState,
-                  groups: parsed.groups,
-                });
-              } else {
-                const existing = await getPostTagData(postId);
-                if (existing) {
-                  await deletePostTagData(postId);
-                }
-              }
-            } catch (err) {
-              console.error('GroupingTags: DB Operation Failed', err);
-            }
-          }
-
-          // Flatten tags for actual submission
-          const allTags = [
-            ...Object.values(parsed.groups).flat(),
-            ...parsed.originalTags,
-          ];
-          input.value = allTags.join(' ') + ' ';
-
-          input.dispatchEvent(new Event('input', {bubbles: true}));
-          input.dispatchEvent(new Event('change', {bubbles: true}));
-        } else {
-          // Disabled State: Sync removals only
-          if (postId) {
-            try {
-              const dbData = await getPostTagData(postId);
-              if (dbData && dbData.groups) {
-                const currentTags = text.split(/\s+/).filter(t => t.length > 0);
-                const {updatedGroups, changed} = removeMissingTagsFromGroups(
-                  dbData.groups,
-                  currentTags,
-                );
-
-                if (changed) {
-                  if (Object.keys(updatedGroups).length > 0) {
-                    await savePostTagData({
-                      postId: postId,
-                      updatedAt: Date.now(),
-                      isImported: false,
-                      groups: updatedGroups,
-                    });
-                  } else {
-                    await deletePostTagData(postId);
-                  }
-                }
-              }
-            } catch (err) {
-              console.error('GroupingTags: DB Sync Failed', err);
-            }
+            await savePostTagData({
+              postId: postId,
+              updatedAt: Date.now(),
+              isImported: isImportedState,
+              groups: parsed.groups,
+            });
+          } catch (err) {
+            console.error('GroupingTags: DB Operation Failed', err);
           }
         }
 
-        if (e.submitter && (e.submitter as HTMLInputElement).name) {
-          const hiddenInput = document.createElement('input');
-          hiddenInput.type = 'hidden';
-          hiddenInput.name = (e.submitter as HTMLInputElement).name;
-          hiddenInput.value = (e.submitter as HTMLInputElement).value;
-          form.appendChild(hiddenInput);
-        }
+        // Flatten tags for actual submission
+        const allTags = [
+          ...Object.values(parsed.groups).flat(),
+          ...parsed.originalTags,
+        ];
+        input.value = allTags.join(' ') + ' ';
 
-        form.submit();
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+        input.dispatchEvent(new Event('change', {bubbles: true}));
+        flattenedForms.add(form);
+        ready = true;
       } catch (error) {
         console.error('GroupingTags: Error during submit handling', error);
-        isSubmitting = false;
       } finally {
-        setTimeout(() => {
-          isSubmitting = false;
-        }, 1000);
+        isSubmitting = false;
+        setSubmitDisabled(form, submitter, false);
       }
+
+      if (!ready) return;
+      // requestSubmit does nothing while the browser is still dispatching
+      // this submit, which it is if nothing above waited for a task.
+      await nextTask();
+      handOn(form, submitter);
     },
     {capture: true},
   );
