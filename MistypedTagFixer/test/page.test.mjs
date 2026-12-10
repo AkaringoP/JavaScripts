@@ -4427,11 +4427,14 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   });
   /**
    * @param {!Object} page
+   * @param {number=} count The entries to wait for: the save is written
+   *     at once, its lookups when they end.
    * @return {!Promise<!Object>} The trial log, once written.
    */
-  const slipLog = async page => {
-    await page.waitForFunction(([key, name]) =>
-      JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, SLIP_LOG_KEY]);
+  const slipLog = async (page, count = 1) => {
+    await page.waitForFunction(([key, name, count]) => JSON.parse(
+        sessionStorage.getItem(key))[name]?.entries.length === count,
+    [GM_KEY, SLIP_LOG_KEY, count]);
     return page.evaluate(([key, name]) =>
       JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, SLIP_LOG_KEY]);
   };
@@ -4439,7 +4442,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   test('the lookup notes what it would ask, and no card comes', async () => {
     const {page, asked, nearby, problems, close} = await openPost({
       ...withManager(),
-      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+      // The picked tag's count has this post in it.
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348,
+        'gakuen_idolmaster batsubyou': 1}),
     }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
     const log = await slipLog(page);
     assert.equal(log.checked, 1);
@@ -4452,10 +4457,11 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         {name: UNIFORM, postCount: 5350, category: 0},
         {name: 'natsuba002', postCount: 172, category: 1},
       ],
-      levels: [{context: 'gakuen_idolmaster', chosen: 0,
+      levels: [{context: 'gakuen_idolmaster', chosen: 1,
         counts: {[UNIFORM]: 5348, natsuba002: 0}}],
       verdict: 'ask', via: 'gakuen_idolmaster', asks: [UNIFORM],
-      requests: 4, ms: 0,
+      // 5,350 is not 100 times 431.
+      wide: [], cut: false, requests: 4, ms: 0,
     });
     assert.equal(nearby.length, 1);
     assert.match(nearby[0], /^\?search\[name_regex\]=\^\(\[ghjnv\]atsub\|/);
@@ -4492,10 +4498,76 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       ...trialApi({}, 500),
     }, [placed('batsub', 'batsubyou'), placed('natsub', 'natsuberry')],
     [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['batsubyou', 'natsuberry']);
-    const log = await slipLog(page);
+    const log = await slipLog(page, 2);
     assert.deepEqual(log.entries.map(({typed, verdict}) => [typed, verdict]),
         [['natsub', 'failed'], ['batsub', 'failed']]);
     assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 0);
+    await close();
+  });
+
+  test('the counts stay within the budget, and a later context falls to ' +
+      'the posts', async () => {
+    const tags = [...TRIAL_TAGS, ['batsubyox', 4, 2], ['batsubyoz', 4, 3],
+      ['batsubyoa', 4, 1]];
+    const {page, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa'].map(
+        chosen => placed('batsub', chosen)),
+    tags, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa']);
+    const log = await slipLog(page, 4);
+    // Smallest first, 3 counts a context: the first pick its copyright
+    // and character (6 of 10), the next its copyright only (9); the
+    // rest cannot afford two counts, and are not searched for.
+    assert.deepEqual(log.entries.map(entry => [entry.chosen, entry.verdict,
+      entry.via, entry.cut, entry.levels.length, entry.requests]), [
+      ['batsubyoa', 'ask', 'wide', false, 2, 7],
+      ['batsubyox', 'ask', 'wide', true, 1, 4],
+      ['batsubyoz', 'budget', '', false, 0, 0],
+      ['batsubyou', 'budget', '', false, 0, 0],
+    ]);
+    // A new tag of 1 post: what the post counts alone would ask.
+    assert.deepEqual(log.entries[0].wide, [UNIFORM, 'natsuba002']);
+    await close();
+  });
+
+  test('a count Danbooru does not give, or refuses', async () => {
+    for (const [answer, verdict] of [[null, 'unknown'], [429, 'failed']]) {
+      const {page, close} = await openPost({
+        ...withManager(),
+        nearby: TRIAL_ROWS,
+        api: (method, url) => url.pathname !== '/counts/posts.json' ?
+          undefined : answer === null ? {counts: {posts: null}} : answer,
+      }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+      const [entry] = (await slipLog(page)).entries;
+      assert.equal(entry.verdict, verdict);
+      await close();
+    }
+  });
+
+  test('cards come as before on a save the trial looks up', async () => {
+    const blind = {...placed('natsub', 'natsuberry'), blind: true,
+      others: ['natsubi_aya']};
+    const {page, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, [blind], [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [
+      'natsuberry · typed natsub×→natsubi_ayaDismissDon\'t ask again',
+    ]);
+    const [entry] = (await slipLog(page)).entries;
+    assert.equal(entry.chosen, 'natsuberry');
+    await close();
+  });
+
+  test('a habit slip is not looked up', async () => {
+    const {page, close} = await openPost(withManager(habitsOf(HATSUB)),
+        [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    const log = await slipLog(page, 0);
+    assert.deepEqual(log.skipped, {slip: 1});
+    assert.deepEqual(log.entries, []);
     await close();
   });
 
@@ -4504,7 +4576,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       'batsub batsubyou': [3, today(), 1],
     })), [placed('bats', 'batsubyou'), placed('batsub', 'batsubyou')],
     TRIAL_TAGS, ['batsubyou']);
-    const log = await slipLog(page);
+    const log = await slipLog(page, 0);
     assert.deepEqual(log, {v: 1, checked: 0, saves: {edit: 1},
       skipped: {short: 1, trusted: 1}, entries: []});
     assert.deepEqual([...asked, ...nearby], []);
@@ -4546,6 +4618,11 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         window.copied = text;
       }},
     }));
+    // Not on a click a script makes.
+    await page.evaluate(() => [...document.querySelectorAll('button')]
+        .find(button => button.textContent === 'Copy log').click());
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => window.copied ?? null), null);
     await page.click('button:text-is("Copy log")');
     await page.waitForFunction(() => window.copied);
     assert.deepEqual(JSON.parse(await page.evaluate(() => window.copied)),

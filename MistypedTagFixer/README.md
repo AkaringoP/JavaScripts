@@ -197,14 +197,20 @@ nothing to say: the tags whose names start with your text one key off,
 and how often each goes with the post's copyright (or character) tag. **No
 card comes from it**: what a card would have asked is noted, for deciding
 the rules before the cards come. Only a text of 5 letters or more that put
-in a tag on 1,000 posts or fewer is looked up; at most 10 counts a save.
+in a tag on 1,000 posts or fewer is looked up; at most 5 searches and 10
+counts a save, one pick after another. The counts have the post you just
+saved in them, so the picked tag's is taken one lower.
 
 The Typo list page has a **Slip lookup trial** section: "N of 300 picks
 checked, in N saves with picks (N uploads, N edits).", the latest picks
-checked, **Copy log** (JSON, an entry a line; when the browser refuses the
-clipboard, the text is shown to copy by hand) and **Clear log** (asks
-"Clear the trial log? This cannot be undone." first, **Clear** or
-**Cancel**). The released 1.1.0 has neither the lookup nor the section.
+checked, **Copy log** (JSON, an entry a line: "Copied."; when the browser
+refuses the clipboard, "Could not copy: select the text below and copy
+it." and the text) and **Clear log** (asks "Clear the trial log? This
+cannot be undone." first, **Clear** or **Cancel**; then "Trial log
+cleared." or "Could not clear it."). Without the userscript manager's
+storage it says "Not kept: the userscript manager's storage cannot be
+reached." A pick still being looked up when you leave the page is noted
+as left. The released 1.1.0 has neither the lookup nor the section.
 
 ### Post lists: quick edit and the tag script
 
@@ -343,8 +349,8 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   Danbooru's pages and other scripts cannot read. They are never synced and
   never sent anywhere. The Typo list page shows how many there are, and
   **Forget typing habits** deletes them all.
-- A test build's slip lookup trial log (the picks it checked: typed text,
-  tags and counts) is kept in the same storage, never sent; it leaves the
+- A test build's slip lookup trial log (the picks it checked: post ids,
+  typed text, tags and counts) is kept in the same storage, never sent; it leaves the
   browser only when you press **Copy log**.
 - The permissions in the header are for sync and the typing habits:
   `GM_xmlhttpRequest` to reach GitHub (`github.com`, `api.github.com`,

@@ -2257,6 +2257,7 @@ describe('slip lookup trial', () => {
     assert.equal(mtf.SLIP_CONTEXT_MIN, 5);
     assert.equal(mtf.SLIP_WIDE_RATIO, 100);
     assert.equal(mtf.SLIP_COUNT_BUDGET, 10);
+    assert.equal(mtf.SLIP_SEARCH_MAX, 5);
     assert.equal(mtf.SLIP_TRIAL_RUNS, 300);
     assert.equal(mtf.SLIP_LOG_MAX, 500);
     assert.equal(mtf.SLIP_LOG_KEY, 'mtf:slip-log');
@@ -2393,12 +2394,17 @@ describe('slip lookup trial', () => {
       pick('truste', 'trusted_tag'),
       pick('usualx', 'usual_tag'),
       pick('watch', 'watched_tag'),
+      pick('watch', 'watched_tag'),
+      pick('~tiny_t', 'tiny_tag'),
+      pick('artist:tiny', 'tiny_tag'),
+      pick('re:tiny', 'tiny_tag'),
     ], tag => info.get(tag) ?? null, record, new Set(),
     new Set(['watched_tag']));
-    // The smallest tag first; the same pick once.
-    assert.deepEqual(picks.map(({typed}) => typed), ['tinyt', 'batsub']);
-    assert.deepEqual(skipped,
-        {short: 2, large: 2, trusted: 1, usual: 1, watched: 1});
+    // The smallest tag first; the same pick once, looked up or not.
+    assert.deepEqual(picks.map(({typed}) => typed),
+        ['tinyt', 're:tiny', 'batsub']);
+    assert.deepEqual(skipped, {short: 2, prefix: 2, large: 2, trusted: 1,
+      usual: 1, watched: 1});
     // Without a record, no habit to go by.
     assert.deepEqual(
         mtf.lookupPicks([pick('truste', 'trusted_tag')],
@@ -2426,6 +2432,9 @@ describe('slip lookup trial', () => {
     assert.equal(kept[0].at, 2);
     const text = mtf.slipLogText(log);
     assert.deepEqual(JSON.parse(text), log);
+    // `$&` in a name is no replacement pattern.
+    const odd = {...log, entries: [{...entry, chosen: 'x$&y$`z'}]};
+    assert.deepEqual(JSON.parse(mtf.slipLogText(odd)), odd);
     assert.equal(text.split('\n').length, 3);
     assert.equal(mtf.slipEntryText(entry), 'batsub → batsubyou (432): ' +
         'would ask: hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
@@ -2435,6 +2444,8 @@ describe('slip lookup trial', () => {
         'hatsuboshi_gakuen_school_uniform (by posts)');
     assert.equal(mtf.slipEntryText({...entry, verdict: 'none'}),
         'batsub → batsubyou (432): no tag one key off');
+    assert.equal(mtf.slipEntryText({...entry, verdict: 'left'}),
+        'batsub → batsubyou (432): the page was left first');
   });
 });
 
