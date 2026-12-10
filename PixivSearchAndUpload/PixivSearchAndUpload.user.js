@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.4.0
+// @version      1.5.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -1076,6 +1076,21 @@
     box-shadow: 0 0 0 1px ${EDGE};
     fill: #fff;
   }
+  @media (pointer: fine) {
+    .${UPLOAD_CLASS} {
+      width: 32px;
+      height: 32px;
+    }
+  }
+  @media (hover: hover) {
+    .${UPLOAD_CLASS}:hover > svg {
+      background: rgba(0, 0, 0, 0.95);
+    }
+  }
+  .${UPLOAD_CLASS}:focus-visible {
+    outline: 2px solid #8cc8ff;
+    outline-offset: -2px;
+  }
   .${UPLOAD_CLASS}[data-posted] > svg {
     box-shadow: 0 0 0 2px ${PALETTE.found};
   }
@@ -1574,24 +1589,32 @@
 	}
 	function onTap(element, act) {
 		let lastAt = -1e400;
-		element.addEventListener("click", (event) => {
+		const onClick = (event) => {
+			if (event.button > 1) return;
 			event.preventDefault();
 			event.stopPropagation();
 			if (!event.isTrusted) return;
 			const now = Date.now();
 			if (now - lastAt < 1500) return;
 			lastAt = now;
-			act();
+			act(event.button === 0 && !event.ctrlKey && !event.metaKey);
+		};
+		element.addEventListener("click", onClick);
+		element.addEventListener("auxclick", onClick);
+		element.addEventListener("mousedown", (event) => {
+			if (event.button === 1) event.preventDefault();
 		});
 	}
 	var Buttons = class {
 		prepare;
 		upload;
+		desktop;
 		buttons = new WeakMap();
 		targets = new WeakMap();
-		constructor(prepare, upload) {
+		constructor(prepare, upload, desktop = null) {
 			this.prepare = prepare;
 			this.upload = upload;
+			this.desktop = desktop;
 		}
 		show(tile, url, posted, state = null) {
 			const label = state === null ? posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru" : `Upload to Danbooru: ${state.label}`;
@@ -1642,10 +1665,28 @@
 				const target = this.targets.get(button);
 				if (target !== void 0) button.href = target.url;
 			});
-			onTap(button, () => {
+			onTap(button, (inFront) => {
 				const target = this.targets.get(button);
-				if (target !== void 0) this.upload(target.url, target.artworkId);
+				if (target !== void 0) this.upload(target.url, target.artworkId, inFront);
 			});
+			const { desktop } = this;
+			if (desktop !== null) {
+				button.tabIndex = 0;
+				button.addEventListener("keydown", (event) => {
+					const target = this.targets.get(button);
+					if (event.key !== "Enter" || !event.isTrusted || target === void 0) return;
+					event.preventDefault();
+					event.stopPropagation();
+					this.upload(target.url, target.artworkId, true);
+				});
+				button.addEventListener("contextmenu", () => {
+					const target = this.targets.get(button);
+					if (target !== void 0) {
+						button.href = target.url;
+						desktop.watch(target.artworkId);
+					}
+				});
+			}
 			return button;
 		}
 	};
@@ -1705,11 +1746,11 @@
 		}
 		create() {
 			const button = createLink(FIXED_CLASS);
-			onTap(button, () => {
+			onTap(button, (inFront) => {
 				if (this.shown === null) return;
 				const { artworkId, action } = this.shown;
 				if (action.kind === "retry") this.retry(artworkId);
-				else if (action.kind === "upload") this.upload(action.url, artworkId);
+				else if (action.kind === "upload") this.upload(action.url, artworkId, inFront);
 				else if (action.kind === "open") this.open(action.url);
 			});
 			return button;
@@ -2723,9 +2764,9 @@
 			date: tile.date
 		};
 	}
-	function open(url) {
+	function open(url, inFront = true) {
 		_GM_openInTab(url, {
-			active: true,
+			active: inFront,
 			setParent: true
 		});
 	}
@@ -2770,12 +2811,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.4.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.5.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.4.0";
-		console.info(`[PDSU] v1.4.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.5.0";
+		console.info(`[PDSU] v1.5.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2812,9 +2853,9 @@
 			}
 		}, storeOf(ACCOUNT_KEY), base);
 		let accountWanted = false;
-		const upload = (url, id) => {
+		const upload = (url, id, inFront) => {
 			rechecker.watch(id);
-			open(url);
+			open(url, inFront);
 		};
 		const painter = new Painter(prepare);
 		const hoverTip = new HoverTip(prepare);
@@ -2842,7 +2883,9 @@
 				hoverTip.leave();
 			}
 		});
-		const buttons = new Buttons(prepare, upload);
+		const buttons = new Buttons(prepare, upload, desktop ? { watch: (id) => {
+			rechecker.watch(id);
+		} } : null);
 		const fixed = new FixedButton(prepare, open, upload, (id) => {
 			lookup?.retry(id);
 		});

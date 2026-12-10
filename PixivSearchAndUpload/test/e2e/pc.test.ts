@@ -666,3 +666,97 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     await session.close();
   });
 });
+
+describe('the upload buttons on a desktop, with the desktop pages switched on', () => {
+  /** A following feed, and the address its first button uploads. */
+  async function feedWithButton(): Promise<{
+    session: Session;
+    upload: string;
+    id: string;
+  }> {
+    const layout = PC_LAYOUTS[0];
+    const id = layout?.ids[0] ?? '';
+    const session = await run(browser, layout?.body ?? '', {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+    });
+    const upload = new URL('uploads/new', 'https://danbooru.donmai.us/');
+    upload.searchParams.set('url', `https://www.pixiv.net/artworks/${id}`);
+    return {session, upload: upload.href, id};
+  }
+
+  /** What was opened, and whether in front. */
+  async function opened(page: Page): Promise<[string, boolean][]> {
+    return page.evaluate(() =>
+      window.pdsuTest.opened.map((url, i): [string, boolean] => [
+        url,
+        window.pdsuTest.openedInFront[i] ?? false,
+      ]),
+    );
+  }
+
+  it('are 32px for a mouse, and darken under it', async () => {
+    const {session} = await feedWithButton();
+    const button = session.page.locator('.pdsu-upload').first();
+    const box = await button.boundingBox();
+    expect([box?.width, box?.height]).toEqual([32, 32]);
+    // The disc inside the button is what darkens.
+    const disc = button.locator('svg');
+    const before = await disc.evaluate(
+      element => getComputedStyle(element).backgroundColor,
+    );
+    await button.hover();
+    const under = await disc.evaluate(
+      element => getComputedStyle(element).backgroundColor,
+    );
+    expect(under).not.toBe(before);
+    await session.close();
+  });
+
+  it('open the upload in front with a click, and behind with a middle click or Ctrl', async () => {
+    const {session, upload} = await feedWithButton();
+    const before = session.page.url();
+    const button = session.page.locator('.pdsu-upload').first();
+    await button.click();
+    await session.page.waitForTimeout(1600);
+    await button.click({button: 'middle'});
+    await session.page.waitForTimeout(1600);
+    await button.click({modifiers: ['Control']});
+    expect(await opened(session.page)).toEqual([
+      [upload, true],
+      [upload, false],
+      [upload, false],
+    ]);
+    expect(session.page.url()).toBe(before);
+    expect(session.page.context().pages()).toHaveLength(1);
+    await session.close();
+  });
+
+  it('watch the work when the browser menu opens the link', async () => {
+    const {session, upload, id} = await feedWithButton();
+    const button = session.page.locator('.pdsu-upload').first();
+    await button.click({button: 'right'});
+    expect(await button.getAttribute('href')).toBe(upload);
+    const watched = await session.page.evaluate(() => {
+      const raw = window.pdsuTest.store['watch'];
+      return typeof raw === 'string' ? raw : '';
+    });
+    expect(watched).toContain(`"${id}"`);
+    await session.close();
+  });
+
+  it('take the keyboard: Tab reaches them, Enter uploads', async () => {
+    const {session, upload} = await feedWithButton();
+    const button = session.page.locator('.pdsu-upload').first();
+    expect(await button.getAttribute('tabindex')).toBe('0');
+    await button.focus();
+    await session.page.keyboard.press('Enter');
+    expect(await opened(session.page)).toEqual([[upload, true]]);
+    const ring = await button.evaluate(
+      element => getComputedStyle(element).outlineStyle,
+    );
+    expect(ring).not.toBe('none');
+    await session.close();
+  });
+});

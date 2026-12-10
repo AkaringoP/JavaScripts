@@ -127,6 +127,8 @@ export interface PageState {
   mutations: number;
   /** Addresses passed to GM_openInTab. */
   readonly opened: string[];
+  /** For each of them, whether the tab was to open in front. */
+  readonly openedInFront: boolean[];
   /**
    * The menu's labels, in order. An entry registered again with the same
    * id is replaced in place, as Tampermonkey does.
@@ -218,6 +220,7 @@ function installStandIns({
   const state: PageState = {
     mutations: 0,
     opened: [],
+    openedInFront: [],
     menu: [],
     store:
       kept === null
@@ -270,8 +273,12 @@ function installStandIns({
       document.head.append(style);
       return style;
     },
-    GM_openInTab: (url: string): void => {
+    GM_openInTab: (
+      url: string,
+      options?: {readonly active?: boolean},
+    ): void => {
       state.opened.push(url);
+      state.openedInFront.push(options?.active ?? false);
     },
     GM_registerMenuCommand: (
       label: string,

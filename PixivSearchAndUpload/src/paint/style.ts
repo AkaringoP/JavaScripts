@@ -254,6 +254,21 @@ export const STYLE = `
     box-shadow: 0 0 0 1px ${EDGE};
     fill: #fff;
   }
+  @media (pointer: fine) {
+    .${UPLOAD_CLASS} {
+      width: 32px;
+      height: 32px;
+    }
+  }
+  @media (hover: hover) {
+    .${UPLOAD_CLASS}:hover > svg {
+      background: rgba(0, 0, 0, 0.95);
+    }
+  }
+  .${UPLOAD_CLASS}:focus-visible {
+    outline: 2px solid #8cc8ff;
+    outline-offset: -2px;
+  }
   .${UPLOAD_CLASS}[data-posted] > svg {
     box-shadow: 0 0 0 2px ${PALETTE.found};
   }

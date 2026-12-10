@@ -59,9 +59,9 @@ function subjectOf(tile: Tile): Subject {
   return {pageCount: tile.pageCount, page: tile.pageOfWork, date: tile.date};
 }
 
-/** Opens a page in a new tab, in front. */
-function open(url: string): void {
-  GM_openInTab(url, {active: true, setParent: true});
+/** Opens a page in a new tab, in front unless asked for behind. */
+function open(url: string, inFront = true): void {
+  GM_openInTab(url, {active: inFront, setParent: true});
 }
 
 /**
@@ -221,9 +221,9 @@ function main(): void {
   // sends nothing.
   let accountWanted = false;
   // An upload is watched, to be looked up again on the return to the tab.
-  const upload = (url: string, id: string): void => {
+  const upload = (url: string, id: string, inFront: boolean): void => {
     rechecker.watch(id);
-    open(url);
+    open(url, inFront);
   };
   const painter = new Painter(prepare);
   // On a desktop a list thumbnail shows its state in a line of words under
@@ -270,7 +270,19 @@ function main(): void {
       hoverTip.leave();
     },
   });
-  const buttons = new Buttons(prepare, upload);
+  // A desktop's buttons take the keyboard, and watch an upload opened from
+  // the browser's link menu.
+  const buttons = new Buttons(
+    prepare,
+    upload,
+    desktop
+      ? {
+          watch: id => {
+            rechecker.watch(id);
+          },
+        }
+      : null,
+  );
   const fixed = new FixedButton(prepare, open, upload, id => {
     lookup?.retry(id);
   });
