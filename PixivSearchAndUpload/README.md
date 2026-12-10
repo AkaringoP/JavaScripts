@@ -480,7 +480,7 @@ Not seen yet: muted or hidden works.
 | 1.2.0 | `9c929f7` | Desktop lists (behind `PC pages`): a line of words under each thumbnail, as Pixiv Image Searches and Stuff gave (`post #N`, `(N sources)`, `(no sources)`), instead of the strip; the page count of a desktop ranking, which lies beside the picture |
 | 1.3.0 | `c0c4ed9` | Desktop artwork page and viewer (behind `PC pages`): a line under each picture (the whole work while one picture of several pages is shown, each page once they are), the summary between the picture and the row of reactions, upload buttons that take each page's original, and a button with a ring on each page of the viewer |
 | 1.4.0 | `79389ce` | Desktop lines (behind `PC pages`): a click opens the post, or a search of the work's posts, or looks a failed work up again; middle click or Ctrl opens it behind. A hover shows a tip with the state, each post's page, rating and score, and links to IQDB and SauceNAO for the picture. The lookup asks for `rating` and `score` |
-| 1.5.0 | `HASH` | Desktop upload buttons: 32px for a mouse (`pointer: fine`), darker under it; a middle click or one with Ctrl or Command opens the upload behind; Tab reaches them and Enter uploads (behind `PC pages`); opening the link from the browser's menu watches the work. A phone's buttons are as they were |
+| 1.5.0 | `28c9ca1` | Desktop upload buttons: 32px for a mouse (`pointer: fine`), darker under it; a middle click or one with Ctrl or Command opens the upload behind; Tab reaches them and Enter uploads (behind `PC pages`); opening the link from the browser's menu watches the work. A phone's buttons are as they were |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
