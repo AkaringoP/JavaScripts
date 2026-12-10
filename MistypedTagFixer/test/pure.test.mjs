@@ -2430,6 +2430,12 @@ describe('slip lookup trial', () => {
     const kept = mtf.sanitizeSlipLog(many).entries;
     assert.equal(kept.length, mtf.SLIP_LOG_MAX);
     assert.equal(kept[0].at, 2);
+    // The pairs counted in the last 5 minutes.
+    const levels = [{context: 'c', chosen: 1, counts: {}}];
+    assert.deepEqual([...mtf.recentCounts({...log, entries: [
+      {...entry, at: 1000, levels},
+      {...entry, at: 1000 - 5 * 60 * 1000, chosen: 'old', levels},
+    ]}, 2000)], ['c batsubyou']);
     const text = mtf.slipLogText(log);
     assert.deepEqual(JSON.parse(text), log);
     // `$&` in a name is no replacement pattern.

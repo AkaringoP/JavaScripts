@@ -199,7 +199,9 @@ card comes from it**: what a card would have asked is noted, for deciding
 the rules before the cards come. Only a text of 5 letters or more that put
 in a tag on 1,000 posts or fewer is looked up; at most 5 searches and 10
 counts a save, one pick after another. The counts have the post you just
-saved in them, so the picked tag's is taken one lower.
+saved in them, so the picked tag's is taken one lower (not when the same
+pair was counted in the last 5 minutes: Danbooru may then answer from
+its cache, from before).
 
 The Typo list page has a **Slip lookup trial** section: "N of 300 picks
 checked, in N saves with picks (N uploads, N edits).", the latest picks

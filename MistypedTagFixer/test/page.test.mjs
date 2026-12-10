@@ -4509,7 +4509,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       'the posts', async () => {
     const tags = [...TRIAL_TAGS, ['batsubyox', 4, 2], ['batsubyoz', 4, 3],
       ['batsubyoa', 4, 1]];
-    const {page, close} = await openPost({
+    const {page, asked, nearby, close} = await openPost({
       ...withManager(),
       ...trialApi({}),
     }, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa'].map(
@@ -4526,8 +4526,25 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       ['batsubyoz', 'budget', '', false, 0, 0],
       ['batsubyou', 'budget', '', false, 0, 0],
     ]);
+    assert.equal(nearby.length, 2);
+    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 9);
     // A new tag of 1 post: what the post counts alone would ask.
     assert.deepEqual(log.entries[0].wide, [UNIFORM, 'natsuba002']);
+    await close();
+  });
+
+  test('at most 5 searches a save', async () => {
+    const chosen = ['batsuba', 'batsubb', 'batsubc', 'batsubd', 'batsube',
+      'batsubf'];
+    const {page, nearby, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, []),
+    }, chosen.map(tag => placed('batsub', tag)),
+    [...TRIAL_TAGS, ...chosen.map((tag, at) => [tag, 4, at + 1])], chosen);
+    const log = await slipLog(page, 6);
+    assert.deepEqual(log.entries.map(({verdict}) => verdict),
+        ['none', 'none', 'none', 'none', 'none', 'budget']);
+    assert.equal(nearby.length, 5);
     await close();
   });
 
@@ -4567,7 +4584,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await page.waitForSelector('.mtf-card');
     const log = await slipLog(page, 0);
     assert.deepEqual(log.skipped, {slip: 1});
-    assert.deepEqual(log.entries, []);
+    await page.waitForTimeout(300);
+    assert.deepEqual((await slipLog(page, 0)).entries, []);
     await close();
   });
 
@@ -4579,6 +4597,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const log = await slipLog(page, 0);
     assert.deepEqual(log, {v: 1, checked: 0, saves: {edit: 1},
       skipped: {short: 1, trusted: 1}, entries: []});
+    await page.waitForTimeout(300);
+    assert.equal((await slipLog(page, 0)).entries.length, 0);
     assert.deepEqual([...asked, ...nearby], []);
     await close();
   });

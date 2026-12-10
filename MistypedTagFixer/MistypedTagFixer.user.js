@@ -4099,17 +4099,19 @@
     const dict = loadDict(storageOf('localStorage'));
     const picks = openPicks(habits, dict);
     if (habits.length > 0) {
-      // The trial of a test build stops no card.
-      try {
-        runSlipTrial({
-          kind: pending.kind, postId: page.postId, tags, picks,
-          kept: habits.length - picks.length, record,
-          watched: new Set(findWatched(added, page.tags, dict)
-              .map(watch => watch.tag)),
-        });
-      } catch (error) {
-        console.warn('[MTF] slip trial failed:', error);
-      }
+      // The trial of a test build stops no card, nor comes before one.
+      setTimeout(() => {
+        try {
+          runSlipTrial({
+            kind: pending.kind, postId: page.postId, tags, picks,
+            kept: habits.length - picks.length, record,
+            watched: new Set(findWatched(added, page.tags, dict)
+                .map(watch => watch.tag)),
+          });
+        } catch (error) {
+          console.warn('[MTF] slip trial failed:', error);
+        }
+      }, 0);
     }
     const names =
         typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
@@ -4226,12 +4228,15 @@
    *     save to count: its kind (`upload`, `edit`) and the picks not
    *     looked up, by why.
    * @param {!Array<!SlipEntry>} entries
+   * @return {?SlipLog} The log as it was read before; null when it could
+   *     not be written.
    */
   function writeSlipLog(save, entries) {
     const log = readSlipLog();
     if (!log) {
-      return;
+      return null;
     }
+    const before = {...log, entries: log.entries};
     if (save) {
       log.saves[save.kind] = (log.saves[save.kind] ?? 0) + 1;
       for (const [reason, count] of Object.entries(save.skipped)) {
@@ -4242,9 +4247,29 @@
     log.entries = [...log.entries, ...entries].slice(-SLIP_LOG_MAX);
     try {
       GM_setValue(SLIP_LOG_KEY, log);
+      return before;
     } catch (error) {
       console.warn('[MTF] the slip trial was not saved:', error);
+      return null;
     }
+  }
+
+  /** @const {number} How long Danbooru keeps a count (PostQuery). */
+  const COUNT_CACHE_MS = 5 * 60 * 1000;
+
+  /**
+   * @param {!SlipLog} log
+   * @param {number} now
+   * @return {!Set<string>} The pairs of context and picked tag counted in
+   *     the last COUNT_CACHE_MS: Danbooru may answer them from its cache,
+   *     from before this post had them.
+   */
+  function recentCounts(log, now) {
+    return new Set(log.entries
+        .filter(entry => now - entry.at < COUNT_CACHE_MS &&
+            Array.isArray(entry.levels))
+        .flatMap(entry => entry.levels.map(
+            level => `${level.context} ${entry.chosen}`)));
   }
 
   /** @return {boolean} Whether the log was cleared. */
@@ -4507,15 +4532,18 @@
    * Looks up the picks of a save, one after another, as a card would,
    * and fills in their entries with what it would have asked: no card
    * comes (user decision S13). The counts are of posts with this post
-   * among them, so the picked tag's is taken one lower. A failed
-   * request ends the save's lookups.
+   * among them, so the picked tag's is taken one lower, unless the pair
+   * was counted in the last 5 minutes (Danbooru's cache may answer from
+   * before; `levels` keep the counts as given). A failed request ends
+   * the save's lookups.
    *
    * @param {!Map<string, {category: number, postCount: number}>} tags
    * @param {!Array<!Pick>} picks
    * @param {!Array<!SlipEntry>} entries Theirs, in the same order.
+   * @param {!Set<string>=} cached recentCounts'.
    * @return {!Promise}
    */
-  async function lookUpSlips(tags, picks, entries) {
+  async function lookUpSlips(tags, picks, entries, cached = new Set()) {
     const onPost = new Set(tags.keys());
     let budget = SLIP_COUNT_BUDGET;
     let searches = 0;
@@ -4573,8 +4601,9 @@
         const counts = Object.fromEntries(
             others.map((count, at) => [names[at + 1], count]));
         entry.levels.push({context, chosen, counts});
+        const own = cached.has(`${context} ${pick.chosen}`) ? 0 : 1;
         const {decided, asks} = judgeContext(
-            chosen === null ? null : Math.max(0, chosen - 1), counts);
+            chosen === null ? null : Math.max(0, chosen - own), counts);
         if (decided) {
           entry.via = context;
           entry.asks = asks;
@@ -4622,8 +4651,9 @@
     if (save.kept > 0) {
       skipped.kept = save.kept;
     }
-    writeSlipLog({kind, skipped}, []);
-    if (picks.length === 0) {
+    const before = writeSlipLog({kind, skipped}, []);
+    // No lookups that could not be noted.
+    if (!before || picks.length === 0) {
       return;
     }
     const entries = picks.map(pick => slipEntry(pick, save));
@@ -4636,8 +4666,15 @@
       }
     };
     window.addEventListener('pagehide', write);
-    lookUpSlips(tags, picks, entries)
-        .catch(error => console.warn('[MTF] slip trial failed:', error))
+    lookUpSlips(tags, picks, entries, recentCounts(before, Date.now()))
+        .catch(error => {
+          console.warn('[MTF] slip trial failed:', error);
+          for (const entry of entries) {
+            if (entry.verdict === 'left') {
+              entry.verdict = 'failed';
+            }
+          }
+        })
         .finally(write);
   }
 
@@ -9573,6 +9610,7 @@
       judgeContext,
       lookupCandidates,
       lookupPicks,
+      recentCounts,
       sanitizeSlipLog,
       slipEntryText,
       slipLogText,
