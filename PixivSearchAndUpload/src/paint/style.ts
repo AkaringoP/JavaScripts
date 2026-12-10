@@ -4,6 +4,8 @@ import {BAND_OPACITY, PALETTE} from './palette';
 export const BAR_CLASS = 'pdsu-bar';
 /** The class of a bar over a picture: a strip along its bottom edge. */
 export const STRIP_CLASS = 'pdsu-strip';
+/** The class of a thumbnail's line of words on a desktop. */
+export const LINE_CLASS = 'pdsu-line';
 /** The class of an artwork page's summary bar, which is not over a picture. */
 export const SUMMARY_CLASS = 'pdsu-summary';
 /** The class of a segment of a bar. */
@@ -97,6 +99,47 @@ export const STYLE = `
   }
   .${BAR_CLASS}.${SUMMARY_CLASS} {
     margin: 0 12px 8px;
+  }
+  .${LINE_CLASS} {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    z-index: 5;
+    display: block;
+    box-sizing: border-box;
+    height: 14px;
+    margin: 0;
+    padding: 0 4px;
+    overflow: hidden;
+    background: ${BAND};
+    font: bold 11px/14px sans-serif;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .${LINE_CLASS}[data-after] {
+    position: relative;
+    top: 0;
+  }
+  .${LINE_CLASS}[data-rechecking] {
+    opacity: 0.7;
+  }
+  .${LINE_CLASS}[data-state="found"],
+  .${LINE_CLASS}[data-state="partial"] {
+    color: ${PALETTE.found};
+  }
+  .${LINE_CLASS}[data-state="revised"] {
+    color: ${PALETTE.revised};
+  }
+  .${LINE_CLASS}[data-state="missing"] {
+    color: ${PALETTE.missing};
+  }
+  .${LINE_CLASS}[data-state="failed"] {
+    color: ${PALETTE.failed};
+  }
+  .${LINE_CLASS}[data-state="checking"] {
+    color: ${PALETTE.checking};
   }
   .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
     position: relative;

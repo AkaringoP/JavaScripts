@@ -15,6 +15,7 @@ import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
 import type {FetchResult} from './lookup/response';
 import {Painter} from './paint/bar';
+import {Lines} from './paint/line';
 import {Buttons, FixedButton} from './paint/button';
 import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
@@ -224,6 +225,9 @@ function main(): void {
     open(url);
   };
   const painter = new Painter(prepare);
+  // On a desktop a list thumbnail shows its state in a line of words under
+  // the picture, where Pixiv Image Searches and Stuff put its own (PD4).
+  const lines = new Lines(prepare);
   const buttons = new Buttons(prepare, upload);
   const fixed = new FixedButton(prepare, open, upload, id => {
     lookup?.retry(id);
@@ -255,7 +259,9 @@ function main(): void {
     }
     // The main picture has no bar: the summary shows its state. Nor has a
     // page of the vertical viewer: its button's ring does.
-    if (tile.kind === 'thumbnail' || tile.kind === 'page') {
+    if (desktop && tile.kind === 'thumbnail') {
+      lines.show(tile, whole, entry?.posts.length ?? 0);
+    } else if (tile.kind === 'thumbnail' || tile.kind === 'page') {
       painter.show(tile, whole);
     }
     if (tile.kind === 'thumbnail' && !settings.listButtons) {
@@ -324,6 +330,7 @@ function main(): void {
     lost: tile => {
       painted.delete(tile);
       painter.hide(tile);
+      lines.hide(tile);
       buttons.hide(tile);
       if (tile.kind === 'zoomed') {
         fixed.hide();
@@ -333,7 +340,8 @@ function main(): void {
       // Puts back what the page took away; otherwise touches nothing. The
       // round button follows the viewer's controls, wherever they are now.
       for (const tile of painted) {
-        const intact = painter.intact(tile) && buttons.intact(tile);
+        const intact =
+          painter.intact(tile) && lines.intact(tile) && buttons.intact(tile);
         if (!intact || tile.kind === 'zoomed') {
           paint(tile);
         }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.1.0
+// @version      1.2.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -754,13 +754,21 @@
 		return Math.abs(a.left - b.left) <= 1 && Math.abs(a.top - b.top) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 	}
 	var OWN_ATTRIBUTE = "data-pdsu-own";
-	function readPageInfo(cell) {
+	function textsIn(element) {
 		const texts = [];
-		const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+		const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
 		for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
 			const text = node.textContent?.trim() ?? "";
 			if (text !== "") texts.push(text);
 		}
+		return texts;
+	}
+	function isBadge(text) {
+		return /^\/?\s*\d+(\s*\/\s*\d+)?$/.test(text);
+	}
+	function readPageInfo(cell) {
+		const inside = textsIn(cell);
+		const texts = inside.some(isBadge) ? inside : Array.from(cell.parentElement?.children ?? []).filter((sibling) => sibling !== cell && sibling instanceof HTMLElement && sibling.querySelector("a") === null).flatMap((sibling) => sibling instanceof HTMLElement ? textsIn(sibling) : []);
 		for (const [i, text] of texts.entries()) {
 			const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ""}` : text;
 			const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
@@ -868,6 +876,7 @@
 	var BAND_OPACITY = .75;
 	var BAR_CLASS = "pdsu-bar";
 	var STRIP_CLASS = "pdsu-strip";
+	var LINE_CLASS = "pdsu-line";
 	var SUMMARY_CLASS = "pdsu-summary";
 	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var UPLOAD_CLASS = "pdsu-upload";
@@ -910,6 +919,47 @@
   }
   .${BAR_CLASS}.${SUMMARY_CLASS} {
     margin: 0 12px 8px;
+  }
+  .${LINE_CLASS} {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    z-index: 5;
+    display: block;
+    box-sizing: border-box;
+    height: 14px;
+    margin: 0;
+    padding: 0 4px;
+    overflow: hidden;
+    background: ${BAND};
+    font: bold 11px/14px sans-serif;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .${LINE_CLASS}[data-after] {
+    position: relative;
+    top: 0;
+  }
+  .${LINE_CLASS}[data-rechecking] {
+    opacity: 0.7;
+  }
+  .${LINE_CLASS}[data-state="found"],
+  .${LINE_CLASS}[data-state="partial"] {
+    color: ${PALETTE.found};
+  }
+  .${LINE_CLASS}[data-state="revised"] {
+    color: ${PALETTE.revised};
+  }
+  .${LINE_CLASS}[data-state="missing"] {
+    color: ${PALETTE.missing};
+  }
+  .${LINE_CLASS}[data-state="failed"] {
+    color: ${PALETTE.failed};
+  }
+  .${LINE_CLASS}[data-state="checking"] {
+    color: ${PALETTE.checking};
   }
   .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
     position: relative;
@@ -1166,7 +1216,7 @@
     display: none !important;
   }
 `;
-	function keyOf(judgement, segments) {
+	function keyOf$1(judgement, segments) {
 		return [
 			judgement.verdict,
 			judgement.label,
@@ -1198,7 +1248,7 @@
 			this.prepare = prepare;
 		}
 		show(tile, judgement, segments = [judgement]) {
-			const key = keyOf(judgement, segments);
+			const key = keyOf$1(judgement, segments);
 			const placed = this.intact(tile) ? this.bars.get(tile.cell) : void 0;
 			if (placed?.key === key) return;
 			this.prepare();
@@ -1231,6 +1281,80 @@
 		hide(tile) {
 			this.bars.get(tile.cell)?.bar.remove();
 			this.bars.delete(tile.cell);
+		}
+	};
+	var QUALIFIER = {
+		partial: "some pages",
+		revised: "older version"
+	};
+	function lineOf(judgement, postCount) {
+		switch (judgement.verdict) {
+			case "checking": return "Searching...";
+			case "missing": return "(no sources)";
+			case "failed": return "(error)";
+			case "found":
+			case "partial":
+			case "revised": {
+				const posts = postCount === 1 && judgement.postId !== null ? `post #${String(judgement.postId)}` : `(${String(postCount)} source${postCount === 1 ? "" : "s"})`;
+				const qualifier = QUALIFIER[judgement.verdict];
+				return qualifier === void 0 ? posts : `${posts} · ${qualifier}`;
+			}
+		}
+	}
+	function keyOf(judgement, text) {
+		return [
+			judgement.verdict,
+			judgement.label,
+			judgement.rechecking,
+			text
+		].join("|");
+	}
+	function clips(cell) {
+		const { overflowX, overflowY } = getComputedStyle(cell);
+		return overflowX !== "visible" || overflowY !== "visible";
+	}
+	var Lines = class {
+		prepare;
+		lines = new WeakMap();
+		constructor(prepare) {
+			this.prepare = prepare;
+		}
+		show(tile, judgement, postCount) {
+			const text = lineOf(judgement, postCount);
+			const key = keyOf(judgement, text);
+			const placed = this.intact(tile) ? this.lines.get(tile.cell) : void 0;
+			if (placed?.key === key) return;
+			this.prepare();
+			const after = placed?.after ?? clips(tile.cell);
+			const line = placed?.line ?? document.createElement("span");
+			if (placed === void 0) {
+				line.setAttribute(OWN_ATTRIBUTE, "");
+				line.className = LINE_CLASS;
+				line.toggleAttribute("data-after", after);
+			}
+			line.dataset["state"] = judgement.verdict;
+			line.toggleAttribute("data-rechecking", judgement.rechecking);
+			line.textContent = text;
+			line.title = judgement.label;
+			if (placed === void 0) {
+				this.hide(tile);
+				if (after) tile.cell.after(line);
+				else tile.cell.append(line);
+			}
+			this.lines.set(tile.cell, {
+				line,
+				after,
+				key
+			});
+		}
+		intact(tile) {
+			const placed = this.lines.get(tile.cell);
+			if (placed === void 0) return true;
+			return placed.after ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line : placed.line.parentNode === tile.cell;
+		}
+		hide(tile) {
+			this.lines.get(tile.cell)?.line.remove();
+			this.lines.delete(tile.cell);
 		}
 	};
 	var SVG_NS = "http://www.w3.org/2000/svg";
@@ -2320,12 +2444,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.1.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.2.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.1.0";
-		console.info(`[PDSU] v1.1.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.2.0";
+		console.info(`[PDSU] v1.2.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2367,6 +2491,7 @@
 			open(url);
 		};
 		const painter = new Painter(prepare);
+		const lines = new Lines(prepare);
 		const buttons = new Buttons(prepare, upload);
 		const fixed = new FixedButton(prepare, open, upload, (id) => {
 			lookup?.retry(id);
@@ -2384,7 +2509,8 @@
 				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole, tile.picture, tile.pageOfWork), whole, document.querySelector(ZOOM_CONTROLS));
 				return;
 			}
-			if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
+			if (desktop && tile.kind === "thumbnail") lines.show(tile, whole, entry?.posts.length ?? 0);
+			else if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};
@@ -2425,11 +2551,12 @@
 			lost: (tile) => {
 				painted.delete(tile);
 				painter.hide(tile);
+				lines.hide(tile);
 				buttons.hide(tile);
 				if (tile.kind === "zoomed") fixed.hide();
 			},
 			scanned: () => {
-				for (const tile of painted) if (!(painter.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
+				for (const tile of painted) if (!(painter.intact(tile) && lines.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
 			},
 			moved: () => {
 				lookup.wake();

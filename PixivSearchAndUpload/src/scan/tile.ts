@@ -60,6 +60,24 @@ export interface PageInfo {
   readonly pageOfWork: number | null;
 }
 
+/** The texts in an element, in order. */
+function textsIn(element: HTMLElement): string[] {
+  const texts: string[] = [];
+  const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent?.trim() ?? '';
+    if (text !== '') {
+      texts.push(text);
+    }
+  }
+  return texts;
+}
+
+/** Whether a text is part of a page badge: a number, or "/3". */
+function isBadge(text: string): boolean {
+  return /^\/?\s*\d+(\s*\/\s*\d+)?$/.test(text);
+}
+
 /**
  * Reads the page badges in a cell: a counter ("2" "/3" or "1/4") makes the
  * thumbnail one page of a work, a number alone is the work's page count.
@@ -67,14 +85,22 @@ export interface PageInfo {
  * passed over. A ranking's rank is outside the cell.
  */
 export function readPageInfo(cell: HTMLElement): PageInfo {
-  const texts: string[] = [];
-  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const text = node.textContent?.trim() ?? '';
-    if (text !== '') {
-      texts.push(text);
-    }
-  }
+  const inside = textsIn(cell);
+  // A desktop ranking keeps the badge beside the picture, in an element
+  // next to the cell. One that holds a link is something else: a title, a
+  // name.
+  const texts = inside.some(isBadge)
+    ? inside
+    : Array.from(cell.parentElement?.children ?? [])
+        .filter(
+          sibling =>
+            sibling !== cell &&
+            sibling instanceof HTMLElement &&
+            sibling.querySelector('a') === null,
+        )
+        .flatMap(sibling =>
+          sibling instanceof HTMLElement ? textsIn(sibling) : [],
+        );
   for (const [i, text] of texts.entries()) {
     const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ''}` : text;
     const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
