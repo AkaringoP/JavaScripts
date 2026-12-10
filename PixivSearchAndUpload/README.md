@@ -476,7 +476,7 @@ Not seen yet: muted or hidden works.
 | 1.0.2 | `13086ec` | From the phone: the pages after "See all" keep their buttons and strips when Upload To Danbooru puts its own button in their links |
 | 1.1.0 | `8fe2cca` | The desktop pages begin: a `PC pages` switch in the menu on a desktop, off by default. Switched on, the script runs there as on a phone; the desktop markup is not handled yet |
 | 1.2.0 | `9c929f7` | Desktop lists (behind `PC pages`): a line of words under each thumbnail, as Pixiv Image Searches and Stuff gave (`post #N`, `(N sources)`, `(no sources)`), instead of the strip; the page count of a desktop ranking, which lies beside the picture |
-| 1.3.0 | `HASH` | Desktop artwork page and viewer (behind `PC pages`): a line under each picture (the whole work while one picture of several pages is shown, each page once they are), the summary between the picture and the row of reactions, upload buttons that take each page's original, and a button with a ring on each page of the viewer |
+| 1.3.0 | `c0c4ed9` | Desktop artwork page and viewer (behind `PC pages`): a line under each picture (the whole work while one picture of several pages is shown, each page once they are), the summary between the picture and the row of reactions, upload buttons that take each page's original, and a button with a ring on each page of the viewer |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
