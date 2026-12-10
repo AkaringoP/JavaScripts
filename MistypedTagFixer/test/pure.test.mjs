@@ -1823,6 +1823,163 @@ describe('autocomplete picks', () => {
   });
 });
 
+describe('typing habits', () => {
+  const DAY = 20000;
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+  const habits = entries => ({prunedDay: DAY, entries});
+
+  test('the constants are those decided', () => {
+    assert.equal(mtf.MAX_HABITS, 5000);
+    assert.equal(mtf.HABIT_EVICT_MIN, 10);
+    assert.equal(mtf.HABIT_KEEP_MS, 90 * 24 * 60 * 60 * 1000);
+    assert.equal(mtf.HABITS_KEY, 'mtf:habits');
+    assert.equal(mtf.dayOf(90 * 24 * 60 * 60 * 1000 + 5), 90);
+  });
+
+  test('isHabitText: typed text of 3 or more, no pattern', () => {
+    for (const typed of ['hat', 'hatsub', 'long_h', 'k-on', 'a_(b']) {
+      assert.equal(mtf.isHabitText(typed), true, typed);
+    }
+    for (const typed of ['ha', '', 'kog*', '/lh', 'Hats', '한글', 5]) {
+      assert.equal(mtf.isHabitText(typed), false, String(typed));
+    }
+  });
+
+  test('countHabits counts a pair once more, with today and its place',
+      () => {
+        const record = habits({'hatsub x': [2, DAY - 5, 1]});
+        mtf.countHabits(record, [
+          pick('hatsub', 'x', 3),
+          pick('hatsub', 'hatsuboshi_gakuen_school_uniform'),
+          pick('ha', 'hat'),
+          pick('kog*', 'tatara_kogasa'),
+          pick('kog', 'Not A Tag'),
+        ], DAY);
+        assert.deepEqual(record.entries, {
+          'hatsub x': [3, DAY, 3],
+          'hatsub hatsuboshi_gakuen_school_uniform': [1, DAY, 1],
+        });
+        // The entry counted last goes to the end.
+        mtf.countHabits(record, [pick('hatsub', 'x')], DAY);
+        assert.deepEqual(Object.keys(record.entries), [
+          'hatsub hatsuboshi_gakuen_school_uniform', 'hatsub x',
+        ]);
+        assert.deepEqual(record.entries['hatsub x'], [4, DAY, 1]);
+      });
+
+  test('a pair counts in the same save as often as it is in it', () => {
+    const record = habits({});
+    mtf.countHabits(record, [pick('kog', 'kogal'), pick('kog', 'kogal')],
+        DAY);
+    assert.deepEqual(record.entries, {'kog kogal': [2, DAY, 1]});
+  });
+
+  test('pruneHabits forgets what was unused for 90 days, once a day',
+      () => {
+        const entries = () => ({
+          'old tag_a': [50, DAY - 91, 1],
+          'edge tag_b': [1, DAY - 90, 1],
+          'new tag_c': [1, DAY, 1],
+        });
+        const record = {prunedDay: DAY - 1, entries: entries()};
+        mtf.pruneHabits(record, DAY);
+        assert.deepEqual(Object.keys(record.entries),
+            ['edge tag_b', 'new tag_c']);
+        assert.equal(record.prunedDay, DAY);
+        // Pruned today already: nothing more until tomorrow.
+        const again = {prunedDay: DAY, entries: entries()};
+        mtf.pruneHabits(again, DAY);
+        assert.equal(Object.keys(again.entries).length, 3);
+      });
+
+  test('pruneHabits: over the cap, few uses go first, oldest first', () => {
+    const record = habits({
+      'aaa many_old': [10, DAY - 80, 1],
+      'bbb few_new': [9, DAY, 1],
+      'ccc few_old': [1, DAY - 3, 1],
+      'ddd many_new': [40, DAY, 1],
+      'eee few_mid': [3, DAY - 1, 1],
+    });
+    mtf.pruneHabits(record, DAY, 3);
+    assert.deepEqual(Object.keys(record.entries),
+        ['aaa many_old', 'bbb few_new', 'ddd many_new']);
+    // With no entry of few uses left, the oldest of the rest.
+    mtf.pruneHabits(record, DAY, 1);
+    assert.deepEqual(Object.keys(record.entries), ['ddd many_new']);
+  });
+
+  test('pruneHabits: among the same day, the one counted first goes', () => {
+    const record = habits({
+      'aaa x': [1, DAY, 1], 'bbb x': [1, DAY, 1], 'ccc x': [1, DAY, 1],
+    });
+    mtf.pruneHabits(record, DAY, 2);
+    assert.deepEqual(Object.keys(record.entries), ['bbb x', 'ccc x']);
+  });
+
+  test('pruneHabits keeps a full record at its cap', () => {
+    const entries = {};
+    for (let index = 0; index < mtf.MAX_HABITS + 10; index++) {
+      entries[`typed${index} tag_${index}`] =
+          [index % 20 + 1, DAY - (index % 50), 1];
+    }
+    const record = habits({...entries});
+    mtf.pruneHabits(record, DAY);
+    assert.equal(Object.keys(record.entries).length, mtf.MAX_HABITS);
+    // The ten gone had fewer than 10 uses.
+    const gone = Object.keys(entries).filter(
+        key => !Object.hasOwn(record.entries, key));
+    assert.equal(gone.length, 10);
+    assert.ok(gone.every(key => entries[key][0] < 10));
+  });
+
+  test('sanitizeHabits keeps only entries of the right shape', () => {
+    const raw = {
+      v: 1,
+      prunedDay: DAY - 2,
+      entries: {
+        'hatsub hatsuboshi_gakuen_school_uniform': [3, DAY - 1, 2],
+        'future tag_a': [1, DAY + 400, 1],
+        'big tag_b': [1e9, DAY, 1],
+        'ha hat': [1, DAY, 1],
+        'kog* tag_c': [1, DAY, 1],
+        'Bad Key': [1, DAY, 1],
+        'zero tag_d': [0, DAY, 1],
+        'place tag_e': [1, DAY, 4],
+        'float tag_f': [1.5, DAY, 1],
+        'neg tag_g': [1, -1, 1],
+        'obj tag_h': {count: 1},
+      },
+    };
+    assert.deepEqual(mtf.sanitizeHabits(raw, DAY), {
+      prunedDay: DAY - 2,
+      entries: {
+        'hatsub hatsuboshi_gakuen_school_uniform': [3, DAY - 1, 2],
+        'future tag_a': [1, DAY, 1],
+        'big tag_b': [1000000, DAY, 1],
+        'place tag_e': [1, DAY, 4],
+      },
+    });
+    for (const bad of [null, 'x', [], {v: 2, entries: {}}, {entries: {}}]) {
+      assert.deepEqual(
+          mtf.sanitizeHabits(bad, DAY), mtf.emptyHabits(), String(bad));
+    }
+    // A pruning day ahead is pulled back.
+    assert.equal(
+        mtf.sanitizeHabits({v: 1, prunedDay: DAY + 9, entries: {}}, DAY)
+            .prunedDay,
+        DAY);
+  });
+
+  test('storedHabits round-trips through sanitizeHabits', () => {
+    const record = habits({'hatsub x': [3, DAY, 2]});
+    assert.deepEqual(
+        mtf.sanitizeHabits(
+            JSON.parse(JSON.stringify(mtf.storedHabits(record))), DAY),
+        record);
+  });
+});
+
 describe('sync merge', () => {
   /** @return {!Object} The dictionary as plain data. */
   const plain = dict => JSON.parse(JSON.stringify(dict));

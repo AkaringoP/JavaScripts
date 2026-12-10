@@ -179,6 +179,33 @@
    */
   const MAX_BLIND_PICKS = 20;
 
+  /** @const {string} The typing habits (the manager's storage). */
+  const HABITS_KEY = 'mtf:habits';
+
+  /** @const {number} A day, the unit of a habit's last use. */
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * @const {number} Most typing habits kept. When there are more, the
+   * entries used fewer than HABIT_EVICT_MIN times go first.
+   */
+  const MAX_HABITS = 5000;
+
+  /**
+   * @const {number} Uses from which a habit is kept ahead of the others
+   * when the record is full.
+   */
+  const HABIT_EVICT_MIN = 10;
+
+  /** @const {number} A habit unused this long is forgotten. */
+  const HABIT_KEEP_MS = 90 * DAY_MS;
+
+  /** @const {number} Shortest typed text a habit is kept for. */
+  const HABIT_TYPED_MIN = 3;
+
+  /** @const {number} A habit's count stops here. */
+  const HABIT_COUNT_MAX = 1000000;
+
   /** @const {number} Most other tags of the menu a pick keeps. */
   const MAX_PICK_OTHERS = 10;
 
@@ -2244,6 +2271,204 @@
       uses === 1 ? 'used once' : `used ${uses} times`;
   }
 
+  // --- HABITS ---
+
+  // The typing habits: how often a typed text put in a tag by Tab or a
+  // tap of one of the menu's first items, and when last. Kept in the
+  // manager's storage, apart from the lists: other scripts on the page
+  // cannot read it, it is not synced, and it is never sent anywhere.
+
+  /**
+   * One habit: `[count, lastDay, position]`, by pickKey(typed, chosen).
+   * `lastDay` counts days from 1970 (DAY_MS); `position` is the place
+   * in the menu the tag was last taken from.
+   *
+   * @typedef {{
+   *   prunedDay: number,
+   *   entries: !Object<string, !Array<number>>,
+   * }}
+   */
+  let Habits;
+
+  /**
+   * @param {number} now
+   * @return {number} The day of a time, as a habit counts days.
+   */
+  function dayOf(now) {
+    return Math.floor(now / DAY_MS);
+  }
+
+  /** @return {!Habits} A record with nothing in it. */
+  function emptyHabits() {
+    return {prunedDay: 0, entries: {}};
+  }
+
+  /**
+   * @param {string} typed
+   * @return {boolean} Whether a habit is kept for the text: one typed
+   *     for a tag, at least HABIT_TYPED_MIN long, no pattern (`*`) and
+   *     no abbreviation (`/`).
+   */
+  function isHabitText(typed) {
+    return isTypedText(typed) && typed.length >= HABIT_TYPED_MIN &&
+        !typed.includes('*') && !typed.startsWith('/');
+  }
+
+  /**
+   * Rebuilds the record from untrusted data. A day after `today` is
+   * pulled back to it.
+   *
+   * @param {*} raw
+   * @param {number} today
+   * @return {!Habits}
+   */
+  function sanitizeHabits(raw, today) {
+    const habits = emptyHabits();
+    if (!isRecord(raw) || raw.v !== 1) {
+      return habits;
+    }
+    const day = value => Math.min(value, today);
+    if (Number.isSafeInteger(raw.prunedDay) && raw.prunedDay >= 0) {
+      habits.prunedDay = day(raw.prunedDay);
+    }
+    const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
+    const stored = isRecord(raw.entries) ?
+      Object.entries(raw.entries).slice(0, 4 * MAX_HABITS) : [];
+    for (const [key, entry] of stored) {
+      const pair = readPickKey(key);
+      if (!pair || !isHabitText(pair.typed) || !Array.isArray(entry)) {
+        continue;
+      }
+      const [count, lastDay, position] = entry;
+      if (Number.isInteger(count) && count >= 1 &&
+          Number.isSafeInteger(lastDay) && lastDay >= 0 &&
+          Number.isInteger(position) && position >= 1 && position <= last) {
+        habits.entries[key] =
+            [Math.min(count, HABIT_COUNT_MAX), day(lastDay), position];
+      }
+    }
+    return habits;
+  }
+
+  /**
+   * Counts picks as used once more today.
+   *
+   * @param {!Habits} habits Changed in place.
+   * @param {!Array<!Pick>} picks
+   * @param {number} today
+   * @return {!Habits}
+   */
+  function countHabits(habits, picks, today) {
+    for (const {typed, chosen, position} of picks) {
+      if (!isHabitText(typed) || !isTagName(chosen)) {
+        continue;
+      }
+      const key = pickKey(typed, chosen);
+      const count = Object.hasOwn(habits.entries, key) ?
+        habits.entries[key][0] : 0;
+      // Last used counts last: the entry moves to the end.
+      delete habits.entries[key];
+      habits.entries[key] =
+          [Math.min(count + 1, HABIT_COUNT_MAX), today, position];
+    }
+    return habits;
+  }
+
+  /**
+   * Forgets habits: once a day those unused for HABIT_KEEP_MS; then,
+   * over `max`, those used fewer than HABIT_EVICT_MIN times, unused
+   * longest first, and only when none of those is left the others,
+   * unused longest first.
+   *
+   * @param {!Habits} habits Changed in place.
+   * @param {number} today
+   * @param {number=} max
+   * @return {!Habits}
+   */
+  function pruneHabits(habits, today, max = MAX_HABITS) {
+    const {entries} = habits;
+    if (habits.prunedDay < today) {
+      const keepDays = HABIT_KEEP_MS / DAY_MS;
+      for (const [key, [, lastDay]] of Object.entries(entries)) {
+        if (today - lastDay > keepDays) {
+          delete entries[key];
+        }
+      }
+      habits.prunedDay = today;
+    }
+    const keys = Object.keys(entries);
+    if (keys.length > max) {
+      // Few uses before many, then the oldest last use; the order of
+      // the entries (the latest counted last) breaks a tie.
+      const rank = key => entries[key][0] < HABIT_EVICT_MIN ? 0 : 1;
+      const order = keys.map((key, index) => [key, index]).sort(
+          ([a, i], [b, j]) => rank(a) - rank(b) ||
+              entries[a][1] - entries[b][1] || i - j);
+      for (const [key] of order.slice(0, keys.length - max)) {
+        delete entries[key];
+      }
+    }
+    return habits;
+  }
+
+  /**
+   * @param {!Habits} habits
+   * @return {!Object} What is stored.
+   */
+  function storedHabits(habits) {
+    return {v: 1, prunedDay: habits.prunedDay, entries: habits.entries};
+  }
+
+  /**
+   * @param {number=} now
+   * @return {?Habits} The record, or null where the manager's storage
+   *     cannot be reached.
+   */
+  function readHabits(now = Date.now()) {
+    try {
+      return sanitizeHabits(GM_getValue(HABITS_KEY, null), dayOf(now));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * Counts picks in the record, read again just before: one write.
+   *
+   * @param {!Array<!Pick>} picks
+   * @param {number=} now
+   */
+  function recordHabits(picks, now = Date.now()) {
+    const counted = picks.filter(pick => isHabitText(pick.typed));
+    if (counted.length === 0) {
+      return;
+    }
+    const habits = readHabits(now);
+    if (!habits) {
+      return;
+    }
+    const today = dayOf(now);
+    pruneHabits(countHabits(habits, counted, today), today);
+    try {
+      GM_setValue(HABITS_KEY, storedHabits(habits));
+    } catch (error) {
+      console.warn('[MTF] typing habits not saved:', error);
+    }
+  }
+
+  /**
+   * Forgets every habit.
+   * @return {boolean} Whether the record is gone.
+   */
+  function forgetHabits() {
+    try {
+      GM_deleteValue(HABITS_KEY);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   // --- SUBMIT ---
 
   /**
@@ -3443,18 +3668,21 @@
       tagCategories.set(name, category);
     }
     const infoOf = tag => tags.get(tag) ?? null;
-    const picks = openPicks(pending.picks, loadDict(storageOf('localStorage')))
-        .filter(pick => added.includes(pick.chosen));
+    const habits = pending.picks.filter(pick => added.includes(pick.chosen));
+    const picks = openPicks(habits, loadDict(storageOf('localStorage')));
     const names = typedToCheck(picks);
     if (names.length === 0) {
-      askAbout(page.postId, added, page.tags, infoOf, picks);
+      askAbout(page.postId, added, page.tags, infoOf, picks, new Set(),
+          habits);
       return;
     }
-    // A failed lookup leaves the menu's own tags to ask about.
+    // A failed lookup leaves the menu's own tags to ask about, and
+    // counts no habit.
     requestJson(largeTagsPath(names)).then(({status, data}) => {
       askAbout(
           page.postId, added, page.tags, infoOf, picks,
-          largeTagsIn(status === 200 ? data : [], names));
+          largeTagsIn(status === 200 ? data : [], names),
+          status === 200 ? habits : []);
     }).catch(error => console.warn('[MTF] detection failed:', error));
   }
 
@@ -3816,12 +4044,20 @@
   }
 
   /**
+   * @const {!Set<string>} The tag script's picks (pickKey) counted as
+   * habits on this page, or given to a card to count: once, however
+   * many posts the script goes on.
+   */
+  const scriptHabits = new Set();
+
+  /**
    * @param {!Array<string>} names
+   * @param {function()=} onFail Called when Danbooru gave no answer.
    * @return {!Promise<!Map<string, {category: number, postCount: number}>>}
    *     The category and post count of those of the tags Danbooru
    *     answered for, MAX_CATEGORY_NAMES at a time.
    */
-  async function lookUpTags(names) {
+  async function lookUpTags(names, onFail = () => {}) {
     const info = new Map();
     for (let at = 0; at < names.length; at += MAX_CATEGORY_NAMES) {
       const params = new URLSearchParams({
@@ -3832,6 +4068,7 @@
       });
       const {status, data} = await requestJson(`/tags.json?${params}`);
       if (status !== 200 || !Array.isArray(data)) {
+        onFail();
         continue;
       }
       noteCategories(data);
@@ -3875,12 +4112,18 @@
     const dict = loadDict(storageOf('localStorage'));
     const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
         dict));
+    // A failed lookup counts no habit of the batch.
+    let failed = false;
     const [info, largeTags] = await Promise.all([
       lookUpTags([...new Set(fresh.flatMap(edit => edit.added))]
-          .filter(tag => !settledTags.has(tag))),
+          .filter(tag => !settledTags.has(tag)), () => {
+        failed = true;
+      }),
       typed.length === 0 ? new Set() :
-        requestJson(largeTagsPath(typed)).then(({status, data}) =>
-          largeTagsIn(status === 200 ? data : [], typed)),
+        requestJson(largeTagsPath(typed)).then(({status, data}) => {
+          failed ||= status !== 200;
+          return largeTagsIn(status === 200 ? data : [], typed);
+        }),
     ]);
     const spread = new Map();
     for (const tag of fresh.flatMap(edit => edit.added)) {
@@ -3926,9 +4169,12 @@
         add(suspect.tag, 2, target => makeTypoCard(suspect, target));
       }
     }
+    const habits = failed ? [] : batchHabits(fresh);
     const ordered = [...groups].sort((a, b) => a[1].kind - b[1].kind);
+    const picksOf = countUnasked(habits, new Set(groups.keys()));
     for (const [tag, group] of ordered) {
       // Another batch may have asked about it while Danbooru answered.
+      // Its picks are not counted.
       const asked = group.posts.filter(
           postId => addToQuestion(tag, postId, group.script));
       if (asked.length > 0) {
@@ -3939,14 +4185,40 @@
         make: () => null,
         card: null,
       };
+      const make = withHabits(
+          () => group.make(question.target), picksOf(tag));
       question.make = () => {
-        question.card = group.make(question.target);
+        question.card = make();
         return question.card;
       };
       listQuestions.set(tag, question);
       waiting.push(question.make);
     }
     showWaiting();
+  }
+
+  /**
+   * @param {!Array<{added: !Array<string>, picks: !Array<!Pick>,
+   *     script: boolean}>} edits A batch of a post list's edits.
+   * @return {!Array<!Pick>} The picks to count as habits: those whose
+   *     tags the edits added, a tag script's once on the page, a quick
+   *     edit's with its edit.
+   */
+  function batchHabits(edits) {
+    const habits = [];
+    for (const {added, picks, script} of edits) {
+      for (const pick of picks) {
+        const key = pickKey(pick.typed, pick.chosen);
+        if (!added.includes(pick.chosen) || script && scriptHabits.has(key)) {
+          continue;
+        }
+        if (script) {
+          scriptHabits.add(key);
+        }
+        habits.push(pick);
+      }
+    }
+    return habits;
   }
 
   /**
@@ -4218,6 +4490,45 @@
   const waiting = [];
 
   /**
+   * @const {!Map<!HTMLElement, !Array<!Pick>>} The picks a card counts
+   * as habits when it is closed at its first step (closeCard).
+   */
+  const cardHabits = new Map();
+
+  /** @const {!WeakSet<!HTMLElement>} The cards a fix was started on. */
+  const correctedCards = new WeakSet();
+
+  /**
+   * @param {function(): !HTMLElement} make A card's maker.
+   * @param {!Array<!Pick>} picks The picks of the card's tag.
+   * @return {function(): !HTMLElement} The maker, with the card counting
+   *     the picks once it is answered without a fix.
+   */
+  function withHabits(make, picks) {
+    return () => {
+      const card = make();
+      if (picks.length > 0) {
+        cardHabits.set(card, picks);
+      }
+      return card;
+    };
+  }
+
+  /**
+   * Counts as habits the picks of the tags no card asks about, and
+   * gives each card its tag's picks.
+   *
+   * @param {!Array<!Pick>} picks Those whose tags the edit added.
+   * @param {!Set<string>} asked The tags a card asks about.
+   * @return {function(string): !Array<!Pick>} A tag's picks, for its
+   *     card.
+   */
+  function countUnasked(picks, asked) {
+    recordHabits(picks.filter(pick => !asked.has(pick.chosen)));
+    return tag => picks.filter(pick => pick.chosen === tag);
+  }
+
+  /**
    * Asks about the tags a submit added: a card for each watched tag,
    * then one for each tag the autocomplete may have put in by mistake,
    * then one for each tag that may be a typo. The one way in for
@@ -4231,14 +4542,18 @@
    * @param {!Array<!Pick>=} picks The submit's autocomplete picks.
    * @param {!Set<string>=} largeTags Their typed texts that are large
    *     tags.
+   * @param {!Array<!Pick>=} habits The picks to count as habits: those
+   *     whose tags were added. Those of a tag a card asks about count
+   *     when the card is answered without a fix.
    */
-  function askAbout(
-      postId, added, postTags, infoOf, picks = [], largeTags = new Set()) {
+  function askAbout(postId, added, postTags, infoOf, picks = [],
+      largeTags = new Set(), habits = []) {
     const dict = loadDict(storageOf('localStorage'));
     const target = () => makeTarget([postId]);
+    const makers = [];
     const watched = findWatched(added, postTags, dict);
     for (const watch of watched) {
-      waiting.push(() => makeWatchCard(watch, target()));
+      makers.push([watch.tag, () => makeWatchCard(watch, target())]);
     }
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
@@ -4246,12 +4561,17 @@
     const questions = findPicked(added, postTags, picks, dict, largeTags)
         .filter(question => !asked.has(question.tag));
     for (const question of questions) {
-      waiting.push(() => makePickCard(question, target()));
+      makers.push([question.tag, () => makePickCard(question, target())]);
       asked.add(question.tag);
     }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
-      waiting.push(() => makeTypoCard(suspect, target()));
+      makers.push([suspect.tag, () => makeTypoCard(suspect, target())]);
+      asked.add(suspect.tag);
+    }
+    const picksOf = countUnasked(habits, asked);
+    for (const [tag, make] of makers) {
+      waiting.push(withHabits(make, picksOf(tag)));
     }
     showWaiting();
   }
@@ -4513,6 +4833,13 @@
    * @param {!HTMLElement} card
    */
   function closeCard(card) {
+    const habits = cardHabits.get(card);
+    if (habits) {
+      cardHabits.delete(card);
+      if (card.dataset.step === 'ask' && !correctedCards.has(card)) {
+        recordHabits(habits);
+      }
+    }
     const hadFocus = card.contains(document.activeElement);
     detachAutocomplete(card);
     card.remove();
@@ -5248,6 +5575,7 @@
    * @param {string} right The tag to put on.
    */
   async function runFix(frame, target, wrong, right) {
+    correctedCards.add(frame.card);
     frame.setBusy(true);
     if (!target.onList) {
       const postId = target.posts[0];
@@ -6524,10 +6852,13 @@
                 'is noted. Further down, a tag was read before the tap.',
           }),
         ]);
+    const habits = makeHabitsSetting();
+    section.append(...habits.parts);
     const draw = () => {
       const settings = readSettings(storage());
       shown.value = String(settings.questionsShown);
       positions.value = String(settings.pickPositions);
+      habits.draw();
     };
     const saveOnChange = (select, name) => {
       select.addEventListener('change', () => {
@@ -6545,6 +6876,70 @@
     saveOnChange(positions, 'pickPositions');
     draw();
     return {section, draw};
+  }
+
+  /**
+   * @param {number} count
+   * @return {string} How many typing habits there are, in words.
+   */
+  function habitsText(count) {
+    return count === 0 ? 'none yet' :
+      count === 1 ? '1 kept' : `${count.toLocaleString('en-US')} kept`;
+  }
+
+  /**
+   * @return {{parts: !Array<!HTMLElement>, draw: function()}} The
+   *     typing habits in the Settings section: how many there are, and
+   *     Forget, asked again before anything is forgotten. `draw` shows
+   *     the record as stored.
+   */
+  function makeHabitsSetting() {
+    const count = makeElement('span', {'id': 'mtf-habit-count'});
+    const actions = makeElement('span', {'class': 'mtf-setting'});
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const row = makeElement('div', {'class': 'mtf-setting'}, [
+      makeElement('span', {'text': 'Typing habits:'}),
+      count,
+      actions,
+    ]);
+    const about = makeElement('div', {
+      'class': 'mtf-muted',
+      'text': 'What you typed and the tag Tab or a tap put in, with how ' +
+          'often: kept in this browser\'s userscript manager to check ' +
+          'later picks. Never synced or sent anywhere.',
+    });
+    const draw = () => {
+      const habits = readHabits();
+      const total = habits ? Object.keys(habits.entries).length : 0;
+      count.textContent = habits ? habitsText(total) :
+        'not kept: the userscript manager\'s storage cannot be reached';
+      const forget = makeButton('Forget typing habits', () => {
+        note.textContent = '';
+        confirm();
+      });
+      forget.disabled = total === 0;
+      actions.replaceChildren(...habits ? [forget] : []);
+    };
+    const confirm = () => {
+      const yes = makeElement('button', {'type': 'button',
+        'class': 'button-danger button-sm', 'text': 'Forget'});
+      yes.addEventListener('click', event => {
+        // Only a real press: nothing a page script clicks.
+        if (!event.isTrusted) return;
+        note.textContent = forgetHabits() ?
+          'Typing habits forgotten.' : 'Could not forget them.';
+        draw();
+      });
+      const no = makeButton('Cancel', draw);
+      actions.replaceChildren(
+          makeElement('span', {
+            'text': 'Forget all typing habits? This cannot be undone.',
+          }),
+          yes, no);
+      no.focus();
+    };
+    draw();
+    return {parts: [row, note, about], draw};
   }
 
   /**
@@ -7942,8 +8337,12 @@
       GitHubError,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
+      HABITS_KEY,
+      HABIT_EVICT_MIN,
+      HABIT_KEEP_MS,
       MAX_BLIND_PICKS,
       MAX_ENTRIES,
+      MAX_HABITS,
       MAX_PICKS,
       MAX_REMOVED,
       MAX_SYNC_CHARS,
@@ -7978,6 +8377,13 @@
       createSyncGist,
       claimSync,
       clampTimes,
+      countHabits,
+      dayOf,
+      emptyHabits,
+      isHabitText,
+      pruneHabits,
+      sanitizeHabits,
+      storedHabits,
       connectSync,
       deleteGist,
       editDistance,

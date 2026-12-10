@@ -156,6 +156,18 @@ it is noted too (**Menu items picked by place** in the settings: the first
 1, 2, 3 or 5 items, 3 at first). For now only the first item's pick above
 is asked about.
 
+**Typing habits.** Every such pick whose tag is on the post after the save
+is counted: what you typed, the tag it put in, how often and when last.
+The record will tell a slip of the finger from the tag you always take; for
+now it is only kept. A pick counts when no card asks about its tag, or when
+the card is closed with **Dismiss**, **Don't ask again** or **×**; not when
+you fix the tag from the card, and not when a lookup for it failed. A tag
+script's pick counts once, however many posts it goes on. Texts shorter
+than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
+The record keeps 5,000 pairs: when it is full, those used fewer than 10
+times go first, the one unused longest first. A pair unused for 90 days is
+forgotten. See [Privacy and storage](#privacy-and-storage).
+
 ### Post lists: quick edit and the tag script
 
 On `/posts`, quick edit and the tag script change posts without loading a
@@ -193,7 +205,7 @@ section.
 | **Watch pairs** | tag → the tag you may have meant | **Add** here |
 | **Ignored tags** | tags never asked about | a typo card's **Don't ask again** |
 | **Kept picks** | typed text → the tag it is meant to put in | a pick card's **Don't ask again** |
-| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5) | |
+| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5); Typing habits: how many are kept, and **Forget typing habits** (asks "Forget all typing habits? This cannot be undone." first) | |
 | **Sync** | sync through GitHub | |
 
 The lists are folded at first. **Filter by tag** searches all four; the
@@ -283,11 +295,17 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   post page asks nothing.
 - With sync on, the lists go to one secret Gist in your own GitHub account
   and nowhere else (see above).
-- The permissions in the header are for sync: `GM_xmlhttpRequest` to reach
-  GitHub (`github.com`, `api.github.com`, `gist.githubusercontent.com`),
-  and `GM_getValue` / `GM_setValue` / `GM_deleteValue` to keep the GitHub
-  token in the userscript manager's storage. Your manager may ask about
-  them when the script is installed or updated.
+- The typing habits (pairs of typed text and tag, with a count and the day
+  last used; no posts) are kept in the userscript manager's storage, which
+  Danbooru's pages and other scripts cannot read. They are never synced and
+  never sent anywhere. The Typo list page shows how many there are, and
+  **Forget typing habits** deletes them all.
+- The permissions in the header are for sync and the typing habits:
+  `GM_xmlhttpRequest` to reach GitHub (`github.com`, `api.github.com`,
+  `gist.githubusercontent.com`), and `GM_getValue` / `GM_setValue` /
+  `GM_deleteValue` to keep the GitHub token and the typing habits in the
+  userscript manager's storage. Your manager may ask about them when the
+  script is installed or updated.
 - There is no way to share lists with other people, on purpose: everyone
   tends their own, and a pair from someone else would change your tags
   without asking.
