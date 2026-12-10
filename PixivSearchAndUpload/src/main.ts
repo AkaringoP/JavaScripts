@@ -259,8 +259,20 @@ function main(): void {
     }
     // The main picture has no bar: the summary shows its state. Nor has a
     // page of the vertical viewer: its button's ring does.
-    if (desktop && tile.kind === 'thumbnail') {
-      lines.show(tile, whole, entry?.posts.length ?? 0);
+    if (
+      desktop &&
+      (tile.kind === 'thumbnail' ||
+        tile.kind === 'main' ||
+        tile.kind === 'page')
+    ) {
+      // The posts the line counts: the page's, for a page.
+      const posts = (entry?.posts ?? []).filter(
+        post => tile.pageOfWork === null || post.page === tile.pageOfWork,
+      );
+      // A picture of the artwork page fills its box to the bottom, which
+      // cuts off what goes past it: the line follows it, as Pixiv Image
+      // Searches and Stuff's did.
+      lines.show(tile, whole, posts.length, tile.kind !== 'thumbnail');
     } else if (tile.kind === 'thumbnail' || tile.kind === 'page') {
       painter.show(tile, whole);
     }

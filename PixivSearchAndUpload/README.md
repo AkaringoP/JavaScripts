@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.2.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.3.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -358,7 +358,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 | `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
 | `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
-| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail |
+| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
 | `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
@@ -476,6 +476,7 @@ Not seen yet: muted or hidden works.
 | 1.0.2 | `13086ec` | From the phone: the pages after "See all" keep their buttons and strips when Upload To Danbooru puts its own button in their links |
 | 1.1.0 | `8fe2cca` | The desktop pages begin: a `PC pages` switch in the menu on a desktop, off by default. Switched on, the script runs there as on a phone; the desktop markup is not handled yet |
 | 1.2.0 | `9c929f7` | Desktop lists (behind `PC pages`): a line of words under each thumbnail, as Pixiv Image Searches and Stuff gave (`post #N`, `(N sources)`, `(no sources)`), instead of the strip; the page count of a desktop ranking, which lies beside the picture |
+| 1.3.0 | `HASH` | Desktop artwork page and viewer (behind `PC pages`): a line under each picture (the whole work while one picture of several pages is shown, each page once they are), the summary between the picture and the row of reactions, upload buttons that take each page's original, and a button with a ring on each page of the viewer |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.2.0
+// @version      1.3.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -766,9 +766,9 @@
 	function isBadge(text) {
 		return /^\/?\s*\d+(\s*\/\s*\d+)?$/.test(text);
 	}
-	function readPageInfo(cell) {
+	function readPageInfo(cell, besides = true) {
 		const inside = textsIn(cell);
-		const texts = inside.some(isBadge) ? inside : Array.from(cell.parentElement?.children ?? []).filter((sibling) => sibling !== cell && sibling instanceof HTMLElement && sibling.querySelector("a") === null).flatMap((sibling) => sibling instanceof HTMLElement ? textsIn(sibling) : []);
+		const texts = inside.some(isBadge) || !besides ? inside : Array.from(cell.parentElement?.children ?? []).filter((sibling) => sibling !== cell && sibling instanceof HTMLElement && sibling.querySelector("a") === null).flatMap((sibling) => sibling instanceof HTMLElement ? textsIn(sibling) : []);
 		for (const [i, text] of texts.entries()) {
 			const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ""}` : text;
 			const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
@@ -1319,18 +1319,18 @@
 		constructor(prepare) {
 			this.prepare = prepare;
 		}
-		show(tile, judgement, postCount) {
+		show(tile, judgement, postCount, after = false) {
 			const text = lineOf(judgement, postCount);
 			const key = keyOf(judgement, text);
 			const placed = this.intact(tile) ? this.lines.get(tile.cell) : void 0;
 			if (placed?.key === key) return;
 			this.prepare();
-			const after = placed?.after ?? clips(tile.cell);
+			const placedAfter = placed?.after ?? (after || clips(tile.cell));
 			const line = placed?.line ?? document.createElement("span");
 			if (placed === void 0) {
 				line.setAttribute(OWN_ATTRIBUTE, "");
 				line.className = LINE_CLASS;
-				line.toggleAttribute("data-after", after);
+				line.toggleAttribute("data-after", placedAfter);
 			}
 			line.dataset["state"] = judgement.verdict;
 			line.toggleAttribute("data-rechecking", judgement.rechecking);
@@ -1338,12 +1338,12 @@
 			line.title = judgement.label;
 			if (placed === void 0) {
 				this.hide(tile);
-				if (after) tile.cell.after(line);
+				if (placedAfter) tile.cell.after(line);
 				else tile.cell.append(line);
 			}
 			this.lines.set(tile.cell, {
 				line,
-				after,
+				after: placedAfter,
 				key
 			});
 		}
@@ -1926,6 +1926,120 @@
 			signature
 		};
 	}
+	var PC_PICTURE_LINKS = "main figure a[href*=\"/img-original/\"]:not([data-page])";
+	var PC_UGOIRA = "main figure canvas";
+	var PC_BOOKMARK = "main .gtm-main-bookmark";
+	var PC_VIEWED = "a[data-page][href*=\"/img-original/\"]";
+	function pictureOf(link, artworkId) {
+		for (const img of link.querySelectorAll("img")) {
+			const named = parsePixivImage(img.getAttribute("src") ?? "");
+			if (named?.artworkId === artworkId && named.page !== null) return {
+				img,
+				named
+			};
+		}
+		return null;
+	}
+	function figureOf(element) {
+		return element.closest("main figure");
+	}
+	function pcPictureSignature(link, currentArtworkId, pictures) {
+		return [
+			currentArtworkId,
+			pictures,
+			link.getAttribute("href") ?? "",
+			...Array.from(link.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "")
+		].join("|");
+	}
+	function readPcPicture(link, currentArtworkId, signature, pictures) {
+		const found = pictureOf(link, currentArtworkId);
+		const original = parsePixivImage(link.getAttribute("href") ?? "");
+		const figure = figureOf(link);
+		if (found === null || figure === null || original?.artworkId !== currentArtworkId) return null;
+		const { pageCount } = readPageInfo(figure, false);
+		const whole = pageCount > 1 && pictures <= 1;
+		return {
+			kind: whole || pageCount <= 1 ? "main" : "page",
+			key: link,
+			artworkId: currentArtworkId,
+			cell: link,
+			picture: whole ? null : link.href,
+			date: found.named.date,
+			pageCount,
+			pageOfWork: whole || pageCount <= 1 ? null : found.named.page,
+			signature
+		};
+	}
+	function pcUgoiraSignature(canvas, currentArtworkId) {
+		return [currentArtworkId, canvas.closest("[data-ga4-entity-id]")?.getAttribute("data-ga4-entity-id")].join("|");
+	}
+	function readPcUgoira(canvas, currentArtworkId, signature) {
+		const root = canvas.closest("[data-ga4-entity-id]")?.getAttribute("data-ga4-entity-id");
+		const cell = canvas.parentElement;
+		if (cell === null || root !== void 0 && root !== null && root !== `illust/${currentArtworkId}`) return null;
+		return {
+			kind: "main",
+			key: canvas,
+			artworkId: currentArtworkId,
+			cell,
+			picture: null,
+			date: null,
+			pageCount: 1,
+			pageOfWork: null,
+			signature
+		};
+	}
+	function viewOf(bookmark) {
+		for (let cell = bookmark.parentElement; cell?.parentElement !== null && cell !== null; cell = cell.parentElement) {
+			const figure = cell.parentElement.querySelector(":scope > figure");
+			if (figure !== null) return {
+				figure,
+				cell
+			};
+		}
+		return null;
+	}
+	function pcSummarySignature(bookmark, currentArtworkId) {
+		const view = viewOf(bookmark);
+		return [currentArtworkId, ...Array.from(view?.figure.querySelectorAll("img, canvas") ?? [], (picture) => picture.getAttribute("src") ?? picture.tagName)].join("|");
+	}
+	function readPcSummary(bookmark, currentArtworkId, signature) {
+		const view = viewOf(bookmark);
+		if (view === null) return null;
+		const { figure, cell } = view;
+		const named = Array.from(figure.querySelectorAll(PC_PICTURE_LINKS)).map((link) => pictureOf(link, currentArtworkId)).find((found) => found !== null);
+		const ugoira = figure.querySelector("canvas") !== null;
+		if (named === void 0 && !ugoira) return null;
+		return {
+			kind: "summary",
+			key: bookmark,
+			artworkId: currentArtworkId,
+			cell,
+			picture: null,
+			date: named?.named.date ?? null,
+			pageCount: ugoira ? 1 : readPageInfo(figure, false).pageCount,
+			pageOfWork: null,
+			signature
+		};
+	}
+	function pcViewedSignature(link, currentArtworkId) {
+		return [currentArtworkId, link.getAttribute("href") ?? ""].join("|");
+	}
+	function readPcViewed(link, currentArtworkId, signature, pageCount) {
+		const named = parsePixivImage(link.getAttribute("href") ?? "");
+		if (named?.artworkId !== currentArtworkId || named.page === null) return null;
+		return {
+			kind: "viewed",
+			key: link,
+			artworkId: currentArtworkId,
+			cell: link,
+			picture: link.href,
+			date: named.date,
+			pageCount: pageCount ?? named.page + 1,
+			pageOfWork: named.page,
+			signature
+		};
+	}
 	var VIEW = ".illust-details-view";
 	var SUMMARY_ROW = `${VIEW} .work-interactions`;
 	var MAIN_PICTURE = "img.work-thumb";
@@ -2118,7 +2232,25 @@
 				const signature = mainSignature(main, current);
 				this.consider(main, signature, () => readMain(main, current, signature));
 			}
-			const summary = row === null ? void 0 : this.tiles.get(row);
+			const bookmark = current === null ? null : document.querySelector(PC_BOOKMARK);
+			if (bookmark !== null && current !== null) {
+				const signature = pcSummarySignature(bookmark, current);
+				this.consider(bookmark, signature, () => readPcSummary(bookmark, current, signature));
+			}
+			if (current !== null) {
+				const links = Array.from(document.querySelectorAll(PC_PICTURE_LINKS));
+				for (const link of links) {
+					const signature = pcPictureSignature(link, current, links.length);
+					this.consider(link, signature, () => readPcPicture(link, current, signature, links.length));
+				}
+			}
+			const canvas = current === null ? null : document.querySelector(PC_UGOIRA);
+			if (canvas !== null && current !== null) {
+				const signature = pcUgoiraSignature(canvas, current);
+				this.consider(canvas, signature, () => readPcUgoira(canvas, current, signature));
+			}
+			const summaryKey = row ?? bookmark;
+			const summary = summaryKey === null ? void 0 : this.tiles.get(summaryKey);
 			if (summary !== void 0) this.pages = {
 				artworkId: summary.artworkId,
 				count: summary.pageCount
@@ -2133,12 +2265,21 @@
 				const signature = viewedSignature(box, current);
 				this.consider(box, signature, () => readViewed(box, current, signature));
 			}
+			if (current !== null) {
+				const pages = this.pages?.artworkId === current ? this.pages.count : null;
+				for (const link of document.querySelectorAll(PC_VIEWED)) {
+					const signature = pcViewedSignature(link, current);
+					this.consider(link, signature, () => readPcViewed(link, current, signature, pages));
+				}
+			}
 			const single = new Set([
 				row,
 				main,
-				zoomed
+				zoomed,
+				bookmark,
+				canvas
 			]);
-			for (const [key, tile] of this.tiles) if (tile.kind === "summary" || tile.kind === "main" || tile.kind === "zoomed" ? !single.has(key) : !key.isConnected) this.forget(tile);
+			for (const [key, tile] of this.tiles) if ((tile.kind === "summary" || tile.kind === "main" || tile.kind === "zoomed") && !(key instanceof HTMLAnchorElement) ? !single.has(key) : !key.isConnected) this.forget(tile);
 			this.handOn(false);
 			this.host.scanned();
 		}
@@ -2444,12 +2585,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.2.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.3.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.2.0";
-		console.info(`[PDSU] v1.2.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.3.0";
+		console.info(`[PDSU] v1.3.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2509,8 +2650,10 @@
 				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole, tile.picture, tile.pageOfWork), whole, document.querySelector(ZOOM_CONTROLS));
 				return;
 			}
-			if (desktop && tile.kind === "thumbnail") lines.show(tile, whole, entry?.posts.length ?? 0);
-			else if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
+			if (desktop && (tile.kind === "thumbnail" || tile.kind === "main" || tile.kind === "page")) {
+				const posts = (entry?.posts ?? []).filter((post) => tile.pageOfWork === null || post.page === tile.pageOfWork);
+				lines.show(tile, whole, posts.length, tile.kind !== "thumbnail");
+			} else if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};

@@ -82,25 +82,27 @@ function isBadge(text: string): boolean {
  * Reads the page badges in a cell: a counter ("2" "/3" or "1/4") makes the
  * thumbnail one page of a work, a number alone is the work's page count.
  * The badge for one page is left out by pixiv. Other texts ("R-18") are
- * passed over. A ranking's rank is outside the cell.
+ * passed over. A ranking's rank is outside the cell. Unless `besides` is
+ * false, a cell without a badge is read beside it (see below).
  */
-export function readPageInfo(cell: HTMLElement): PageInfo {
+export function readPageInfo(cell: HTMLElement, besides = true): PageInfo {
   const inside = textsIn(cell);
   // A desktop ranking keeps the badge beside the picture, in an element
   // next to the cell. One that holds a link is something else: a title, a
   // name.
-  const texts = inside.some(isBadge)
-    ? inside
-    : Array.from(cell.parentElement?.children ?? [])
-        .filter(
-          sibling =>
-            sibling !== cell &&
-            sibling instanceof HTMLElement &&
-            sibling.querySelector('a') === null,
-        )
-        .flatMap(sibling =>
-          sibling instanceof HTMLElement ? textsIn(sibling) : [],
-        );
+  const texts =
+    inside.some(isBadge) || !besides
+      ? inside
+      : Array.from(cell.parentElement?.children ?? [])
+          .filter(
+            sibling =>
+              sibling !== cell &&
+              sibling instanceof HTMLElement &&
+              sibling.querySelector('a') === null,
+          )
+          .flatMap(sibling =>
+            sibling instanceof HTMLElement ? textsIn(sibling) : [],
+          );
   for (const [i, text] of texts.entries()) {
     const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ''}` : text;
     const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);

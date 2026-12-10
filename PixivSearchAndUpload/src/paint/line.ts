@@ -80,8 +80,17 @@ export class Lines {
     this.prepare = prepare;
   }
 
-  /** Shows a judgement on a tile's line. */
-  show(tile: Tile, judgement: Judgement, postCount: number): void {
+  /**
+   * Shows a judgement on a tile's line. With `after`, the line goes after
+   * the cell rather than inside it, whatever the cell: under a picture
+   * whose box ends where the picture does and cuts off what goes past it.
+   */
+  show(
+    tile: Tile,
+    judgement: Judgement,
+    postCount: number,
+    after = false,
+  ): void {
     const text = lineOf(judgement, postCount);
     const key = keyOf(judgement, text);
     const placed = this.intact(tile) ? this.lines.get(tile.cell) : undefined;
@@ -89,12 +98,12 @@ export class Lines {
       return;
     }
     this.prepare();
-    const after = placed?.after ?? clips(tile.cell);
+    const placedAfter = placed?.after ?? (after || clips(tile.cell));
     const line = placed?.line ?? document.createElement('span');
     if (placed === undefined) {
       line.setAttribute(OWN_ATTRIBUTE, '');
       line.className = LINE_CLASS;
-      line.toggleAttribute('data-after', after);
+      line.toggleAttribute('data-after', placedAfter);
     }
     line.dataset['state'] = judgement.verdict;
     line.toggleAttribute('data-rechecking', judgement.rechecking);
@@ -103,13 +112,13 @@ export class Lines {
     if (placed === undefined) {
       // A line the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
-      if (after) {
+      if (placedAfter) {
         tile.cell.after(line);
       } else {
         tile.cell.append(line);
       }
     }
-    this.lines.set(tile.cell, {line, after, key});
+    this.lines.set(tile.cell, {line, after: placedAfter, key});
   }
 
   /**

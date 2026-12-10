@@ -12,6 +12,20 @@ import {
   zoomedSignature,
 } from './viewer';
 import {
+  PC_BOOKMARK,
+  PC_PICTURE_LINKS,
+  PC_UGOIRA,
+  PC_VIEWED,
+  pcPictureSignature,
+  pcSummarySignature,
+  pcUgoiraSignature,
+  pcViewedSignature,
+  readPcPicture,
+  readPcSummary,
+  readPcUgoira,
+  readPcViewed,
+} from './pc-work';
+import {
   MAIN_IN_VIEW,
   SUMMARY_ROW,
   mainSignature,
@@ -277,9 +291,42 @@ export class Scanner {
       const signature = mainSignature(main, current);
       this.consider(main, signature, () => readMain(main, current, signature));
     }
+    // The desktop's artwork page: its summary, its pictures or ugoira, and
+    // the pages of its viewer. None of them is on a phone's pages.
+    const bookmark =
+      current === null
+        ? null
+        : document.querySelector<HTMLElement>(PC_BOOKMARK);
+    if (bookmark !== null && current !== null) {
+      const signature = pcSummarySignature(bookmark, current);
+      this.consider(bookmark, signature, () =>
+        readPcSummary(bookmark, current, signature),
+      );
+    }
+    if (current !== null) {
+      const links = Array.from(
+        document.querySelectorAll<HTMLAnchorElement>(PC_PICTURE_LINKS),
+      );
+      for (const link of links) {
+        const signature = pcPictureSignature(link, current, links.length);
+        this.consider(link, signature, () =>
+          readPcPicture(link, current, signature, links.length),
+        );
+      }
+    }
+    const canvas =
+      current === null ? null : document.querySelector<HTMLElement>(PC_UGOIRA);
+    if (canvas !== null && current !== null) {
+      const signature = pcUgoiraSignature(canvas, current);
+      this.consider(canvas, signature, () =>
+        readPcUgoira(canvas, current, signature),
+      );
+    }
     // The zoom viewer does not say how many pages its work has: the
     // artwork page did, before the viewer took its place.
-    const summary = row === null ? undefined : this.tiles.get(row);
+    const summaryKey = row ?? bookmark;
+    const summary =
+      summaryKey === null ? undefined : this.tiles.get(summaryKey);
     if (summary !== undefined) {
       this.pages = {artworkId: summary.artworkId, count: summary.pageCount};
     }
@@ -300,12 +347,30 @@ export class Scanner {
         );
       }
     }
-    const single = new Set<Element | null>([row, main, zoomed]);
+    if (current !== null) {
+      const pages = this.pages?.artworkId === current ? this.pages.count : null;
+      for (const link of document.querySelectorAll<HTMLAnchorElement>(
+        PC_VIEWED,
+      )) {
+        const signature = pcViewedSignature(link, current);
+        this.consider(link, signature, () =>
+          readPcViewed(link, current, signature, pages),
+        );
+      }
+    }
+    const single = new Set<Element | null>([
+      row,
+      main,
+      zoomed,
+      bookmark,
+      canvas,
+    ]);
     for (const [key, tile] of this.tiles) {
       const gone =
-        tile.kind === 'summary' ||
-        tile.kind === 'main' ||
-        tile.kind === 'zoomed'
+        (tile.kind === 'summary' ||
+          tile.kind === 'main' ||
+          tile.kind === 'zoomed') &&
+        !(key instanceof HTMLAnchorElement)
           ? !single.has(key)
           : !key.isConnected;
       if (gone) {

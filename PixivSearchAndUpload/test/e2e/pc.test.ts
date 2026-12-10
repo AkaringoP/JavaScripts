@@ -1,9 +1,9 @@
-import type {Browser} from 'playwright-core';
+import type {Browser, Page} from 'playwright-core';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
 import {pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
-import {dateOf, excerpt} from './fixtures';
+import {dateOf, excerpt, renderNode, withArtworkId} from './fixtures';
 import {CHROME_PC, launch} from './harness';
 import type {Session, StubReply} from './harness';
 import {
@@ -287,5 +287,205 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       expect(after.some((top, i) => top !== before[i])).toBe(moved);
       await on.close();
     }
+  });
+});
+
+/** The version the desktop artwork page excerpts show. */
+const SHOWN_DATE = dateOf(PC_VIEWS.single) ?? '';
+
+/** Danbooru's upload page for one picture of artwork `id`. */
+function onePicture(id: number, picture: string): string {
+  const url = new URL('uploads/new', 'https://danbooru.donmai.us/');
+  url.searchParams.set('url', picture);
+  url.searchParams.set('ref', `https://www.pixiv.net/artworks/${String(id)}`);
+  return url.href;
+}
+
+/** Danbooru's upload page for the whole of artwork `id`. */
+function wholeWork(id: number): string {
+  const url = new URL('uploads/new', 'https://danbooru.donmai.us/');
+  url.searchParams.set('url', `https://www.pixiv.net/artworks/${String(id)}`);
+  return url.href;
+}
+
+/** Opens a desktop artwork page, switched on, with posts of some pages. */
+async function artwork(
+  view: keyof typeof PC_VIEWS,
+  id: number,
+  pages: readonly number[],
+): Promise<Session> {
+  const {body, path} = pcArtworkPage(PC_VIEWS[view], id);
+  const date = dateOf(PC_VIEWS[view]) ?? SHOWN_DATE;
+  return run(browser, body, {
+    path,
+    profile: CHROME_PC,
+    store: SWITCHED_ON,
+    posts: postsShown(String(id), pages, id * 10, date),
+  });
+}
+
+/**
+ * What each picture of the artwork page shows: the words under it, and
+ * what its upload button uploads (read with a pointer down on it).
+ */
+async function shownPictures(
+  page: Page,
+): Promise<{text: string; state: string | null; upload: string | null}[]> {
+  return page.$$eval('main figure a[href*="/img-original/"]', links =>
+    links.map(link => {
+      const holder = link.parentElement;
+      const line =
+        holder?.querySelector(':scope > .pdsu-line') ??
+        link.querySelector('.pdsu-line');
+      const button = link.querySelector<HTMLAnchorElement>('.pdsu-upload');
+      button?.dispatchEvent(new PointerEvent('pointerdown'));
+      return {
+        text: line?.textContent ?? '',
+        state: line?.getAttribute('data-state') ?? null,
+        upload: button?.getAttribute('href') ?? null,
+      };
+    }),
+  );
+}
+
+/** The segments of the summary, above the row of reactions. */
+async function summary(page: Page): Promise<string[] | null> {
+  return page.evaluate(() => {
+    const bar = document.querySelector('.pdsu-summary');
+    if (bar === null) {
+      return null;
+    }
+    // Between the picture and the row of reactions.
+    const row = document.querySelector('.gtm-main-bookmark');
+    const figure = document.querySelector('main figure');
+    // In the order of the page: the picture, the summary, the row.
+    const order = [...document.querySelectorAll('*')];
+    const placed =
+      row !== null &&
+      figure !== null &&
+      order.indexOf(figure) < order.indexOf(bar) &&
+      order.indexOf(bar) < order.indexOf(row);
+    return placed
+      ? [...bar.children].map(seg => seg.getAttribute('data-state') ?? '')
+      : ['misplaced'];
+  });
+}
+
+describe('a desktop artwork page, with the desktop pages switched on', () => {
+  it('words a work of one page under its picture, and uploads that picture', async () => {
+    const session = await artwork('single', 1001, [0]);
+    const [shown, ...rest] = await shownPictures(session.page);
+    expect(rest).toEqual([]);
+    expect(shown?.text).toBe('post #10010');
+    const original = await session.page
+      .locator('main figure a[href*="/img-original/"]')
+      .getAttribute('href');
+    expect(shown?.upload).toBe(onePicture(1001, original ?? ''));
+    expect(await summary(session.page)).toEqual(['found']);
+    expect(await session.page.locator('.pdsu-strip').count()).toBe(0);
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('words the whole work under the one picture shown, and uploads the whole work, before its pages are shown', async () => {
+    const session = await artwork('multi', 1002, [0, 3]);
+    expect(await shownPictures(session.page)).toEqual([
+      {
+        text: '(2 sources) · some pages',
+        state: 'partial',
+        upload: wholeWork(1002),
+      },
+    ]);
+    expect(await summary(session.page)).toEqual([
+      'found',
+      'missing',
+      'missing',
+      'found',
+      'missing',
+      'missing',
+      'missing',
+      'missing',
+    ]);
+    await session.close();
+  });
+
+  it('words each page under its picture once the pages are shown, and uploads each page', async () => {
+    const session = await artwork('expanded', 1003, [0, 2]);
+    const shown = await shownPictures(session.page);
+    expect(shown.map(picture => picture.text)).toEqual([
+      'post #10030',
+      '(no sources)',
+      'post #10031',
+    ]);
+    const originals = await session.page.$$eval(
+      'main figure a[href*="/img-original/"]',
+      links => links.map(link => link.getAttribute('href') ?? ''),
+    );
+    expect(shown.map(picture => picture.upload)).toEqual(
+      originals.map(original => onePicture(1003, original)),
+    );
+    expect(await summary(session.page)).toHaveLength(8);
+    await session.close();
+  });
+
+  it('uploads a ugoira as a whole work, from a button on its canvas', async () => {
+    const session = await artwork('ugoira', 1004, []);
+    const upload = await session.page.evaluate(() => {
+      const button = document.querySelector<HTMLAnchorElement>(
+        'main figure .pdsu-upload',
+      );
+      button?.dispatchEvent(new PointerEvent('pointerdown'));
+      return button?.getAttribute('href') ?? null;
+    });
+    expect(upload).toBe(wholeWork(1004));
+    expect(await summary(session.page)).toEqual(['missing']);
+    await session.close();
+  });
+});
+
+describe('the desktop viewer, with the desktop pages switched on', () => {
+  it('gives each page an upload button that shows its state on its ring', async () => {
+    const id = 1005;
+    const page = pcArtworkPage(PC_VIEWS.expanded, id);
+    const viewer = renderNode(
+      withArtworkId(
+        excerpt('pc-viewer', 'the viewer'),
+        // The viewer was recorded on another artwork than the page's.
+        /\/(\d+)_p\d+\./.exec(
+          JSON.stringify(excerpt('pc-viewer', 'the viewer')),
+        )?.[1] ?? '',
+        String(id),
+      ),
+    );
+    const date = dateOf(excerpt('pc-viewer', 'the viewer')) ?? SHOWN_DATE;
+    // The viewer covers the screen (the recording keeps no styles; the
+    // user's screen showed it so).
+    const overlay = `<div style="position:fixed;inset:0;overflow:auto;z-index:10">${viewer}</div>`;
+    const session = await run(browser, page.body + overlay, {
+      path: `${page.path}#1`,
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+      posts: postsShown(String(id), [1], 900, date),
+    });
+    const shown = await session.page.$$eval('a[data-page]', links =>
+      links.map(link => {
+        const button = link.querySelector<HTMLAnchorElement>('.pdsu-upload');
+        button?.dispatchEvent(new PointerEvent('pointerdown'));
+        return {
+          page: link.getAttribute('data-page'),
+          state: button?.getAttribute('data-state') ?? null,
+          upload: button?.getAttribute('href') ?? null,
+          original: link.getAttribute('href') ?? '',
+        };
+      }),
+    );
+    expect(shown.length).toBeGreaterThanOrEqual(3);
+    expect(shown.map(link => link.state)).toEqual(
+      shown.map(link => (link.page === '2' ? 'found' : 'missing')),
+    );
+    expect(shown.map(link => link.upload)).toEqual(
+      shown.map(link => onePicture(id, link.original)),
+    );
+    await session.close();
   });
 });
