@@ -87,6 +87,23 @@ export const CHROME_DESKTOP: Profile = {
   hideUaData: false,
 };
 
+/**
+ * The desktop the PC captures were made on (P0, 2026-12-11): Chrome on
+ * Windows, a window of 1920x911 at scale 1, a mouse.
+ */
+export const CHROME_PC: Profile = {
+  name: 'Chrome on Windows, as captured',
+  context: {
+    viewport: {width: 1920, height: 911},
+    deviceScaleFactor: 1,
+    hasTouch: false,
+    isMobile: false,
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+  },
+  hideUaData: false,
+};
+
 /** A request the userscript made through GM_xmlhttpRequest. */
 export interface StubRequest {
   readonly url: string;
