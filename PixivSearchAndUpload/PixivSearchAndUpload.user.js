@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      1.1.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -104,6 +104,9 @@
 	};
 	function isMobileBrowser(info) {
 		return info.uaDataMobile ?? info.userAgent.includes("Mobi");
+	}
+	function runsHere(info, desktopPages) {
+		return isMobileBrowser(info) || desktopPages;
 	}
 	function readBrowserInfo(nav) {
 		const data = Reflect.get(nav, "userAgentData");
@@ -1518,7 +1521,8 @@
 	var SETTING_KEYS = {
 		danbooruUrl: "danbooru",
 		listButtons: "listButtons",
-		likeRechecks: "likeRechecks"
+		likeRechecks: "likeRechecks",
+		desktopPages: "desktopPages"
 	};
 	function normalizeDanbooruUrl(value) {
 		if (typeof value !== "string") return null;
@@ -1538,8 +1542,18 @@
 		return {
 			danbooruUrl: normalizeDanbooruUrl(read(SETTING_KEYS.danbooruUrl)) ?? "https://danbooru.donmai.us/",
 			listButtons: flag(SETTING_KEYS.listButtons),
-			likeRechecks: flag(SETTING_KEYS.likeRechecks)
+			likeRechecks: flag(SETTING_KEYS.likeRechecks),
+			desktopPages: read(SETTING_KEYS.desktopPages) === true
 		};
+	}
+	function desktopLabel(on) {
+		return `PC pages: ${on ? "on" : "off"}`;
+	}
+	function registerDesktopSwitch(on, host) {
+		host.register(desktopLabel(on), () => {
+			host.write(SETTING_KEYS.desktopPages, !on);
+			host.reload();
+		}, "pdsu-desktop");
 	}
 	var SWITCHES = [{
 		key: "listButtons",
@@ -2291,12 +2305,27 @@
 		watch.start();
 	}
 	function main() {
-		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v1.0.2 idle: not a mobile browser`);
+		const browser = readBrowserInfo(navigator);
+		const desktop = !isMobileBrowser(browser);
+		const desktopPages = readSettings((key) => _GM_getValue(key)).desktopPages;
+		const menuHost = {
+			register: (label, run, id) => {
+				_GM_registerMenuCommand(label, run, { id });
+			},
+			write: (key, value) => {
+				_GM_setValue(key, value);
+			},
+			reload: () => {
+				location.reload();
+			}
+		};
+		if (!runsHere(browser, desktopPages)) {
+			console.info(`[PDSU] v1.1.0 idle: the desktop pages are switched off`);
+			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.0.2";
-		console.info(`[PDSU] v1.0.2 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.1.0";
+		console.info(`[PDSU] v1.1.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2414,16 +2443,10 @@
 		});
 		scanner.start();
 		registerMenu(settings, {
-			register: (label, run, id) => {
-				_GM_registerMenuCommand(label, run, { id });
-			},
+			register: menuHost.register,
 			prompt: (message, value) => window.prompt(message, value),
-			write: (key, value) => {
-				_GM_setValue(key, value);
-			},
-			reload: () => {
-				location.reload();
-			},
+			write: menuHost.write,
+			reload: menuHost.reload,
 			legend: () => {
 				showLegend(prepare);
 			},
@@ -2435,6 +2458,7 @@
 				painted.forEach(paint);
 			}
 		});
+		if (desktop) registerDesktopSwitch(true, menuHost);
 		const tips = new Tips(prepare);
 		const segmentOf = (target) => target instanceof Element ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`) : null;
 		document.addEventListener("click", (event) => {

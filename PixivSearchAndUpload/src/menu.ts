@@ -15,6 +15,30 @@ export interface MenuHost {
   readonly changed: (settings: Settings) => void;
 }
 
+/** The label of the switch for the desktop pages. */
+function desktopLabel(on: boolean): string {
+  return `PC pages: ${on ? 'on' : 'off'}`;
+}
+
+/**
+ * Adds the switch for the desktop pages, on a desktop only. It takes effect
+ * on a reload, which it does itself: the script starts or stays idle from
+ * the start of a page.
+ */
+export function registerDesktopSwitch(
+  on: boolean,
+  host: Pick<MenuHost, 'register' | 'write' | 'reload'>,
+): void {
+  host.register(
+    desktopLabel(on),
+    () => {
+      host.write(SETTING_KEYS.desktopPages, !on);
+      host.reload();
+    },
+    'pdsu-desktop',
+  );
+}
+
 /** The menu's switches. */
 const SWITCHES = [
   {key: 'listButtons', label: 'Upload buttons on lists', id: 'pdsu-lists'},

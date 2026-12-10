@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.0.2)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.1.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -86,6 +86,7 @@ Open your userscript manager's menu on pixiv:
 | `Legend` | Shows the meaning of the six bar states and of the buttons |
 | `Upload buttons on lists: on / off` | Turns the buttons on list thumbnails on or off. Applies at once |
 | `Like looks the work up again: on / off` | Turns the Like trigger on or off. Applies at once |
+| `PC pages: off / on` | On a desktop only. The desktop pages are being done: until switched on, the script does nothing on a desktop, and this is its one entry there. The page reloads after a change |
 
 ## Messages
 
@@ -99,7 +100,7 @@ A message that comes up while the pixiv tab is in the background waits until you
 
 ## What is not covered
 
-- Desktop pixiv, and Danbooru's upload page on a desktop. The script does not read or change the page there.
+- Desktop pixiv, and Danbooru's upload page on a desktop, unless `PC pages` is switched on. The desktop pages are being done; until then the script does not read or change the page there.
 - Novels, FANBOX, pixiv Sketch and pixivコミック.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
 - Lookup results are not kept across a reload or shared between tabs. The uploads being watched and the account check are.
@@ -265,7 +266,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 ### Rules that must keep holding
 
-- **Phones only.** `main()` returns before it reads or changes the page unless the browser is a mobile one (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width.
+- **Phones, and desktops only when switched on.** `main()` returns before it reads or changes the page unless the browser is a mobile one (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width. On a desktop it runs only once the user switches `PC pages` on (`desktopPages` in the manager's storage, off unless a stored `true`); off, it registers that one menu entry on pixiv and nothing else, and on Danbooru's upload page nothing at all.
 - **On Danbooru the script only watches.** On an upload page it reads the media asset's number and the post's source, asks about that asset (one request at a time, none from a hidden tab), and shows one toast. It does nothing at all for a file that is not from pixiv, and the number is the only thing of the page that goes into an address.
 - **One request at a time**, for the artworks nearest the viewport first and only for those within five screens of it. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 - **Answers go into the entries taken when the request went out.** An artwork forgotten or looked up again meanwhile is not touched by a late answer.
@@ -353,7 +354,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 
 | File | Covers |
 | :--- | :--- |
-| `skeleton.test.ts` | Starting on a phone, idle on a desktop, the harness itself |
+| `skeleton.test.ts` | Starting on a phone, idle on a desktop until `PC pages` is switched on, the harness itself |
 | `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
 | `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
@@ -472,6 +473,7 @@ Not seen yet: muted or hidden works.
 | 1.0.0 | `405e9bd` | Release: `@updateURL` and `@downloadURL` point at the bundle on `main` |
 | 1.0.1 | `e693179` | From the phone: the button on the picture of a work of several pages, before "See all", uploads the whole work. Each page after "See all" is drawn in its own box |
 | 1.0.2 | `13086ec` | From the phone: the pages after "See all" keep their buttons and strips when Upload To Danbooru puts its own button in their links |
+| 1.1.0 | `HASH` | The desktop pages begin: a `PC pages` switch in the menu on a desktop, off by default. Switched on, the script runs there as on a phone; the desktop markup is not handled yet |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
@@ -486,4 +488,4 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
 - **Danbooru's upload page.** The scenarios run on a page built from Danbooru's templates, not on a capture of the real one. To check on a phone: that the notice comes when someone else posts the file first, and that Upload To Danbooru's does not show next to it.
 - **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. Since 1.0.0 `@updateURL` and `@downloadURL` point at that file, so a copy installed from a branch moves to `main` with its next update. The CI job (`.github/workflows/build.yml`) runs on pushes and pull requests to `main`; its first run, on the merge of 1.0.0, passed.
-- **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, where the two Mods go on serving.
+- **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, being done behind the `PC pages` switch: the two Mods go on serving there meanwhile.

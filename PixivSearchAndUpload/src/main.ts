@@ -7,7 +7,7 @@ import {
 } from '$';
 
 import {AccountCheck} from './account';
-import {isMobileBrowser, readBrowserInfo} from './gate';
+import {isMobileBrowser, readBrowserInfo, runsHere} from './gate';
 import {judge, judgeSegments} from './judge';
 import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
@@ -19,7 +19,7 @@ import {Buttons, FixedButton} from './paint/button';
 import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
 import {parseArtworkPage} from './pixiv-url';
-import {registerMenu} from './menu';
+import {registerDesktopSwitch, registerMenu} from './menu';
 import {showLegend} from './paint/legend';
 import {Tips} from './paint/tip';
 import {Rechecker, isStale} from './recheck';
@@ -122,13 +122,35 @@ function watchUpload(): void {
  * Starts the script in a page of www.pixiv.net, or on Danbooru's page for
  * posting an uploaded file.
  *
- * Until the desktop pages are supported the script does nothing on a
- * desktop: it neither reads nor changes the page, so it can stay installed
- * next to the scripts used there.
+ * On a desktop it does nothing until the user switches the desktop pages on
+ * from the manager's menu: it neither reads nor changes the page, so it can
+ * stay installed next to the scripts used there. The switch is the one
+ * thing it adds, on pixiv only.
  */
 function main(): void {
-  if (!isMobileBrowser(readBrowserInfo(navigator))) {
-    console.info(`[PDSU] v${PDSU_VERSION} idle: not a mobile browser`);
+  const browser = readBrowserInfo(navigator);
+  const desktop = !isMobileBrowser(browser);
+  const desktopPages = readSettings(key =>
+    GM_getValue<unknown>(key),
+  ).desktopPages;
+  const menuHost = {
+    register: (label: string, run: () => void, id: string): void => {
+      GM_registerMenuCommand(label, run, {id});
+    },
+    write: (key: string, value: unknown): void => {
+      GM_setValue(key, value);
+    },
+    reload: (): void => {
+      location.reload();
+    },
+  };
+  if (!runsHere(browser, desktopPages)) {
+    console.info(
+      `[PDSU] v${PDSU_VERSION} idle: the desktop pages are switched off`,
+    );
+    if (location.hostname === PIXIV_HOST) {
+      registerDesktopSwitch(false, menuHost);
+    }
     return;
   }
   // Tells other scripts, and the tests, which version runs in the page.
@@ -331,19 +353,13 @@ function main(): void {
   });
   scanner.start();
   registerMenu(settings, {
-    register: (label, run, id) => {
-      GM_registerMenuCommand(label, run, {id});
-    },
+    register: menuHost.register,
     // The manager's menu has no text field: a prompt is the one way to
     // ask for an address from it.
     // eslint-disable-next-line no-alert
     prompt: (message, value) => window.prompt(message, value),
-    write: (key, value) => {
-      GM_setValue(key, value);
-    },
-    reload: () => {
-      location.reload();
-    },
+    write: menuHost.write,
+    reload: menuHost.reload,
     legend: () => {
       showLegend(prepare);
     },
@@ -355,6 +371,9 @@ function main(): void {
       painted.forEach(paint);
     },
   });
+  if (desktop) {
+    registerDesktopSwitch(true, menuHost);
+  }
   const tips = new Tips(prepare);
   const segmentOf = (target: EventTarget | null): Element | null =>
     target instanceof Element

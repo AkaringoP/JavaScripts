@@ -45,8 +45,10 @@ behaviour.
   it from the branch updates from `main` afterwards.
 - **Browser only.** No Node API in `src/`, no HTML built from strings, CSS in
   one constant injected by the script.
-- **Mobile only for now.** On a desktop browser the script must not read or
-  change the page. Whether to support desktop pixiv is the user's decision.
+- **Desktop behind a switch.** The desktop pages are being done (decided
+  2026-12-11). On a desktop browser the script must not read or change the
+  page until the user switches `PC pages` on from the menu; that entry is
+  the one thing it adds there.
 - **Danbooru.** Check behaviour in the Danbooru source first and add it to
   the README's table with the file and commit.
 - **Capture tool.** `test/capture.user.js` is plain JavaScript in Google

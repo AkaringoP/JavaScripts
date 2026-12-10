@@ -21,6 +21,14 @@ export function isMobileBrowser(info: BrowserInfo): boolean {
   return info.uaDataMobile ?? info.userAgent.includes('Mobi');
 }
 
+/**
+ * Whether the script runs in this browser: always on a phone, and on a
+ * desktop once the user has switched the desktop pages on.
+ */
+export function runsHere(info: BrowserInfo, desktopPages: boolean): boolean {
+  return isMobileBrowser(info) || desktopPages;
+}
+
 /** Reads what the gate needs from the browser. */
 export function readBrowserInfo(nav: Navigator): BrowserInfo {
   // userAgentData is not in TypeScript's DOM types.

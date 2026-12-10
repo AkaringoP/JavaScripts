@@ -3,7 +3,7 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
 import {FIREFOX_DESKTOP, launch} from './harness';
 import type {Session, StubReply} from './harness';
-import {run, setShown} from './pages';
+import {freshAccount, run, setShown} from './pages';
 
 let browser: Browser;
 
@@ -64,7 +64,7 @@ function danbooru(): {
 async function open(
   source: string,
   site: {readonly answer: () => StubReply},
-  options: {clock?: boolean; desktop?: boolean} = {},
+  options: {clock?: boolean; desktop?: boolean; desktopPages?: boolean} = {},
 ): Promise<Session> {
   return run(browser, uploadPage(source), {
     origin: DANBOORU,
@@ -72,6 +72,9 @@ async function open(
     responder: site.answer,
     clock: options.clock ?? false,
     ...(options.desktop === true ? {profile: FIREFOX_DESKTOP} : {}),
+    ...(options.desktopPages === true
+      ? {store: {...freshAccount(), desktopPages: true}}
+      : {}),
   });
 }
 
@@ -246,6 +249,22 @@ describe("on Danbooru's upload page, otherwise", () => {
     );
     await session.page.waitForTimeout(2500);
     expect(session.requests).toEqual([]);
+    await session.close();
+  });
+
+  it('tells on a desktop too once the desktop pages are switched on', async () => {
+    const site = danbooru();
+    const session = await open(FROM_PIXIV, site, {
+      desktop: true,
+      desktopPages: true,
+    });
+    site.post = 9009;
+    await session.page.waitForTimeout(2500);
+    expect((await toast(session.page))?.text).toBe(
+      'Sniped just now: post #9009',
+    );
+    // The upload page has no menu, on a desktop either.
+    expect(await session.page.evaluate(() => window.pdsuTest.menu)).toEqual([]);
     await session.close();
   });
 
