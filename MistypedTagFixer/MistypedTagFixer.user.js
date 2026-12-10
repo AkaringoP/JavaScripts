@@ -8027,6 +8027,18 @@
     const open = value => {
       button.setAttribute('aria-expanded', String(value));
     };
+    // The tip starts at the row's left: it reaches under the (i) too,
+    // wherever the row's text has pushed it, so the pointer gets to it.
+    const reach = () => {
+      const row = wrap.closest('.mtf-helped');
+      if (!row) return;
+      const rowBox = row.getBoundingClientRect();
+      const right = button.getBoundingClientRect().right - rowBox.left;
+      tip.style.minWidth = `${Math.min(right, rowBox.width)}px`;
+    };
+    for (const type of ['pointerenter', 'focusin', 'click']) {
+      wrap.addEventListener(type, reach);
+    }
     button.addEventListener('click', () => {
       wrap.classList.remove('mtf-help-hidden');
       open(button.getAttribute('aria-expanded') !== 'true');

@@ -2467,6 +2467,28 @@ describe('typo list', {skip: SKIP}, () => {
     await helps.nth(1).hover();
     assert.deepEqual(await shown(), [false, true, false]);
     await page.mouse.move(0, 0);
+    // Pushed far to the right, the (i) still has its tip under it.
+    await page.evaluate(() => {
+      document.getElementById('mtf-habit-count').style.paddingLeft = '200px';
+    });
+    await helps.nth(2).hover();
+    assert.deepEqual(await shown(), [false, false, true]);
+    const [helpBox, tipBox] = await Promise.all([
+      helps.nth(2).boundingBox(),
+      page.locator('#mtf-help-habits').boundingBox()]);
+    // Past the 28rem a tip has at most, on the row's one line.
+    assert.ok(helpBox.x > tipBox.x + 28 * 16 &&
+        helpBox.y + helpBox.height <= tipBox.y,
+        JSON.stringify([helpBox, tipBox]));
+    assert.ok(tipBox.x + tipBox.width >= helpBox.x + helpBox.width,
+        JSON.stringify([helpBox, tipBox]));
+    await page.mouse.move(helpBox.x + helpBox.width / 2,
+        tipBox.y + tipBox.height / 2, {steps: 5});
+    assert.deepEqual(await shown(), [false, false, true]);
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => {
+      document.getElementById('mtf-habit-count').style.paddingLeft = '';
+    });
     // From the keyboard: shown on focus, hidden by Escape until the
     // focus comes back; one opened by Enter closes when Tab goes on.
     await page.focus('#mtf-questions-shown');
