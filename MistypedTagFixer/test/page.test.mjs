@@ -2383,12 +2383,22 @@ describe('typo list', {skip: SKIP}, () => {
         await page.textContent('label[for="mtf-questions-shown"]'),
         'Questions shown at once');
     await select.selectOption({label: 'All'});
+    const saved = () => page.evaluate(
+        key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY);
+    assert.deepEqual(await saved(), {questionsShown: 0, pickPositions: 3});
+    const positions = page.locator('#mtf-pick-positions');
+    assert.equal(await positions.inputValue(), '3');
     assert.deepEqual(
-        await page.evaluate(
-            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 0});
+        await positions.locator('option').allTextContents(),
+        ['The first', 'The first 2', 'The first 3', 'The first 5']);
+    assert.equal(
+        await page.textContent('label[for="mtf-pick-positions"]'),
+        'Menu items picked by place');
+    await positions.selectOption({label: 'The first'});
+    assert.deepEqual(await saved(), {questionsShown: 0, pickPositions: 1});
     await visit('/typo_list');
     assert.equal(await select.inputValue(), '0');
+    assert.equal(await positions.inputValue(), '1');
     await close();
   });
 
@@ -3053,12 +3063,22 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   const KOG_PICK = {
     typed: 'kog',
     chosen: 'tatara_kogasa',
+    position: 1,
+    blind: true,
     meant: '',
     others: [
       'kogal', 'koga_mitsuki', 'kogitsunemaru', 'koganei_niko',
       'kogure_ruka', 'koga_koharu', 'kogami_akira', 'kogatarou',
     ],
   };
+  /**
+   * @param {string} typed
+   * @param {string} chosen
+   * @param {number=} position
+   * @return {!Object} A pick by place that is not asked about.
+   */
+  const placed = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
   const NO_LISTS = {version: 1, typos: {}, watches: {}, ignored: {},
     picks: {}, removed: NO_REMOVALS};
 
@@ -3207,17 +3227,66 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('a tap on another item is not noted', async () => {
-    const {page, close} = await open('/posts/123');
+  /**
+   * Opens a post, with a setting of how many first items count, and
+   * taps an item of the menu for `kog`.
+   *
+   * @param {number} position The item's place, from 1.
+   * @param {number=} setting pickPositions, none saved when undefined.
+   * @return {!Promise<!Array>} The picks noted, and the tag box's text.
+   */
+  async function tapAt(position, setting) {
+    const {page, problems, close} = await open('/posts/123');
+    if (setting !== undefined) {
+      await page.evaluate(([key, value]) => {
+        localStorage.setItem(key, JSON.stringify({pickPositions: value}));
+      }, [SETTINGS_KEY, setting]);
+    }
     await addMenu(page, KOG_MENU);
     await page.focus('#post_tag_string');
     await page.keyboard.type('1girl kog');
     await page.evaluate(() => window.showMenu());
-    await page.click('li.ui-menu-item >> nth=2');
-    assert.equal(
-        await page.inputValue('#post_tag_string'),
-        '1girl tsukioka_kogane ');
-    assert.deepEqual(await notedPicks(page), []);
+    await page.click(`li.ui-menu-item >> nth=${position - 1}`);
+    await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+    const text = await page.inputValue('#post_tag_string');
+    const picks = await notedPicks(page);
+    assert.deepEqual(problems, []);
+    await close();
+    return [picks, text];
+  }
+
+  test('a tap on one of the first 3 items is noted', async () => {
+    assert.deepEqual(
+        await tapAt(2), [[placed('kog', 'kogal', 2)], '1girl kogal ']);
+    assert.deepEqual(
+        await tapAt(3),
+        [[placed('kog', 'tsukioka_kogane', 3)], '1girl tsukioka_kogane ']);
+    assert.deepEqual(await tapAt(4), [[], '1girl koga_mitsuki ']);
+  });
+
+  test('the setting says how many first items a tap is noted for',
+      async () => {
+        assert.deepEqual((await tapAt(1, 1))[0], [KOG_PICK]);
+        assert.deepEqual((await tapAt(2, 1))[0], []);
+        assert.deepEqual(
+            (await tapAt(2, 2))[0], [placed('kog', 'kogal', 2)]);
+        assert.deepEqual((await tapAt(3, 2))[0], []);
+        assert.deepEqual(
+            (await tapAt(5, 5))[0], [placed('kog', 'kogitsunemaru', 5)]);
+        assert.deepEqual((await tapAt(6, 5))[0], []);
+        // A value saved that cannot be is the default.
+        assert.deepEqual(
+            (await tapAt(3, 4))[0], [placed('kog', 'tsukioka_kogane', 3)]);
+        assert.deepEqual((await tapAt(4, 4))[0], []);
+      });
+
+  test('a tag picked blind and completed again stays blind', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    await typeAndTab(page, 'kog');
+    await page.fill('#post_tag_string', '');
+    assert.equal(await typeAndTab(page, 'tatara_k'), 'tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), [KOG_PICK]);
     await close();
   });
 
@@ -3228,8 +3297,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(
         await notedPicks(page),
         [{
-          typed: 'kogal', chosen: 'tatara_kogasa', meant: '',
-          others: ['kogal'],
+          typed: 'kogal', chosen: 'tatara_kogasa', position: 1, blind: true,
+          meant: '', others: ['kogal'],
         }]);
     await close();
   });
@@ -3244,6 +3313,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(await notedPicks(page), [{
       typed: 'ichin',
       chosen: 'asuna_(blue_archive)',
+      position: 1,
+      blind: true,
       meant: '',
       others: ['ichinose_shiki', 'ichinose_uruha'],
     }]);
@@ -3259,21 +3330,25 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(await notedPicks(page), [{
       typed: 'kotone',
       chosen: 'fujita_kotone',
+      position: 1,
+      blind: true,
       meant: 'shiomi_kotone',
       others: ['shiomi_kotone', 'kotone_a'],
     }]);
     await close();
   });
 
-  test('the kept tag, by a longer text, is not noted', async () => {
-    const {page, close} = await open('/posts/123', {
-      dict: {...NO_LISTS, picks: {'kog tatara_kogasa': 1}},
-    });
-    await addMenu(page, KOG_MENU);
-    assert.equal(await typeAndTab(page, 'kogas'), 'tatara_kogasa ');
-    assert.deepEqual(await notedPicks(page), []);
-    await close();
-  });
+  test('the kept tag, by a longer text, is noted as not blind',
+      async () => {
+        const {page, close} = await open('/posts/123', {
+          dict: {...NO_LISTS, picks: {'kog tatara_kogasa': 1}},
+        });
+        await addMenu(page, KOG_MENU);
+        assert.equal(await typeAndTab(page, 'kogas'), 'tatara_kogasa ');
+        assert.deepEqual(
+            await notedPicks(page), [placed('kogas', 'tatara_kogasa')]);
+        await close();
+      });
 
   test('the word the caret is in is the text', async () => {
     const {page, close} = await open('/posts/123');
@@ -3286,17 +3361,33 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('what was pointed at or completed is not noted', async () => {
+  test('what was completed by Tab is noted as not blind', async () => {
+    for (const [text, menu, expected] of [
+      // The start of a tag.
+      ['long_h', ['long_hair', 'long_hair_between_eyes'], 'long_hair'],
+      // An alias typed in full.
+      ['sakura', [['cherry_blossoms', 'tag-word', 'sakura'], 'sakura_miko'],
+        'cherry_blossoms'],
+    ]) {
+      const {page, problems, close} = await open('/posts/123');
+      await addMenu(page, menu);
+      assert.equal(await typeAndTab(page, text), `${expected} `, text);
+      assert.deepEqual(
+          await notedPicks(page), [placed(text, expected)], text);
+      assert.deepEqual(problems, [], text);
+      await close();
+    }
+  });
+
+  test('what was pointed at or put in whole is not noted', async () => {
     for (const [text, how, menu, expected] of [
       // The second item, by the arrow keys or the mouse.
       ['kog', {active: 1}, KOG_MENU, 'kogal '],
       // The first item, pointed at.
       ['kog', {active: 0}, KOG_MENU, 'tatara_kogasa '],
-      // The start of a tag.
-      ['long_h', {}, ['long_hair', 'long_hair_between_eyes'], 'long_hair '],
-      // An alias typed in full.
-      ['sakura', {}, [['cherry_blossoms', 'tag-word', 'sakura'],
-        'sakura_miko'], 'cherry_blossoms '],
+      // The tag typed in full.
+      ['long_hair', {}, ['long_hair', 'long_hair_between_eyes'],
+        'long_hair '],
       // A tag to take off, and one with a category.
       ['-kog', {}, KOG_MENU, '-tatara_kogasa '],
       ['char:kog', {}, KOG_MENU, 'char:tatara_kogasa '],
@@ -3411,6 +3502,19 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     }
     await page.waitForTimeout(100);
   }
+
+  test('a pick that is not blind asks nothing and looks nothing up',
+      async () => {
+        const {page, asked, problems, close} = await openPost(
+            {similar: [{name: 'kog', post_count: 5000}]},
+            [placed('kog', 'tatara_kogasa', 2),
+              placed('kogas', 'tatara_kogasa')]);
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        assert.deepEqual(asked, []);
+        assert.deepEqual(problems, []);
+        await close();
+      });
 
   test('a picked tag that was added is asked about', async () => {
     const {page, asked, problems, close} = await openPost();

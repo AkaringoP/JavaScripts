@@ -5,6 +5,15 @@ All notable changes to **Danbooru Mistyped Tag Fixer** will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - unreleased
+
+### Added
+- **Menu items picked by place** (Typo list page, Settings; the first 3 by default): a tap on one of the autocomplete menu's first items is noted, not only on the first. Nothing more is asked about yet: the pick card still comes only for the first item, as in 1.0.0.
+
+### Changed
+- A save's note carries up to 100 autocomplete picks (was 20), each with its place in the menu.
+- A tag picked blind (the pick card's case) and put in again by a plain completion stays the one to ask about.
+
 ## [1.0.0] - 2026-12-07
 
 First release.

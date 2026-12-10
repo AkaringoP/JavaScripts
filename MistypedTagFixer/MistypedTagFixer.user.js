@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.1.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -94,8 +94,16 @@
    */
   const QUESTION_LIMITS = [1, 2, 3, 5, 0];
 
+  /**
+   * @const {!Array<number>} How many of the autocomplete menu's first
+   * items may count as picked by their place: a tap of one of them is
+   * noted, an item further down was read before it was tapped.
+   */
+  const PICK_POSITIONS = [1, 2, 3, 5];
+
   /** @const {!Settings} The settings of a browser that changed none. */
-  const DEFAULT_SETTINGS = Object.freeze({questionsShown: 3});
+  const DEFAULT_SETTINGS =
+      Object.freeze({questionsShown: 3, pickPositions: 3});
 
   /**
    * @const {string} sessionStorage key: the box of questions was folded
@@ -157,8 +165,12 @@
    */
   const EXACT_FIRST_POSTS = 100;
 
-  /** @const {number} Most autocomplete picks a submit's note carries. */
-  const MAX_PICKS = 20;
+  /**
+   * @const {number} Most autocomplete picks a submit's note carries:
+   * every tag put in by Tab or by a tap of one of the menu's first
+   * items is one.
+   */
+  const MAX_PICKS = 100;
 
   /** @const {number} Most other tags of the menu a pick keeps. */
   const MAX_PICK_OTHERS = 10;
@@ -2251,19 +2263,26 @@
 
   /**
    * A tag the autocomplete put into the tag box when Tab was pressed
-   * with no item of its menu pointed at, or its first item was tapped
-   * (noteTap), in place of text the tag does not start with, or in
-   * place of the tag a kept pick says the text puts in.
+   * with no item of its menu pointed at, or one of its first items was
+   * tapped (noteTap): a tag picked by its place in the menu, without
+   * the menu being read.
    *   - `typed`: the text it replaced.
-   *   - `chosen`: the tag, the menu's first item.
-   *   - `meant`: the tag a kept pick says the text puts in ('' when
-   *     none does).
-   *   - `others`: the menu's other tags that start with that text or
-   *     have it as a word (menuMatches).
+   *   - `chosen`: the tag.
+   *   - `position`: the tag's place in the menu, from 1.
+   *   - `blind`: whether the pick is one to ask about by itself
+   *     (blindPick): the menu's first item, in place of text the tag
+   *     does not start with, or in place of the tag a kept pick says
+   *     the text puts in.
+   *   - `meant`: of a blind pick, the tag a kept pick says the text
+   *     puts in ('' when none does).
+   *   - `others`: of a blind pick, the menu's other tags that start
+   *     with that text or have it as a word (menuMatches).
    *
    * @typedef {{
    *   typed: string,
    *   chosen: string,
+   *   position: number,
+   *   blind: boolean,
    *   meant: string,
    *   others: !Array<string>,
    * }}
@@ -2352,7 +2371,9 @@
    * @param {string} typed The text at the caret, in lower case.
    * @param {!Array<!MenuItem>} items The menu's items, in its order.
    * @param {!Object<string, number>=} picks The kept picks.
-   * @return {?Pick} Null when the first item is no tag, is the tag a
+   * @return {?{typed: string, chosen: string, meant: string,
+   *     others: !Array<string>}} What a blind pick holds besides its
+   *     place. Null when the first item is no tag, is the tag a
    *     kept pick says the text puts in, or, unless a kept pick is for
    *     exactly this text, starts with the text or was found by exactly
    *     that text (an alias or a misspelling); or with no kept pick when
@@ -2392,22 +2413,65 @@
   }
 
   /**
-   * Rebuilds a list of picks from untrusted data.
+   * What taking an item of the menu by its place is noted as: every
+   * such pick, whether or not it is one to ask about by itself. The
+   * first item's is blind when blindPick says so; an item further down
+   * never is, as blindPick reads the menu from its first item only.
+   *
+   * @param {string} typed The text at the caret, in lower case.
+   * @param {!Array<!MenuItem>} items The menu's items, in its order.
+   * @param {number} position The place of the item taken, from 1.
+   * @param {!Object<string, number>=} picks The kept picks.
+   * @return {?Pick} Null when there is no such item, it is no tag or
+   *     the text cannot be typed text; and, for a pick that is not
+   *     blind, when the text is the tag itself (nothing was
+   *     completed).
+   */
+  function notedPick(typed, items, position, picks = {}) {
+    const item = Number.isInteger(position) ? items[position - 1] : null;
+    if (!item || !isTypedText(typed) || !item.type.startsWith('tag') ||
+        !isTagName(item.value)) {
+      return null;
+    }
+    const blind = position === 1 ? blindPick(typed, items, picks) : null;
+    if (blind) {
+      return {...blind, position, blind: true};
+    }
+    return item.value === typed ? null : {
+      typed,
+      chosen: item.value,
+      position,
+      blind: false,
+      meant: '',
+      others: [],
+    };
+  }
+
+  /**
+   * Rebuilds a list of picks from untrusted data. A pick noted before
+   * picks had a place (1.0.0) was the first item's and a blind one.
    *
    * @param {*} raw
    * @return {!Array<!Pick>}
    */
   function sanitizePicks(raw) {
+    const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
     const picks = [];
     for (const pick of Array.isArray(raw) ? raw : []) {
       if (picks.length < MAX_PICKS && isRecord(pick) &&
           isTypedText(pick.typed) && isTagName(pick.chosen) &&
           Array.isArray(pick.others)) {
+        const position = Number.isInteger(pick.position) &&
+            pick.position >= 1 && pick.position <= last ? pick.position : 1;
+        const blind = position === 1 && pick.blind !== false;
         picks.push({
           typed: pick.typed,
           chosen: pick.chosen,
-          meant: isTagName(pick.meant) ? pick.meant : '',
-          others: pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS),
+          position,
+          blind,
+          meant: blind && isTagName(pick.meant) ? pick.meant : '',
+          others: blind ?
+            pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS) : [],
         });
       }
     }
@@ -2617,7 +2681,7 @@
       if (!menu || menu.querySelector(MENU_ACTIVE_SELECTOR)) {
         return;
       }
-      notePick(box, menu);
+      notePick(box, menu, 1);
     } catch (error) {
       console.warn('[MTF] autocomplete pick not noted:', error);
     }
@@ -2626,8 +2690,10 @@
   /**
    * An item of an autocomplete menu was clicked or tapped. On a phone
    * there is no Tab, and a tap on the menu's first item is what Tab is
-   * on a computer: it is noted as Tab's pick is. Any other item was
-   * picked by looking. Runs in
+   * on a computer: it is noted as Tab's pick is. So is a tap on one of
+   * the next few, which are tapped by their remembered place just the
+   * same (Settings.pickPositions says how many). An item further down
+   * was picked by looking. Runs in
    * the capture phase on `document`, before the menu's own handler puts
    * the tag in (jQuery UI's menu, Autocomplete's `select`).
    *
@@ -2635,7 +2701,10 @@
    */
   function noteTap(item) {
     const menu = item.closest(MENU_SELECTOR);
-    if (!menu || menu.querySelector(MENU_ITEM_SELECTOR) !== item) {
+    const position = menu ?
+      [...menu.querySelectorAll(MENU_ITEM_SELECTOR)].indexOf(item) + 1 : 0;
+    if (position < 1 || position >
+        readSettings(storageOf('localStorage')).pickPositions) {
       return;
     }
     // The menu keeps the focus in its field (jQuery UI's menu cancels
@@ -2647,7 +2716,7 @@
       !active?.matches('input, textarea') && boxes.length === 1 ?
         boxes[0] : null;
     if (box) {
-      notePick(box, menu);
+      notePick(box, menu, position);
     }
   }
 
@@ -2663,17 +2732,17 @@
   }
 
   /**
-   * Notes the autocomplete's pick of its first item, when it is one to
-   * ask about (blindPick): a tag box's in `picked`, the tag script's in
-   * `scriptPicked`.
+   * Notes the autocomplete's pick of an item by its place (notedPick):
+   * a tag box's in `picked`, the tag script's in `scriptPicked`.
    *
    * @param {!HTMLTextAreaElement|!HTMLInputElement} box
    * @param {!Element} menu
+   * @param {number} position The item's place in the menu, from 1.
    */
-  function notePick(box, menu) {
+  function notePick(box, menu, position) {
     const notes =
         box.matches(TAG_SCRIPT_SELECTOR) ? scriptPicked : picked;
-    const pick = blindPick(wordAtCaret(box), readMenu(menu),
+    const pick = notedPick(wordAtCaret(box), readMenu(menu), position,
         loadDict(storageOf('localStorage')).picks);
     if (!pick) {
       return;
@@ -2687,6 +2756,11 @@
       const start = before.length - pick.chosen.length - 1;
       if (before.endsWith(`${pick.chosen} `) &&
           (start === 0 || WHITESPACE.test(before[start - 1]))) {
+        // A blind pick of the tag stays the one to ask about, however
+        // the tag was put in again afterwards.
+        if (!pick.blind && notes.get(pick.chosen)?.blind) {
+          return;
+        }
         notes.delete(pick.chosen);
         notes.set(pick.chosen, pick);
         if (notes.size > MAX_PICKS) {
@@ -2933,13 +3007,14 @@
 
   /**
    * @param {!Array<!Pick>} picks
-   * @return {!Array<string>} The typed texts to look up: those that can
-   *     be a tag's name and were not in the menu. One that is a tag in
-   *     wide use should have been the menu's first item.
+   * @return {!Array<string>} The typed texts to look up: those of the
+   *     blind picks that can be a tag's name and were not in the menu.
+   *     One that is a tag in wide use should have been the menu's
+   *     first item.
    */
   function typedToCheck(picks) {
     return [...new Set(picks
-        .filter(pick => isTagName(pick.typed) &&
+        .filter(pick => pick.blind !== false && isTagName(pick.typed) &&
             !pick.others.includes(pick.typed))
         .map(pick => pick.typed))];
   }
@@ -2980,7 +3055,8 @@
 
   /**
    * Picks the added tags to ask about because of how the autocomplete
-   * put them in. The tags that may have been meant: the tag a kept pick
+   * put them in: those of the blind picks. The tags that may have been
+   * meant: the tag a kept pick
    * says the text puts in, the typed text itself when it is a large
    * tag, then the menu's other tags that match it. Those on the post
    * already are left out (both were meant), and with none left there
@@ -2999,6 +3075,9 @@
     const onPost = new Set(postTags);
     const questions = new Map();
     for (const pick of openPicks(picks, dict)) {
+      if (pick.blind === false) {
+        continue;
+      }
       const {typed, chosen} = pick;
       const candidates = [
         ...(pick.meant ? [pick.meant] : []),
@@ -4142,8 +4221,10 @@
    * as a phone may want fewer questions on the screen than a computer.
    *   - `questionsShown`: how many questions the box shows at once, one
    *     of QUESTION_LIMITS (0: all).
+   *   - `pickPositions`: how many of the autocomplete menu's first
+   *     items a tap is noted for, one of PICK_POSITIONS.
    *
-   * @typedef {{questionsShown: number}}
+   * @typedef {{questionsShown: number, pickPositions: number}}
    */
   let Settings;
 
@@ -4160,9 +4241,12 @@
       // Not JSON: the defaults.
     }
     const shown = isRecord(raw) ? raw.questionsShown : undefined;
+    const positions = isRecord(raw) ? raw.pickPositions : undefined;
     return {
       questionsShown: QUESTION_LIMITS.includes(shown) ?
         shown : DEFAULT_SETTINGS.questionsShown,
+      pickPositions: PICK_POSITIONS.includes(positions) ?
+        positions : DEFAULT_SETTINGS.pickPositions,
     };
   }
 
@@ -6362,6 +6446,12 @@
           'value': String(limit),
           'text': limit === 0 ? 'All' : String(limit),
         })));
+    const positions = makeElement(
+        'select', {'id': 'mtf-pick-positions', 'class': 'mtf-select'},
+        PICK_POSITIONS.map(count => makeElement('option', {
+          'value': String(count),
+          'text': count === 1 ? 'The first' : `The first ${count}`,
+        })));
     const section = makeElement(
         'section', {'class': 'mtf-section', 'data-section': 'settings'}, [
           makeElement('h2', {'class': 'mtf-section-title', 'text': 'Settings'}),
@@ -6381,20 +6471,38 @@
             'class': 'mtf-muted',
             'text': 'After a save, the rest wait until one is answered.',
           }),
+          makeElement('div', {'class': 'mtf-setting'}, [
+            makeElement('label', {
+              'for': positions.id,
+              'text': 'Menu items picked by place',
+            }),
+            positions,
+          ]),
+          makeElement('div', {
+            'class': 'mtf-muted',
+            'text': 'A tap on one of the autocomplete menu\'s first items ' +
+                'is noted. Further down, a tag was read before the tap.',
+          }),
         ]);
     const draw = () => {
-      shown.value = String(readSettings(storage()).questionsShown);
+      const settings = readSettings(storage());
+      shown.value = String(settings.questionsShown);
+      positions.value = String(settings.pickPositions);
     };
-    shown.addEventListener('change', () => {
-      const saved = saveSettings(storage(), {
-        ...readSettings(storage()),
-        questionsShown: Number(shown.value),
+    const saveOnChange = (select, name) => {
+      select.addEventListener('change', () => {
+        const saved = saveSettings(storage(), {
+          ...readSettings(storage()),
+          [name]: Number(select.value),
+        });
+        note.textContent = saved ? '' : 'Could not save this.';
+        if (!saved) {
+          draw();
+        }
       });
-      note.textContent = saved ? '' : 'Could not save this.';
-      if (!saved) {
-        draw();
-      }
-    });
+    };
+    saveOnChange(shown, 'questionsShown');
+    saveOnChange(positions, 'pickPositions');
     draw();
     return {section, draw};
   }
@@ -7800,6 +7908,7 @@
       REMOVED_KEEP_MS,
       MAX_TAG_LENGTH,
       PENDING_KEY,
+      PICK_POSITIONS,
       QUESTION_LIMITS,
       SETTINGS_KEY,
       STORAGE_KEY,
@@ -7858,6 +7967,7 @@
       nearbyPath,
       normalizeTagName,
       noteUses,
+      notedPick,
       openPicks,
       pickKey,
       pickSuggestions,

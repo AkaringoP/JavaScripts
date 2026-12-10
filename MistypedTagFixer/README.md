@@ -151,6 +151,11 @@ other tags the menu had.
   this tag. It is not asked about again; the same text putting in another
   tag is (the menu's order changes with the tags' post counts).
 
+A tap on the second or third item is taken by its place just as often, so
+it is noted too (**Menu items picked by place** in the settings: the first
+1, 2, 3 or 5 items). For now only the first item's pick above is asked
+about.
+
 ### Post lists: quick edit and the tag script
 
 On `/posts`, quick edit and the tag script change posts without loading a
@@ -188,7 +193,7 @@ section.
 | **Watch pairs** | tag → the tag you may have meant | **Add** here |
 | **Ignored tags** | tags never asked about | a typo card's **Don't ask again** |
 | **Kept picks** | typed text → the tag it is meant to put in | a pick card's **Don't ask again** |
-| **Settings** | Questions shown at once (1, 2, 3, 5, All) | |
+| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5) | |
 | **Sync** | sync through GitHub | |
 
 The lists are folded at first. **Filter by tag** searches all four; the

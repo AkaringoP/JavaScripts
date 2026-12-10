@@ -1163,6 +1163,9 @@ describe('autocomplete picks', () => {
     ],
   };
 
+  // A blind pick as a submit's note carries it.
+  const KOG_NOTED = {...KOG_PICK, position: 1, blind: true};
+
   test('blindPick notes a first item the text does not start', () => {
     assert.deepEqual(mtf.blindPick('kog', KOG_MENU), KOG_PICK);
   });
@@ -1313,27 +1316,142 @@ describe('autocomplete picks', () => {
 
   test('makePending carries the picks whose tags are still there', () => {
     const picks = [
-      KOG_PICK,
+      KOG_NOTED,
       {typed: 'ha', chosen: 'long_hair', others: ['hat']},
       {typed: 'x', chosen: 'Not A Tag', others: []},
+      mtf.notedPick('so', [item('solo'), item('solo_focus')], 1),
     ];
     assert.deepEqual(
         mtf.makePending({
           isUpload: false, postId: 5, oldTagString: '1girl',
           text: '1girl Tatara_Kogasa solo ', picks,
         }, 9).picks,
-        [KOG_PICK]);
+        [KOG_NOTED, {
+          typed: 'so', chosen: 'solo', position: 1, blind: false,
+          meant: '', others: [],
+        }]);
     assert.deepEqual(
         mtf.makePending({
           isUpload: true, postId: null, oldTagString: null,
           text: 'long_hair', picks,
         }, 9).picks,
-        [{typed: 'ha', chosen: 'long_hair', meant: '', others: ['hat']}]);
+        [{
+          typed: 'ha', chosen: 'long_hair', position: 1, blind: true,
+          meant: '', others: ['hat'],
+        }]);
+  });
+
+  test('notedPick: the first item is blind when blindPick says so', () => {
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 1), KOG_NOTED);
+    assert.deepEqual(
+        mtf.notedPick('kotone', KOTONE_MENU, 1,
+            {'kotone shiomi_kotone': 1}),
+        {
+          ...mtf.blindPick(
+              'kotone', KOTONE_MENU, {'kotone shiomi_kotone': 1}),
+          position: 1, blind: true,
+        });
+    // A kept pick for exactly the text: the tag of that name is one to
+    // ask about, though nothing was completed.
+    assert.equal(
+        mtf.notedPick('kogal', [item('kogal'), item('tatara_kogasa')], 1,
+            {'kogal tatara_kogasa': 1}).blind,
+        true);
+  });
+
+  test('notedPick notes a completed start, not as a blind pick', () => {
+    const menu = [item('long_hair'), item('long_hair_between_eyes')];
+    assert.deepEqual(mtf.notedPick('long_h', menu, 1), {
+      typed: 'long_h', chosen: 'long_hair', position: 1, blind: false,
+      meant: '', others: [],
+    });
+    // The tag a kept pick says the text puts in.
+    assert.deepEqual(
+        mtf.notedPick('kog', KOG_MENU, 1, {'kog tatara_kogasa': 1}), {
+          typed: 'kog', chosen: 'tatara_kogasa', position: 1, blind: false,
+          meant: '', others: [],
+        });
+  });
+
+  test('notedPick: an item further down is never blind', () => {
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 2), {
+      typed: 'kog', chosen: 'kogal', position: 2, blind: false,
+      meant: '', others: [],
+    });
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 3), {
+      typed: 'kog', chosen: 'tsukioka_kogane', position: 3, blind: false,
+      meant: '', others: [],
+    });
+    // No kept pick makes it one.
+    assert.equal(
+        mtf.notedPick('kog', KOG_MENU, 2, {'kog koga_mitsuki': 1}).blind,
+        false);
+  });
+
+  test('notedPick leaves alone what is no pick of a tag', () => {
+    // The text is the tag: nothing was completed.
+    assert.equal(mtf.notedPick('kogal', [item('kogal')], 1), null);
+    assert.equal(mtf.notedPick('kogal', KOG_MENU, 2), null);
+    // No such item.
+    for (const position of [0, -1, 11, 1.5, NaN, undefined, '1']) {
+      assert.equal(mtf.notedPick('kog', KOG_MENU, position), null, position);
+    }
+    assert.equal(mtf.notedPick('kog', [], 1), null);
+    // What is no tag, at its own place only.
+    const mixed = [item('tatara_kogasa'), item('kogal', {type: 'user'}),
+      item('Not A Tag')];
+    assert.equal(mtf.notedPick('kog', mixed, 1).chosen, 'tatara_kogasa');
+    assert.equal(mtf.notedPick('kog', mixed, 2), null);
+    assert.equal(mtf.notedPick('kog', mixed, 3), null);
+    // What cannot be typed text.
+    for (const typed of ['', 'Kog', '한글']) {
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 1), null, typed);
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 2), null, typed);
+    }
+    // A pattern or an abbreviation is a pick by place too, never blind.
+    for (const typed of ['kog*', '/lh']) {
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 1).blind, false, typed);
+    }
+  });
+
+  test('sanitizePicks reads a note of 1.0.0 as a blind first pick', () => {
+    assert.deepEqual(
+        mtf.sanitizePending({kind: 'upload', at: 1, picks: [KOG_PICK]}).picks,
+        [KOG_NOTED]);
+  });
+
+  test('sanitizePicks keeps a place and whether the pick was blind', () => {
+    const pick = fields => ({
+      typed: 'kog', chosen: 'tatara_kogasa', meant: 'kogal',
+      others: ['kogal'], ...fields,
+    });
+    const read = fields => {
+      const {position, blind, meant, others} = mtf.sanitizePending(
+          {kind: 'upload', at: 1, picks: [pick(fields)]}).picks[0];
+      return [position, blind, meant, others];
+    };
+    assert.deepEqual(read({position: 1, blind: true}),
+        [1, true, 'kogal', ['kogal']]);
+    // What is not blind keeps no tags to offer.
+    assert.deepEqual(read({position: 1, blind: false}), [1, false, '', []]);
+    assert.deepEqual(read({position: 3, blind: false}), [3, false, '', []]);
+    assert.deepEqual(read({position: 5}), [5, false, '', []]);
+    // Only the first item's pick can be blind.
+    assert.deepEqual(read({position: 2, blind: true}), [2, false, '', []]);
+    // A place that cannot be is the first item's.
+    for (const position of [0, 6, -1, 2.5, '2', null]) {
+      assert.deepEqual(read({position, blind: true}),
+          [1, true, 'kogal', ['kogal']], String(position));
+    }
+    // Only `false` says a first pick was not blind.
+    for (const blind of [undefined, null, 0, 'no']) {
+      assert.equal(read({position: 1, blind})[1], true, String(blind));
+    }
   });
 
   test('sanitizePending keeps only picks of the right shape', () => {
     const many = Array.from(
-        {length: 30},
+        {length: 130},
         (unused, index) => ({typed: 'a', chosen: `tag_${index}`, others: []}));
     const pending = mtf.sanitizePending({
       kind: 'upload',
@@ -1348,26 +1466,36 @@ describe('autocomplete picks', () => {
         ...many,
       ],
     });
-    assert.equal(pending.picks.length, 20);
-    assert.deepEqual(
-        pending.picks[0],
-        {typed: 'kog', chosen: 'tatara_kogasa', meant: '', others: ['kogal']});
+    assert.equal(pending.picks.length, 100);
+    assert.deepEqual(pending.picks[0], {
+      typed: 'kog', chosen: 'tatara_kogasa', position: 1, blind: true,
+      meant: '', others: ['kogal'],
+    });
     assert.deepEqual(
         mtf.sanitizePending({kind: 'upload', at: 1, picks: 'x'}).picks, []);
   });
 
   test('readSettings takes only known values', () => {
     const storage = value => ({getItem: () => value});
-    assert.deepEqual(plain(mtf.readSettings(null)), {questionsShown: 3});
+    const defaults = {questionsShown: 3, pickPositions: 3};
+    assert.deepEqual(plain(mtf.readSettings(null)), defaults);
     assert.deepEqual(
         plain(mtf.readSettings(storage('{"questionsShown":0}'))),
-        {questionsShown: 0});
+        {questionsShown: 0, pickPositions: 3});
+    assert.deepEqual(
+        plain(mtf.readSettings(storage('{"pickPositions":1}'))),
+        {questionsShown: 3, pickPositions: 1});
+    assert.deepEqual(
+        plain(mtf.readSettings(
+            storage('{"questionsShown":1,"pickPositions":5}'))),
+        {questionsShown: 1, pickPositions: 5});
     for (const bad of ['{"questionsShown":4}', '{"questionsShown":"1"}',
+      '{"pickPositions":4}', '{"pickPositions":0}', '{"pickPositions":"2"}',
       '[]', 'not json', null]) {
-      assert.deepEqual(
-          plain(mtf.readSettings(storage(bad))), {questionsShown: 3}, bad);
+      assert.deepEqual(plain(mtf.readSettings(storage(bad))), defaults, bad);
     }
     assert.deepEqual(mtf.QUESTION_LIMITS, [1, 2, 3, 5, 0]);
+    assert.deepEqual(mtf.PICK_POSITIONS, [1, 2, 3, 5]);
   });
 
   test('keepPick and removePick', () => {
@@ -1528,6 +1656,29 @@ describe('autocomplete picks', () => {
           {typed: 'long_', chosen: 'very_long_hair', others: ['long_hair']},
         ]),
         ['kog', 'shirt']);
+    // A pick that is not blind was not put in in place of the text.
+    assert.deepEqual(
+        mtf.typedToCheck([
+          {typed: 'shirt', chosen: 'skirt', position: 2, blind: false,
+            meant: '', others: []},
+        ]),
+        []);
+  });
+
+  test('findPicked asks nothing about a pick that is not blind', () => {
+    const dict = mtf.emptyDict();
+    const added = ['kogal', 'tatara_kogasa'];
+    const notBlind = [
+      mtf.notedPick('kog', KOG_MENU, 2),
+      mtf.notedPick('kog', KOG_MENU, 1, {'kog tatara_kogasa': 1}),
+    ];
+    assert.deepEqual(
+        mtf.findPicked(added, added, notBlind, dict, new Set(['kog'])), []);
+    // The blind pick of the same tag still is asked about.
+    assert.deepEqual(
+        mtf.findPicked(added, added, [...notBlind, KOG_NOTED], dict,
+            new Set()).map(question => question.tag),
+        ['tatara_kogasa']);
   });
 
   test('largeTagsPath asks for the large tags among the names', () => {
