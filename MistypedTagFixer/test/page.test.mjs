@@ -423,6 +423,7 @@ after(async () => {
  *   nearby: (*|undefined),
  *   categories: (!Object<string, number>|undefined),
  *   api: (function(string, !URL, !URLSearchParams): *|undefined),
+ *   context: (!Object|undefined),
  * }=} options `dict` is what localStorage holds (a string is stored as
  *     it is), `pending` the note sessionStorage holds, `html` the page
  *     in place of the one PAGES has for the path, and `similar` the
@@ -432,7 +433,8 @@ after(async () => {
  *     answers with, none by default. `api`
  *     answers a JSON request (its method, address and form fields) in
  *     place of `similar` when it returns anything: the JSON, a status
- *     number, or 'abort' for no answer.
+ *     number, or 'abort' for no answer. `context` is the browser
+ *     context's options (a phone's).
  * @return {!Promise<{
  *   page: !Object,
  *   posted: !Array<string>,
@@ -454,7 +456,7 @@ after(async () => {
 async function open(path, options = {}) {
   const {dict = DICT, pending = null, html = null, similar = []} = options;
   const api = options.api ?? (() => undefined);
-  const context = await browser.newContext();
+  const context = await browser.newContext(options.context ?? {});
   const posted = [];
   const asked = [];
   const nearby = [];
@@ -2457,24 +2459,73 @@ describe('typo list', {skip: SKIP}, () => {
     await page.keyboard.press('Escape');
     assert.equal(await helps.nth(1).getAttribute('aria-expanded'), 'false');
     assert.deepEqual(await shown(), [false, false, false]);
-    // The tip lies over what follows, inside the page.
+    // Another Escape (the filter's) leaves the tips alone.
     await page.mouse.move(0, 0);
+    await page.fill('input.mtf-filter', 'x');
+    await page.press('input.mtf-filter', 'Escape');
+    assert.equal(await page.inputValue('input.mtf-filter'), '');
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await page.mouse.move(0, 0);
+    // From the keyboard: shown on focus, hidden by Escape until the
+    // focus comes back; one opened by Enter closes when Tab goes on.
+    await page.focus('#mtf-questions-shown');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await shown(), [true, false, false]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(), [false, false, false]);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.deepEqual(await shown(), [true, false, false]);
+    await page.keyboard.press('Enter');
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Tab');
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(await shown(), [false, false, false]);
+    // The tip lies over what follows, inside the page, in the card's
+    // colour (the stand-in has none of Danbooru's).
+    await page.addStyleTag(
+        {content: ':root {--card-background-color: rgb(1, 2, 3);}'});
     await page.setViewportSize({width: 360, height: 800});
     await helps.nth(2).click();
     await page.mouse.move(0, 0);
     const box = await page.locator('#mtf-help-habits').boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 360, JSON.stringify(box));
-    assert.equal(await page.evaluate(() => {
-      const tip = document.getElementById('mtf-help-habits').
-          getBoundingClientRect();
-      return document.elementFromPoint(tip.x + 10, tip.y + 10).id;
-    }), 'mtf-help-habits');
-    // A finger gets 44px: 10px round the icon.
+    assert.deepEqual(await page.evaluate(() => {
+      const tip = document.getElementById('mtf-help-habits');
+      const {x, y} = tip.getBoundingClientRect();
+      return [document.elementFromPoint(x + 10, y + 10).id,
+        getComputedStyle(tip).backgroundColor];
+    }), ['mtf-help-habits', 'rgb(1, 2, 3)']);
+    // A finger gets 44px: 10px round the icon, 8px on the left, where
+    // the row's gap is, so the select keeps its whole width.
     assert.deepEqual(await helps.nth(0).evaluate(help => {
       const {x, y, width, height} = help.getBoundingClientRect();
-      return [width, height, ...[[-9, -9], [width + 9, height + 9]].map(
-          ([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === help)];
-    }), [24, 24, true, true]);
+      const select = document.getElementById('mtf-questions-shown')
+          .getBoundingClientRect();
+      return [width, height, ...[[-7, -9], [width + 9, height + 9]].map(
+          ([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === help),
+      document.elementFromPoint(select.right - 1, select.y + 5).id];
+    }), [24, 24, true, true, 'mtf-questions-shown']);
+    await close();
+  });
+
+  test('on a phone a tap opens and closes a tip', async () => {
+    const {page, close} = await openList({context: {
+      viewport: {width: 360, height: 800}, hasTouch: true, isMobile: true,
+    }});
+    assert.equal(
+        await page.evaluate(() => matchMedia('(hover: hover)').matches),
+        false);
+    const help = page.locator('.mtf-help').first();
+    const tip = page.locator('#mtf-help-questions');
+    await help.tap();
+    assert.equal(await tip.isVisible(), true);
+    await help.tap();
+    assert.equal(await tip.isVisible(), false);
+    await help.tap();
+    await page.locator('[data-section=settings] h2').tap();
+    assert.equal(await tip.isVisible(), false);
     await close();
   });
 

@@ -1074,6 +1074,13 @@
   position: relative;
 }
 
+/* As tall as the row, so the pointer reaches the tip under it. */
+.mtf-help-wrap {
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+}
+
 .mtf-page button.mtf-help,
 .mtf-page button.mtf-help:hover,
 .mtf-page button.mtf-help:active {
@@ -1107,7 +1114,7 @@
 .mtf-help-tip {
   display: none;
   position: absolute;
-  top: calc(100% + 0.25rem);
+  top: 100%;
   left: 0;
   z-index: 10;
   box-sizing: border-box;
@@ -1123,7 +1130,7 @@
   font-weight: normal;
 }
 
-.mtf-help-wrap:has(> .mtf-help[aria-expanded="true"]) > .mtf-help-tip,
+.mtf-help-wrap > .mtf-help[aria-expanded="true"] + .mtf-help-tip,
 .mtf-help-wrap:not(.mtf-help-hidden)
     > .mtf-help:focus-visible + .mtf-help-tip {
   display: block;
@@ -1368,7 +1375,8 @@
     inset: -8px;
   }
 
-  /* 24px and 10px round it, over the next row's edge. */
+  /* 24px and 10px round it, over the next row's edge; 8px on the
+     left, the row's gap, so it lies over nothing before it. */
   .mtf-page button.mtf-help {
     position: relative;
     z-index: 1;
@@ -1377,7 +1385,7 @@
   .mtf-page button.mtf-help::before {
     content: '';
     position: absolute;
-    inset: -10px;
+    inset: -10px -10px -10px -8px;
   }
 
   .mtf-page button.mtf-clear-filter {
@@ -8031,17 +8039,27 @@
     // In the capture phase: the Typo list page keeps its keys from
     // document.
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        open(false);
-        // Hidden even while the pointer or the focus stays on it.
+      if (event.key !== 'Escape') return;
+      open(false);
+      // Hidden even while the pointer or the focus stays on it; another
+      // Escape (the filter's, a menu's) leaves it alone.
+      if (wrap.matches(':hover') ||
+          wrap.contains(document.activeElement)) {
         wrap.classList.add('mtf-help-hidden');
       }
     }, true);
-    for (const type of ['pointerleave', 'focusout']) {
-      wrap.addEventListener(type, () => {
-        wrap.classList.remove('mtf-help-hidden');
-      });
-    }
+    wrap.addEventListener('pointerleave', () => {
+      wrap.classList.remove('mtf-help-hidden');
+    });
+    wrap.addEventListener('focusout', event => {
+      wrap.classList.remove('mtf-help-hidden');
+      // Tab goes on: the tip would lie over the next control. A tap
+      // elsewhere, with no element to take the focus, is pointerdown's.
+      const next = /** @type {?Node} */ (event.relatedTarget);
+      if (next && !wrap.contains(next)) {
+        open(false);
+      }
+    });
     return wrap;
   }
 
