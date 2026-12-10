@@ -1,7 +1,8 @@
 import {describe, expect, it} from 'vitest';
 
 import type {Judgement, Verdict} from '../../src/judge';
-import {lineOf} from '../../src/paint/line';
+import type {PostSummary} from '../../src/lookup/response';
+import {lineAction, lineOf, searchLinks, tipLines} from '../../src/paint/line';
 
 /** A judgement of a verdict, with a post to open when given. */
 function judgement(
@@ -47,5 +48,132 @@ describe('lineOf', () => {
 
   it('counts the posts when the post to open is not known', () => {
     expect(lineOf(judgement('found'), 1)).toBe('(1 source)');
+  });
+});
+
+const BASE = 'https://danbooru.donmai.us/';
+
+/** A post of page `page`, rated and scored. */
+function post(
+  id: number,
+  page: number | null,
+  more: Partial<PostSummary> = {},
+): PostSummary {
+  return {
+    id,
+    page,
+    date: null,
+    ugoira: false,
+    deleted: false,
+    banned: false,
+    badRevision: false,
+    rating: 'g',
+    score: 3,
+    ...more,
+  };
+}
+
+describe('lineAction', () => {
+  it('opens the post when there is one', () => {
+    expect(lineAction(BASE, '77', judgement('found', 5), [post(5, 0)])).toEqual(
+      {
+        kind: 'open',
+        url: 'https://danbooru.donmai.us/posts/5',
+      },
+    );
+  });
+
+  it.each(['found', 'partial', 'revised'] as const)(
+    'opens a search of the posts when a %s work has several',
+    verdict => {
+      expect(
+        lineAction(BASE, '77', judgement(verdict, 5), [post(5, 0), post(6, 1)]),
+      ).toEqual({
+        kind: 'open',
+        url: 'https://danbooru.donmai.us/posts?tags=pixiv%3A77+status%3Aany',
+      });
+    },
+  );
+
+  it('opens the one post of a work only partly posted', () => {
+    expect(
+      lineAction(BASE, '77', judgement('partial', 6), [post(6, 1)]),
+    ).toEqual({kind: 'open', url: 'https://danbooru.donmai.us/posts/6'});
+  });
+
+  it('tries a failed lookup again', () => {
+    expect(lineAction(BASE, '77', judgement('failed'), [])).toEqual({
+      kind: 'retry',
+    });
+  });
+
+  it.each(['missing', 'checking'] as const)('does nothing for %s', verdict => {
+    expect(lineAction(BASE, '77', judgement(verdict), [])).toEqual({
+      kind: 'none',
+    });
+  });
+});
+
+describe('searchLinks', () => {
+  it.each([
+    [
+      'a list thumbnail, square',
+      'https://i.pximg.net/c/360x360_70/img-master/img/2024/01/02/03/04/05/77_p0_square1200.jpg',
+      'https://i.pximg.net/img-master/img/2024/01/02/03/04/05/77_p0_master1200.jpg',
+    ],
+    [
+      'a custom thumbnail',
+      'https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/2024/01/02/03/04/05/77_p0_custom1200.jpg',
+      'https://i.pximg.net/img-master/img/2024/01/02/03/04/05/77_p0_master1200.jpg',
+    ],
+    [
+      'an original',
+      'https://i.pximg.net/img-original/img/2024/01/02/03/04/05/77_p2.png',
+      'https://i.pximg.net/img-original/img/2024/01/02/03/04/05/77_p2.png',
+    ],
+  ])(
+    'searches with the sample of %s, as Pixiv Image Searches and Stuff did',
+    (what, picture, searched) => {
+      expect(what).not.toBe('');
+      expect(searchLinks(BASE, picture)).toEqual({
+        iqdb: `https://danbooru.donmai.us/iqdb_queries?url=${encodeURIComponent(searched)}`,
+        saucenao: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`,
+      });
+    },
+  );
+
+  it('has none without a picture of pixiv', () => {
+    expect(searchLinks(BASE, null)).toBeNull();
+    expect(searchLinks(BASE, 'data:image/gif;base64,R0lG')).toBeNull();
+  });
+});
+
+describe('tipLines', () => {
+  it('says the state, then each post with its rating and score', () => {
+    expect(
+      tipLines(judgement('partial', 5), [
+        post(5, 0, {rating: 's', score: 12}),
+        post(6, 2, {rating: 'e', score: 0, deleted: true}),
+      ]),
+    ).toEqual([
+      'partial label',
+      'post #5 · page 1 · Sensitive · score 12',
+      'post #6 · page 3 · Explicit · score 0 · deleted',
+    ]);
+  });
+
+  it('leaves out what a post does not say', () => {
+    expect(
+      tipLines(judgement('found', 5), [
+        post(5, null, {rating: null, score: null}),
+      ]),
+    ).toEqual(['found label', 'post #5']);
+  });
+
+  it('lists five posts at most', () => {
+    const posts = Array.from(Array(8).keys(), i => post(i + 1, i));
+    const lines = tipLines(judgement('found', 1), posts);
+    expect(lines).toHaveLength(7);
+    expect(lines.at(-1)).toBe('and 3 more');
   });
 });

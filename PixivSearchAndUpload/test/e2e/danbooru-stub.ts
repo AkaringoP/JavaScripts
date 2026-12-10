@@ -11,6 +11,8 @@ export interface StubPost {
   readonly is_deleted: boolean;
   readonly is_banned: boolean;
   readonly tag_string_meta: string;
+  readonly rating: string;
+  readonly score: number;
 }
 
 /** What the stub knows: the posts on the site and who is asking. */
@@ -181,6 +183,8 @@ export function pixivPost(
     is_deleted: false,
     is_banned: false,
     tag_string_meta: 'commentary_request highres',
+    rating: 'g',
+    score: 0,
     ...more,
   };
 }

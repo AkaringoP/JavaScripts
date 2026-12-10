@@ -1,4 +1,6 @@
 import type {Judgement, Verdict} from '../judge';
+import type {PostSummary} from '../lookup/response';
+import {parsePixivImage} from '../pixiv-url';
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
 import {LINE_CLASS} from './style';
@@ -39,6 +41,121 @@ export function lineOf(judgement: Judgement, postCount: number): string {
   }
 }
 
+/** What a click on a line does. */
+export type LineAction =
+  | {readonly kind: 'open'; readonly url: string}
+  | {readonly kind: 'retry'}
+  | {readonly kind: 'none'};
+
+/**
+ * What a click on a thumbnail's line does, as on the link of Pixiv Image
+ * Searches and Stuff: opens the post, or a search of the work's posts when
+ * there are several (or none that the line names); tries a failed lookup
+ * again; and does nothing while the work is checked or when it is not on
+ * Danbooru (the upload button is for that).
+ * @param base The Danbooru used.
+ * @param artworkId The work.
+ * @param judgement What the line shows.
+ * @param posts The posts the line counts.
+ */
+export function lineAction(
+  base: string,
+  artworkId: string,
+  judgement: Judgement,
+  posts: readonly PostSummary[],
+): LineAction {
+  switch (judgement.verdict) {
+    case 'failed':
+      return {kind: 'retry'};
+    case 'missing':
+    case 'checking':
+      return {kind: 'none'};
+    case 'found':
+    case 'partial':
+    case 'revised': {
+      const one =
+        posts.length === 1 ? (judgement.postId ?? posts[0]?.id) : undefined;
+      if (one !== undefined) {
+        return {kind: 'open', url: new URL(`posts/${String(one)}`, base).href};
+      }
+      const url = new URL('posts', base);
+      url.searchParams.set('tags', `pixiv:${artworkId} status:any`);
+      return {kind: 'open', url: url.href};
+    }
+  }
+}
+
+/** Where a picture can be searched for elsewhere. */
+export interface SearchLinks {
+  readonly iqdb: string;
+  readonly saucenao: string;
+}
+
+/**
+ * The searches of a picture by its look: Danbooru's IQDB (other posts of
+ * it, from other sites) and SauceNAO. As Pixiv Image Searches and Stuff
+ * did, they get the picture's sample (master1200) in place of a
+ * thumbnail's cut; an original is searched as it is. Null without a
+ * picture of pixiv's.
+ */
+export function searchLinks(
+  base: string,
+  picture: string | null,
+): SearchLinks | null {
+  if (picture === null || parsePixivImage(picture) === null) {
+    return null;
+  }
+  const searched = picture
+    .replace(/\/c\/[^/]+\/(?:custom-thumb|img-master)\//, '/img-master/')
+    .replace(/_(?:square|custom)1200\./, '_master1200.');
+  const iqdb = new URL('iqdb_queries', base).href;
+  return {
+    iqdb: `${iqdb}?url=${encodeURIComponent(searched)}`,
+    saucenao: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`,
+  };
+}
+
+/** Danbooru's names of the ratings. */
+const RATINGS: Readonly<Record<string, string>> = {
+  g: 'General',
+  s: 'Sensitive',
+  q: 'Questionable',
+  e: 'Explicit',
+};
+
+/** Posts listed in a tip at most. */
+const TIP_POSTS = 5;
+
+/**
+ * The lines of a thumbnail's tip: what the line means, then each post it
+ * counts with its page, rating and score (PD6), up to TIP_POSTS.
+ */
+export function tipLines(
+  judgement: Judgement,
+  posts: readonly PostSummary[],
+): string[] {
+  const listed = posts
+    .slice(0, TIP_POSTS)
+    .map(post =>
+      [
+        `post #${String(post.id)}`,
+        post.page === null ? null : `page ${String(post.page + 1)}`,
+        post.rating === null ? null : (RATINGS[post.rating] ?? post.rating),
+        post.score === null ? null : `score ${String(post.score)}`,
+        post.deleted ? 'deleted' : null,
+        post.banned ? 'banned' : null,
+      ]
+        .filter(part => part !== null)
+        .join(' · '),
+    );
+  const more = posts.length - listed.length;
+  return [
+    judgement.label,
+    ...listed,
+    ...(more > 0 ? [`and ${String(more)} more`] : []),
+  ];
+}
+
 /** What a line shows, to tell whether it has to change. */
 function keyOf(judgement: Judgement, text: string): string {
   return [judgement.verdict, judgement.label, judgement.rechecking, text].join(
@@ -55,6 +172,27 @@ function clips(cell: HTMLElement): boolean {
   return overflowX !== 'visible' || overflowY !== 'visible';
 }
 
+/** What lines need from the rest of the script. */
+export interface LineHost {
+  /** Adds the script's style to the page, once. */
+  readonly prepare: () => void;
+  /**
+   * What a click on a tile's line does now. A tab opens in front unless
+   * the click asks for one behind (middle button, Ctrl or Command).
+   */
+  readonly act: (tile: Tile) => LineAction;
+  readonly open: (url: string, inFront: boolean) => void;
+  readonly retry: (tile: Tile) => void;
+  /** The pointer came onto a tile's line, or left it. */
+  readonly hover: (tile: Tile, line: HTMLElement) => void;
+  readonly leave: () => void;
+}
+
+/** Whether a click asks for a tab in front: a plain left click. */
+function inFront(event: MouseEvent): boolean {
+  return event.button === 0 && !event.ctrlKey && !event.metaKey;
+}
+
 /**
  * The desktop's lines under list thumbnails: a line of words under each
  * picture, where Pixiv Image Searches and Stuff put its own. It hangs from
@@ -63,21 +201,21 @@ function clips(cell: HTMLElement): boolean {
  * (the home page's grid) gets its line after it instead, which pushes what
  * follows down by the line's height, as the line of Pixiv Image Searches
  * and Stuff did. The page is touched only when what a line shows changes.
+ * A click on a line opens its post, a hover shows its tip.
  */
 export class Lines {
-  private readonly prepare: () => void;
+  private readonly host: LineHost;
+  /** The tile each line is for now. */
+  private readonly tiles = new WeakMap<HTMLElement, Tile>();
   /** The line put for each cell, and what it shows. */
   private readonly lines = new WeakMap<
     HTMLElement,
     {readonly line: HTMLElement; readonly after: boolean; key: string}
   >();
 
-  /**
-   * Adds nothing to the page until the first line.
-   * @param prepare Adds the script's style to the page, once.
-   */
-  constructor(prepare: () => void) {
-    this.prepare = prepare;
+  /** Adds nothing to the page until the first line. */
+  constructor(host: LineHost) {
+    this.host = host;
   }
 
   /**
@@ -97,18 +235,18 @@ export class Lines {
     if (placed?.key === key) {
       return;
     }
-    this.prepare();
+    this.host.prepare();
     const placedAfter = placed?.after ?? (after || clips(tile.cell));
-    const line = placed?.line ?? document.createElement('span');
+    const line = placed?.line ?? this.create();
     if (placed === undefined) {
-      line.setAttribute(OWN_ATTRIBUTE, '');
-      line.className = LINE_CLASS;
       line.toggleAttribute('data-after', placedAfter);
     }
+    this.tiles.set(line, tile);
+    line.toggleAttribute('data-acts', this.host.act(tile).kind !== 'none');
     line.dataset['state'] = judgement.verdict;
     line.toggleAttribute('data-rechecking', judgement.rechecking);
     line.textContent = text;
-    line.title = judgement.label;
+    line.setAttribute('aria-label', judgement.label);
     if (placed === undefined) {
       // A line the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
@@ -139,5 +277,51 @@ export class Lines {
   hide(tile: Tile): void {
     this.lines.get(tile.cell)?.line.remove();
     this.lines.delete(tile.cell);
+  }
+
+  /**
+   * A line, in the manner of a link: a click acts (see lineAction) and goes
+   * no further, not to pixiv's link around or behind it; only the user's
+   * own click acts. The pointer on it shows its tip.
+   */
+  private create(): HTMLElement {
+    const line = document.createElement('span');
+    line.setAttribute(OWN_ATTRIBUTE, '');
+    line.className = LINE_CLASS;
+    const onClick = (event: MouseEvent): void => {
+      if (event.button > 1) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const tile = this.tiles.get(line);
+      if (!event.isTrusted || tile === undefined) {
+        return;
+      }
+      const action = this.host.act(tile);
+      if (action.kind === 'open') {
+        this.host.open(action.url, inFront(event));
+      } else if (action.kind === 'retry') {
+        this.host.retry(tile);
+      }
+    };
+    line.addEventListener('click', onClick);
+    line.addEventListener('auxclick', onClick);
+    // A middle click would start scrolling, and reach pixiv's link.
+    line.addEventListener('mousedown', event => {
+      if (event.button === 1) {
+        event.preventDefault();
+      }
+    });
+    line.addEventListener('pointerenter', () => {
+      const tile = this.tiles.get(line);
+      if (tile !== undefined) {
+        this.host.hover(tile, line);
+      }
+    });
+    line.addEventListener('pointerleave', () => {
+      this.host.leave();
+    });
+    return line;
   }
 }

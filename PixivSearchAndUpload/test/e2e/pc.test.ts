@@ -1,7 +1,7 @@
-import type {Browser, Page} from 'playwright-core';
+import type {Browser, Locator, Page} from 'playwright-core';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
-import {pixivPost, pixivSource} from './danbooru-stub';
+import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
 import {dateOf, excerpt, renderNode, withArtworkId} from './fixtures';
 import {CHROME_PC, launch} from './harness';
@@ -143,7 +143,7 @@ async function lines(session: Session): Promise<
     id: string;
     text: string;
     state: string | null;
-    title: string;
+    label: string;
     below: boolean;
   }[]
 > {
@@ -160,7 +160,7 @@ async function lines(session: Session): Promise<
         id: cell.getAttribute('data-pdsu-artwork') ?? '',
         text: line?.textContent ?? '',
         state: line?.getAttribute('data-state') ?? null,
-        title: line?.getAttribute('title') ?? '',
+        label: line?.getAttribute('aria-label') ?? '',
         // Right under the picture, as wide, and not cut off. A line after
         // a cell that cuts off is in the flow of the list, past its gap.
         below:
@@ -199,7 +199,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       const shown = await lines(session);
       expect(shown.map(line => line.id)).toEqual(layout.ids);
       expect(shown.every(line => line.below)).toBe(true);
-      expect(shown.every(line => line.title !== '')).toBe(true);
+      expect(shown.every(line => line.label !== '')).toBe(true);
       // The first artwork has a post for each of up to eight pages: found
       // in several posts. The others: no posts at all.
       expect(shown[0]?.state).toBe('found');
@@ -226,7 +226,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     expect((await lines(session))[0]).toMatchObject({
       text: 'post #700',
       state: 'found',
-      title: 'On Danbooru',
+      label: 'On Danbooru',
     });
     await session.close();
   });
@@ -245,7 +245,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     expect((await lines(session))[0]).toMatchObject({
       text: 'post #800 · some pages',
       state: 'partial',
-      title: '1 of 2 pages on Danbooru: 1',
+      label: '1 of 2 pages on Danbooru: 1',
     });
     await session.close();
   });
@@ -485,6 +485,183 @@ describe('the desktop viewer, with the desktop pages switched on', () => {
     );
     expect(shown.map(link => link.upload)).toEqual(
       shown.map(link => onePicture(id, link.original)),
+    );
+    await session.close();
+  });
+});
+
+describe('the line of a desktop thumbnail, with the desktop pages switched on', () => {
+  /** A following feed whose first artwork has `posts` on Danbooru. */
+  async function feed(
+    pages: readonly number[],
+    responder?: (url: string) => StubReply | null,
+  ): Promise<{session: Session; id: string}> {
+    const layout = PC_LAYOUTS[0];
+    const date = dateOf(excerpt('pc-list', 'following: one page, no badge'));
+    const id = layout?.ids[0] ?? '';
+    const posts = postsShown(id, pages, 3000, date ?? '').map(post => ({
+      ...post,
+      rating: 's',
+      score: 42,
+    }));
+    const site = {posts};
+    const session = await run(browser, layout?.body ?? '', {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+      ...(responder === undefined
+        ? {posts}
+        : {
+            responder: request =>
+              responder(request.url) ?? {
+                kind: 'reply',
+                ...answerDanbooru(request.url, site),
+              },
+          }),
+    });
+    return {session, id};
+  }
+
+  /** The first line in the page. */
+  function firstLine(session: Session): Locator {
+    return session.page.locator('.pdsu-line').first();
+  }
+
+  it('opens the post with a click, and nothing else', async () => {
+    const {session} = await feed([0]);
+    await session.page.evaluate(() => {
+      document.body.addEventListener('click', () => {
+        document.body.dataset['reached'] = 'yes';
+      });
+    });
+    const before = session.page.url();
+    await firstLine(session).click();
+    expect(
+      await session.page.evaluate(() => [...window.pdsuTest.opened]),
+    ).toEqual(['https://danbooru.donmai.us/posts/3000']);
+    expect(session.page.url()).toBe(before);
+    expect(
+      await session.page.evaluate(() => document.body.dataset['reached']),
+    ).toBeUndefined();
+    await session.close();
+  });
+
+  it("acts on the user's own click only", async () => {
+    const {session} = await feed([0]);
+    await session.page.evaluate(() => {
+      const line = document.querySelector<HTMLElement>('.pdsu-line');
+      line?.click();
+      line?.dispatchEvent(
+        new MouseEvent('auxclick', {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+        }),
+      );
+    });
+    expect(
+      await session.page.evaluate(() => [...window.pdsuTest.opened]),
+    ).toEqual([]);
+    await session.close();
+  });
+
+  it('opens a search of the posts when there are several', async () => {
+    const {session, id} = await feed([0, 1]);
+    await firstLine(session).click();
+    const url = new URL('posts', 'https://danbooru.donmai.us/');
+    url.searchParams.set('tags', `pixiv:${id} status:any`);
+    expect(
+      await session.page.evaluate(() => [...window.pdsuTest.opened]),
+    ).toEqual([url.href]);
+    await session.close();
+  });
+
+  it('opens nothing for a work not on Danbooru', async () => {
+    const {session} = await feed([]);
+    await firstLine(session).click();
+    expect(
+      await session.page.evaluate(() => [...window.pdsuTest.opened]),
+    ).toEqual([]);
+    await session.close();
+  });
+
+  it('looks a failed work up again with a click', async () => {
+    let failing = true;
+    const {session} = await feed([0], url =>
+      failing && url.includes('/posts.json') ? {kind: 'error'} : null,
+    );
+    await session.page.waitForTimeout(2500);
+    expect(await firstLine(session).getAttribute('data-state')).toBe('failed');
+    failing = false;
+    await firstLine(session).click();
+    await session.page.waitForTimeout(800);
+    expect(await firstLine(session).textContent()).toBe('post #3000');
+    await session.close();
+  });
+
+  it('asks Danbooru for the rating and the score', async () => {
+    const {session} = await feed([0]);
+    const only = new URL(session.requests[0]?.url ?? 'x:/').searchParams.get(
+      'only',
+    );
+    expect(only?.split(',')).toEqual(
+      expect.arrayContaining(['rating', 'score']),
+    );
+    await session.close();
+  });
+
+  it('shows a tip on hover: the state, the posts, and IQDB and SauceNAO for the picture', async () => {
+    const {session} = await feed([0]);
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(200);
+    const tip = await session.page.evaluate(() => {
+      const element = document.querySelector('.pdsu-hover[data-shown]');
+      return element === null
+        ? null
+        : {
+            text: [...element.querySelectorAll('.pdsu-hover-line')].map(
+              line => line.textContent,
+            ),
+            links: [...element.querySelectorAll('a')].map(link => ({
+              text: link.textContent,
+              href: link.getAttribute('href'),
+              target: link.getAttribute('target'),
+            })),
+          };
+    });
+    const thumb = await session.page
+      .locator('[data-pdsu-artwork] img')
+      .first()
+      .getAttribute('src');
+    const searched = (thumb ?? '')
+      .replace(/\/c\/[^/]+\/(?:custom-thumb|img-master)\//, '/img-master/')
+      .replace(/_(?:square|custom)1200\./, '_master1200.');
+    expect(tip).toEqual({
+      text: ['On Danbooru', 'post #3000 · page 1 · Sensitive · score 42'],
+      links: [
+        {
+          text: 'IQDB',
+          href: `https://danbooru.donmai.us/iqdb_queries?url=${encodeURIComponent(searched)}`,
+          target: '_blank',
+        },
+        {
+          text: 'SauceNAO',
+          href: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`,
+          target: '_blank',
+        },
+      ],
+    });
+    // It stays while the pointer goes onto it, to reach its links.
+    await session.page.locator('.pdsu-hover a').first().hover();
+    await session.page.waitForTimeout(400);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      1,
+    );
+    // And goes when the pointer leaves it.
+    await session.page.mouse.move(5, 5);
+    await session.page.waitForTimeout(400);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      0,
     );
     await session.close();
   });

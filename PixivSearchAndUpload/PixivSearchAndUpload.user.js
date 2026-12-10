@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.3.0
+// @version      1.4.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -376,6 +376,8 @@
 		const source = field(item, "source");
 		if (typeof pixivId !== "number" || typeof source !== "string") return null;
 		const meta = field(item, "tag_string_meta");
+		const rating = field(item, "rating");
+		const score = field(item, "score");
 		const image = parsePixivImage(source);
 		return {
 			artworkId: String(pixivId),
@@ -386,7 +388,9 @@
 				ugoira: image?.ugoira ?? false,
 				deleted: field(item, "is_deleted") === true,
 				banned: field(item, "is_banned") === true,
-				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision")
+				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision"),
+				rating: typeof rating === "string" ? rating : null,
+				score: typeof score === "number" ? score : null
 			}
 		};
 	}
@@ -452,7 +456,7 @@
 			retryNow: false
 		};
 	}
-	var LOOKUP_FIELDS = "id,pixiv_id,source,is_deleted,is_banned,tag_string_meta";
+	var LOOKUP_FIELDS = "id,pixiv_id,source,is_deleted,is_banned,tag_string_meta,rating,score";
 	var RETRY_DELAY_MS = 1500;
 	var PAUSE_MS = 6e4;
 	var ERROR_BACKOFF_MS = [
@@ -877,6 +881,8 @@
 	var BAR_CLASS = "pdsu-bar";
 	var STRIP_CLASS = "pdsu-strip";
 	var LINE_CLASS = "pdsu-line";
+	var HOVER_CLASS = "pdsu-hover";
+	var HOVER_LINE_CLASS = "pdsu-hover-line";
 	var SUMMARY_CLASS = "pdsu-summary";
 	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var UPLOAD_CLASS = "pdsu-upload";
@@ -937,6 +943,34 @@
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .${LINE_CLASS}[data-acts] {
+    cursor: pointer;
+  }
+  .${LINE_CLASS}[data-acts]:hover {
+    text-decoration: underline;
+  }
+  .${HOVER_CLASS} {
+    position: fixed;
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    max-width: 360px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.9);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 12px/1.5 sans-serif;
+    text-align: left;
+  }
+  .${HOVER_CLASS}[data-shown] {
+    display: block;
+  }
+  .${HOVER_CLASS} a {
+    margin-right: 12px;
+    color: #8cc8ff;
+    text-decoration: underline;
   }
   .${LINE_CLASS}[data-after] {
     position: relative;
@@ -1283,6 +1317,74 @@
 			this.bars.delete(tile.cell);
 		}
 	};
+	var GAP_PX$1 = 4;
+	var LEAVE_MS = 250;
+	var HoverTip = class {
+		prepare;
+		element = null;
+		timer = null;
+		constructor(prepare) {
+			this.prepare = prepare;
+		}
+		show(at, content) {
+			this.prepare();
+			this.stay();
+			const element = this.element ?? this.create();
+			const lines = content.lines.map((text) => {
+				const line = document.createElement("div");
+				line.className = HOVER_LINE_CLASS;
+				line.textContent = text;
+				return line;
+			});
+			const links = content.links === null ? [] : [["IQDB", content.links.iqdb], ["SauceNAO", content.links.saucenao]].map(([text, href]) => {
+				const link = document.createElement("a");
+				link.textContent = text ?? "";
+				link.href = href ?? "";
+				link.target = "_blank";
+				link.rel = "noopener noreferrer";
+				return link;
+			});
+			const searches = document.createElement("div");
+			searches.append(...links);
+			element.replaceChildren(...lines, ...links.length > 0 ? [searches] : []);
+			element.toggleAttribute("data-shown", true);
+			const box = at.getBoundingClientRect();
+			const tip = element.getBoundingClientRect();
+			const room = document.documentElement.clientWidth - tip.width - GAP_PX$1;
+			const below = box.bottom + GAP_PX$1;
+			const fits = below + tip.height <= window.innerHeight - GAP_PX$1;
+			element.style.left = `${String(Math.max(GAP_PX$1, Math.min(box.left, room)))}px`;
+			element.style.top = `${String(fits ? below : Math.max(GAP_PX$1, box.top - tip.height - GAP_PX$1))}px`;
+		}
+		leave() {
+			this.stay();
+			this.timer = setTimeout(() => {
+				this.timer = null;
+				this.element?.toggleAttribute("data-shown", false);
+			}, LEAVE_MS);
+		}
+		stay() {
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+		}
+		create() {
+			const element = document.createElement("div");
+			element.setAttribute(OWN_ATTRIBUTE, "");
+			element.className = HOVER_CLASS;
+			element.setAttribute("role", "tooltip");
+			element.addEventListener("pointerenter", () => {
+				this.stay();
+			});
+			element.addEventListener("pointerleave", () => {
+				this.leave();
+			});
+			document.body.append(element);
+			this.element = element;
+			return element;
+		}
+	};
 	var QUALIFIER = {
 		partial: "some pages",
 		revised: "older version"
@@ -1301,6 +1403,59 @@
 			}
 		}
 	}
+	function lineAction(base, artworkId, judgement, posts) {
+		switch (judgement.verdict) {
+			case "failed": return { kind: "retry" };
+			case "missing":
+			case "checking": return { kind: "none" };
+			case "found":
+			case "partial":
+			case "revised": {
+				const one = posts.length === 1 ? judgement.postId ?? posts[0]?.id : void 0;
+				if (one !== void 0) return {
+					kind: "open",
+					url: new URL(`posts/${String(one)}`, base).href
+				};
+				const url = new URL("posts", base);
+				url.searchParams.set("tags", `pixiv:${artworkId} status:any`);
+				return {
+					kind: "open",
+					url: url.href
+				};
+			}
+		}
+	}
+	function searchLinks(base, picture) {
+		if (picture === null || parsePixivImage(picture) === null) return null;
+		const searched = picture.replace(/\/c\/[^/]+\/(?:custom-thumb|img-master)\//, "/img-master/").replace(/_(?:square|custom)1200\./, "_master1200.");
+		return {
+			iqdb: `${new URL("iqdb_queries", base).href}?url=${encodeURIComponent(searched)}`,
+			saucenao: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`
+		};
+	}
+	var RATINGS = {
+		g: "General",
+		s: "Sensitive",
+		q: "Questionable",
+		e: "Explicit"
+	};
+	var TIP_POSTS = 5;
+	function tipLines(judgement, posts) {
+		const listed = posts.slice(0, TIP_POSTS).map((post) => [
+			`post #${String(post.id)}`,
+			post.page === null ? null : `page ${String(post.page + 1)}`,
+			post.rating === null ? null : RATINGS[post.rating] ?? post.rating,
+			post.score === null ? null : `score ${String(post.score)}`,
+			post.deleted ? "deleted" : null,
+			post.banned ? "banned" : null
+		].filter((part) => part !== null).join(" · "));
+		const more = posts.length - listed.length;
+		return [
+			judgement.label,
+			...listed,
+			...more > 0 ? [`and ${String(more)} more`] : []
+		];
+	}
 	function keyOf(judgement, text) {
 		return [
 			judgement.verdict,
@@ -1313,29 +1468,31 @@
 		const { overflowX, overflowY } = getComputedStyle(cell);
 		return overflowX !== "visible" || overflowY !== "visible";
 	}
+	function inFront(event) {
+		return event.button === 0 && !event.ctrlKey && !event.metaKey;
+	}
 	var Lines = class {
-		prepare;
+		host;
+		tiles = new WeakMap();
 		lines = new WeakMap();
-		constructor(prepare) {
-			this.prepare = prepare;
+		constructor(host) {
+			this.host = host;
 		}
 		show(tile, judgement, postCount, after = false) {
 			const text = lineOf(judgement, postCount);
 			const key = keyOf(judgement, text);
 			const placed = this.intact(tile) ? this.lines.get(tile.cell) : void 0;
 			if (placed?.key === key) return;
-			this.prepare();
+			this.host.prepare();
 			const placedAfter = placed?.after ?? (after || clips(tile.cell));
-			const line = placed?.line ?? document.createElement("span");
-			if (placed === void 0) {
-				line.setAttribute(OWN_ATTRIBUTE, "");
-				line.className = LINE_CLASS;
-				line.toggleAttribute("data-after", placedAfter);
-			}
+			const line = placed?.line ?? this.create();
+			if (placed === void 0) line.toggleAttribute("data-after", placedAfter);
+			this.tiles.set(line, tile);
+			line.toggleAttribute("data-acts", this.host.act(tile).kind !== "none");
 			line.dataset["state"] = judgement.verdict;
 			line.toggleAttribute("data-rechecking", judgement.rechecking);
 			line.textContent = text;
-			line.title = judgement.label;
+			line.setAttribute("aria-label", judgement.label);
 			if (placed === void 0) {
 				this.hide(tile);
 				if (placedAfter) tile.cell.after(line);
@@ -1355,6 +1512,34 @@
 		hide(tile) {
 			this.lines.get(tile.cell)?.line.remove();
 			this.lines.delete(tile.cell);
+		}
+		create() {
+			const line = document.createElement("span");
+			line.setAttribute(OWN_ATTRIBUTE, "");
+			line.className = LINE_CLASS;
+			const onClick = (event) => {
+				if (event.button > 1) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const tile = this.tiles.get(line);
+				if (!event.isTrusted || tile === void 0) return;
+				const action = this.host.act(tile);
+				if (action.kind === "open") this.host.open(action.url, inFront(event));
+				else if (action.kind === "retry") this.host.retry(tile);
+			};
+			line.addEventListener("click", onClick);
+			line.addEventListener("auxclick", onClick);
+			line.addEventListener("mousedown", (event) => {
+				if (event.button === 1) event.preventDefault();
+			});
+			line.addEventListener("pointerenter", () => {
+				const tile = this.tiles.get(line);
+				if (tile !== void 0) this.host.hover(tile, line);
+			});
+			line.addEventListener("pointerleave", () => {
+				this.host.leave();
+			});
+			return line;
 		}
 	};
 	var SVG_NS = "http://www.w3.org/2000/svg";
@@ -2585,12 +2770,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.3.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.4.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.3.0";
-		console.info(`[PDSU] v1.3.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.4.0";
+		console.info(`[PDSU] v1.4.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2632,7 +2817,31 @@
 			open(url);
 		};
 		const painter = new Painter(prepare);
-		const lines = new Lines(prepare);
+		const hoverTip = new HoverTip(prepare);
+		const postsOf = (tile) => (lookup?.get(tile.artworkId)?.posts ?? []).filter((post) => tile.pageOfWork === null || post.page === tile.pageOfWork);
+		const pictureOf = (tile) => tile.picture ?? Array.from(tile.cell.querySelectorAll("img"), (img) => img.getAttribute("src")).find((src) => parsePixivImage(src ?? "")?.artworkId === tile.artworkId) ?? null;
+		const lines = new Lines({
+			prepare,
+			act: (tile) => lineAction(base, tile.artworkId, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
+			open: (url, inFront) => {
+				_GM_openInTab(url, {
+					active: inFront,
+					setParent: true
+				});
+			},
+			retry: (tile) => {
+				lookup?.retry(tile.artworkId);
+			},
+			hover: (tile, line) => {
+				hoverTip.show(line, {
+					lines: tipLines(judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
+					links: searchLinks(base, pictureOf(tile))
+				});
+			},
+			leave: () => {
+				hoverTip.leave();
+			}
+		});
 		const buttons = new Buttons(prepare, upload);
 		const fixed = new FixedButton(prepare, open, upload, (id) => {
 			lookup?.retry(id);
@@ -2651,7 +2860,7 @@
 				return;
 			}
 			if (desktop && (tile.kind === "thumbnail" || tile.kind === "main" || tile.kind === "page")) {
-				const posts = (entry?.posts ?? []).filter((post) => tile.pageOfWork === null || post.page === tile.pageOfWork);
+				const posts = postsOf(tile);
 				lines.show(tile, whole, posts.length, tile.kind !== "thumbnail");
 			} else if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);

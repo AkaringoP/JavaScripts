@@ -13,13 +13,14 @@ import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
-import type {FetchResult} from './lookup/response';
+import type {FetchResult, PostSummary} from './lookup/response';
 import {Painter} from './paint/bar';
-import {Lines} from './paint/line';
+import {HoverTip} from './paint/hover';
+import {Lines, lineAction, searchLinks, tipLines} from './paint/line';
 import {Buttons, FixedButton} from './paint/button';
 import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
-import {parseArtworkPage} from './pixiv-url';
+import {parseArtworkPage, parsePixivImage} from './pixiv-url';
 import {registerDesktopSwitch, registerMenu} from './menu';
 import {showLegend} from './paint/legend';
 import {Tips} from './paint/tip';
@@ -227,7 +228,48 @@ function main(): void {
   const painter = new Painter(prepare);
   // On a desktop a list thumbnail shows its state in a line of words under
   // the picture, where Pixiv Image Searches and Stuff put its own (PD4).
-  const lines = new Lines(prepare);
+  const hoverTip = new HoverTip(prepare);
+  // The posts a tile's line counts: the page's, for a page.
+  const postsOf = (tile: Tile): PostSummary[] =>
+    (lookup?.get(tile.artworkId)?.posts ?? []).filter(
+      post => tile.pageOfWork === null || post.page === tile.pageOfWork,
+    );
+  // The picture a tile's searches take: its own, or the picture of the
+  // artwork in its cell.
+  const pictureOf = (tile: Tile): string | null =>
+    tile.picture ??
+    Array.from(tile.cell.querySelectorAll('img'), img =>
+      img.getAttribute('src'),
+    ).find(src => parsePixivImage(src ?? '')?.artworkId === tile.artworkId) ??
+    null;
+  const lines = new Lines({
+    prepare,
+    act: tile =>
+      lineAction(
+        base,
+        tile.artworkId,
+        judge(lookup?.get(tile.artworkId), subjectOf(tile)),
+        postsOf(tile),
+      ),
+    open: (url, inFront) => {
+      GM_openInTab(url, {active: inFront, setParent: true});
+    },
+    retry: tile => {
+      lookup?.retry(tile.artworkId);
+    },
+    hover: (tile, line) => {
+      hoverTip.show(line, {
+        lines: tipLines(
+          judge(lookup?.get(tile.artworkId), subjectOf(tile)),
+          postsOf(tile),
+        ),
+        links: searchLinks(base, pictureOf(tile)),
+      });
+    },
+    leave: () => {
+      hoverTip.leave();
+    },
+  });
   const buttons = new Buttons(prepare, upload);
   const fixed = new FixedButton(prepare, open, upload, id => {
     lookup?.retry(id);
@@ -265,10 +307,7 @@ function main(): void {
         tile.kind === 'main' ||
         tile.kind === 'page')
     ) {
-      // The posts the line counts: the page's, for a page.
-      const posts = (entry?.posts ?? []).filter(
-        post => tile.pageOfWork === null || post.page === tile.pageOfWork,
-      );
+      const posts = postsOf(tile);
       // A picture of the artwork page fills its box to the bottom, which
       // cuts off what goes past it: the line follows it, as Pixiv Image
       // Searches and Stuff's did.

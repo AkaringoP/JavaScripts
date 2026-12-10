@@ -6,6 +6,10 @@ export const BAR_CLASS = 'pdsu-bar';
 export const STRIP_CLASS = 'pdsu-strip';
 /** The class of a thumbnail's line of words on a desktop. */
 export const LINE_CLASS = 'pdsu-line';
+/** The class of the desktop's tip for a line. */
+export const HOVER_CLASS = 'pdsu-hover';
+/** The class of a line of words in that tip. */
+export const HOVER_LINE_CLASS = 'pdsu-hover-line';
 /** The class of an artwork page's summary bar, which is not over a picture. */
 export const SUMMARY_CLASS = 'pdsu-summary';
 /** The class of a segment of a bar. */
@@ -117,6 +121,34 @@ export const STYLE = `
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .${LINE_CLASS}[data-acts] {
+    cursor: pointer;
+  }
+  .${LINE_CLASS}[data-acts]:hover {
+    text-decoration: underline;
+  }
+  .${HOVER_CLASS} {
+    position: fixed;
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    max-width: 360px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.9);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 12px/1.5 sans-serif;
+    text-align: left;
+  }
+  .${HOVER_CLASS}[data-shown] {
+    display: block;
+  }
+  .${HOVER_CLASS} a {
+    margin-right: 12px;
+    color: #8cc8ff;
+    text-decoration: underline;
   }
   .${LINE_CLASS}[data-after] {
     position: relative;

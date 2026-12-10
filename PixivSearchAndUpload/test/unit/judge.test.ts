@@ -24,6 +24,8 @@ function post(
     deleted: false,
     banned: false,
     badRevision: false,
+    rating: null,
+    score: null,
     ...more,
   };
 }

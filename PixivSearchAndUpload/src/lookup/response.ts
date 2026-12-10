@@ -39,6 +39,10 @@ export interface PostSummary {
   readonly banned: boolean;
   /** Tagged has_bad_revision: the artwork was revised after this post. */
   readonly badRevision: boolean;
+  /** The rating's letter (g, s, q, e); null when the answer has none. */
+  readonly rating: string | null;
+  /** The score; null when the answer has none. */
+  readonly score: number | null;
 }
 
 /** A post and the artwork it was found for. */
@@ -111,6 +115,8 @@ function readPost(item: unknown): FoundPost | null {
     return null;
   }
   const meta = field(item, 'tag_string_meta');
+  const rating = field(item, 'rating');
+  const score = field(item, 'score');
   const image = parsePixivImage(source);
   return {
     artworkId: String(pixivId),
@@ -124,6 +130,8 @@ function readPost(item: unknown): FoundPost | null {
       badRevision:
         typeof meta === 'string' &&
         meta.split(' ').includes('has_bad_revision'),
+      rating: typeof rating === 'string' ? rating : null,
+      score: typeof score === 'number' ? score : null,
     },
   };
 }
