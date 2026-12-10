@@ -167,10 +167,17 @@
 
   /**
    * @const {number} Most autocomplete picks a submit's note carries:
-   * every tag put in by Tab or by a tap of one of the menu's first
-   * items is one.
+   * every tag that Tab or a tap of one of the menu's first items
+   * completed is one.
    */
   const MAX_PICKS = 100;
+
+  /**
+   * @const {number} Most blind picks among them (Pick): those that may
+   * be asked about, as many as 1.0.0 kept. A pick that is not blind
+   * never pushes one out.
+   */
+  const MAX_BLIND_PICKS = 20;
 
   /** @const {number} Most other tags of the menu a pick keeps. */
   const MAX_PICK_OTHERS = 10;
@@ -2448,8 +2455,9 @@
   }
 
   /**
-   * Rebuilds a list of picks from untrusted data. A pick noted before
-   * picks had a place (1.0.0) was the first item's and a blind one.
+   * Rebuilds a list of picks from untrusted data. A pick with no place
+   * was noted before picks had one (1.0.0): the first item's, and a
+   * blind one. A place that cannot be leaves the pick out.
    *
    * @param {*} raw
    * @return {!Array<!Pick>}
@@ -2457,23 +2465,30 @@
   function sanitizePicks(raw) {
     const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
     const picks = [];
+    let blindPicks = 0;
     for (const pick of Array.isArray(raw) ? raw : []) {
-      if (picks.length < MAX_PICKS && isRecord(pick) &&
-          isTypedText(pick.typed) && isTagName(pick.chosen) &&
-          Array.isArray(pick.others)) {
-        const position = Number.isInteger(pick.position) &&
-            pick.position >= 1 && pick.position <= last ? pick.position : 1;
-        const blind = position === 1 && pick.blind !== false;
-        picks.push({
-          typed: pick.typed,
-          chosen: pick.chosen,
-          position,
-          blind,
-          meant: blind && isTagName(pick.meant) ? pick.meant : '',
-          others: blind ?
-            pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS) : [],
-        });
+      if (picks.length >= MAX_PICKS || !isRecord(pick) ||
+          !isTypedText(pick.typed) || !isTagName(pick.chosen) ||
+          !Array.isArray(pick.others)) {
+        continue;
       }
+      const position = pick.position === undefined ? 1 : pick.position;
+      if (!Number.isInteger(position) || position < 1 || position > last) {
+        continue;
+      }
+      const blind = position === 1 && pick.blind !== false;
+      if (blind && blindPicks++ >= MAX_BLIND_PICKS) {
+        continue;
+      }
+      picks.push({
+        typed: pick.typed,
+        chosen: pick.chosen,
+        position,
+        blind,
+        meant: blind && isTagName(pick.meant) ? pick.meant : '',
+        others: blind ?
+          pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS) : [],
+      });
     }
     return picks;
   }
@@ -2693,9 +2708,9 @@
    * on a computer: it is noted as Tab's pick is. So is a tap on one of
    * the next few, which are tapped by their remembered place just the
    * same (Settings.pickPositions says how many). An item further down
-   * was picked by looking. Runs in
-   * the capture phase on `document`, before the menu's own handler puts
-   * the tag in (jQuery UI's menu, Autocomplete's `select`).
+   * was picked by looking. Runs in the capture phase on `document`,
+   * before the menu's own handler puts the tag in (jQuery UI's menu,
+   * Autocomplete's `select`).
    *
    * @param {!Element} item
    */
@@ -2763,11 +2778,36 @@
         }
         notes.delete(pick.chosen);
         notes.set(pick.chosen, pick);
-        if (notes.size > MAX_PICKS) {
-          notes.delete(notes.keys().next().value);
-        }
+        trimPicks(notes);
       }
     }, 0);
+  }
+
+  /**
+   * Keeps a list of picks within MAX_BLIND_PICKS blind ones and
+   * MAX_PICKS in all, taking out the oldest first. A pick that is not
+   * blind goes before any blind one.
+   *
+   * @param {!Map<string, !Pick>} notes The picks by tag, oldest first.
+   */
+  function trimPicks(notes) {
+    const dropOldest = blind => {
+      for (const [tag, pick] of notes) {
+        if (pick.blind === blind) {
+          notes.delete(tag);
+          return true;
+        }
+      }
+      return false;
+    };
+    const blindCount = () => [...notes.values()].filter(
+        pick => pick.blind).length;
+    while (blindCount() > MAX_BLIND_PICKS) {
+      dropOldest(true);
+    }
+    while (notes.size > MAX_PICKS && (dropOldest(false) || dropOldest(true))) {
+      // Taken out in the condition.
+    }
   }
 
   /**
@@ -3056,9 +3096,9 @@
   /**
    * Picks the added tags to ask about because of how the autocomplete
    * put them in: those of the blind picks. The tags that may have been
-   * meant: the tag a kept pick
-   * says the text puts in, the typed text itself when it is a large
-   * tag, then the menu's other tags that match it. Those on the post
+   * meant: the tag a kept pick says the text puts in, the typed text
+   * itself when it is a large tag, then the menu's other tags that
+   * match it. Those on the post
    * already are left out (both were meant), and with none left there
    * is nothing to ask.
    *
@@ -7902,7 +7942,9 @@
       GitHubError,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
+      MAX_BLIND_PICKS,
       MAX_ENTRIES,
+      MAX_PICKS,
       MAX_REMOVED,
       MAX_SYNC_CHARS,
       REMOVED_KEEP_MS,
@@ -7968,6 +8010,7 @@
       normalizeTagName,
       noteUses,
       notedPick,
+      trimPicks,
       openPicks,
       pickKey,
       pickSuggestions,

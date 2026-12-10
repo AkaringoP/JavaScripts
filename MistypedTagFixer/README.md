@@ -153,8 +153,8 @@ other tags the menu had.
 
 A tap on the second or third item is taken by its place just as often, so
 it is noted too (**Menu items picked by place** in the settings: the first
-1, 2, 3 or 5 items). For now only the first item's pick above is asked
-about.
+1, 2, 3 or 5 items, 3 at first). For now only the first item's pick above
+is asked about.
 
 ### Post lists: quick edit and the tag script
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-A userscript that asks about a tag made by a typo right after a save, fixes the post on request, and remembers the pair so the same typo is replaced silently on later submits. `@name` "Danbooru Mistyped Tag Fixer", code prefix `mtf`. Single file (`MistypedTagFixer.user.js`, about 7,800 lines, no build), `@run-at document-start`, `danbooru.donmai.us` only.
+A userscript that asks about a tag made by a typo right after a save, fixes the post on request, and remembers the pair so the same typo is replaced silently on later submits. `@name` "Danbooru Mistyped Tag Fixer", code prefix `mtf`. Single file (`MistypedTagFixer.user.js`, about 8,100 lines, no build), `@run-at document-start`, `danbooru.donmai.us` only.
 
 The header grants `GM_xmlhttpRequest`, `GM_getValue`, `GM_setValue`, `GM_deleteValue` with `@connect` `github.com`, `api.github.com`, `gist.githubusercontent.com`, for sync only, so the script runs in the manager's sandbox: Danbooru's own `Danbooru.Autocomplete`, `jQuery` and `fetch` are reached through `unsafeWindow` (`pageWindow`, `pageFetch`).
 
@@ -44,7 +44,7 @@ User guide: [README.md](README.md). Releases: [CHANGELOG.md](CHANGELOG.md). Desi
 ## Key Design Decisions
 
 - **Three cards, one question a tag**: watch pair > pick > typo. A fixed card takes no place in the box; on a post's page the page reloads once the last question is gone (not while the edit form is dirty).
-- **Picks** (`blindPick`): every tag taken by Tab or a tap of one of the first `pickPositions` items (a setting, 3 by default) is noted with its place; only a blind one is asked about: the first item, and only when its tag does not start with the typed text (or the text is itself a large tag, `EXACT_FIRST_POSTS`). A kept pick says what a text puts in; another tag for that text is asked about, as the menu's order follows post counts.
+- **Picks** (`blindPick`): every tag taken by Tab or a tap of one of the first `pickPositions` items (a setting, 3 by default) is noted with its place (`MAX_PICKS` 100, of them `MAX_BLIND_PICKS` 20 blind, which a plain pick never pushes out, `trimPicks`); only a blind one is asked about: the first item, and only when its tag does not start with the typed text (or the text is itself a large tag, `EXACT_FIRST_POSTS`). A kept pick says what a text puts in; another tag for that text is asked about, as the menu's order follows post counts.
 - **Post lists**: Danbooru changes a preview in place (`posts/update.js.erb`), so the previews' `data-tags` are the signal. The script's own writes after a fix are skipped (`ownTagWrites`). The wait runs from the first edit, so the card comes while posts are still being tagged; `runFix` takes in the edits not asked about yet before it ends (`askAboutListNow`). A watch pair's or a pick's fix changes the tag script in use only; a typo pair corrects them all.
 - **Tag checks are two exact searches**, not `search[name_or_alias_matches]`, which took 1.5–2 s on the site against 0.2 s each (2026-12-07).
 - **The autocomplete menu never lies over its input** (`fitMenu`): its height is the room on its side of the input, it scrolls past that, and it opens on the other side when that has more room.

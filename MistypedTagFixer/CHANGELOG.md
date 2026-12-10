@@ -11,8 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Menu items picked by place** (Typo list page, Settings; the first 3 by default): a tap on one of the autocomplete menu's first items is noted, not only on the first. Nothing more is asked about yet: the pick card still comes only for the first item, as in 1.0.0.
 
 ### Changed
-- A save's note carries up to 100 autocomplete picks (was 20), each with its place in the menu.
-- A tag picked blind (the pick card's case) and put in again by a plain completion stays the one to ask about.
+- A save's note carries up to 100 autocomplete picks, each with its place in the menu. The picks that may be asked about stay at 20, as in 1.0.0, and the others never push them out.
 
 ## [1.0.0] - 2026-12-07
 

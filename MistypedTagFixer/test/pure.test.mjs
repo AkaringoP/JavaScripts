@@ -1438,10 +1438,13 @@ describe('autocomplete picks', () => {
     assert.deepEqual(read({position: 5}), [5, false, '', []]);
     // Only the first item's pick can be blind.
     assert.deepEqual(read({position: 2, blind: true}), [2, false, '', []]);
-    // A place that cannot be is the first item's.
+    // A place that cannot be leaves the pick out.
     for (const position of [0, 6, -1, 2.5, '2', null]) {
-      assert.deepEqual(read({position, blind: true}),
-          [1, true, 'kogal', ['kogal']], String(position));
+      assert.deepEqual(
+          mtf.sanitizePending({
+            kind: 'upload', at: 1, picks: [pick({position, blind: true})],
+          }).picks,
+          [], String(position));
     }
     // Only `false` says a first pick was not blind.
     for (const blind of [undefined, null, 0, 'no']) {
@@ -1466,13 +1469,52 @@ describe('autocomplete picks', () => {
         ...many,
       ],
     });
-    assert.equal(pending.picks.length, 100);
+    // The first 20 blind ones (1.0.0's notes are blind).
+    assert.equal(pending.picks.length, mtf.MAX_BLIND_PICKS);
+    assert.equal(mtf.MAX_BLIND_PICKS, 20);
     assert.deepEqual(pending.picks[0], {
       typed: 'kog', chosen: 'tatara_kogasa', position: 1, blind: true,
       meant: '', others: ['kogal'],
     });
     assert.deepEqual(
         mtf.sanitizePending({kind: 'upload', at: 1, picks: 'x'}).picks, []);
+  });
+
+  test('sanitizePending keeps 20 blind picks and 100 in all', () => {
+    const picks = Array.from({length: 130}, (unused, index) => ({
+      typed: 'a', chosen: `tag_${index}`, others: [],
+      position: index % 4 === 0 ? 1 : 2, blind: index % 4 === 0,
+    }));
+    const kept = mtf.sanitizePending({kind: 'upload', at: 1, picks}).picks;
+    assert.equal(mtf.MAX_PICKS, 100);
+    assert.equal(kept.length, 100);
+    assert.equal(kept.filter(pick => pick.blind).length, 20);
+    // The first 20 blind ones, and the others in their order.
+    assert.equal(kept.filter(pick => pick.blind).at(-1).chosen, 'tag_76');
+    assert.deepEqual(
+        kept.filter(pick => !pick.blind).slice(0, 2).map(pick => pick.chosen),
+        ['tag_1', 'tag_2']);
+  });
+
+  test('trimPicks takes out the oldest, a blind one last', () => {
+    const notes = blinds => new Map(blinds.map((blind, index) => [
+      `tag_${index}`, {chosen: `tag_${index}`, blind},
+    ]));
+    const tags = map => [...map.keys()].map(tag => Number(tag.slice(4)));
+    // 21 blind ones: the oldest goes.
+    const blind = notes(Array(21).fill(true));
+    mtf.trimPicks(blind);
+    assert.deepEqual(tags(blind), Array.from({length: 20}, (u, i) => i + 1));
+    // 101 in all: the oldest that is not blind goes, though a blind
+    // one is older.
+    const mixed = notes([true, ...Array(100).fill(false)]);
+    mtf.trimPicks(mixed);
+    assert.deepEqual(tags(mixed).slice(0, 3), [0, 2, 3]);
+    assert.equal(mixed.size, 100);
+    // Within both caps nothing goes.
+    const small = notes([true, false, true]);
+    mtf.trimPicks(small);
+    assert.deepEqual(tags(small), [0, 1, 2]);
   });
 
   test('readSettings takes only known values', () => {

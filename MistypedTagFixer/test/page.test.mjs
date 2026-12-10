@@ -3280,6 +3280,16 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         assert.deepEqual((await tapAt(4, 4))[0], []);
       });
 
+  test('a tag completed and then picked blind is noted blind', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    assert.equal(await typeAndTab(page, 'tatara_k'), 'tatara_kogasa ');
+    await page.fill('#post_tag_string', '');
+    assert.equal(await typeAndTab(page, 'kog'), 'tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), [KOG_PICK]);
+    await close();
+  });
+
   test('a tag picked blind and completed again stays blind', async () => {
     const {page, close} = await open('/posts/123');
     await addMenu(page, KOG_MENU);
@@ -3863,6 +3873,42 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         assert.match(
             await page.locator('.mtf-card').first().textContent(),
             /^tatara_kogasa · typed kog · on 2 posts×→kogal/);
+        await close();
+      });
+
+  test('a pick in the tag script field that is not blind asks nothing',
+      async () => {
+        const server = listServer({tags: {kogal: 5000}});
+        const {page, asked, problems, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+        });
+        await useListMode(page, 'tag-script');
+        await addMenu(page, KOG_MENU, '#tag-script-field');
+        await page.focus('#tag-script-field');
+        await page.keyboard.type('kog');
+        await page.evaluate(() => window.showMenu());
+        await page.click('li.ui-menu-item >> nth=1');
+        assert.equal(await page.inputValue('#tag-script-field'), 'kogal ');
+        await page.focus('#post_tag_string');
+        await page.evaluate(() => [1, 2].forEach(id => window.useScript(id)));
+        // The edits were read: the tags' counts were asked for.
+        await page.waitForFunction(() => document.querySelector(
+            'article.post-preview[data-id="2"]').dataset.tags
+            .includes('kogal'));
+        const started = Date.now();
+        while (!asked.some(request => request.includes('name,post_count,')) &&
+            Date.now() - started < 5000) {
+          await page.waitForTimeout(50);
+        }
+        await page.waitForTimeout(500);
+        assert.ok(asked.some(request => request.includes('name,post_count,')));
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        assert.deepEqual(
+            asked.filter(request => request.includes('post_count]=>100')),
+            []);
+        assert.deepEqual(problems, []);
         await close();
       });
 });
