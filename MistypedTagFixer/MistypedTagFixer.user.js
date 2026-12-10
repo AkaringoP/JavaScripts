@@ -216,10 +216,24 @@
   const HABIT_RATIO = 3;
 
   /**
+   * @const {number} Shortest typed text a slip is looked for in: four
+   * letters one key off still reach the start of too many habits (a
+   * small tag picked on purpose was asked about 3 to 6 times in 10 with
+   * 300 to 1,000 habits; five letters, 4 to 11 in 100).
+   */
+  const SLIP_TYPED_MIN = 5;
+
+  /**
+   * @const {number} A slip is looked for only when the picked tag has
+   * at most this many posts: a slip of the finger puts in a tag the
+   * user had no use for, mostly a small one.
+   */
+  const SLIP_SMALL_MAX = 1000;
+
+  /**
    * @const {!Array<!Array<number|string>>} A computer's keyboard: each
    * row's first key's place (key widths from its left edge), its keys,
-   * and the same keys with Shift. Then a phone's letters: the second row
-   * half a key in, the third one and a half (Shift on its left).
+   * and the same keys with Shift.
    */
   const KEY_ROWS = [
     [0, '`1234567890-=', '~!@#$%^&*()_+'],
@@ -228,7 +242,10 @@
     [2.25, 'zxcvbnm,./', 'ZXCVBNM<>?'],
   ];
 
-  /** @const {!Array<!Array<number|string>>} A phone's letters. */
+  /**
+   * @const {!Array<!Array<number|string>>} A phone's letters: the second
+   * row half a key in, the third one and a half (Shift on its left).
+   */
   const PHONE_KEY_ROWS = [
     [0, 'qwertyuiop'],
     [0.5, 'asdfghjkl'],
@@ -2354,7 +2371,8 @@
 
   /**
    * Rebuilds the record from untrusted data. A day after `today` is
-   * pulled back to it.
+   * pulled back to it; a habit unused HABIT_KEEP_MS is left out, so
+   * that one not pruned yet is neither trusted nor offered.
    *
    * @param {*} raw
    * @param {number} today
@@ -2382,6 +2400,7 @@
       const [count, lastDay, position] = entry;
       if (Number.isInteger(count) && count >= 1 &&
           Number.isSafeInteger(lastDay) && lastDay >= 0 &&
+          today - lastDay < HABIT_KEEP_MS / DAY_MS &&
           Number.isInteger(position) && position >= 1 && position <= last) {
         habits.entries[key] =
             [Math.min(count, HABIT_COUNT_MAX), day(lastDay), position];
@@ -2580,9 +2599,9 @@
         }
         for (const other of keys) {
           const across = Math.abs(key.at - other.at);
-          const rows = Math.abs(key.row - other.row);
-          if (rows === 0 && across === 1 ||
-              rows === 1 && (touch ? across <= 1 : across < 1)) {
+          const down = Math.abs(key.row - other.row);
+          if (down === 0 && across === 1 ||
+              down === 1 && (touch ? across <= 1 : across < 1)) {
             add(key.plain, other.plain);
             if (key.shifted && other.shifted) {
               add(key.shifted, other.shifted);
@@ -2640,16 +2659,19 @@
    * @param {string} habitTyped What a habit's text was.
    * @param {string} tag The habit's tag.
    * @param {!Array<number>=} starts wordStarts(tag), when known.
-   * @return {boolean} Whether `typed` is a slip of what puts in the tag
-   *     by habit: of the start of the habit's text, or of the start of
-   *     one of the tag's words, one key off.
+   * @return {boolean} Whether `typed` is a slip of what the user types
+   *     for the tag, one key off: of the start of the habit's text; or,
+   *     typed longer, of the habit's text and what follows it in the
+   *     tag, where the text starts one of the tag's words.
    */
   function isSlipOf(typed, habitTyped, tag, starts = wordStarts(tag)) {
     const size = typed.length;
-    return habitTyped.length >= size &&
-        isSlip(typed, habitTyped.slice(0, size)) ||
-        starts.some(at => at + size <= tag.length &&
-            isSlip(typed, tag.slice(at, at + size)));
+    if (size <= habitTyped.length) {
+      return isSlip(typed, habitTyped.slice(0, size));
+    }
+    const at = starts.find(start => tag.startsWith(habitTyped, start));
+    return at !== undefined && at + size <= tag.length &&
+        isSlip(typed, tag.slice(at, at + size));
   }
 
   /**
@@ -2658,38 +2680,54 @@
    */
   let LiveHabit;
 
-  /** @const {!WeakMap<!Habits, !Array<!LiveHabit>>} habitsToOffer's. */
+  /**
+   * What slipCandidates reads of a record, once: `offered`, the habits
+   * of HABIT_MIN uses or more; `usual`, their tags; `found`, the
+   * candidates found for a pick (by its key and place), before the tags
+   * on a post are left out.
+   *
+   * @typedef {{offered: !Array<!LiveHabit>, usual: !Set<string>,
+   *     found: !Map<string, !Array<string>>}}
+   */
+  let HabitsRead;
+
+  /**
+   * @const {!WeakMap<!Habits, !HabitsRead>} habitsToOffer's. A record
+   * is read anew for each check and must not be changed after it is
+   * read here (recordHabits reads its own): nothing here goes stale.
+   */
   const offerCache = new WeakMap();
 
   /**
    * @param {!Habits} habits
-   * @return {!Array<!LiveHabit>} The habits of HABIT_MIN uses or more,
-   *     read once a record: those slipCandidates may offer.
+   * @return {!HabitsRead}
    */
   function habitsToOffer(habits) {
-    let offered = offerCache.get(habits);
-    if (!offered) {
-      offered = [];
+    let read = offerCache.get(habits);
+    if (!read) {
+      read = {offered: [], usual: new Set(), found: new Map()};
       for (const [key, [count, , place]] of Object.entries(habits.entries)) {
         const pair = count >= HABIT_MIN ? readPickKey(key) : null;
         if (pair) {
-          offered.push(
+          read.offered.push(
               {...pair, count, place, starts: wordStarts(pair.chosen)});
+          read.usual.add(pair.chosen);
         }
       }
-      offerCache.set(habits, offered);
+      offerCache.set(habits, read);
     }
-    return offered;
+    return read;
   }
 
   /**
    * @param {string} tag
    * @param {string} typed
+   * @param {!Array<number>=} starts wordStarts(tag), when known.
    * @return {boolean} Whether the autocomplete may have listed the tag
    *     for the text: one of its words starts with it.
    */
-  function menuMayList(tag, typed) {
-    return wordStarts(tag).some(at => tag.startsWith(typed, at));
+  function menuMayList(tag, typed, starts = wordStarts(tag)) {
+    return starts.some(at => tag.startsWith(typed, at));
   }
 
   /**
@@ -2705,44 +2743,55 @@
 
   /**
    * The tags habits say a pick's text was meant for, when it is one key
-   * off: of the habits with HABIT_MIN uses or more, and HABIT_RATIO
-   * times the pick's own (plus one), whose text or tag's word the text
-   * is a slip of (isSlipOf), but not those the menu may have listed for
-   * the text itself, nor the picked tag, nor tags on the post. Those
-   * last taken from the same place in the menu first, then by uses.
+   * off. Only for a text of SLIP_TYPED_MIN or more that put in a tag of
+   * SLIP_SMALL_MAX posts or fewer, not one the user takes by habit.
+   * Offered: the habits with HABIT_MIN uses or more, and HABIT_RATIO
+   * times the pick's own (plus one), whose text the typed text is a slip
+   * of (isSlipOf), but not those the menu may have listed for the text
+   * itself, nor the picked tag, nor tags on the post. Those last taken
+   * from the same place in the menu first, then by uses.
    *
    * @param {!Pick} pick
    * @param {!Habits} habits
    * @param {!Set<string>} onPost
+   * @param {?number} postCount The picked tag's posts; null when not
+   *     known.
    * @return {!Array<string>} At most MAX_SUGGESTIONS.
    */
-  function slipCandidates(pick, habits, onPost) {
+  function slipCandidates(pick, habits, onPost, postCount) {
     const {typed, chosen, position} = pick;
-    if (!isHabitText(typed)) {
+    const read = habitsToOffer(habits);
+    if (!isHabitText(typed) || typed.length < SLIP_TYPED_MIN ||
+        postCount === null || postCount > SLIP_SMALL_MAX ||
+        read.usual.has(chosen)) {
       return [];
     }
-    const ownEntry = habits.entries[pickKey(typed, chosen)];
-    const least = Math.max(
-        HABIT_MIN, HABIT_RATIO * ((ownEntry ? ownEntry[0] : 0) + 1));
-    const found = new Map();
-    for (const habit of habitsToOffer(habits)) {
-      const {count, place} = habit;
-      if (count < least || habit.chosen === chosen ||
-          onPost.has(habit.chosen) ||
-          !isSlipOf(typed, habit.typed, habit.chosen, habit.starts) ||
-          menuMayList(habit.chosen, typed)) {
-        continue;
+    const key = `${pickKey(typed, chosen)} ${position}`;
+    if (!read.found.has(key)) {
+      const ownEntry = habits.entries[pickKey(typed, chosen)];
+      const least = Math.max(
+          HABIT_MIN, HABIT_RATIO * ((ownEntry ? ownEntry[0] : 0) + 1));
+      const found = new Map();
+      for (const habit of read.offered) {
+        const {count, place} = habit;
+        if (count < least || habit.chosen === chosen ||
+            !isSlipOf(typed, habit.typed, habit.chosen, habit.starts) ||
+            menuMayList(habit.chosen, typed, habit.starts)) {
+          continue;
+        }
+        const rank = [place === position ? 1 : 0, count];
+        const known = found.get(habit.chosen);
+        if (!known || rank[0] > known[0] ||
+            rank[0] === known[0] && rank[1] > known[1]) {
+          found.set(habit.chosen, rank);
+        }
       }
-      const pair = habit;
-      const rank = [place === position ? 1 : 0, count];
-      const known = found.get(pair.chosen);
-      if (!known || rank[0] > known[0] ||
-          rank[0] === known[0] && rank[1] > known[1]) {
-        found.set(pair.chosen, rank);
-      }
+      read.found.set(key,
+          [...found].sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1])
+              .map(([tag]) => tag));
     }
-    return [...found].sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1])
-        .slice(0, MAX_SUGGESTIONS).map(([tag]) => tag);
+    return read.found.get(key).filter(tag => !onPost.has(tag))
+        .slice(0, MAX_SUGGESTIONS);
   }
 
   /**
@@ -3609,13 +3658,13 @@
 
   /**
    * Picks the added tags to ask about because of how the autocomplete
-   * put them in. The tags that may have been meant: those the habits
+   * put them in. The tags that may have been meant: of a blind pick,
+   * the tag a kept pick says the text puts in; then those the habits
    * say the text was a slip for (slipCandidates), of any pick; then, of
-   * a blind pick, the tag a kept pick says the text puts in, the typed
-   * text itself when it is a large tag, then the menu's other tags that
-   * match it. Those on the post already are left out (both were meant),
-   * and with none left there is nothing to ask. A pick the habits trust
-   * (isTrusted) asks nothing.
+   * a blind pick, the typed text itself when it is a large tag, then
+   * the menu's other tags that match it. Those on the post already are
+   * left out (both were meant), and with none left there is nothing to
+   * ask. A pick the habits trust (isTrusted) asks nothing.
    *
    * @param {!Array<string>} added
    * @param {!Array<string>} postTags All the post's tags.
@@ -3624,10 +3673,13 @@
    * @param {!Set<string>} largeTags The typed texts that are large
    *     tags (largeTagsIn).
    * @param {?Habits=} habits The typing habits; none when null.
+   * @param {function(string): ?{postCount: number}=} infoOf What is
+   *     known of an added tag; a slip is looked for only when its posts
+   *     are.
    * @return {!Array<!PickQuestion>}
    */
   function findPicked(added, postTags, picks, dict, largeTags,
-      habits = null) {
+      habits = null, infoOf = () => null) {
     const isAdded = new Set(added);
     const onPost = new Set(postTags);
     const questions = new Map();
@@ -3636,13 +3688,15 @@
       if (!isAdded.has(chosen) || isTrusted(pick, habits)) {
         continue;
       }
-      const slips = habits ? slipCandidates(pick, habits, onPost) : [];
-      const blind = pick.blind === false ? [] : [
-        ...(pick.meant ? [pick.meant] : []),
-        ...(largeTags.has(typed) ? [typed] : []),
-        ...pick.others,
-      ];
-      const candidates = [...slips, ...blind].filter(
+      const blind = pick.blind !== false;
+      const slips = habits ? slipCandidates(
+          pick, habits, onPost, infoOf(chosen)?.postCount ?? null) : [];
+      const candidates = [
+        ...(blind && pick.meant ? [pick.meant] : []),
+        ...slips,
+        ...(blind && largeTags.has(typed) ? [typed] : []),
+        ...(blind ? pick.others : []),
+      ].filter(
           (name, index, all) => name !== chosen && !onPost.has(name) &&
               all.indexOf(name) === index);
       if (candidates.length > 0) {
@@ -4412,8 +4466,8 @@
       return;
     }
     const dict = loadDict(storageOf('localStorage'));
-    const record = fresh.some(edit => edit.picks.length > 0) ?
-      readHabits() : null;
+    const record = fresh.some(edit => edit.picks.some(
+        pick => edit.added.includes(pick.chosen))) ? readHabits() : null;
     const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
         dict).filter(pick => !isTrusted(pick, record)));
     // A failed lookup counts no habit of the batch.
@@ -4461,8 +4515,8 @@
         add(watch.tag, 0, target => makeWatchCard(watch, target));
       }
       const asked = new Set(watched.map(watch => watch.tag));
-      for (const question of findPicked(
-          edit.added, edit.tags, edit.picks, dict, largeTags, record)) {
+      for (const question of findPicked(edit.added, edit.tags,
+          edit.picks, dict, largeTags, record, infoOf)) {
         if (!asked.has(question.tag)) {
           add(question.tag, 1, target => makePickCard(question, target));
           asked.add(question.tag);
@@ -4894,7 +4948,7 @@
     // its pick's.
     const asked = new Set(watched.map(watch => watch.tag));
     const questions =
-        findPicked(added, postTags, picks, dict, largeTags, record)
+        findPicked(added, postTags, picks, dict, largeTags, record, infoOf)
             .filter(question => !asked.has(question.tag));
     for (const question of questions) {
       makers.push([question.tag, () => makePickCard(question, target())]);
@@ -8697,6 +8751,8 @@
       HABIT_KEEP_MS,
       HABIT_MIN,
       HABIT_RATIO,
+      SLIP_SMALL_MAX,
+      SLIP_TYPED_MIN,
       MAX_BLIND_PICKS,
       MAX_ENTRIES,
       MAX_HABITS,

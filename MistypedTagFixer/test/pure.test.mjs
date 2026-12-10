@@ -1952,6 +1952,9 @@ describe('typing habits', () => {
         'float tag_f': [1.5, DAY, 1],
         'neg tag_g': [1, -1, 1],
         'obj tag_h': {count: 1},
+        // Unused 90 days: gone, though not pruned yet.
+        'stale tag_i': [50, DAY - 90, 1],
+        'aging tag_j': [1, DAY - 89, 1],
       },
     };
     assert.deepEqual(mtf.sanitizeHabits(raw, DAY), {
@@ -1961,6 +1964,7 @@ describe('typing habits', () => {
         'future tag_a': [1, DAY, 1],
         'big tag_b': [1000000, DAY, 1],
         'place tag_e': [1, DAY, 4],
+        'aging tag_j': [1, DAY - 89, 1],
       },
     });
     for (const bad of [null, 'x', [], {v: 2, entries: {}}, {entries: {}}]) {
@@ -2063,16 +2067,24 @@ describe('slips of a key', () => {
     assert.equal(mtf.isSlip('hptsub', 'hatsub'), false);
   });
 
-  test('isSlipOf: the habit\'s text, or the start of a word', () => {
+  test('isSlipOf: the habit\'s text, and what follows it', () => {
     const uniform = 'hatsuboshi_gakuen_school_uniform';
     assert.equal(mtf.isSlipOf('gatsub', 'hatsub', uniform), true);
-    // A habit typed shorter is reached through the tag.
+    assert.equal(mtf.isSlipOf('gats', 'hatsub', uniform), true);
+    // A habit typed shorter goes on along the tag.
     assert.equal(mtf.isSlipOf('gatsubo', 'hatsub', uniform), true);
-    assert.equal(mtf.isSlipOf('fakuen', 'hatsub', uniform), true);
+    // Another word of the tag is not what the user types for it.
+    assert.equal(mtf.isSlipOf('fakuen', 'hatsub', uniform), false);
+    assert.equal(mtf.isSlipOf('fakuen', 'gakuen', uniform), true);
+    assert.equal(mtf.isSlipOf('fakuen_s', 'gakuen', uniform), true);
     assert.equal(mtf.isSlipOf('akuen', 'hatsub', uniform), false);
-    // An alias typed for the tag.
+    // A habit's text in the middle of a word is not followed.
+    assert.equal(mtf.isSlipOf('btsubos', 'atsub', uniform), false);
+    // An alias typed for the tag, and no further.
     assert.equal(
         mtf.isSlipOf('sajura', 'sakura', 'cherry_blossoms'), true);
+    assert.equal(
+        mtf.isSlipOf('sajurab', 'sakura', 'cherry_blossoms'), false);
     assert.equal(mtf.isSlipOf('sakura', 'sakura', 'cherry_blossoms'),
         false);
   });
@@ -2108,17 +2120,49 @@ describe('slips of a key', () => {
     const none = new Set();
     // batsub → batsubyou: b is under h on a phone.
     assert.deepEqual(
-        mtf.slipCandidates(pick('batsub', 'batsubyou'), HABITS, none),
+        mtf.slipCandidates(pick('batsub', 'batsubyou'), HABITS, none, 10),
         [UNIFORM]);
     // gatsub → gatsubi: g is next to h; katsub is not a slip (k–g no).
     assert.deepEqual(
-        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS, none),
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS, none, 10),
         [UNIFORM]);
     // On the post already: both were meant.
     assert.deepEqual(
         mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS,
-            new Set([UNIFORM])), []);
+            new Set([UNIFORM]), 10), []);
   });
+
+  test('slipCandidates: not for short texts, large tags or usual ones',
+      () => {
+        const none = new Set();
+        const habits = {prunedDay: DAY, entries: {
+          ...HABITS.entries,
+          'bre breasts': [50, DAY, 1],
+          'gatsub gatsubi': [1, DAY, 1],
+        }};
+        assert.equal(mtf.SLIP_TYPED_MIN, 5);
+        assert.equal(mtf.SLIP_SMALL_MAX, 1000);
+        // Four letters one key off reach too many habits.
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gre', 'green_eyes'), habits, none, 10),
+            []);
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gats', 'gatsubi'), habits, none, 10),
+            []);
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gatsu', 'gatsubi'), habits, none, 10),
+            [UNIFORM, 'hatsune_miku']);
+        const slip = pick('gatsub', 'gatsubi');
+        assert.deepEqual(
+            mtf.slipCandidates(slip, habits, none, 1000), [UNIFORM]);
+        // A tag on many posts, or of posts not known.
+        assert.deepEqual(mtf.slipCandidates(slip, habits, none, 1001), []);
+        assert.deepEqual(mtf.slipCandidates(slip, habits, none, null), []);
+        // A tag the user takes by habit, from any text.
+        const usual = {prunedDay: DAY, entries: {
+          ...habits.entries, 'gatsubi_ gatsubi': [3, DAY, 1]}};
+        assert.deepEqual(mtf.slipCandidates(slip, usual, none, 10), []);
+      });
 
   test('slipCandidates: uses, the ratio and the place decide', () => {
     const habits = {prunedDay: DAY, entries: {
@@ -2129,20 +2173,21 @@ describe('slips of a key', () => {
     }};
     // own 2: (2 + 1) × 3 = 9 uses needed.
     assert.deepEqual(
-        mtf.slipCandidates(pick('gatsub', 'gatsubi'), habits, new Set()),
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), habits, new Set(), 10),
         ['tag_b']);
     // With no habit of its own, 3; the same place first.
     assert.deepEqual(
         mtf.slipCandidates(pick('gatsub', 'other_tag', 1), habits,
-            new Set()),
+            new Set(), 10),
         ['tag_a', 'tag_b']);
     assert.deepEqual(
         mtf.slipCandidates(pick('gatsub', 'other_tag', 2), habits,
-            new Set()),
+            new Set(), 10),
         ['tag_b', 'tag_a']);
     // What cannot be a habit's text asks nothing.
     assert.deepEqual(
-        mtf.slipCandidates(pick('ga', 'other_tag'), habits, new Set()), []);
+        mtf.slipCandidates(pick('ga', 'other_tag'), habits, new Set(), 10),
+        []);
   });
 
   test('slipCandidates leaves out a tag the menu may have listed', () => {
@@ -2151,16 +2196,24 @@ describe('slips of a key', () => {
     }};
     // `gatsun` starts gatsun_word: it was in the menu.
     assert.deepEqual(
-        mtf.slipCandidates(pick('gatsun', 'x_tag'), habits, new Set()), []);
+        mtf.slipCandidates(pick('gatsun', 'x_tag'), habits, new Set(), 10),
+        []);
   });
+
+  const SMALL = () => ({postCount: 10});
 
   test('findPicked asks about a slip, and not about a trusted pick', () => {
     const dict = mtf.emptyDict();
     const slip = pick('gatsub', 'gatsubi');
     assert.deepEqual(
         mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set(),
-            HABITS),
+            HABITS, SMALL),
         [{tag: 'gatsubi', typed: 'gatsub', candidates: [UNIFORM]}]);
+    // The tag's posts not known: no slip.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set(),
+            HABITS),
+        []);
     // Without habits, a pick that is not blind asks nothing.
     assert.deepEqual(
         mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set()),
@@ -2171,25 +2224,26 @@ describe('slips of a key', () => {
     assert.deepEqual(
         mtf.findPicked(['gatsubi'], ['gatsubi'],
             [{...slip, blind: true, others: ['gatsubu']}], dict, new Set(),
-            trusted),
+            trusted, SMALL),
         []);
     // A kept pick or an ignored tag asks nothing either.
     const kept = mtf.emptyDict();
     mtf.keepPick(kept, 'gatsub', 'gatsubi', 1);
     assert.deepEqual(
         mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], kept, new Set(),
-            HABITS),
+            HABITS, SMALL),
         []);
   });
 
-  test('findPicked: a blind pick\'s slip comes before the menu\'s tags', () => {
-    const blind = {...pick('gatsub', 'gatsubi'), blind: true,
-      others: ['gatsubu', 'gatsuby']};
-    assert.deepEqual(
-        mtf.findPicked(['gatsubi'], ['gatsubi'], [blind], mtf.emptyDict(),
-            new Set(), HABITS)[0].candidates,
-        [UNIFORM, 'gatsubu', 'gatsuby']);
-  });
+  test('findPicked: the kept pick\'s tag, the slips, the menu\'s tags',
+      () => {
+        const blind = {...pick('gatsub', 'gatsubi'), blind: true,
+          meant: 'gatsu_meant', others: ['gatsubu', 'gatsuby']};
+        assert.deepEqual(
+            mtf.findPicked(['gatsubi'], ['gatsubi'], [blind],
+                mtf.emptyDict(), new Set(), HABITS, SMALL)[0].candidates,
+            ['gatsu_meant', UNIFORM, 'gatsubu']);
+      });
 });
 
 describe('sync merge', () => {

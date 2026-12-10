@@ -153,8 +153,9 @@ other tags the menu had.
 
 A tap on the second or third item is taken by its place just as often, so
 it is noted too (**Menu items picked by place** in the settings: the first
-1, 2, 3 or 5 items, 3 at first). For now only the first item's pick above
-is asked about.
+1, 2, 3 or 5 items, 3 at first). A pick from any of these places is asked
+about when it looks like a slip of the finger (below); a pick card for the
+reason above still comes for the first item only.
 
 **Typing habits.** Every such pick whose tag is on the post after the save
 is counted: what you typed, the tag it put in, how often and when last.
@@ -164,13 +165,15 @@ is counted: what you typed, the tag it put in, how often and when last.
   (on a phone `b` is under `h`) and the menu put in `batsubyou`. The pick
   card asks, with `hatsuboshi_gakuen_school_uniform` to swap in. A text
   counts as a slip when one key of it is a neighbouring key of what you
-  typed for the other tag (or of the start of one of that tag's words):
-  the letters of a computer's and a phone's keyboard, and on a computer
-  the number row and the punctuation keys too, with Shift or without
-  (`-` and `_` are one key). That other tag must have been taken at
-  least 3 times, and 3 times as often as this pick (plus one); tags from
-  the same place in the menu come first. Nothing is asked of Danbooru for
-  this.
+  type for the other tag (or, typed longer, of that and what follows it
+  in the tag): the letters of a computer's and a phone's keyboard, and on
+  a computer the number row and the punctuation keys too, with Shift or
+  without (`-` and `_` are one key). That other tag must have been taken
+  at least 3 times, and 3 times as often as this pick (plus one); tags
+  from the same place in the menu come first. Only a text of 5 letters
+  or more is looked at (shorter ones are one key off from too much), and
+  only when the tag it put in is on 1,000 posts or fewer and is not one
+  you take by habit yourself. Nothing is asked of Danbooru for this.
 - **A habit asks nothing.** A text you took the same tag for 3 times or
   more is trusted: its pick is not asked about any more, the pick card
   for the first item included.
@@ -206,8 +209,10 @@ page, so the cards come on the list itself.
 
 - The tag is not general, or is on more than 3 posts.
 - The tag is in **Ignored tags**, or was written with a category prefix.
-- For a pick: you took that tag for the same text 3 times or more (a
-  habit), or it is a **kept pick**.
+- For a pick card: you took that tag for the same text 3 times or more
+  (a habit), or it is a **kept pick**. A typo card may still come for the
+  tag. A slip is looked for only in a text of 5 letters or more, for a
+  tag on 1,000 posts or fewer that you do not take by habit.
 - The tag was on the post before your edit.
 - An upload that ended on another post ("Duplicate of post #…").
 - The question was shown once already: it belongs to the page right after

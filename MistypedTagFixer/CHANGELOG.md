@@ -10,12 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Menu items picked by place** (Typo list page, Settings; the first 3 by default): a tap on one of the autocomplete menu's first items is noted, not only on the first. Nothing more is asked about yet: the pick card still comes only for the first item, as in 1.0.0.
 - **Typing habits.** Each pick whose tag the save added is counted as a pair of typed text and tag, with the day last used, in the userscript manager's storage (`mtf:habits`; not synced, never sent). It counts when no card asks about the tag, or the card is closed at its question (Dismiss, Don't ask again, ×; not Close all, not once a fix was started); a tag script's pick once a page. Up to 10,000 pairs; when full, those used fewer than 10 times go first; a pair unused for 90 days is forgotten. The Typo list page shows how many are kept and has **Forget typing habits**.
-- **Slips of a key.** A pick whose text is one neighbouring key off from what you usually type for another tag gets the pick card, with that tag to swap in (the other tag taken at least 3 times, and 3 times as often as this pick plus one). Neighbouring keys: the letters of a computer's and a phone's keyboard, and a computer's number row and punctuation keys, with Shift or without. On post pages and post lists; no request to Danbooru.
+- **Slips of a key.** A pick from any of the places noted whose text is one neighbouring key off from what you usually type for another tag gets the pick card, with that tag to swap in (the other tag taken at least 3 times, and 3 times as often as this pick plus one). Only for a text of 5 letters or more that put in a tag on 1,000 posts or fewer, not one taken by habit. Neighbouring keys: the letters of a computer's and a phone's keyboard, and a computer's number row and punctuation keys, with Shift or without. On post pages and post lists; no request to Danbooru.
 
 ### Changed
 - A save's note carries up to 100 autocomplete picks, each with its place in the menu. The picks that may be asked about stay at 20, as in 1.0.0, and the others never push them out.
-
-### Changed
 - A pick taken 3 times or more for the same text is trusted and asks nothing, the 1.0.0 pick card for the first item included.
 
 ### Known limits

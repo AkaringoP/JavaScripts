@@ -3865,6 +3865,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.keyboard.type('kog');
         await page.evaluate(() => window.showMenu());
         await page.keyboard.press('Tab');
+        // The pick is noted once the menu has put the tag in.
+        await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
         assert.equal(
             await page.inputValue('#tag-script-field'), 'tatara_kogasa ');
         await page.focus('#post_tag_string');
@@ -4336,6 +4338,63 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(problems, []);
     await close();
   });
+
+  test('a slip to a tag of many posts, or of a stale habit, asks nothing',
+      async () => {
+        const many = SLIP_TAGS.map(([name, category, count]) =>
+          [name, category, name === 'batsubyou' ? 1001 : count]);
+        const stale = {[`hatsub ${UNIFORM}`]: [12, today() - 90, 1]};
+        for (const [habits, tags] of [[HATSUB, many], [stale, SLIP_TAGS]]) {
+          const {page, asked, close} = await openPost(
+              withManager(habitsOf(habits)),
+              [placed('batsub', 'batsubyou')], tags, ['batsubyou']);
+          await habitsWritten(page);
+          assert.equal(await page.locator('.mtf-card').count(), 0);
+          assert.deepEqual(asked, []);
+          await close();
+        }
+      });
+
+  test('a post list reads the habits only for a pick of an added tag',
+      async () => {
+        const server = listServer({tags: {gatsubi: 2, abcd_tag: 2}});
+        const {page, asked, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+          ...withManager(habitsOf(HATSUB)),
+        });
+        await page.evaluate(() => {
+          const read = window.GM_getValue;
+          window.__habitReads = 0;
+          window.GM_getValue = (name, fallback) => {
+            if (name === 'mtf:habits') {
+              window.__habitReads++;
+            }
+            return read(name, fallback);
+          };
+        });
+        await useListMode(page, 'edit');
+        await addMenu(page, ['solo']);
+        await page.evaluate(() => window.openEdit(1));
+        // solo is on the post already: its pick adds nothing.
+        await typeAndTab(page, 'sol');
+        await page.keyboard.type('abcd_tag');
+        await page.click('#quick-edit-form input[type=submit]');
+        // The batch is asked about once its tags are looked up.
+        await page.waitForFunction(() => document.querySelector(
+            'article[data-id="1"]').dataset.tags.includes('abcd_tag'));
+        while (!asked.some(request => request.startsWith('/tags.json'))) {
+          await page.waitForTimeout(50);
+        }
+        assert.equal(await page.evaluate(() => window.__habitReads), 0);
+        await addMenu(page, ['gatsubi', 'gatsuby']);
+        await page.evaluate(() => window.openEdit(2));
+        await typeAndTab(page, 'gatsub');
+        await page.click('#quick-edit-form input[type=submit]');
+        await page.waitForFunction(() => window.__habitReads > 0);
+        await close();
+      });
 
   test('the typo list says when habits cannot be kept', async () => {
     const {page, close} = await open('/typo_list', {dict: NO_LISTS});
