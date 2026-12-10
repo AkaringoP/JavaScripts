@@ -2446,6 +2446,8 @@
    */
   function pruneHabits(habits, today, max = MAX_HABITS) {
     const {entries} = habits;
+    // sanitizeHabits leaves out what this forgets: kept should a record
+    // ever come another way.
     if (habits.prunedDay < today) {
       const keepDays = HABIT_KEEP_MS / DAY_MS;
       for (const [key, [, lastDay]] of Object.entries(entries)) {
@@ -2552,7 +2554,8 @@
   /**
    * @param {!Habits} habits
    * @param {number} today
-   * @return {number} How many habits are not old enough to forget.
+   * @return {number} How many habits are not old enough to forget (all
+   *     of a record sanitizeHabits read; kept as pruneHabits' pass is).
    */
   function liveHabits(habits, today) {
     const keepDays = HABIT_KEEP_MS / DAY_MS;
@@ -4468,8 +4471,9 @@
     const dict = loadDict(storageOf('localStorage'));
     const record = fresh.some(edit => edit.picks.some(
         pick => edit.added.includes(pick.chosen))) ? readHabits() : null;
-    const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
-        dict).filter(pick => !isTrusted(pick, record)));
+    const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks
+        .filter(pick => edit.added.includes(pick.chosen))), dict)
+        .filter(pick => !isTrusted(pick, record)));
     // A failed lookup counts no habit of the batch.
     let failed = false;
     const [info, largeTags] = await Promise.all([
