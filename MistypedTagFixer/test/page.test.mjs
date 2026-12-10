@@ -2119,6 +2119,8 @@ describe('typo list', {skip: SKIP}, () => {
       ['Ignored tags · Hide 2 tags', 'another_rare_tag', 'rare_tag'],
       ['Kept picks · Hide 1 pick', 'kog → tatara_kogasa'],
       ['Settings'],
+      // The slip trial, in this test build only.
+      ['Slip lookup trial'],
       ['Sync'],
     ]);
     // Remove is Danbooru's trash can, a round icon with no border,
@@ -2264,6 +2266,8 @@ describe('typo list', {skip: SKIP}, () => {
       ['Ignored tags · 0 of 2 tags match'],
       ['Kept picks · 1 of 1 pick match', 'kog → tatara_kogasa'],
       ['Settings'],
+      // The slip trial, in this test build only.
+      ['Slip lookup trial'],
       ['Sync'],
     ]);
     // What matched is marked in each tag's name.
@@ -2307,7 +2311,7 @@ describe('typo list', {skip: SKIP}, () => {
         assert.deepEqual(await sections(page), [
           ['Typo pairs · Show 3 pairs'], ['Watch pairs · Show 1 pair'],
           ['Ignored tags · Show 2 tags'], ['Kept picks · Show 1 pick'],
-          ['Settings'], ['Sync'],
+          ['Settings'], ['Slip lookup trial'], ['Sync'],
         ]);
         assert.ok(await section(page, 0).locator('.mtf-add input').first()
             .isVisible());
@@ -4395,6 +4399,173 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.waitForFunction(() => window.__habitReads > 0);
         await close();
       });
+
+  // --- The slip lookup trial (this test build only) ---
+
+  const TRIAL_TAGS = [
+    ['1girl', 0, 7000000], ['gakuen_idolmaster', 3, 9000],
+    ['hanami_saki', 4, 3000], ['batsubyou', 4, 432], ['solo', 0, 5000000],
+  ];
+  const TRIAL_ROWS = [
+    {name: UNIFORM, post_count: 5350, category: 0},
+    {name: 'batsubyou', post_count: 432, category: 4},
+    {name: 'natsuba002', post_count: 172, category: 1},
+  ];
+  const SLIP_LOG_KEY = 'mtf:slip-log';
+  /**
+   * @param {!Object<string, number>} counts A count for each pair of
+   *     tags asked about (`context tag`); 0 for others.
+   * @param {*=} search The search's answer (open's `nearby`, which
+   *     answers every `name_regex` search).
+   * @return {!Object} open's options: the counts and the search.
+   */
+  const trialApi = (counts, search = TRIAL_ROWS) => ({
+    nearby: search,
+    api: (method, url) => url.pathname === '/counts/posts.json' ?
+      {counts: {posts: counts[url.searchParams.get('tags')] ?? 0}} :
+      undefined,
+  });
+  /**
+   * @param {!Object} page
+   * @return {!Promise<!Object>} The trial log, once written.
+   */
+  const slipLog = async page => {
+    await page.waitForFunction(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, SLIP_LOG_KEY]);
+    return page.evaluate(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, SLIP_LOG_KEY]);
+  };
+
+  test('the lookup notes what it would ask, and no card comes', async () => {
+    const {page, asked, nearby, problems, close} = await openPost({
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+    }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    const log = await slipLog(page);
+    assert.equal(log.checked, 1);
+    assert.deepEqual(log.saves, {edit: 1});
+    const [entry] = log.entries;
+    assert.deepEqual({...entry, at: 0, ms: 0}, {
+      at: 0, kind: 'edit', postId: 123, typed: 'batsub', position: 1,
+      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
+      candidates: [
+        {name: UNIFORM, postCount: 5350, category: 0},
+        {name: 'natsuba002', postCount: 172, category: 1},
+      ],
+      levels: [{context: 'gakuen_idolmaster', chosen: 0,
+        counts: {[UNIFORM]: 5348, natsuba002: 0}}],
+      verdict: 'ask', via: 'gakuen_idolmaster', asks: [UNIFORM],
+      requests: 4, ms: 0,
+    });
+    assert.equal(nearby.length, 1);
+    assert.match(nearby[0], /^\?search\[name_regex\]=\^\(\[ghjnv\]atsub\|/);
+    assert.deepEqual(
+        asked.filter(path => path.startsWith('/counts/')).sort(), [
+          '/counts/posts.json?tags=gakuen_idolmaster+batsubyou',
+          `/counts/posts.json?tags=gakuen_idolmaster+${UNIFORM}`,
+          '/counts/posts.json?tags=gakuen_idolmaster+natsuba002',
+        ]);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a thin context goes to the next, then to the posts', async () => {
+    const {page, asked, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    const [entry] = (await slipLog(page)).entries;
+    assert.deepEqual(entry.levels.map(({context}) => context),
+        ['gakuen_idolmaster', 'hanami_saki']);
+    // 5,350 is not 100 times 432.
+    assert.equal(entry.verdict, 'ratio');
+    assert.equal(entry.via, 'wide');
+    assert.equal(entry.requests, 7);
+    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 6);
+    await close();
+  });
+
+  test('a failed search is noted, and nothing more is asked', async () => {
+    const {page, asked, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, 500),
+    }, [placed('batsub', 'batsubyou'), placed('natsub', 'natsuberry')],
+    [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['batsubyou', 'natsuberry']);
+    const log = await slipLog(page);
+    assert.deepEqual(log.entries.map(({typed, verdict}) => [typed, verdict]),
+        [['natsub', 'failed'], ['batsub', 'failed']]);
+    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 0);
+    await close();
+  });
+
+  test('a short text or a trusted pick is not looked up', async () => {
+    const {page, asked, nearby, close} = await openPost(withManager(habitsOf({
+      'batsub batsubyou': [3, today(), 1],
+    })), [placed('bats', 'batsubyou'), placed('batsub', 'batsubyou')],
+    TRIAL_TAGS, ['batsubyou']);
+    const log = await slipLog(page);
+    assert.deepEqual(log, {v: 1, checked: 0, saves: {edit: 1},
+      skipped: {short: 1, trusted: 1}, entries: []});
+    assert.deepEqual([...asked, ...nearby], []);
+    await close();
+  });
+
+  test('without the manager nothing is looked up', async () => {
+    const {page, asked, nearby, close} = await openPost(trialApi({}),
+        [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await page.waitForTimeout(300);
+    assert.deepEqual([...asked, ...nearby], []);
+    await close();
+  });
+
+  test('the typo list shows the trial, copies it and clears it', async () => {
+    const entry = {
+      at: 1, kind: 'edit', postId: 5, typed: 'batsub', position: 1,
+      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
+      candidates: [], levels: [], verdict: 'ask', via: 'gakuen_idolmaster',
+      asks: [UNIFORM], requests: 4, ms: 700,
+    };
+    const stored = {v: 1, checked: 1, saves: {edit: 1, upload: 2},
+      skipped: {short: 3}, entries: [entry]};
+    const {page, close} = await open('/typo_list', {
+      dict: NO_LISTS,
+      ...withManager({[SLIP_LOG_KEY]: stored}),
+    });
+    assert.equal(await page.textContent('#mtf-trial-count'),
+        '1 of 300 picks checked, in 3 saves with picks (2 uploads, 1 edit).');
+    assert.deepEqual(await page.locator('.mtf-trial-list li').allTextContents(),
+        [`batsub → batsubyou (432): would ask: ${UNIFORM} ` +
+            '(in gakuen_idolmaster)']);
+    // Copied as JSON, an entry a line.
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
+      value: {writeText: async text => {
+        if (window.refuse) {
+          throw new Error('refused');
+        }
+        window.copied = text;
+      }},
+    }));
+    await page.click('button:text-is("Copy log")');
+    await page.waitForFunction(() => window.copied);
+    assert.deepEqual(JSON.parse(await page.evaluate(() => window.copied)),
+        stored);
+    // Where the clipboard refuses, the text to copy by hand.
+    await page.evaluate(() => {
+      window.refuse = true;
+    });
+    await page.click('button:text-is("Copy log")');
+    await page.waitForSelector('textarea.mtf-trial-copy');
+    assert.deepEqual(
+        JSON.parse(await page.inputValue('textarea.mtf-trial-copy')), stored);
+    await page.click('button:text-is("Clear log")');
+    await page.click('button:text-is("Clear")');
+    assert.match(await page.textContent('#mtf-trial-count'), /^0 of 300/);
+    assert.equal(await page.evaluate(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name] ?? null,
+    [GM_KEY, SLIP_LOG_KEY]), null);
+    await close();
+  });
 
   test('the typo list says when habits cannot be kept', async () => {
     const {page, close} = await open('/typo_list', {dict: NO_LISTS});

@@ -2246,6 +2246,198 @@ describe('slips of a key', () => {
       });
 });
 
+describe('slip lookup trial', () => {
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+
+  test('the constants are those decided', () => {
+    assert.equal(mtf.LOOKUP_TYPED_MIN, 5);
+    assert.equal(mtf.SLIP_VERIFY, 3);
+    assert.equal(mtf.SLIP_CONTEXT_RATIO, 10);
+    assert.equal(mtf.SLIP_CONTEXT_MIN, 5);
+    assert.equal(mtf.SLIP_WIDE_RATIO, 100);
+    assert.equal(mtf.SLIP_COUNT_BUDGET, 10);
+    assert.equal(mtf.SLIP_TRIAL_RUNS, 300);
+    assert.equal(mtf.SLIP_LOG_MAX, 500);
+    assert.equal(mtf.SLIP_LOG_KEY, 'mtf:slip-log');
+  });
+
+  test('slipRegex: one key off at each place', () => {
+    assert.equal(mtf.slipRegex('batsub'),
+        '^([ghjnv]atsub|b[qswz]tsub|ba([56fgry]|\\%|\\^)sub|' +
+        'bat[adewxz]ub|bats([78hijy]|\\&)b|batsu[ghjnv])');
+    // Punctuation is escaped, outside brackets; `*` and `,` never come.
+    assert.equal(mtf.slipRegex('a.b(c'),
+        '^([qswz]\\.b\\(c|a(l|\\/|\\;|\\>)b\\(c|a\\.[ghjnv]\\(c|' +
+        'a\\.b([9io]|\\))c|a\\.b\\([dfgvx])');
+    assert.ok(!mtf.slipRegex('kamome').includes(','));
+    assert.ok(!mtf.slipRegex('tatara').includes('\\*'));
+    assert.equal(mtf.placeOf(['x']), 'x');
+    assert.equal(mtf.placeOf(['.']), '\\.');
+    assert.equal(mtf.placeOf(['-', 'p', '0']), '([0p]|\\-)');
+    // Only the first 12 characters are varied.
+    const long = mtf.slipRegex('abcdefghijklmnop');
+    assert.ok(long.startsWith('^([qswz]bcdefghijkl|'));
+    assert.ok(long.endsWith('|abcdefghijk([kmop]|\\.|\\:|\\;|\\<|\\>))'));
+    assert.ok(!long.includes('mnop'));
+  });
+
+  test('the requests', () => {
+    const search = new URL(mtf.slipSearchPath('^(x)'), 'https://d.test');
+    assert.equal(search.pathname, '/tags.json');
+    assert.deepEqual(Object.fromEntries(search.searchParams), {
+      'search[name_regex]': '^(x)',
+      'search[hide_empty]': 'true',
+      'search[is_deprecated]': 'false',
+      'search[order]': 'count',
+      'only': 'name,post_count,category',
+      'limit': '20',
+    });
+    assert.equal(mtf.countPath('gakuen_idolmaster', 'batsubyou'),
+        '/counts/posts.json?tags=gakuen_idolmaster+batsubyou');
+    assert.equal(mtf.countIn({counts: {posts: 5348}}), 5348);
+    for (const bad of [{counts: {posts: null}}, {}, null, {counts: 3},
+      {counts: {posts: -1}}, {counts: {posts: '3'}}]) {
+      assert.equal(mtf.countIn(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  test('lookupCandidates: the largest that may have been meant', () => {
+    const rows = [
+      {name: 'small_tag', post_count: 3, category: 0},
+      {name: 'hatsuboshi_gakuen_school_uniform', post_count: 5350,
+        category: 0},
+      {name: 'batsubyou', post_count: 432, category: 4},
+      {name: 'on_post', post_count: 9000, category: 0},
+      {name: 'natsuba002', post_count: 172, category: 1},
+      {name: 'x_batsub_y', post_count: 800, category: 0},
+      {name: 'tatsubon', post_count: 159, category: 1},
+      {name: 'Bad Name', post_count: 9999},
+      'junk',
+    ];
+    assert.deepEqual(
+        mtf.lookupCandidates(rows, pick('batsub', 'batsubyou'),
+            new Set(['on_post'])),
+        [
+          {name: 'hatsuboshi_gakuen_school_uniform', postCount: 5350,
+            category: 0},
+          {name: 'natsuba002', postCount: 172, category: 1},
+          {name: 'tatsubon', postCount: 159, category: 1},
+        ]);
+    assert.deepEqual(
+        mtf.lookupCandidates('error', pick('batsub', 'x'), new Set()), []);
+  });
+
+  test('contextTags: the largest copyright, then character', () => {
+    const tags = new Map([
+      ['original', {category: 3, postCount: 900000}],
+      ['gakuen_idolmaster', {category: 3, postCount: 9000}],
+      ['idolmaster', {category: 3, postCount: 500000}],
+      ['hanami_saki', {category: 4, postCount: 3000}],
+      ['batsubyou', {category: 4, postCount: 432}],
+      ['1girl', {category: 0, postCount: 7000000}],
+    ]);
+    assert.deepEqual(mtf.contextTags(tags, 'batsubyou'),
+        ['idolmaster', 'hanami_saki']);
+    // The picked tag is never its own context.
+    assert.deepEqual(mtf.contextTags(tags, 'hanami_saki'),
+        ['idolmaster', 'batsubyou']);
+    assert.deepEqual(
+        mtf.contextTags(new Map([['1girl', {category: 0, postCount: 1}]]),
+            'x'), []);
+  });
+
+  test('judgeContext: the cases of the design', () => {
+    const judge = (chosen, count) => mtf.judgeContext(chosen, {c: count});
+    assert.deepEqual(judge(0, 108), {decided: true, asks: ['c']});
+    assert.deepEqual(judge(3, 40), {decided: true, asks: ['c']});
+    // Too few to tell: the next context.
+    assert.deepEqual(judge(0, 2), {decided: false, asks: []});
+    assert.deepEqual(judge(0, 0), {decided: false, asks: []});
+    // The picked tag common there: that is the answer.
+    assert.deepEqual(judge(5, 40), {decided: true, asks: []});
+    // Its count not known: nothing asked.
+    assert.deepEqual(judge(null, 900), {decided: true, asks: []});
+    // A candidate's count not known is left out.
+    assert.deepEqual(mtf.judgeContext(0, {a: null, b: 60}),
+        {decided: true, asks: ['b']});
+    assert.deepEqual(mtf.wideAsks(10, [
+      {name: 'a', postCount: 1000}, {name: 'b', postCount: 999},
+    ]), ['a']);
+    assert.deepEqual(mtf.wideAsks(0, [{name: 'a', postCount: 100}]),
+        ['a']);
+  });
+
+  test('lookupPicks: which picks, and why not the others', () => {
+    const DAY = 20000;
+    const info = new Map([
+      ['batsubyou', {category: 4, postCount: 432}],
+      ['tiny_tag', {category: 0, postCount: 4}],
+      ['large_tag', {category: 0, postCount: 1001}],
+      ['trusted_tag', {category: 0, postCount: 10}],
+      ['usual_tag', {category: 0, postCount: 10}],
+      ['watched_tag', {category: 0, postCount: 10}],
+    ]);
+    const record = {prunedDay: DAY, entries: {
+      'truste trusted_tag': [3, DAY, 1],
+      'usual usual_tag': [3, DAY, 1],
+    }};
+    const {picks, skipped} = mtf.lookupPicks([
+      pick('batsub', 'batsubyou'),
+      pick('batsub', 'batsubyou'),
+      pick('tinyt', 'tiny_tag'),
+      pick('tiny', 'tiny_tag'),
+      pick('tiny*', 'tiny_tag'),
+      pick('large', 'large_tag'),
+      pick('notin', 'unknown_tag'),
+      pick('truste', 'trusted_tag'),
+      pick('usualx', 'usual_tag'),
+      pick('watch', 'watched_tag'),
+    ], tag => info.get(tag) ?? null, record, new Set(),
+    new Set(['watched_tag']));
+    // The smallest tag first; the same pick once.
+    assert.deepEqual(picks.map(({typed}) => typed), ['tinyt', 'batsub']);
+    assert.deepEqual(skipped,
+        {short: 2, large: 2, trusted: 1, usual: 1, watched: 1});
+    // Without a record, no habit to go by.
+    assert.deepEqual(
+        mtf.lookupPicks([pick('truste', 'trusted_tag')],
+            tag => info.get(tag) ?? null, null, new Set(), new Set()).picks
+            .length, 1);
+  });
+
+  test('the log is read back, and written out an entry a line', () => {
+    const entry = {
+      at: 1, kind: 'edit', postId: 5, typed: 'batsub', position: 1,
+      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
+      candidates: [], levels: [], verdict: 'ask', via: 'gakuen_idolmaster',
+      asks: ['hatsuboshi_gakuen_school_uniform'], requests: 3, ms: 700,
+    };
+    const raw = {v: 1, checked: 2, saves: {edit: 2, upload: -1},
+      skipped: {short: 1, x: 'y'}, entries: [entry, {typed: 5}, 'x']};
+    const log = mtf.sanitizeSlipLog(raw);
+    assert.deepEqual(log, {v: 1, checked: 2, saves: {edit: 2},
+      skipped: {short: 1}, entries: [entry]});
+    assert.deepEqual(mtf.sanitizeSlipLog(null), mtf.sanitizeSlipLog({}));
+    const many = {...raw, entries: Array.from(
+        {length: mtf.SLIP_LOG_MAX + 2}, (_, at) => ({...entry, at}))};
+    const kept = mtf.sanitizeSlipLog(many).entries;
+    assert.equal(kept.length, mtf.SLIP_LOG_MAX);
+    assert.equal(kept[0].at, 2);
+    const text = mtf.slipLogText(log);
+    assert.deepEqual(JSON.parse(text), log);
+    assert.equal(text.split('\n').length, 3);
+    assert.equal(mtf.slipEntryText(entry), 'batsub → batsubyou (432): ' +
+        'would ask: hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
+    assert.equal(
+        mtf.slipEntryText({...entry, verdict: 'ask', via: 'wide'}),
+        'batsub → batsubyou (432): would ask: ' +
+        'hatsuboshi_gakuen_school_uniform (by posts)');
+    assert.equal(mtf.slipEntryText({...entry, verdict: 'none'}),
+        'batsub → batsubyou (432): no tag one key off');
+  });
+});
+
 describe('sync merge', () => {
   /** @return {!Object} The dictionary as plain data. */
   const plain = dict => JSON.parse(JSON.stringify(dict));

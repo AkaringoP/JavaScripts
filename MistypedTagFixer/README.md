@@ -189,6 +189,23 @@ The record keeps 10,000 pairs: when it is full, those used fewer than 10
 times go first, the one unused longest first. A pair unused for 90 days is
 forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
 
+### Slip lookup trial (test builds only)
+
+A test build of 1.1.0 also asks Danbooru, after a save on a post's page,
+which tags a pick may have been a slip for, when your typing habits have
+nothing to say: the tags whose names start with your text one key off,
+and how often each goes with the post's copyright (or character) tag. **No
+card comes from it**: what a card would have asked is noted, for deciding
+the rules before the cards come. Only a text of 5 letters or more that put
+in a tag on 1,000 posts or fewer is looked up; at most 10 counts a save.
+
+The Typo list page has a **Slip lookup trial** section: "N of 300 picks
+checked, in N saves with picks (N uploads, N edits).", the latest picks
+checked, **Copy log** (JSON, an entry a line; when the browser refuses the
+clipboard, the text is shown to copy by hand) and **Clear log** (asks
+"Clear the trial log? This cannot be undone." first, **Clear** or
+**Cancel**). The released 1.1.0 has neither the lookup nor the section.
+
 ### Post lists: quick edit and the tag script
 
 On `/posts`, quick edit and the tag script change posts without loading a
@@ -317,7 +334,8 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   (`localStorage`), for the browser and not for a Danbooru account.
 - Without sync the script talks to Danbooru only: tag lookups when a card
   comes or a pair is added, and the edit when you press a fix. Opening a
-  post page asks nothing.
+  post page asks nothing. A test build also sends the slip lookup trial's
+  searches and counts after a save with picks (see above).
 - With sync on, the lists go to one secret Gist in your own GitHub account
   and nowhere else (see above).
 - The typing habits (pairs of typed text and tag, with a count and the day
@@ -325,6 +343,9 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   Danbooru's pages and other scripts cannot read. They are never synced and
   never sent anywhere. The Typo list page shows how many there are, and
   **Forget typing habits** deletes them all.
+- A test build's slip lookup trial log (the picks it checked: typed text,
+  tags and counts) is kept in the same storage, never sent; it leaves the
+  browser only when you press **Copy log**.
 - The permissions in the header are for sync and the typing habits:
   `GM_xmlhttpRequest` to reach GitHub (`github.com`, `api.github.com`,
   `gist.githubusercontent.com`), and `GM_getValue` / `GM_setValue` /
