@@ -203,6 +203,12 @@
   /** @const {number} Shortest typed text a habit is kept for. */
   const HABIT_TYPED_MIN = 3;
 
+  /**
+   * @const {number} The habits of a save are written this long after
+   * its cards are drawn.
+   */
+  const HABIT_WRITE_DELAY_MS = 100;
+
   /** @const {number} A habit's count stops here. */
   const HABIT_COUNT_MAX = 1000000;
 
@@ -2332,8 +2338,10 @@
       habits.prunedDay = day(raw.prunedDay);
     }
     const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
+    // Of what cannot have been written (every write prunes), the
+    // entries counted last.
     const stored = isRecord(raw.entries) ?
-      Object.entries(raw.entries).slice(0, 4 * MAX_HABITS) : [];
+      Object.entries(raw.entries).slice(-4 * MAX_HABITS) : [];
     for (const [key, entry] of stored) {
       const pair = readPickKey(key);
       if (!pair || !isHabitText(pair.typed) || !Array.isArray(entry)) {
@@ -2390,7 +2398,7 @@
     if (habits.prunedDay < today) {
       const keepDays = HABIT_KEEP_MS / DAY_MS;
       for (const [key, [, lastDay]] of Object.entries(entries)) {
-        if (today - lastDay > keepDays) {
+        if (today - lastDay >= keepDays) {
           delete entries[key];
         }
       }
@@ -2454,6 +2462,51 @@
     } catch (error) {
       console.warn('[MTF] typing habits not saved:', error);
     }
+  }
+
+  /** @const {!Array<!Pick>} The picks recordHabitsSoon will count. */
+  const habitsToWrite = [];
+
+  /** @type {number} The timer of flushHabits. */
+  let habitTimer = 0;
+
+  /**
+   * recordHabits once the page has drawn what it shows now, and at the
+   * latest when it is left or reloaded (flushHabits).
+   *
+   * @param {!Array<!Pick>} picks
+   */
+  function recordHabitsSoon(picks) {
+    const counted = picks.filter(pick => isHabitText(pick.typed));
+    if (counted.length === 0) {
+      return;
+    }
+    habitsToWrite.push(...counted);
+    if (habitTimer === 0) {
+      habitTimer = setTimeout(flushHabits, HABIT_WRITE_DELAY_MS);
+      window.addEventListener('pagehide', flushHabits, {once: true});
+    }
+  }
+
+  /** Writes the habits recordHabitsSoon holds, now. */
+  function flushHabits() {
+    clearTimeout(habitTimer);
+    habitTimer = 0;
+    window.removeEventListener('pagehide', flushHabits);
+    if (habitsToWrite.length > 0) {
+      recordHabits(habitsToWrite.splice(0));
+    }
+  }
+
+  /**
+   * @param {!Habits} habits
+   * @param {number} today
+   * @return {number} How many habits are not old enough to forget.
+   */
+  function liveHabits(habits, today) {
+    const keepDays = HABIT_KEEP_MS / DAY_MS;
+    return Object.values(habits.entries)
+        .filter(([, lastDay]) => today - lastDay < keepDays).length;
   }
 
   /**
@@ -3926,10 +3979,14 @@
    * A question on a post list: one for each tag, whatever number of
    * posts it went on. `make` is its card's maker while it waits.
    *
+   * `habits` are the picks of its tag that its card counts when it is
+   * answered without a fix: more join with the posts.
+   *
    * @typedef {{
    *   target: !CardTarget,
    *   make: function(): !HTMLElement,
    *   card: ?HTMLElement,
+   *   habits: !Array<!Pick>,
    * }}
    */
   let ListQuestion;
@@ -4107,6 +4164,7 @@
         tag => !addToQuestion(tag, edit.postId, edit.script))}))
         .filter(edit => edit.added.length > 0);
     if (fresh.length === 0) {
+      placeHabits(batchHabits(edits), new Map());
       return;
     }
     const dict = loadDict(storageOf('localStorage'));
@@ -4169,12 +4227,11 @@
         add(suspect.tag, 2, target => makeTypoCard(suspect, target));
       }
     }
-    const habits = failed ? [] : batchHabits(fresh);
     const ordered = [...groups].sort((a, b) => a[1].kind - b[1].kind);
-    const picksOf = countUnasked(habits, new Set(groups.keys()));
+    /** @type {!Map<string, !ListQuestion>} */
+    const made = new Map();
     for (const [tag, group] of ordered) {
       // Another batch may have asked about it while Danbooru answered.
-      // Its picks are not counted.
       const asked = group.posts.filter(
           postId => addToQuestion(tag, postId, group.script));
       if (asked.length > 0) {
@@ -4184,17 +4241,44 @@
         target: makeTarget(group.posts, true, group.script),
         make: () => null,
         card: null,
+        habits: [],
       };
       const make = withHabits(
-          () => group.make(question.target), picksOf(tag));
+          () => group.make(question.target), question.habits);
       question.make = () => {
         question.card = make();
         return question.card;
       };
       listQuestions.set(tag, question);
+      made.set(tag, question);
       waiting.push(question.make);
     }
     showWaiting();
+    if (!failed) {
+      placeHabits(batchHabits(edits), made);
+    }
+  }
+
+  /**
+   * Gives a batch's picks to the questions of their tags on this page,
+   * those made by the batch or before it while they are open; the rest
+   * are counted soon, as no card asks about them.
+   *
+   * @param {!Array<!Pick>} picks
+   * @param {!Map<string, !ListQuestion>} made The batch's questions.
+   */
+  function placeHabits(picks, made) {
+    const unasked = [];
+    for (const pick of picks) {
+      const question = made.get(pick.chosen) ??
+          listQuestions.get(pick.chosen);
+      if (question && (made.has(pick.chosen) || !isAnswered(question))) {
+        question.habits.push(pick);
+      } else {
+        unasked.push(pick);
+      }
+    }
+    recordHabitsSoon(unasked);
   }
 
   /**
@@ -4500,23 +4584,22 @@
 
   /**
    * @param {function(): !HTMLElement} make A card's maker.
-   * @param {!Array<!Pick>} picks The picks of the card's tag.
+   * @param {!Array<!Pick>} picks The picks of the card's tag. More may
+   *     join the same array while the card is open (a post list's).
    * @return {function(): !HTMLElement} The maker, with the card counting
    *     the picks once it is answered without a fix.
    */
   function withHabits(make, picks) {
     return () => {
       const card = make();
-      if (picks.length > 0) {
-        cardHabits.set(card, picks);
-      }
+      cardHabits.set(card, picks);
       return card;
     };
   }
 
   /**
-   * Counts as habits the picks of the tags no card asks about, and
-   * gives each card its tag's picks.
+   * Counts as habits, soon, the picks of the tags no card asks about,
+   * and gives each card its tag's picks.
    *
    * @param {!Array<!Pick>} picks Those whose tags the edit added.
    * @param {!Set<string>} asked The tags a card asks about.
@@ -4524,7 +4607,7 @@
    *     card.
    */
   function countUnasked(picks, asked) {
-    recordHabits(picks.filter(pick => !asked.has(pick.chosen)));
+    recordHabitsSoon(picks.filter(pick => !asked.has(pick.chosen)));
     return tag => picks.filter(pick => pick.chosen === tag);
   }
 
@@ -4818,6 +4901,8 @@
 
   /** Closes every question, shown or waiting: nothing is remembered. */
   function closeAllCards() {
+    // Unread: their picks are not counted.
+    cardHabits.clear();
     waiting.length = 0;
     if (toasts) {
       removeToasts();
@@ -4833,16 +4918,16 @@
    * @param {!HTMLElement} card
    */
   function closeCard(card) {
-    const habits = cardHabits.get(card);
-    if (habits) {
-      cardHabits.delete(card);
-      if (card.dataset.step === 'ask' && !correctedCards.has(card)) {
-        recordHabits(habits);
-      }
-    }
     const hadFocus = card.contains(document.activeElement);
     detachAutocomplete(card);
     card.remove();
+    // Now, not later: the page may reload below.
+    const habits = cardHabits.get(card);
+    cardHabits.delete(card);
+    if (habits && card.dataset.step === 'ask' && !correctedCards.has(card)) {
+      recordHabitsSoon(habits);
+      flushHabits();
+    }
     fixedViews.delete(card);
     showWaiting();
     if (toasts && toasts.list.childElementCount === 0) {
@@ -4946,6 +5031,7 @@
       return false;
     }
     fixedHere = false;
+    flushHabits();
     location.reload();
     return true;
   }
@@ -6891,7 +6977,8 @@
    * @return {{parts: !Array<!HTMLElement>, draw: function()}} The
    *     typing habits in the Settings section: how many there are, and
    *     Forget, asked again before anything is forgotten. `draw` shows
-   *     the record as stored.
+   *     the record as stored, and leaves an open question alone; so
+   *     does the tab coming back into view.
    */
   function makeHabitsSetting() {
     const count = makeElement('span', {'id': 'mtf-habit-count'});
@@ -6908,9 +6995,12 @@
           'often: kept in this browser\'s userscript manager to check ' +
           'later picks. Never synced or sent anywhere.',
     });
-    const draw = () => {
-      const habits = readHabits();
-      const total = habits ? Object.keys(habits.entries).length : 0;
+    let asking = false;
+    const show = () => {
+      asking = false;
+      const now = Date.now();
+      const habits = readHabits(now);
+      const total = habits ? liveHabits(habits, dayOf(now)) : 0;
       count.textContent = habits ? habitsText(total) :
         'not kept: the userscript manager\'s storage cannot be reached';
       const forget = makeButton('Forget typing habits', () => {
@@ -6920,7 +7010,19 @@
       forget.disabled = total === 0;
       actions.replaceChildren(...habits ? [forget] : []);
     };
+    const draw = () => {
+      if (!asking) {
+        show();
+      }
+    };
+    // Another tab's saves change the record without a storage event.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        draw();
+      }
+    });
     const confirm = () => {
+      asking = true;
       const yes = makeElement('button', {'type': 'button',
         'class': 'button-danger button-sm', 'text': 'Forget'});
       yes.addEventListener('click', event => {
@@ -6928,9 +7030,9 @@
         if (!event.isTrusted) return;
         note.textContent = forgetHabits() ?
           'Typing habits forgotten.' : 'Could not forget them.';
-        draw();
+        show();
       });
-      const no = makeButton('Cancel', draw);
+      const no = makeButton('Cancel', show);
       actions.replaceChildren(
           makeElement('span', {
             'text': 'Forget all typing habits? This cannot be undone.',
@@ -6938,7 +7040,7 @@
           yes, no);
       no.focus();
     };
-    draw();
+    show();
     return {parts: [row, note, about], draw};
   }
 
@@ -8381,6 +8483,7 @@
       dayOf,
       emptyHabits,
       isHabitText,
+      liveHabits,
       pruneHabits,
       sanitizeHabits,
       storedHabits,

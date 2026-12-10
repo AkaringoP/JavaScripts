@@ -3917,7 +3917,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   // --- Typing habits ---
 
   const HABITS_KEY = 'mtf:habits';
-  const today = () => Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+  // Read where the page counts: the tests run across midnight too.
+  let today = () => Math.floor(Date.now() / (24 * 60 * 60 * 1000));
   /**
    * @param {!Object=} gm The manager's storage at first.
    * @return {!Object} open's options for a page with a manager.
@@ -3928,9 +3929,20 @@ describe('autocomplete picks', {skip: SKIP}, () => {
    * @return {!Promise<?Object>} The habits' entries in the manager's
    *     storage; null when there is no record.
    */
-  const storedHabits = page => page.evaluate(([key, name]) =>
-    JSON.parse(sessionStorage.getItem(key))[name]?.entries ?? null,
-  [GM_KEY, HABITS_KEY]);
+  const storedHabits = async page => {
+    const [entries, day] = await page.evaluate(([key, name]) => [
+      JSON.parse(sessionStorage.getItem(key))[name]?.entries ?? null,
+      Math.floor(Date.now() / (24 * 60 * 60 * 1000)),
+    ], [GM_KEY, HABITS_KEY]);
+    today = () => day;
+    return entries;
+  };
+  /**
+   * @param {!Object} page
+   * @return {!Promise} Once the habits were written.
+   */
+  const habitsWritten = page => page.waitForFunction(([key, name]) =>
+    JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, HABITS_KEY]);
   const FIXED_API = (method, url) => method === 'PUT' ? {} :
     url.pathname === '/posts/123.json' ?
       {id: 123, tag_string: '1girl koga_mitsuki solo'} : undefined;
@@ -3944,8 +3956,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       placed('ta', 'tatara_kogasa'),
       placed('tat*', 'tatara_kogasa'),
     ]);
-    await page.waitForFunction(([key, name]) =>
-      JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, HABITS_KEY]);
+    await habitsWritten(page);
     assert.deepEqual(await storedHabits(page),
         {'kogas tatara_kogasa': [1, today(), 1]});
     assert.equal(await page.locator('.mtf-card').count(), 0);
@@ -3998,6 +4009,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await page.waitForFunction(() => document.title === 'post' &&
         !document.querySelector('.mtf-card'));
     // The other tag's pick counted when the save was read.
+    await habitsWritten(page);
     assert.deepEqual(await storedHabits(page),
         {'sol solo': [1, today(), 1]});
     await close();
@@ -4041,7 +4053,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
         explicit: [], picks, at: Date.now(),
       });
-      await page.waitForTimeout(100);
+      await page.waitForTimeout(300);
       assert.equal(await page.evaluate(() => window.__habitReads), 0);
     }
     await close();
@@ -4050,7 +4062,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   test('without the manager\'s storage nothing breaks', async () => {
     const {page, problems, close} = await openPost(
         {}, [placed('kogas', 'tatara_kogasa')]);
-    await page.waitForTimeout(100);
+    await page.waitForTimeout(300);
     assert.deepEqual(problems, []);
     await close();
   });
@@ -4118,6 +4130,113 @@ describe('autocomplete picks', {skip: SKIP}, () => {
             await page.textContent('[data-section="settings"]'),
             /Typing habits forgotten\./);
         assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('Close all counts nothing', async () => {
+    // Two questions: one has no Close all.
+    const tags = [...TAGS, ['logn_hair', 0, 1]];
+    const {page, close} = await openPost(withManager(),
+        [KOG_PICK, placed('logn', 'logn_hair')], tags,
+        ['tatara_kogasa', 'logn_hair']);
+    await page.waitForSelector('.mtf-card >> nth=1');
+    await page.click('.mtf-close-all');
+    await page.waitForTimeout(300);
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  test('a typo card closed while a fix is typed counts nothing', async () => {
+    const tags = [['1girl', 0, 7000000], ['logn_hair', 0, 1],
+      ['solo', 0, 5000000]];
+    const {page, close} = await openPost(withManager(),
+        [placed('logn', 'logn_hair')], tags, ['logn_hair']);
+    await page.waitForSelector('.mtf-card[data-step="ask"]');
+    await press(page, 'Fix…');
+    await page.waitForSelector('.mtf-card[data-step="input"]');
+    await page.click('.mtf-close');
+    await page.waitForTimeout(300);
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  /**
+   * Sends a quick edit of a post that puts in `tatara_kogasa` by Tab
+   * on `kog`.
+   *
+   * @param {!Object} page
+   * @param {number} id
+   */
+  async function quickPick(page, id) {
+    await page.evaluate(id => window.openEdit(id), id);
+    await typeAndTab(page, 'kog');
+    await page.click('#quick-edit-form input[type=submit]');
+  }
+
+  /**
+   * @return {!Promise<!Object>} A post list in quick edit mode, with the
+   *     manager, and the menu for `kog`.
+   */
+  async function openQuickEdit() {
+    const server = listServer({tags: {tatara_kogasa: 30000}});
+    const opened = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+      ...withManager(),
+    });
+    await useListMode(opened.page, 'edit');
+    await addMenu(opened.page, KOG_MENU);
+    return opened;
+  }
+
+  test('a quick edit\'s pick that joins an open card counts with it',
+      async () => {
+        const {page, problems, close} = await openQuickEdit();
+        await quickPick(page, 1);
+        await page.waitForSelector('.mtf-card');
+        await quickPick(page, 2);
+        await page.waitForFunction(() => document.querySelector('.mtf-card')
+            .textContent.includes('on 2 posts'));
+        await press(page, 'Dismiss');
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [2, today(), 1]});
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('a quick edit\'s pick of a tag answered on the page counts at once',
+      async () => {
+        const {page, close} = await openQuickEdit();
+        await quickPick(page, 1);
+        await page.waitForSelector('.mtf-card');
+        await press(page, 'Dismiss');
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [1, today(), 1]});
+        await quickPick(page, 2);
+        await page.waitForFunction(([key, name]) =>
+          JSON.parse(sessionStorage.getItem(key))[name].entries[
+              'kog tatara_kogasa'][0] === 2, [GM_KEY, HABITS_KEY]);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        await close();
+      });
+
+  test('the forget question stays when the settings change elsewhere',
+      async () => {
+        const {page, close} = await open('/typo_list', {
+          dict: NO_LISTS,
+          ...withManager({[HABITS_KEY]: {v: 1, prunedDay: 0, entries: {
+            'kog kogal': [3, today(), 2],
+            // Forgotten at the next save.
+            'old tag_a': [9, today() - 90, 1],
+          }}}),
+        });
+        assert.equal(await page.textContent('#mtf-habit-count'), '1 kept');
+        await page.click('button:text-is("Forget typing habits")');
+        await page.evaluate(key => window.dispatchEvent(
+            new StorageEvent('storage', {key})), SETTINGS_KEY);
+        assert.equal(
+            await page.locator('button:text-is("Forget")').count(), 1);
         await close();
       });
 
@@ -4347,6 +4466,8 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
           }],
         }]);
         await runSandboxed(page);
+        await page.waitForFunction(key =>
+          JSON.parse(sessionStorage.getItem(key))['mtf:habits'], GM_KEY);
         const day = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
         assert.deepEqual(
             await page.evaluate(key =>

@@ -1880,17 +1880,20 @@ describe('typing habits', () => {
         const entries = () => ({
           'old tag_a': [50, DAY - 91, 1],
           'edge tag_b': [1, DAY - 90, 1],
-          'new tag_c': [1, DAY, 1],
+          'kept tag_c': [1, DAY - 89, 1],
+          'new tag_d': [1, DAY, 1],
         });
         const record = {prunedDay: DAY - 1, entries: entries()};
         mtf.pruneHabits(record, DAY);
         assert.deepEqual(Object.keys(record.entries),
-            ['edge tag_b', 'new tag_c']);
+            ['kept tag_c', 'new tag_d']);
         assert.equal(record.prunedDay, DAY);
         // Pruned today already: nothing more until tomorrow.
         const again = {prunedDay: DAY, entries: entries()};
         mtf.pruneHabits(again, DAY);
-        assert.equal(Object.keys(again.entries).length, 3);
+        assert.equal(Object.keys(again.entries).length, 4);
+        // What would go is not counted as kept meanwhile.
+        assert.equal(mtf.liveHabits(again, DAY), 2);
       });
 
   test('pruneHabits: over the cap, few uses go first, oldest first', () => {
@@ -1969,6 +1972,19 @@ describe('typing habits', () => {
         mtf.sanitizeHabits({v: 1, prunedDay: DAY + 9, entries: {}}, DAY)
             .prunedDay,
         DAY);
+  });
+
+  test('sanitizeHabits keeps the latest of what is far too much', () => {
+    const entries = {};
+    const total = 4 * mtf.MAX_HABITS + 3;
+    for (let index = 0; index < total; index++) {
+      entries[`typed${index} tag_${index}`] = [1, DAY, 1];
+    }
+    const kept = Object.keys(
+        mtf.sanitizeHabits({v: 1, prunedDay: DAY, entries}, DAY).entries);
+    assert.equal(kept.length, 4 * mtf.MAX_HABITS);
+    assert.equal(kept[0], 'typed3 tag_3');
+    assert.equal(kept.at(-1), `typed${total - 1} tag_${total - 1}`);
   });
 
   test('storedHabits round-trips through sanitizeHabits', () => {

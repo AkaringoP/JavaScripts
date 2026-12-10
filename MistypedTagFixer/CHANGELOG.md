@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Menu items picked by place** (Typo list page, Settings; the first 3 by default): a tap on one of the autocomplete menu's first items is noted, not only on the first. Nothing more is asked about yet: the pick card still comes only for the first item, as in 1.0.0.
-- **Typing habits.** Each pick whose tag the save added is counted as a pair of typed text and tag, with the day last used, in the userscript manager's storage (`mtf:habits`; not synced, never sent). It counts when no card asks about the tag or the card is closed without a fix; a tag script's pick once a page. Up to 5,000 pairs; when full, those used fewer than 10 times go first; a pair unused for 90 days is forgotten. The Typo list page shows how many are kept and has **Forget typing habits**. Nothing reads the record yet.
+- **Typing habits.** Each pick whose tag the save added is counted as a pair of typed text and tag, with the day last used, in the userscript manager's storage (`mtf:habits`; not synced, never sent). It counts when no card asks about the tag, or the card is closed at its question (Dismiss, Don't ask again, ×; not Close all, not once a fix was started); a tag script's pick once a page. Up to 5,000 pairs; when full, those used fewer than 10 times go first; a pair unused for 90 days is forgotten. The Typo list page shows how many are kept and has **Forget typing habits**. Nothing reads the record yet.
 
 ### Changed
 - A save's note carries up to 100 autocomplete picks, each with its place in the menu. The picks that may be asked about stay at 20, as in 1.0.0, and the others never push them out.

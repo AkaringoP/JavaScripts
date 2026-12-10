@@ -160,13 +160,15 @@ is asked about.
 is counted: what you typed, the tag it put in, how often and when last.
 The record will tell a slip of the finger from the tag you always take; for
 now it is only kept. A pick counts when no card asks about its tag, or when
-the card is closed with **Dismiss**, **Don't ask again** or **×**; not when
-you fix the tag from the card, and not when a lookup for it failed. A tag
-script's pick counts once, however many posts it goes on. Texts shorter
+the card is closed at its question with **Dismiss**, **Don't ask again**
+or **×**. It does not count when you start a fix from the card (a typo
+card closed while you type the correct tag included), when **Close all**
+closes the card, or when a lookup for it failed. A tag script's pick
+counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
 The record keeps 5,000 pairs: when it is full, those used fewer than 10
 times go first, the one unused longest first. A pair unused for 90 days is
-forgotten. See [Privacy and storage](#privacy-and-storage).
+forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
 
 ### Post lists: quick edit and the tag script
 
