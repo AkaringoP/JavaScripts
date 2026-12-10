@@ -43,7 +43,7 @@ kinds of card, and a tag gets one only, in this order:
 | Card | Asked when you added | The card shows | Buttons |
 | :--- | :--- | :--- | :--- |
 | **Watch pair** | the first tag of one of your [watch pairs](#watch-pairs) | `tatara_kogasa · watch pair`, then → `kogal` | the other tag (swaps the two), **Keep**, **Stop watching** |
-| **Pick** | a tag the autocomplete put in for text it does not start with | `tatara_kogasa · typed kog`, then → the tags that may have been meant | those tags (each swaps), **Dismiss**, **Don't ask again** |
+| **Pick** | a tag the autocomplete put in for text it does not start with, or for text one key off from what you usually type for another tag | `tatara_kogasa · typed kog`, then → the tags that may have been meant | those tags (each swaps), **Dismiss**, **Don't ask again** |
 | **Typo** | a general tag on 3 posts or fewer | `logn_hair · new tag, 1 post`, then → similar tags | those tags (each saves the pair), **Fix to another tag…**, **Don't ask again** |
 
 The box shows three cards at a time (a setting), the rest wait. **–** folds
@@ -158,15 +158,31 @@ is asked about.
 
 **Typing habits.** Every such pick whose tag is on the post after the save
 is counted: what you typed, the tag it put in, how often and when last.
-The record will tell a slip of the finger from the tag you always take; for
-now it is only kept. A pick counts when no card asks about its tag, or when
+
+- **A slip of the finger is asked about.** You usually type `hatsub` and
+  take `hatsuboshi_gakuen_school_uniform`; this time you typed `batsub`
+  (on a phone `b` is under `h`) and the menu put in `batsubyou`. The pick
+  card asks, with `hatsuboshi_gakuen_school_uniform` to swap in. A text
+  counts as a slip when one key of it is a neighbouring key of what you
+  typed for the other tag (or of the start of one of that tag's words):
+  the letters of a computer's and a phone's keyboard, and on a computer
+  the number row and the punctuation keys too, with Shift or without
+  (`-` and `_` are one key). That other tag must have been taken at
+  least 3 times, and 3 times as often as this pick (plus one); tags from
+  the same place in the menu come first. Nothing is asked of Danbooru for
+  this.
+- **A habit asks nothing.** A text you took the same tag for 3 times or
+  more is trusted: its pick is not asked about any more, the pick card
+  for the first item included.
+
+A pick counts when no card asks about its tag, or when
 the card is closed at its question with **Dismiss**, **Don't ask again**
 or **×**. It does not count when you start a fix from the card (a typo
 card closed while you type the correct tag included), when **Close all**
 closes the card, or when a lookup for it failed. A tag script's pick
 counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
-The record keeps 5,000 pairs: when it is full, those used fewer than 10
+The record keeps 10,000 pairs: when it is full, those used fewer than 10
 times go first, the one unused longest first. A pair unused for 90 days is
 forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
 
@@ -190,6 +206,8 @@ page, so the cards come on the list itself.
 
 - The tag is not general, or is on more than 3 posts.
 - The tag is in **Ignored tags**, or was written with a category prefix.
+- For a pick: you took that tag for the same text 3 times or more (a
+  habit), or it is a **kept pick**.
 - The tag was on the post before your edit.
 - An upload that ended on another post ("Duplicate of post #…").
 - The question was shown once already: it belongs to the page right after

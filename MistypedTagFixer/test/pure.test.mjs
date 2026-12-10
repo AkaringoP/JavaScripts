@@ -1830,7 +1830,7 @@ describe('typing habits', () => {
   const habits = entries => ({prunedDay: DAY, entries});
 
   test('the constants are those decided', () => {
-    assert.equal(mtf.MAX_HABITS, 5000);
+    assert.equal(mtf.MAX_HABITS, 10000);
     assert.equal(mtf.HABIT_EVICT_MIN, 10);
     assert.equal(mtf.HABIT_KEEP_MS, 90 * 24 * 60 * 60 * 1000);
     assert.equal(mtf.HABITS_KEY, 'mtf:habits');
@@ -1993,6 +1993,202 @@ describe('typing habits', () => {
         mtf.sanitizeHabits(
             JSON.parse(JSON.stringify(mtf.storedHabits(record))), DAY),
         record);
+  });
+});
+
+describe('slips of a key', () => {
+  const DAY = 20000;
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+  const neighbours = char => [...mtf.keyNeighbours().get(char) ?? []].sort();
+
+  test('the table is symmetric', () => {
+    for (const [char, others] of mtf.keyNeighbours()) {
+      for (const other of others) {
+        assert.ok(mtf.keyNeighbours().get(other)?.has(char),
+            `${char} ${other}`);
+      }
+    }
+  });
+
+  test('the letters are those of the work document', () => {
+    // A computer's rows and a phone's, where the third row sits half a
+    // key further right.
+    const expected = {
+      q: 'aw', w: 'aeqs', e: 'drsw', r: 'detf', t: 'fgry',
+      y: 'ghtu', u: 'hijy', i: 'jkou', o: 'iklp', p: 'lo',
+      a: 'qswz', s: 'adewxz', d: 'cefrsxz', f: 'cdgrtvx',
+      g: 'bcfhtvy', h: 'bgjnuvy', j: 'bhikmnu', k: 'ijlmno',
+      l: 'kmop', z: 'adsx', x: 'cdfsz', c: 'dfgvx', v: 'bcfgh',
+      b: 'ghjnv', n: 'bhjkm', m: 'jkln',
+    };
+    for (const [char, letters] of Object.entries(expected)) {
+      assert.equal(
+          neighbours(char).filter(other => /[a-z]/.test(other)).join(''),
+          [...letters].sort().join(''), char);
+    }
+  });
+
+  test('the number row and the punctuation have neighbours', () => {
+    const expect = (char, chars) =>
+      assert.deepEqual(neighbours(char), [...chars].sort(), char);
+    expect('1', ['!', '2', '`', 'q']);
+    expect('9', ['(', '0', '8', 'i', 'o']);
+    // A letter typed with Shift held reaches the shifted digits.
+    expect('q', ['!', '1', '2', '@', 'a', 'w']);
+    // With Shift: `_` is on the key of `-`, and `-` is a neighbour.
+    expect('_', [')', '+', '-', 'p', '{']);
+    expect('(', ['*', ')', '9', 'i', 'o']);
+    expect(')', ['(', '0', '_', 'o', 'p']);
+    expect('-', ['0', '=', '[', '_', 'p']);
+    expect("'", ['"', ';', '[', ']', '/']);
+    expect('.', [',', '/', ';', '>', 'l']);
+    expect('`', ['1', '~']);
+    // A letter with Shift held is the same letter.
+    assert.ok(!mtf.keyNeighbours().get('a').has('a'));
+  });
+
+  test('isSlip: one key off, no more', () => {
+    // On a phone b is under h; on a computer g is next to it.
+    assert.equal(mtf.isSlip('batsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('gatsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('ratsub', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hatsun', 'hatsub'), true);
+    assert.equal(mtf.isSlip('2gi', '1gi'), true);
+    assert.equal(mtf.isSlip('long-', 'long_'), true);
+    assert.equal(mtf.isSlip('hatsub', 'hatsub'), false);
+    assert.equal(mtf.isSlip('gatsun', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hatsu', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hqtsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('hptsub', 'hatsub'), false);
+  });
+
+  test('isSlipOf: the habit\'s text, or the start of a word', () => {
+    const uniform = 'hatsuboshi_gakuen_school_uniform';
+    assert.equal(mtf.isSlipOf('gatsub', 'hatsub', uniform), true);
+    // A habit typed shorter is reached through the tag.
+    assert.equal(mtf.isSlipOf('gatsubo', 'hatsub', uniform), true);
+    assert.equal(mtf.isSlipOf('fakuen', 'hatsub', uniform), true);
+    assert.equal(mtf.isSlipOf('akuen', 'hatsub', uniform), false);
+    // An alias typed for the tag.
+    assert.equal(
+        mtf.isSlipOf('sajura', 'sakura', 'cherry_blossoms'), true);
+    assert.equal(mtf.isSlipOf('sakura', 'sakura', 'cherry_blossoms'),
+        false);
+  });
+
+  test('menuMayList: a word of the tag starts with the text', () => {
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'gaku'), true);
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'hats'), true);
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'akuen'), false);
+    assert.deepEqual(mtf.wordStarts('a_(b)_c'), [0, 2, 3, 5, 6]);
+  });
+
+  test('isTrusted from HABIT_MIN uses', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'kog tatara_kogasa': [3, DAY, 1], 'kogas tatara_kogasa': [2, DAY, 1],
+    }};
+    assert.equal(mtf.HABIT_MIN, 3);
+    assert.equal(mtf.isTrusted(pick('kog', 'tatara_kogasa'), habits), true);
+    assert.equal(
+        mtf.isTrusted(pick('kogas', 'tatara_kogasa'), habits), false);
+    assert.equal(mtf.isTrusted(pick('kog', 'kogal'), habits), false);
+    assert.equal(mtf.isTrusted(pick('kog', 'tatara_kogasa'), null), false);
+  });
+
+  const UNIFORM = 'hatsuboshi_gakuen_school_uniform';
+  const HABITS = {prunedDay: DAY, entries: {
+    [`hatsub ${UNIFORM}`]: [12, DAY, 1],
+    'hatsun hatsune_miku': [40, DAY, 2],
+    'gatsu gatsu_(artist)': [1, DAY, 1],
+    'katsub katsubu_(series)': [5, DAY, 1],
+  }};
+
+  test('slipCandidates: the user\'s cases', () => {
+    const none = new Set();
+    // batsub → batsubyou: b is under h on a phone.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('batsub', 'batsubyou'), HABITS, none),
+        [UNIFORM]);
+    // gatsub → gatsubi: g is next to h; katsub is not a slip (k–g no).
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS, none),
+        [UNIFORM]);
+    // On the post already: both were meant.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS,
+            new Set([UNIFORM])), []);
+  });
+
+  test('slipCandidates: uses, the ratio and the place decide', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'hatsub tag_a': [3, DAY, 1],
+      'hatsub tag_b': [9, DAY, 2],
+      'hatsub tag_c': [2, DAY, 1],
+      'gatsub gatsubi': [2, DAY, 1],
+    }};
+    // own 2: (2 + 1) × 3 = 9 uses needed.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), habits, new Set()),
+        ['tag_b']);
+    // With no habit of its own, 3; the same place first.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'other_tag', 1), habits,
+            new Set()),
+        ['tag_a', 'tag_b']);
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'other_tag', 2), habits,
+            new Set()),
+        ['tag_b', 'tag_a']);
+    // What cannot be a habit's text asks nothing.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('ga', 'other_tag'), habits, new Set()), []);
+  });
+
+  test('slipCandidates leaves out a tag the menu may have listed', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'hatsun gatsun_word': [9, DAY, 1],
+    }};
+    // `gatsun` starts gatsun_word: it was in the menu.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsun', 'x_tag'), habits, new Set()), []);
+  });
+
+  test('findPicked asks about a slip, and not about a trusted pick', () => {
+    const dict = mtf.emptyDict();
+    const slip = pick('gatsub', 'gatsubi');
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set(),
+            HABITS),
+        [{tag: 'gatsubi', typed: 'gatsub', candidates: [UNIFORM]}]);
+    // Without habits, a pick that is not blind asks nothing.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set()),
+        []);
+    // A trusted pick asks nothing, a blind one neither.
+    const trusted = {...HABITS, entries: {...HABITS.entries,
+      'gatsub gatsubi': [3, DAY, 1]}};
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [{...slip, blind: true, others: ['gatsubu']}], dict, new Set(),
+            trusted),
+        []);
+    // A kept pick or an ignored tag asks nothing either.
+    const kept = mtf.emptyDict();
+    mtf.keepPick(kept, 'gatsub', 'gatsubi', 1);
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], kept, new Set(),
+            HABITS),
+        []);
+  });
+
+  test('findPicked: a blind pick\'s slip comes before the menu\'s tags', () => {
+    const blind = {...pick('gatsub', 'gatsubi'), blind: true,
+      others: ['gatsubu', 'gatsuby']};
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [blind], mtf.emptyDict(),
+            new Set(), HABITS)[0].candidates,
+        [UNIFORM, 'gatsubu', 'gatsuby']);
   });
 });
 

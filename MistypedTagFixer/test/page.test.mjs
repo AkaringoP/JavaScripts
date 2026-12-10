@@ -4240,6 +4240,103 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await close();
       });
 
+  // --- Slips caught by habit ---
+
+  const UNIFORM = 'hatsuboshi_gakuen_school_uniform';
+  const SLIP_TAGS = [
+    ['1girl', 0, 7000000], ['batsubyou', 4, 432], ['solo', 0, 5000000],
+  ];
+  /**
+   * @param {!Object<string, !Array<number>>} entries
+   * @return {!Object} The manager's storage with these habits.
+   */
+  const habitsOf = entries => ({[HABITS_KEY]: {
+    v: 1, prunedDay: today(), entries,
+  }});
+  const HATSUB = {[`hatsub ${UNIFORM}`]: [12, today(), 1]};
+
+  test('a slip of a habit asks with the habit\'s tag, asking Danbooru ' +
+      'nothing', async () => {
+    const {page, asked, problems, close} = await openPost(
+        withManager(habitsOf(HATSUB)), [placed('batsub', 'batsubyou')],
+        SLIP_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [
+      `batsubyou · typed batsub×→${UNIFORM}DismissDon't ask again`,
+    ]);
+    assert.deepEqual(asked, []);
+    await press(page, 'Dismiss');
+    assert.deepEqual(await storedHabits(page), {
+      ...HATSUB, 'batsub batsubyou': [1, today(), 1],
+    });
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a slip card swaps in the habit\'s tag', async () => {
+    const {page, asked, close} = await openPost({
+      ...withManager(habitsOf(HATSUB)),
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: `1girl ${UNIFORM} solo`} : undefined,
+    }, [placed('batsub', 'batsubyou')], SLIP_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    await page.click(`.mtf-chip:text-is("${UNIFORM}")`);
+    await page.waitForFunction(() => document.title === 'post' &&
+        !document.querySelector('.mtf-card'));
+    assert.deepEqual(asked, [
+      'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+          `&post%5Btag_string%5D=-batsubyou+${UNIFORM}`,
+      '/posts/123.json?only=id,tag_string',
+    ]);
+    // A fix counts nothing.
+    assert.deepEqual(await storedHabits(page), HATSUB);
+    await close();
+  });
+
+  test('without the habit nothing is asked', async () => {
+    const {page, asked, close} = await openPost(withManager(),
+        [placed('batsub', 'batsubyou')], SLIP_TAGS, ['batsubyou']);
+    await habitsWritten(page);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('a trusted pick asks nothing and looks nothing up', async () => {
+    const {page, asked, close} = await openPost(withManager(habitsOf({
+      'kog tatara_kogasa': [3, today(), 1],
+    })));
+    await page.waitForFunction(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name].entries[
+          'kog tatara_kogasa'][0] === 4, [GM_KEY, HABITS_KEY]);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('a quick edit\'s slip is asked about on the post list', async () => {
+    const server = listServer({tags: {gatsubi: 2}});
+    const {page, problems, close} = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+      ...withManager(habitsOf(HATSUB)),
+    });
+    await useListMode(page, 'edit');
+    await addMenu(page, ['gatsubi', 'gatsuby']);
+    await page.evaluate(() => window.openEdit(1));
+    assert.equal(await typeAndTab(page, 'gatsub'), '1girl solo gatsubi ');
+    await page.click('#quick-edit-form input[type=submit]');
+    await page.waitForSelector('.mtf-card');
+    // The slip's question, not the typo's.
+    assert.match(await page.locator('.mtf-card').textContent(),
+        new RegExp(`^gatsubi · typed gatsub×→${UNIFORM}Dismiss`));
+    assert.equal(await page.locator('.mtf-card').count(), 1);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
   test('the typo list says when habits cannot be kept', async () => {
     const {page, close} = await open('/typo_list', {dict: NO_LISTS});
     assert.match(await page.textContent('#mtf-habit-count'),

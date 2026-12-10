@@ -189,7 +189,7 @@
    * @const {number} Most typing habits kept. When there are more, the
    * entries used fewer than HABIT_EVICT_MIN times go first.
    */
-  const MAX_HABITS = 5000;
+  const MAX_HABITS = 10000;
 
   /**
    * @const {number} Uses from which a habit is kept ahead of the others
@@ -202,6 +202,38 @@
 
   /** @const {number} Shortest typed text a habit is kept for. */
   const HABIT_TYPED_MIN = 3;
+
+  /**
+   * @const {number} Uses from which a habit is trusted (its pick asks
+   * nothing) and offered as the tag a slip was meant for.
+   */
+  const HABIT_MIN = 3;
+
+  /**
+   * @const {number} A habit is offered for a slip when it has this many
+   * times the uses of the pick's own habit, plus one.
+   */
+  const HABIT_RATIO = 3;
+
+  /**
+   * @const {!Array<!Array<number|string>>} A computer's keyboard: each
+   * row's first key's place (key widths from its left edge), its keys,
+   * and the same keys with Shift. Then a phone's letters: the second row
+   * half a key in, the third one and a half (Shift on its left).
+   */
+  const KEY_ROWS = [
+    [0, '`1234567890-=', '~!@#$%^&*()_+'],
+    [1.5, 'qwertyuiop[]\\', 'QWERTYUIOP{}|'],
+    [1.75, 'asdfghjkl;\'', 'ASDFGHJKL:"'],
+    [2.25, 'zxcvbnm,./', 'ZXCVBNM<>?'],
+  ];
+
+  /** @const {!Array<!Array<number|string>>} A phone's letters. */
+  const PHONE_KEY_ROWS = [
+    [0, 'qwertyuiop'],
+    [0.5, 'asdfghjkl'],
+    [1.5, 'zxcvbnm'],
+  ];
 
   /**
    * @const {number} The habits of a save are written this long after
@@ -2509,6 +2541,210 @@
         .filter(([, lastDay]) => today - lastDay < keepDays).length;
   }
 
+  /** @type {?Map<string, !Set<string>>} keyNeighbours's table. */
+  let neighbourTable = null;
+
+  /**
+   * The keys a finger may hit in place of a key: those next to it in its
+   * row and those that overlap it in the rows above and below (on a
+   * phone, also those that touch it), with Shift or without as the key
+   * was typed (a letter in lower case either way); and, for a key that
+   * is no letter, the same key with Shift or without (`-` and `_`).
+   *
+   * @return {!Map<string, !Set<string>>} Each character's neighbours.
+   */
+  function keyNeighbours() {
+    if (neighbourTable) {
+      return neighbourTable;
+    }
+    const table = new Map();
+    const add = (a, b) => {
+      const one = a.toLowerCase();
+      const other = b.toLowerCase();
+      if (one !== other) {
+        for (const [from, to] of [[one, other], [other, one]]) {
+          if (!table.has(from)) {
+            table.set(from, new Set());
+          }
+          table.get(from).add(to);
+        }
+      }
+    };
+    const near = (rows, touch) => {
+      const keys = rows.flatMap(([start, plain, shifted = ''], row) =>
+        [...plain].map((key, index) =>
+          ({row, at: start + index, plain: key, shifted: shifted[index]})));
+      for (const key of keys) {
+        if (key.shifted && !/[a-z]/.test(key.plain)) {
+          add(key.plain, key.shifted);
+        }
+        for (const other of keys) {
+          const across = Math.abs(key.at - other.at);
+          const rows = Math.abs(key.row - other.row);
+          if (rows === 0 && across === 1 ||
+              rows === 1 && (touch ? across <= 1 : across < 1)) {
+            add(key.plain, other.plain);
+            if (key.shifted && other.shifted) {
+              add(key.shifted, other.shifted);
+            }
+          }
+        }
+      }
+    };
+    near(KEY_ROWS, false);
+    near(PHONE_KEY_ROWS, true);
+    neighbourTable = table;
+    return table;
+  }
+
+  /**
+   * @param {string} typed
+   * @param {string} text As long as `typed`.
+   * @return {boolean} Whether `typed` is `text` with one key slipped to
+   *     a neighbouring one.
+   */
+  function isSlip(typed, text) {
+    if (typed.length !== text.length) {
+      return false;
+    }
+    let slipped = -1;
+    for (let index = 0; index < typed.length; index++) {
+      if (typed[index] !== text[index]) {
+        if (slipped >= 0) {
+          return false;
+        }
+        slipped = index;
+      }
+    }
+    return slipped >= 0 &&
+        keyNeighbours().get(typed[slipped])?.has(text[slipped]) === true;
+  }
+
+  /**
+   * @param {string} tag
+   * @return {!Array<number>} Where its words start: at 0, and after
+   *     each word delimiter.
+   */
+  function wordStarts(tag) {
+    const starts = [0];
+    for (let at = 1; at < tag.length; at++) {
+      if (WORD_DELIMITER.test(tag[at - 1])) {
+        starts.push(at);
+      }
+    }
+    return starts;
+  }
+
+  /**
+   * @param {string} typed
+   * @param {string} habitTyped What a habit's text was.
+   * @param {string} tag The habit's tag.
+   * @param {!Array<number>=} starts wordStarts(tag), when known.
+   * @return {boolean} Whether `typed` is a slip of what puts in the tag
+   *     by habit: of the start of the habit's text, or of the start of
+   *     one of the tag's words, one key off.
+   */
+  function isSlipOf(typed, habitTyped, tag, starts = wordStarts(tag)) {
+    const size = typed.length;
+    return habitTyped.length >= size &&
+        isSlip(typed, habitTyped.slice(0, size)) ||
+        starts.some(at => at + size <= tag.length &&
+            isSlip(typed, tag.slice(at, at + size)));
+  }
+
+  /**
+   * @typedef {{typed: string, chosen: string, count: number,
+   *     place: number, starts: !Array<number>}}
+   */
+  let LiveHabit;
+
+  /** @const {!WeakMap<!Habits, !Array<!LiveHabit>>} habitsToOffer's. */
+  const offerCache = new WeakMap();
+
+  /**
+   * @param {!Habits} habits
+   * @return {!Array<!LiveHabit>} The habits of HABIT_MIN uses or more,
+   *     read once a record: those slipCandidates may offer.
+   */
+  function habitsToOffer(habits) {
+    let offered = offerCache.get(habits);
+    if (!offered) {
+      offered = [];
+      for (const [key, [count, , place]] of Object.entries(habits.entries)) {
+        const pair = count >= HABIT_MIN ? readPickKey(key) : null;
+        if (pair) {
+          offered.push(
+              {...pair, count, place, starts: wordStarts(pair.chosen)});
+        }
+      }
+      offerCache.set(habits, offered);
+    }
+    return offered;
+  }
+
+  /**
+   * @param {string} tag
+   * @param {string} typed
+   * @return {boolean} Whether the autocomplete may have listed the tag
+   *     for the text: one of its words starts with it.
+   */
+  function menuMayList(tag, typed) {
+    return wordStarts(tag).some(at => tag.startsWith(typed, at));
+  }
+
+  /**
+   * @param {!Pick} pick
+   * @param {?Habits} habits
+   * @return {boolean} Whether the pick is a habit of HABIT_MIN uses or
+   *     more: it asks nothing.
+   */
+  function isTrusted(pick, habits) {
+    const entry = habits?.entries[pickKey(pick.typed, pick.chosen)];
+    return entry !== undefined && entry[0] >= HABIT_MIN;
+  }
+
+  /**
+   * The tags habits say a pick's text was meant for, when it is one key
+   * off: of the habits with HABIT_MIN uses or more, and HABIT_RATIO
+   * times the pick's own (plus one), whose text or tag's word the text
+   * is a slip of (isSlipOf), but not those the menu may have listed for
+   * the text itself, nor the picked tag, nor tags on the post. Those
+   * last taken from the same place in the menu first, then by uses.
+   *
+   * @param {!Pick} pick
+   * @param {!Habits} habits
+   * @param {!Set<string>} onPost
+   * @return {!Array<string>} At most MAX_SUGGESTIONS.
+   */
+  function slipCandidates(pick, habits, onPost) {
+    const {typed, chosen, position} = pick;
+    if (!isHabitText(typed)) {
+      return [];
+    }
+    const ownEntry = habits.entries[pickKey(typed, chosen)];
+    const least = Math.max(
+        HABIT_MIN, HABIT_RATIO * ((ownEntry ? ownEntry[0] : 0) + 1));
+    const found = new Map();
+    for (const habit of habitsToOffer(habits)) {
+      const {count, place} = habit;
+      if (count < least || habit.chosen === chosen ||
+          onPost.has(habit.chosen) ||
+          !isSlipOf(typed, habit.typed, habit.chosen, habit.starts) ||
+          menuMayList(habit.chosen, typed)) {
+        continue;
+      }
+      const pair = habit;
+      const rank = [place === position ? 1 : 0, count];
+      const known = found.get(pair.chosen);
+      if (!known || rank[0] > known[0] ||
+          rank[0] === known[0] && rank[1] > known[1]) {
+        found.set(pair.chosen, rank);
+      }
+    }
+    return [...found].sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1])
+        .slice(0, MAX_SUGGESTIONS).map(([tag]) => tag);
+  }
+
   /**
    * Forgets every habit.
    * @return {boolean} Whether the record is gone.
@@ -3373,12 +3609,13 @@
 
   /**
    * Picks the added tags to ask about because of how the autocomplete
-   * put them in: those of the blind picks. The tags that may have been
-   * meant: the tag a kept pick says the text puts in, the typed text
-   * itself when it is a large tag, then the menu's other tags that
-   * match it. Those on the post
-   * already are left out (both were meant), and with none left there
-   * is nothing to ask.
+   * put them in. The tags that may have been meant: those the habits
+   * say the text was a slip for (slipCandidates), of any pick; then, of
+   * a blind pick, the tag a kept pick says the text puts in, the typed
+   * text itself when it is a large tag, then the menu's other tags that
+   * match it. Those on the post already are left out (both were meant),
+   * and with none left there is nothing to ask. A pick the habits trust
+   * (isTrusted) asks nothing.
    *
    * @param {!Array<string>} added
    * @param {!Array<string>} postTags All the post's tags.
@@ -3386,24 +3623,29 @@
    * @param {!Dict} dict
    * @param {!Set<string>} largeTags The typed texts that are large
    *     tags (largeTagsIn).
+   * @param {?Habits=} habits The typing habits; none when null.
    * @return {!Array<!PickQuestion>}
    */
-  function findPicked(added, postTags, picks, dict, largeTags) {
+  function findPicked(added, postTags, picks, dict, largeTags,
+      habits = null) {
     const isAdded = new Set(added);
     const onPost = new Set(postTags);
     const questions = new Map();
     for (const pick of openPicks(picks, dict)) {
-      if (pick.blind === false) {
+      const {typed, chosen} = pick;
+      if (!isAdded.has(chosen) || isTrusted(pick, habits)) {
         continue;
       }
-      const {typed, chosen} = pick;
-      const candidates = [
+      const slips = habits ? slipCandidates(pick, habits, onPost) : [];
+      const blind = pick.blind === false ? [] : [
         ...(pick.meant ? [pick.meant] : []),
         ...(largeTags.has(typed) ? [typed] : []),
         ...pick.others,
-      ].filter((name, index, all) => name !== chosen && !onPost.has(name) &&
-          all.indexOf(name) === index);
-      if (isAdded.has(chosen) && candidates.length > 0) {
+      ];
+      const candidates = [...slips, ...blind].filter(
+          (name, index, all) => name !== chosen && !onPost.has(name) &&
+              all.indexOf(name) === index);
+      if (candidates.length > 0) {
         questions.set(chosen, {
           tag: chosen,
           typed,
@@ -3722,19 +3964,21 @@
     }
     const infoOf = tag => tags.get(tag) ?? null;
     const habits = pending.picks.filter(pick => added.includes(pick.chosen));
+    // Read only for a save with picks to check or count.
+    const record = habits.length > 0 ? readHabits() : null;
     const picks = openPicks(habits, loadDict(storageOf('localStorage')));
-    const names = typedToCheck(picks);
+    const names =
+        typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
+    const ask = (largeTags, counted) => askAbout(page.postId, added,
+        page.tags, infoOf, {picks, largeTags, habits: counted, record});
     if (names.length === 0) {
-      askAbout(page.postId, added, page.tags, infoOf, picks, new Set(),
-          habits);
+      ask(new Set(), habits);
       return;
     }
     // A failed lookup leaves the menu's own tags to ask about, and
     // counts no habit.
     requestJson(largeTagsPath(names)).then(({status, data}) => {
-      askAbout(
-          page.postId, added, page.tags, infoOf, picks,
-          largeTagsIn(status === 200 ? data : [], names),
+      ask(largeTagsIn(status === 200 ? data : [], names),
           status === 200 ? habits : []);
     }).catch(error => console.warn('[MTF] detection failed:', error));
   }
@@ -4168,8 +4412,10 @@
       return;
     }
     const dict = loadDict(storageOf('localStorage'));
+    const record = fresh.some(edit => edit.picks.length > 0) ?
+      readHabits() : null;
     const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
-        dict));
+        dict).filter(pick => !isTrusted(pick, record)));
     // A failed lookup counts no habit of the batch.
     let failed = false;
     const [info, largeTags] = await Promise.all([
@@ -4216,7 +4462,7 @@
       }
       const asked = new Set(watched.map(watch => watch.tag));
       for (const question of findPicked(
-          edit.added, edit.tags, edit.picks, dict, largeTags)) {
+          edit.added, edit.tags, edit.picks, dict, largeTags, record)) {
         if (!asked.has(question.tag)) {
           add(question.tag, 1, target => makePickCard(question, target));
           asked.add(question.tag);
@@ -4622,15 +4868,21 @@
    * @param {!Array<string>} postTags All the post's tags.
    * @param {function(string): ?{category: number, postCount: number}}
    *     infoOf
-   * @param {!Array<!Pick>=} picks The submit's autocomplete picks.
-   * @param {!Set<string>=} largeTags Their typed texts that are large
-   *     tags.
-   * @param {!Array<!Pick>=} habits The picks to count as habits: those
-   *     whose tags were added. Those of a tag a card asks about count
-   *     when the card is answered without a fix.
+   * @param {{picks: (!Array<!Pick>|undefined),
+   *     largeTags: (!Set<string>|undefined),
+   *     habits: (!Array<!Pick>|undefined),
+   *     record: (?Habits|undefined)}=} how
+   *     - `picks`: the submit's autocomplete picks to ask about;
+   *     - `largeTags`: their typed texts that are large tags;
+   *     - `habits`: the picks to count as habits, those whose tags were
+   *       added; those of a tag a card asks about count when the card
+   *       is answered without a fix;
+   *     - `record`: the typing habits, for the slips and the picks they
+   *       trust.
    */
-  function askAbout(postId, added, postTags, infoOf, picks = [],
-      largeTags = new Set(), habits = []) {
+  function askAbout(postId, added, postTags, infoOf, how = {}) {
+    const {picks = [], largeTags = new Set(), habits = [], record = null} =
+        how;
     const dict = loadDict(storageOf('localStorage'));
     const target = () => makeTarget([postId]);
     const makers = [];
@@ -4641,8 +4893,9 @@
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
     const asked = new Set(watched.map(watch => watch.tag));
-    const questions = findPicked(added, postTags, picks, dict, largeTags)
-        .filter(question => !asked.has(question.tag));
+    const questions =
+        findPicked(added, postTags, picks, dict, largeTags, record)
+            .filter(question => !asked.has(question.tag));
     for (const question of questions) {
       makers.push([question.tag, () => makePickCard(question, target())]);
       asked.add(question.tag);
@@ -8442,6 +8695,8 @@
       HABITS_KEY,
       HABIT_EVICT_MIN,
       HABIT_KEEP_MS,
+      HABIT_MIN,
+      HABIT_RATIO,
       MAX_BLIND_PICKS,
       MAX_ENTRIES,
       MAX_HABITS,
@@ -8483,7 +8738,14 @@
       dayOf,
       emptyHabits,
       isHabitText,
+      isSlip,
+      isSlipOf,
+      isTrusted,
+      keyNeighbours,
       liveHabits,
+      menuMayList,
+      slipCandidates,
+      wordStarts,
       pruneHabits,
       sanitizeHabits,
       storedHabits,
