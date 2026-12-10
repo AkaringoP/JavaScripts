@@ -2406,6 +2406,78 @@ describe('typo list', {skip: SKIP}, () => {
     await close();
   });
 
+  test('a setting\'s note is in the tip of its (i)', async () => {
+    const {page, close} = await openList();
+    const helps = page.locator('.mtf-help');
+    assert.deepEqual(
+        await helps.evaluateAll(list => list.map(help => [
+          help.getAttribute('aria-label'),
+          help.getAttribute('aria-expanded'),
+          document.getElementById(help.getAttribute('aria-describedby'))
+              .textContent,
+        ])),
+        [
+          ['About questions shown at once', 'false',
+            'After a save, the rest wait until one is answered.'],
+          ['About menu items picked by place', 'false',
+            'A tap on one of the autocomplete menu\'s first items is ' +
+            'noted. Further down, a tag was read before the tap.'],
+          ['About typing habits', 'false',
+            'What you typed and the tag Tab or a tap put in, with how ' +
+            'often: kept in this browser\'s userscript manager to check ' +
+            'later picks. Never synced or sent anywhere.'],
+        ]);
+    const shown = () => page.locator('.mtf-help-tip').evaluateAll(
+        list => list.map(tip => tip.checkVisibility()));
+    assert.deepEqual(await shown(), [false, false, false]);
+    // A click or a tap opens it, a second one closes it.
+    await helps.nth(0).click();
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'true');
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [true, false, false]);
+    await helps.nth(0).click();
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [false, false, false]);
+    // Another (i) or a tap elsewhere closes it.
+    await helps.nth(0).click();
+    await helps.nth(2).click();
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [false, false, true]);
+    await page.mouse.click(1, 1);
+    assert.deepEqual(await shown(), [false, false, false]);
+    // Under the pointer; Escape hides it while the pointer stays.
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(), [false, false, false]);
+    await page.mouse.move(0, 0);
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await helps.nth(1).click();
+    await page.keyboard.press('Escape');
+    assert.equal(await helps.nth(1).getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(await shown(), [false, false, false]);
+    // The tip lies over what follows, inside the page.
+    await page.mouse.move(0, 0);
+    await page.setViewportSize({width: 360, height: 800});
+    await helps.nth(2).click();
+    await page.mouse.move(0, 0);
+    const box = await page.locator('#mtf-help-habits').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 360, JSON.stringify(box));
+    assert.equal(await page.evaluate(() => {
+      const tip = document.getElementById('mtf-help-habits').
+          getBoundingClientRect();
+      return document.elementFromPoint(tip.x + 10, tip.y + 10).id;
+    }), 'mtf-help-habits');
+    // A finger gets 44px: 10px round the icon.
+    assert.deepEqual(await helps.nth(0).evaluate(help => {
+      const {x, y, width, height} = help.getBoundingClientRect();
+      return [width, height, ...[[-9, -9], [width + 9, height + 9]].map(
+          ([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === help)];
+    }), [24, 24, true, true]);
+    await close();
+  });
+
   test('a change made in another tab shows', async () => {
     const {page, close} = await openList();
     const other = await page.context().newPage();

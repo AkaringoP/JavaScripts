@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - A save's note carries up to 100 autocomplete picks, each with its place in the menu. The picks that may be asked about stay at 20, as in 1.0.0, and the others never push them out.
 - A pick taken 3 times or more for the same text is trusted and asks nothing, the 1.0.0 pick card for the first item included.
+- Typo list page, Settings: each setting's note is in a tip behind an ⓘ at the end of its row, shown under the pointer or after a tap or a click, instead of a line of text under it.
 
 ### Known limits
 - Two tabs saving at the same moment can lose one count of the typing habits.

@@ -255,7 +255,7 @@ section.
 | **Watch pairs** | tag → the tag you may have meant | **Add** here |
 | **Ignored tags** | tags never asked about | a typo card's **Don't ask again** |
 | **Kept picks** | typed text → the tag it is meant to put in | a pick card's **Don't ask again** |
-| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5); Typing habits: how many are kept, and **Forget typing habits** (asks "Forget all typing habits? This cannot be undone." first) | |
+| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5); Typing habits: how many are kept, and **Forget typing habits** (asks "Forget all typing habits? This cannot be undone." first). Each setting's note is behind the ⓘ at the end of its row: under the pointer, or after a tap or a click (a second tap, a tap elsewhere or Esc hides it) | |
 | **Sync** | sync through GitHub | |
 
 The lists are folded at first. **Filter by tag** searches all four; the

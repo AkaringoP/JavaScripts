@@ -1069,6 +1069,73 @@
   margin: 0.5rem 0 0.25rem;
 }
 
+/* (i): the setting's note, in a tip under its row. */
+.mtf-setting.mtf-helped {
+  position: relative;
+}
+
+.mtf-page button.mtf-help,
+.mtf-page button.mtf-help:hover,
+.mtf-page button.mtf-help:active {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+}
+
+.mtf-page button.mtf-help:hover,
+.mtf-page button.mtf-help:focus-visible,
+.mtf-page button.mtf-help[aria-expanded="true"] {
+  color: var(--link-color);
+}
+
+.mtf-page button.mtf-help .mtf-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.mtf-help-tip {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  left: 0;
+  z-index: 10;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(28rem, 100%);
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--card-background-color);
+  color: var(--text-color);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
+  font-weight: normal;
+}
+
+.mtf-help-wrap:has(> .mtf-help[aria-expanded="true"]) > .mtf-help-tip,
+.mtf-help-wrap:not(.mtf-help-hidden)
+    > .mtf-help:focus-visible + .mtf-help-tip {
+  display: block;
+}
+
+/* Under a mouse only: a finger's tap would leave it shown. */
+@media (hover: hover) {
+  .mtf-help-wrap:not(.mtf-help-hidden):hover > .mtf-help-tip {
+    display: block;
+  }
+}
+
 .mtf-section + .mtf-section {
   margin-top: 1.25rem;
 }
@@ -1283,7 +1350,8 @@
   }
 
   /* Flat buttons, as on the cards; each reaches 6px up and down. */
-  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter, .mtf-remove) {
+  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter, .mtf-remove,
+      .mtf-help) {
     position: relative;
     min-width: 44px;
     min-height: 2rem;
@@ -1300,13 +1368,25 @@
     inset: -8px;
   }
 
+  /* 24px and 10px round it, over the next row's edge. */
+  .mtf-page button.mtf-help {
+    position: relative;
+    z-index: 1;
+  }
+
+  .mtf-page button.mtf-help::before {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+
   .mtf-page button.mtf-clear-filter {
     min-width: 44px;
     min-height: 44px;
   }
 
   .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter,
-      .mtf-remove)::before {
+      .mtf-remove, .mtf-help)::before {
     content: '';
     position: absolute;
     inset: -6px 0;
@@ -7864,29 +7944,25 @@
             'text': 'Kept in this browser only: they are not synced.',
           }),
           note,
-          makeElement('div', {'class': 'mtf-setting'}, [
+          makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
             makeElement('label', {
               'for': shown.id,
               'text': 'Questions shown at once',
             }),
             shown,
+            makeHelp('mtf-help-questions', 'About questions shown at once',
+                'After a save, the rest wait until one is answered.'),
           ]),
-          makeElement('div', {
-            'class': 'mtf-muted',
-            'text': 'After a save, the rest wait until one is answered.',
-          }),
-          makeElement('div', {'class': 'mtf-setting'}, [
+          makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
             makeElement('label', {
               'for': positions.id,
               'text': 'Menu items picked by place',
             }),
             positions,
+            makeHelp('mtf-help-positions', 'About menu items picked by place',
+                'A tap on one of the autocomplete menu\'s first items ' +
+                'is noted. Further down, a tag was read before the tap.'),
           ]),
-          makeElement('div', {
-            'class': 'mtf-muted',
-            'text': 'A tap on one of the autocomplete menu\'s first items ' +
-                'is noted. Further down, a tag was read before the tap.',
-          }),
         ]);
     const habits = makeHabitsSetting();
     section.append(...habits.parts);
@@ -7915,6 +7991,61 @@
   }
 
   /**
+   * @param {string} id The tip's id.
+   * @param {string} label The button's name for a screen reader.
+   * @param {string} text What the tip says.
+   * @return {!HTMLElement} An (i) button and its tip, under the row it
+   *     ends. The tip shows under the pointer, on focus from the keyboard
+   *     and after a tap or a click; a second tap, a tap elsewhere or
+   *     Escape hides it.
+   */
+  function makeHelp(id, label, text) {
+    const tip = makeElement('span', {
+      'id': id,
+      'class': 'mtf-help-tip',
+      'role': 'tooltip',
+      'text': text,
+    });
+    const button = makeElement('button', {
+      'type': 'button',
+      'class': 'mtf-help',
+      'aria-label': label,
+      'aria-describedby': id,
+      'aria-controls': id,
+      'aria-expanded': 'false',
+    }, [makeIcon('info')]);
+    const wrap = makeElement('span', {'class': 'mtf-help-wrap'}, [
+      button, tip]);
+    const open = value => {
+      button.setAttribute('aria-expanded', String(value));
+    };
+    button.addEventListener('click', () => {
+      wrap.classList.remove('mtf-help-hidden');
+      open(button.getAttribute('aria-expanded') !== 'true');
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!wrap.contains(/** @type {?Node} */ (event.target))) {
+        open(false);
+      }
+    });
+    // In the capture phase: the Typo list page keeps its keys from
+    // document.
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape') {
+        open(false);
+        // Hidden even while the pointer or the focus stays on it.
+        wrap.classList.add('mtf-help-hidden');
+      }
+    }, true);
+    for (const type of ['pointerleave', 'focusout']) {
+      wrap.addEventListener(type, () => {
+        wrap.classList.remove('mtf-help-hidden');
+      });
+    }
+    return wrap;
+  }
+
+  /**
    * @param {number} count
    * @return {string} How many typing habits there are, in words.
    */
@@ -7934,17 +8065,15 @@
     const count = makeElement('span', {'id': 'mtf-habit-count'});
     const actions = makeElement('span', {'class': 'mtf-setting'});
     const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
-    const row = makeElement('div', {'class': 'mtf-setting'}, [
+    const row = makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
       makeElement('span', {'text': 'Typing habits:'}),
       count,
       actions,
-    ]);
-    const about = makeElement('div', {
-      'class': 'mtf-muted',
-      'text': 'What you typed and the tag Tab or a tap put in, with how ' +
+      makeHelp('mtf-help-habits', 'About typing habits',
+          'What you typed and the tag Tab or a tap put in, with how ' +
           'often: kept in this browser\'s userscript manager to check ' +
-          'later picks. Never synced or sent anywhere.',
-    });
+          'later picks. Never synced or sent anywhere.'),
+    ]);
     let asking = false;
     const show = () => {
       asking = false;
@@ -7991,7 +8120,7 @@
       no.focus();
     };
     show();
-    return {parts: [row, note, about], draw};
+    return {parts: [row, note], draw};
   }
 
   /**
@@ -8157,6 +8286,14 @@
    * 3315bd4).
    */
   const ICONS = {
+    info: {
+      viewBox: '0 0 24 24',
+      filled: false,
+      shapes: [
+        ['circle', {cx: '12', cy: '12', r: '9'}],
+        ['path', {d: 'M12 11v5.5M12 7.5v.01'}],
+      ],
+    },
     search: {
       viewBox: '0 0 24 24',
       filled: false,
