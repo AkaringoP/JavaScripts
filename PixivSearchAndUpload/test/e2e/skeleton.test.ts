@@ -86,11 +86,12 @@ describe('the gate', () => {
     ).toEqual({
       marker: pkg.version,
       stored: true,
+      // No like switch: a like on a desktop's artwork page is not
+      // watched.
       menu: [
         'Danbooru: danbooru.donmai.us',
         'Legend',
         'Upload buttons on lists: on',
-        'Like looks the work up again: on',
         'PC pages: on',
       ],
     });

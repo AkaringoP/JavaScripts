@@ -240,6 +240,9 @@ function main(): void {
     storeOf(WATCH_KEY),
   );
   const toaster = new Toaster(prepare, open, base, isShown);
+  if (desktop) {
+    toaster.forMouse();
+  }
   const account = new AccountCheck(
     {
       fetch,
@@ -463,25 +466,29 @@ function main(): void {
     },
   });
   scanner.start();
-  registerMenu(settings, {
-    register: menuHost.register,
-    // The manager's menu has no text field: a prompt is the one way to
-    // ask for an address from it.
-    // eslint-disable-next-line no-alert
-    prompt: (message, value) => window.prompt(message, value),
-    write: menuHost.write,
-    reload: menuHost.reload,
-    legend: () => {
-      showLegend(prepare);
+  registerMenu(
+    settings,
+    {
+      register: menuHost.register,
+      // The manager's menu has no text field: a prompt is the one way to
+      // ask for an address from it.
+      // eslint-disable-next-line no-alert
+      prompt: (message, value) => window.prompt(message, value),
+      write: menuHost.write,
+      reload: menuHost.reload,
+      legend: () => {
+        showLegend(prepare, desktop);
+      },
+      say: text => {
+        toaster.say(text);
+      },
+      changed: next => {
+        settings = next;
+        painted.forEach(paint);
+      },
     },
-    say: text => {
-      toaster.say(text);
-    },
-    changed: next => {
-      settings = next;
-      painted.forEach(paint);
-    },
-  });
+    desktop,
+  );
   if (desktop) {
     registerDesktopSwitch(true, menuHost);
     watchDesktopReturns({

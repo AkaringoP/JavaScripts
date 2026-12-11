@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.6.0
+// @version      1.7.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -1003,6 +1003,13 @@
     position: absolute;
     inset: -12px 0 -6px;
   }
+  .${LINE_CLASS}.${SAMPLE_CLASS} {
+    position: static;
+    display: inline-block;
+    width: 180px;
+    margin: 0 12px 0 0;
+    vertical-align: middle;
+  }
   .${BAR_CLASS}.${SAMPLE_CLASS} {
     flex: none;
     width: 64px;
@@ -1185,6 +1192,11 @@
     text-decoration: none;
     transform: translateX(-50%);
     -webkit-tap-highlight-color: transparent;
+  }
+  @media (hover: hover) {
+    .${TOAST_CLASS}[href] {
+      cursor: pointer;
+    }
   }
   .${TOAST_CLASS}[data-shown] {
     display: block;
@@ -1781,17 +1793,21 @@
 		element = null;
 		showing = false;
 		timer = null;
+		clicked = false;
 		constructor(prepare, open, base, isVisible) {
 			this.prepare = prepare;
 			this.open = open;
 			this.base = base;
 			this.isVisible = isVisible;
 		}
+		forMouse() {
+			this.clicked = true;
+		}
 		show(kind) {
 			if (this.told.has(kind)) return;
 			this.told.add(kind);
 			this.queue.push({
-				text: TOASTS[kind].text,
+				text: this.clicked ? TOASTS[kind].text.replace("Tap ", "Click ") : TOASTS[kind].text,
 				url: new URL(TOASTS[kind].path, this.base).href,
 				sticky: false
 			});
@@ -1914,7 +1930,7 @@
 		label: "Like looks the work up again",
 		id: "pdsu-like"
 	}];
-	function registerMenu(initial, host) {
+	function registerMenu(initial, host, desktop = false) {
 		let settings = initial;
 		host.register(`Danbooru: ${new URL(settings.danbooruUrl).host}`, () => {
 			const typed = host.prompt("Danbooru address", settings.danbooruUrl);
@@ -1928,7 +1944,7 @@
 			host.reload();
 		}, "pdsu-danbooru");
 		host.register("Legend", host.legend, "pdsu-legend");
-		SWITCHES.forEach(({ key, label, id }) => {
+		SWITCHES.filter(({ key }) => !desktop || key !== "likeRechecks").forEach(({ key, label, id }) => {
 			const labelled = () => `${label}: ${settings[key] ? "on" : "off"}`;
 			const flip = () => {
 				settings = {
@@ -1968,7 +1984,24 @@
 		element.append(sample, words);
 		return element;
 	}
-	function showLegend(prepare) {
+	function lineRow([verdict, words]) {
+		const judgement = {
+			verdict,
+			label: words,
+			postId: 123,
+			rechecking: false
+		};
+		const sample = document.createElement("span");
+		sample.className = `${LINE_CLASS} ${SAMPLE_CLASS}`;
+		sample.dataset["state"] = verdict;
+		sample.setAttribute("aria-hidden", "true");
+		sample.textContent = lineOf(judgement, 1);
+		const element = line("div", "");
+		element.append(sample, words);
+		return element;
+	}
+	var DESKTOP_WORDS = ["Click a line to open its post, or a search of the work's posts when there are several; a failed lookup is tried again. A middle click, or one with Ctrl, opens it behind. Hover over a line for its posts, their rating and score, and links to IQDB and SauceNAO.", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before its pages are shown the whole work; a green ring: it is on Danbooru. In the viewer (click a picture) the ring shows the state of each page. On an artwork page, the bar between the picture and the likes shows each page; click a part of it to read it."];
+	function showLegend(prepare, desktop = false) {
 		if (document.querySelector(`.pdsu-legend`) !== null) return;
 		prepare();
 		const panel = document.createElement("div");
@@ -1976,11 +2009,23 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		if (desktop) panel.append(line("p", "The line under each picture:"), ...ROWS.map(lineRow), ...DESKTOP_WORDS.map((words) => line("p", words)), line("p", "Click to close."));
+		else panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		const listening = new AbortController();
+		const close = () => {
+			panel.remove();
+			listening.abort();
+		};
+		document.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") close();
+		}, {
+			capture: true,
+			signal: listening.signal
+		});
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
-			panel.remove();
+			close();
 		});
 		document.body.append(panel);
 	}
@@ -2842,12 +2887,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.6.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.7.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.6.0";
-		console.info(`[PDSU] v1.6.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.7.0";
+		console.info(`[PDSU] v1.7.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2874,6 +2919,7 @@
 			isVisible: isShown
 		}, storeOf(WATCH_KEY));
 		const toaster = new Toaster(prepare, open, base, isShown);
+		if (desktop) toaster.forMouse();
 		const account = new AccountCheck({
 			fetch,
 			isVisible: isShown,
@@ -3001,7 +3047,7 @@
 			write: menuHost.write,
 			reload: menuHost.reload,
 			legend: () => {
-				showLegend(prepare);
+				showLegend(prepare, desktop);
 			},
 			say: (text) => {
 				toaster.say(text);
@@ -3010,7 +3056,7 @@
 				settings = next;
 				painted.forEach(paint);
 			}
-		});
+		}, desktop);
 		if (desktop) {
 			registerDesktopSwitch(true, menuHost);
 			watchDesktopReturns({

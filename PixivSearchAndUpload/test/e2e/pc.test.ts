@@ -875,3 +875,76 @@ describe('a return to a phone tab that stayed shown', () => {
     await session.close();
   });
 });
+
+describe('the legend and the messages on a desktop, with the desktop pages switched on', () => {
+  /** A desktop list, switched on, with a store. */
+  async function desktopList(
+    store: Readonly<Record<string, unknown>> = SWITCHED_ON,
+  ): Promise<Session> {
+    return run(browser, PC_LAYOUTS[0]?.body ?? '', {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store,
+    });
+  }
+
+  it('shows the lines in the legend, with what a click and a hover do', async () => {
+    const session = await desktopList();
+    await session.page.evaluate(() => {
+      window.pdsuTest.choose('Legend');
+    });
+    const legend = await session.page.evaluate(() => {
+      const panel = document.querySelector('.pdsu-legend');
+      return {
+        samples: [...(panel?.querySelectorAll('.pdsu-line') ?? [])].map(
+          sample => [sample.getAttribute('data-state'), sample.textContent],
+        ),
+        bars: panel?.querySelectorAll('.pdsu-strip').length ?? -1,
+        text: panel?.textContent ?? '',
+      };
+    });
+    expect(legend.samples).toEqual([
+      ['found', 'post #123'],
+      ['partial', 'post #123 · some pages'],
+      ['revised', 'post #123 · older version'],
+      ['missing', '(no sources)'],
+      ['failed', '(error)'],
+      ['checking', 'Searching...'],
+    ]);
+    expect(legend.bars).toBe(0);
+    expect(legend.text).toContain('Click a line');
+    expect(legend.text).toContain('IQDB');
+    expect(legend.text).toContain('Click to close');
+    expect(legend.text).not.toContain('Tap');
+    // Escape closes it, as a click does.
+    await session.page.keyboard.press('Escape');
+    expect(await session.page.locator('.pdsu-legend').count()).toBe(0);
+    await session.close();
+  });
+
+  it("words a toast for a mouse, and keeps it clear of pixiv's corner", async () => {
+    const session = await desktopList({desktopPages: true});
+    await session.page.waitForTimeout(500);
+    const toast = await session.page.evaluate(() => {
+      const element = document.querySelector('.pdsu-toast[data-shown]');
+      if (element === null) {
+        return null;
+      }
+      const box = element.getBoundingClientRect();
+      return {
+        text: element.textContent,
+        cursor: getComputedStyle(element).cursor,
+        // pixiv's fixed corner: x 1801-1905, y 791-911 of 1920x911.
+        clear: box.right < 1801 || box.bottom < 791,
+        centred: Math.abs((box.left + box.right) / 2 - innerWidth / 2) < 20,
+      };
+    });
+    expect(toast).toEqual({
+      text: 'Not logged in to Danbooru: uploads need an account. Click to log in.',
+      cursor: 'pointer',
+      clear: true,
+      centred: true,
+    });
+    await session.close();
+  });
+});

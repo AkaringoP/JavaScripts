@@ -181,6 +181,13 @@ export const STYLE = `
     position: absolute;
     inset: -12px 0 -6px;
   }
+  .${LINE_CLASS}.${SAMPLE_CLASS} {
+    position: static;
+    display: inline-block;
+    width: 180px;
+    margin: 0 12px 0 0;
+    vertical-align: middle;
+  }
   .${BAR_CLASS}.${SAMPLE_CLASS} {
     flex: none;
     width: 64px;
@@ -363,6 +370,11 @@ export const STYLE = `
     text-decoration: none;
     transform: translateX(-50%);
     -webkit-tap-highlight-color: transparent;
+  }
+  @media (hover: hover) {
+    .${TOAST_CLASS}[href] {
+      cursor: pointer;
+    }
   }
   .${TOAST_CLASS}[data-shown] {
     display: block;

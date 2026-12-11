@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.6.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.7.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -83,9 +83,9 @@ Open your userscript manager's menu on pixiv:
 | Command | What it does |
 | :--- | :--- |
 | `Danbooru: <host>` | Use another Danbooru. Enter its address; the page reloads after a change |
-| `Legend` | Shows the meaning of the six bar states and of the buttons |
+| `Legend` | Shows the meaning of the six bar states and of the buttons; on a desktop, of the six lines, and what a click and a hover do. A click or Escape closes it |
 | `Upload buttons on lists: on / off` | Turns the buttons on list thumbnails on or off. Applies at once |
-| `Like looks the work up again: on / off` | Turns the Like trigger on or off. Applies at once |
+| `Like looks the work up again: on / off` | Turns the Like trigger on or off. Applies at once. On a phone only: a desktop's like is not watched |
 | `PC pages: off / on` | On a desktop only. The desktop pages are being done: until switched on, the script does nothing on a desktop, and this is its one entry there. The page reloads after a change |
 
 ## Messages
@@ -361,7 +361,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 | `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
 | `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
-| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, and the rechecks on a return to a window that stayed shown |
+| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, the rechecks on a return to a window that stayed shown, and the legend and toasts for a mouse |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
 | `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
@@ -483,6 +483,7 @@ Not seen yet: muted or hidden works.
 | 1.4.0 | `79389ce` | Desktop lines (behind `PC pages`): a click opens the post, or a search of the work's posts, or looks a failed work up again; middle click or Ctrl opens it behind. A hover shows a tip with the state, each post's page, rating and score, and links to IQDB and SauceNAO for the picture. The lookup asks for `rating` and `score` |
 | 1.5.0 | `28c9ca1` | Desktop upload buttons: 32px for a mouse (`pointer: fine`), darker under it; a middle click or one with Ctrl or Command opens the upload behind; Tab reaches them and Enter uploads (behind `PC pages`); opening the link from the browser's menu watches the work. A phone's buttons are as they were |
 | 1.6.0 | `1d99486` | Desktop returns (behind `PC pages`): the window getting the focus back, or the mouse coming back over the page, looks the uploads up again once, at most once per 15 s and not counted while nothing is watched; the focus also tries failed lookups again; a page brought back from the browser's cache is a return. The same return told twice at once starts one ladder |
+| 1.7.0 | `HASH` | Desktop (behind `PC pages`): the legend shows the six lines and says what a click and a hover do; toasts say "Click", with a pointer; no like switch in the menu. Escape closes the legend on a phone as well. The toast's place, bottom centre, was checked against the desktop capture: pixiv keeps only its bottom-right corner there |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
