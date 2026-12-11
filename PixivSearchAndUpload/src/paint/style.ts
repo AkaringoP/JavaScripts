@@ -31,12 +31,6 @@ export const SAMPLE_CLASS = 'pdsu-sample';
 
 /** The band of black that bars and buttons sit on. */
 const BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
-/**
- * The words of a desktop line for a work not on Danbooru: plain red, as
- * the owner asked (2026-12-11). The palette's softer red stays for the
- * phone's bars and the buttons' rings.
- */
-const LINE_MISSING = '#ff0000';
 /** The thin light edge around the band, for dark pictures. */
 const EDGE = 'rgba(255, 255, 255, 0.35)';
 
@@ -173,7 +167,7 @@ export const STYLE = `
     color: ${PALETTE.revised};
   }
   .${LINE_CLASS}[data-state="missing"] {
-    color: ${LINE_MISSING};
+    color: ${PALETTE.missing};
   }
   .${LINE_CLASS}[data-state="failed"] {
     color: ${PALETTE.failed};
