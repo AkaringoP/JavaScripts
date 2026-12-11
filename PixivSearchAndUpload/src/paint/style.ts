@@ -154,6 +154,10 @@ export const STYLE = `
     position: relative;
     top: 0;
   }
+  .${LINE_CLASS}[data-inside] {
+    top: auto;
+    bottom: 0;
+  }
   .${LINE_CLASS}[data-rechecking] {
     opacity: 0.7;
   }

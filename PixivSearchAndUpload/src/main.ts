@@ -16,7 +16,13 @@ import {managerXhr} from './lookup/manager-xhr';
 import type {FetchResult, PostSummary} from './lookup/response';
 import {Painter} from './paint/bar';
 import {HoverTip} from './paint/hover';
-import {Lines, lineAction, searchLinks, tipLines} from './paint/line';
+import {
+  Lines,
+  lineAction,
+  postsCounted,
+  searchLinks,
+  tipLines,
+} from './paint/line';
 import {Buttons, FixedButton} from './paint/button';
 import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
@@ -272,11 +278,8 @@ function main(): void {
   // On a desktop a list thumbnail shows its state in a line of words under
   // the picture, where Pixiv Image Searches and Stuff put its own (PD4).
   const hoverTip = new HoverTip(prepare);
-  // The posts a tile's line counts: the page's, for a page.
   const postsOf = (tile: Tile): PostSummary[] =>
-    (lookup?.get(tile.artworkId)?.posts ?? []).filter(
-      post => tile.pageOfWork === null || post.page === tile.pageOfWork,
-    );
+    postsCounted(lookup?.get(tile.artworkId)?.posts ?? [], tile.pageOfWork);
   // The picture a tile's searches take: its own, or the picture of the
   // artwork in its cell.
   const pictureOf = (tile: Tile): string | null =>

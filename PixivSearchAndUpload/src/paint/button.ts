@@ -72,27 +72,36 @@ function createLink(className: string): HTMLAnchorElement {
  * asks for a tab behind, as one with Ctrl or Command does, and does not
  * start the browser's scrolling.
  *
- * Only the user's own tap acts. A click made by a script in the page stops
- * there as well, and does nothing: the tab the manager opens is not held
- * back by the browser as a page's own would be.
+ * With `withKeys`, Enter on the element acts as a tap does, under the same
+ * lock; a key held down repeats, and acts once.
+ *
+ * Only the user's own tap or key acts. A click made by a script in the page
+ * stops there as well, and does nothing: the tab the manager opens is not
+ * held back by the browser as a page's own would be.
  */
-function onTap(element: HTMLElement, act: (inFront: boolean) => void): void {
+function onTap(
+  element: HTMLElement,
+  act: (inFront: boolean) => void,
+  withKeys = false,
+): void {
   let lastAt = -Infinity;
+  const actOnce = (inFront: boolean): void => {
+    const now = Date.now();
+    if (now - lastAt < TAP_LOCK_MS) {
+      return;
+    }
+    lastAt = now;
+    act(inFront);
+  };
   const onClick = (event: MouseEvent): void => {
     if (event.button > 1) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
-    if (!event.isTrusted) {
-      return;
+    if (event.isTrusted) {
+      actOnce(event.button === 0 && !event.ctrlKey && !event.metaKey);
     }
-    const now = Date.now();
-    if (now - lastAt < TAP_LOCK_MS) {
-      return;
-    }
-    lastAt = now;
-    act(event.button === 0 && !event.ctrlKey && !event.metaKey);
   };
   element.addEventListener('click', onClick);
   element.addEventListener('auxclick', onClick);
@@ -101,6 +110,18 @@ function onTap(element: HTMLElement, act: (inFront: boolean) => void): void {
       event.preventDefault();
     }
   });
+  if (withKeys) {
+    element.addEventListener('keydown', event => {
+      if (event.key !== 'Enter') {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.isTrusted && !event.repeat) {
+        actOnce(true);
+      }
+    });
+  }
 }
 
 /**
@@ -225,24 +246,19 @@ export class Buttons {
         button.href = target.url;
       }
     });
-    onTap(button, inFront => {
-      const target = this.targets.get(button);
-      if (target !== undefined) {
-        this.upload(target.url, target.artworkId, inFront);
-      }
-    });
     const {desktop} = this;
+    onTap(
+      button,
+      inFront => {
+        const target = this.targets.get(button);
+        if (target !== undefined) {
+          this.upload(target.url, target.artworkId, inFront);
+        }
+      },
+      desktop !== null,
+    );
     if (desktop !== null) {
       button.tabIndex = 0;
-      button.addEventListener('keydown', event => {
-        const target = this.targets.get(button);
-        if (event.key !== 'Enter' || !event.isTrusted || target === undefined) {
-          return;
-        }
-        event.preventDefault();
-        event.stopPropagation();
-        this.upload(target.url, target.artworkId, true);
-      });
       button.addEventListener('contextmenu', () => {
         const target = this.targets.get(button);
         if (target !== undefined) {

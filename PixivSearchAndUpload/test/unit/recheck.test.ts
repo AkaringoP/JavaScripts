@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {Judgement} from '../../src/judge';
 import type {Entry} from '../../src/lookup/lookup';
 import {
+  GLANCE_MAX_CHECKS,
   RECHECK_DELAYS_MS,
   RESULT_MAX_AGE_MS,
   RETURN_GAP_MS,
@@ -349,6 +350,39 @@ describe('Rechecker: a glance back while the tab stays shown (a desktop)', () =>
     r.rechecker.watch('111');
     r.rechecker.glanced();
     expect(r.refreshed).toEqual(['111']);
+  });
+
+  it(`leaves the upload watched however many glances there are, and stops asking for it after ${String(GLANCE_MAX_CHECKS)}`, async () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    for (let i = 0; i < GLANCE_MAX_CHECKS + 3; i++) {
+      r.rechecker.glanced();
+      await wait(RETURN_GAP_MS);
+    }
+    expect(r.refreshed).toHaveLength(GLANCE_MAX_CHECKS);
+    expect(storedIds(r)).toEqual(['111']);
+    // A return still has all its lookups: the glances took none of them.
+    r.rechecker.returned();
+    await wait(RECHECK_DELAYS_MS.reduce((sum, delay) => sum + delay, 0));
+    expect(r.refreshed).toHaveLength(
+      GLANCE_MAX_CHECKS + RECHECK_DELAYS_MS.length + 1,
+    );
+    expect(storedIds(r)).toEqual(['111']);
+  });
+
+  it('gives an upload watched again its glances back', async () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    for (let i = 0; i < GLANCE_MAX_CHECKS; i++) {
+      r.rechecker.glanced();
+      await wait(RETURN_GAP_MS);
+    }
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(GLANCE_MAX_CHECKS);
+    r.rechecker.watch('111');
+    await wait(RETURN_GAP_MS);
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(GLANCE_MAX_CHECKS + 1);
   });
 
   it('sends nothing from a hidden tab, or with nothing watched', () => {

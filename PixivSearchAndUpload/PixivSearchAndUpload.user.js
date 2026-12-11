@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.7.0
+// @version      1.7.1
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -770,7 +770,7 @@
 	function isBadge(text) {
 		return /^\/?\s*\d+(\s*\/\s*\d+)?$/.test(text);
 	}
-	function readPageInfo(cell, besides = true) {
+	function readPageInfo(cell, besides = false) {
 		const inside = textsIn(cell);
 		const texts = inside.some(isBadge) || !besides ? inside : Array.from(cell.parentElement?.children ?? []).filter((sibling) => sibling !== cell && sibling instanceof HTMLElement && sibling.querySelector("a") === null).flatMap((sibling) => sibling instanceof HTMLElement ? textsIn(sibling) : []);
 		for (const [i, text] of texts.entries()) {
@@ -865,7 +865,7 @@
 			cell,
 			picture: null,
 			date: own?.named.date ?? null,
-			...readPageInfo(cell),
+			...readPageInfo(cell, cell === link),
 			signature
 		};
 	}
@@ -975,6 +975,10 @@
   .${LINE_CLASS}[data-after] {
     position: relative;
     top: 0;
+  }
+  .${LINE_CLASS}[data-inside] {
+    top: auto;
+    bottom: 0;
   }
   .${LINE_CLASS}[data-rechecking] {
     opacity: 0.7;
@@ -1430,6 +1434,11 @@
 			}
 		}
 	}
+	function postsCounted(posts, pageOfWork) {
+		if (pageOfWork === null) return [...posts];
+		const ofPage = posts.filter((post) => post.page === pageOfWork);
+		return ofPage.length > 0 ? ofPage : posts.filter((post) => post.page === null);
+	}
 	function lineAction(base, artworkId, judgement, posts) {
 		switch (judgement.verdict) {
 			case "failed": return { kind: "retry" };
@@ -1491,9 +1500,14 @@
 			text
 		].join("|");
 	}
-	function clips(cell) {
-		const { overflowX, overflowY } = getComputedStyle(cell);
+	function clips(element) {
+		const { overflowX, overflowY } = getComputedStyle(element);
 		return overflowX !== "visible" || overflowY !== "visible";
+	}
+	function placeOf(tile, after) {
+		if (after || clips(tile.cell)) return "after";
+		for (let outer = tile.cell.parentElement; outer !== null && tile.key.contains(outer); outer = outer.parentElement) if (clips(outer)) return "inside";
+		return "below";
 	}
 	function inFront(event) {
 		return event.button === 0 && !event.ctrlKey && !event.metaKey;
@@ -1509,11 +1523,17 @@
 			const text = lineOf(judgement, postCount);
 			const key = keyOf(judgement, text);
 			const placed = this.intact(tile) ? this.lines.get(tile.cell) : void 0;
-			if (placed?.key === key) return;
+			if (placed?.key === key) {
+				this.tiles.set(placed.line, tile);
+				return;
+			}
 			this.host.prepare();
-			const placedAfter = placed?.after ?? (after || clips(tile.cell));
+			const place = placed?.place ?? placeOf(tile, after);
 			const line = placed?.line ?? this.create();
-			if (placed === void 0) line.toggleAttribute("data-after", placedAfter);
+			if (placed === void 0) {
+				line.toggleAttribute("data-after", place === "after");
+				line.toggleAttribute("data-inside", place === "inside");
+			}
 			this.tiles.set(line, tile);
 			line.toggleAttribute("data-acts", this.host.act(tile).kind !== "none");
 			line.dataset["state"] = judgement.verdict;
@@ -1522,19 +1542,19 @@
 			line.setAttribute("aria-label", judgement.label);
 			if (placed === void 0) {
 				this.hide(tile);
-				if (placedAfter) tile.cell.after(line);
+				if (place === "after") tile.cell.after(line);
 				else tile.cell.append(line);
 			}
 			this.lines.set(tile.cell, {
 				line,
-				after: placedAfter,
+				place,
 				key
 			});
 		}
 		intact(tile) {
 			const placed = this.lines.get(tile.cell);
 			if (placed === void 0) return true;
-			return placed.after ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line : placed.line.parentNode === tile.cell;
+			return placed.place === "after" ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line : placed.line.parentNode === tile.cell;
 		}
 		hide(tile) {
 			this.lines.get(tile.cell)?.line.remove();
@@ -1599,22 +1619,30 @@
 		link.rel = "noopener";
 		return link;
 	}
-	function onTap(element, act) {
+	function onTap(element, act, withKeys = false) {
 		let lastAt = -1e400;
+		const actOnce = (inFront) => {
+			const now = Date.now();
+			if (now - lastAt < 1500) return;
+			lastAt = now;
+			act(inFront);
+		};
 		const onClick = (event) => {
 			if (event.button > 1) return;
 			event.preventDefault();
 			event.stopPropagation();
-			if (!event.isTrusted) return;
-			const now = Date.now();
-			if (now - lastAt < 1500) return;
-			lastAt = now;
-			act(event.button === 0 && !event.ctrlKey && !event.metaKey);
+			if (event.isTrusted) actOnce(event.button === 0 && !event.ctrlKey && !event.metaKey);
 		};
 		element.addEventListener("click", onClick);
 		element.addEventListener("auxclick", onClick);
 		element.addEventListener("mousedown", (event) => {
 			if (event.button === 1) event.preventDefault();
+		});
+		if (withKeys) element.addEventListener("keydown", (event) => {
+			if (event.key !== "Enter") return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.isTrusted && !event.repeat) actOnce(true);
 		});
 	}
 	var Buttons = class {
@@ -1677,20 +1705,13 @@
 				const target = this.targets.get(button);
 				if (target !== void 0) button.href = target.url;
 			});
+			const { desktop } = this;
 			onTap(button, (inFront) => {
 				const target = this.targets.get(button);
 				if (target !== void 0) this.upload(target.url, target.artworkId, inFront);
-			});
-			const { desktop } = this;
+			}, desktop !== null);
 			if (desktop !== null) {
 				button.tabIndex = 0;
-				button.addEventListener("keydown", (event) => {
-					const target = this.targets.get(button);
-					if (event.key !== "Enter" || !event.isTrusted || target === void 0) return;
-					event.preventDefault();
-					event.stopPropagation();
-					this.upload(target.url, target.artworkId, true);
-				});
 				button.addEventListener("contextmenu", () => {
 					const target = this.targets.get(button);
 					if (target !== void 0) {
@@ -2096,6 +2117,7 @@
 		host;
 		store;
 		checks = new Map();
+		glances = new Map();
 		timer = null;
 		lastReturnAt = Number.NEGATIVE_INFINITY;
 		lastPassAt = Number.NEGATIVE_INFINITY;
@@ -2112,6 +2134,7 @@
 			});
 			this.store.write(JSON.stringify([...watched]));
 			this.checks.set(artworkId, 0);
+			this.glances.set(artworkId, 0);
 		}
 		returned() {
 			const now = Date.now();
@@ -2125,7 +2148,7 @@
 			const now = Date.now();
 			if (!this.host.isVisible() || now - this.lastPassAt < 15e3 || readWatched(this.store.read(), now).size === 0) return;
 			this.lastPassAt = now;
-			this.pass();
+			this.pass(true);
 		}
 		step(index) {
 			this.timer = null;
@@ -2136,17 +2159,20 @@
 				this.step(index + 1);
 			}, delay);
 		}
-		pass() {
+		pass(glance = false) {
 			const raw = this.store.read();
 			const watched = readWatched(raw, Date.now());
 			[...watched].filter(([id, { n0 }]) => {
 				if (this.host.postCount(id) > n0) return true;
-				if (!this.host.refresh(id)) return false;
-				const checks = (this.checks.get(id) ?? 0) + 1;
-				this.checks.set(id, checks);
-				return checks >= 12;
+				const counts = glance ? this.glances : this.checks;
+				const before = counts.get(id) ?? 0;
+				if (glance && before >= 12 || !this.host.refresh(id)) return false;
+				counts.set(id, before + 1);
+				return !glance && before + 1 >= 12;
 			}).forEach(([id]) => watched.delete(id));
-			[...this.checks.keys()].filter((id) => !watched.has(id)).forEach((id) => this.checks.delete(id));
+			[this.checks, this.glances].forEach((counts) => {
+				[...counts.keys()].filter((id) => !watched.has(id)).forEach((id) => counts.delete(id));
+			});
 			const value = JSON.stringify([...watched]);
 			if (raw !== void 0 && value !== raw) this.store.write(value);
 			return watched.size;
@@ -2240,7 +2266,7 @@
 		const original = parsePixivImage(link.getAttribute("href") ?? "");
 		const figure = figureOf(link);
 		if (found === null || figure === null || original?.artworkId !== currentArtworkId) return null;
-		const { pageCount } = readPageInfo(figure, false);
+		const { pageCount } = readPageInfo(figure);
 		const whole = pageCount > 1 && pictures <= 1;
 		return {
 			kind: whole || pageCount <= 1 ? "main" : "page",
@@ -2301,7 +2327,7 @@
 			cell,
 			picture: null,
 			date: named?.named.date ?? null,
-			pageCount: ugoira ? 1 : readPageInfo(figure, false).pageCount,
+			pageCount: ugoira ? 1 : readPageInfo(figure).pageCount,
 			pageOfWork: null,
 			signature
 		};
@@ -2887,12 +2913,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.7.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.7.1 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.7.0";
-		console.info(`[PDSU] v1.7.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.7.1";
+		console.info(`[PDSU] v1.7.1 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2936,7 +2962,7 @@
 		};
 		const painter = new Painter(prepare);
 		const hoverTip = new HoverTip(prepare);
-		const postsOf = (tile) => (lookup?.get(tile.artworkId)?.posts ?? []).filter((post) => tile.pageOfWork === null || post.page === tile.pageOfWork);
+		const postsOf = (tile) => postsCounted(lookup?.get(tile.artworkId)?.posts ?? [], tile.pageOfWork);
 		const pictureOf = (tile) => tile.picture ?? Array.from(tile.cell.querySelectorAll("img"), (img) => img.getAttribute("src")).find((src) => parsePixivImage(src ?? "")?.artworkId === tile.artworkId) ?? null;
 		const lines = new Lines({
 			prepare,

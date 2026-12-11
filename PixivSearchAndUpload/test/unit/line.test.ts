@@ -2,7 +2,13 @@ import {describe, expect, it} from 'vitest';
 
 import type {Judgement, Verdict} from '../../src/judge';
 import type {PostSummary} from '../../src/lookup/response';
-import {lineAction, lineOf, searchLinks, tipLines} from '../../src/paint/line';
+import {
+  lineAction,
+  lineOf,
+  postsCounted,
+  searchLinks,
+  tipLines,
+} from '../../src/paint/line';
 
 /** A judgement of a verdict, with a post to open when given. */
 function judgement(
@@ -72,6 +78,28 @@ function post(
     ...more,
   };
 }
+
+describe('postsCounted', () => {
+  const posts = [post(1, 0), post(2, 1), post(3, null), post(4, 1)];
+
+  it('counts every post for a whole work', () => {
+    expect(postsCounted(posts, null)).toEqual(posts);
+  });
+
+  it('counts the posts of the page for a page', () => {
+    expect(postsCounted(posts, 1).map(found => found.id)).toEqual([2, 4]);
+  });
+
+  it('counts the posts that name no page when none names the page', () => {
+    // The judgement of such a page rests on them: "its sources name no
+    // page".
+    expect(postsCounted(posts, 2).map(found => found.id)).toEqual([3]);
+  });
+
+  it('counts nothing for a page no post is of', () => {
+    expect(postsCounted([post(1, 0)], 2)).toEqual([]);
+  });
+});
 
 describe('lineAction', () => {
   it('opens the post when there is one', () => {

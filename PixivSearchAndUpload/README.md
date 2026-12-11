@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.7.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.7.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -230,7 +230,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 - **Uploads.** An artwork opened for upload with any of the script's buttons is watched. The list is kept in the manager's storage (`GM_setValue`, key `watch`), so every pixiv tab looks up the uploads of all, and it outlives a tab the browser threw away.
 - **On a return.** When the tab is shown again, every watched artwork shown in the page is looked up again at once, then 5, 20 and 60 s later while the tab stays shown. An upload stops being watched once it has more posts than when it was opened, after 30 minutes, or after 12 lookups; a pass that could not look it up (not shown, or being looked up) does not count. Nothing is sent from a hidden tab. The same return told twice within half a second (a page from the browser's cache fires `pageshow` and `visibilitychange`) starts one ladder.
-- **A return on a desktop that left the tab shown** (with `PC pages` on): the window getting the focus back, or the mouse coming back over the page, looks the watched uploads up once, with no ladder, unless a return or such a glance did in the last 15 s; one while nothing is watched does not count (the page coming up is a return too). The focus also lifts a pause and tries failed lookups again, at most once per 15 s.
+- **A return on a desktop that left the tab shown** (with `PC pages` on): the window getting the focus back, or the mouse coming back over the page, looks the watched uploads up once, with no ladder, unless a return or such a glance did in the last 15 s; one while nothing is watched does not count (the page coming up is a return too). Such glances start up to 12 lookups for an upload, counted apart from a return's 12, and end no watch: an upload opened behind is often posted long after, and found by the return then. The focus also lifts a pause and tries failed lookups again, at most once per 15 s.
 - **While it is looked up.** The bar, the buttons and the round button keep the last answer and pulse (still, at 60%, with reduced motion). When the answer comes, all of them change together. A lookup again that fails turns the round button into a retry, without an address.
 - **A like.** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
 - **Old answers.** A thumbnail shown again (new elements, as on a return to a list) whose work was answered missing, partly posted or revised more than 10 minutes ago is looked up again. A work found is not, nor one that failed: failures have their own retries.
@@ -338,7 +338,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 Stored with `GM_setValue`, and so shared by every pixiv tab:
 
 - `danbooru` (the address), `listButtons`, `likeRechecks`.
-- `watch`: the uploads awaiting a lookup, each with when it was opened and how many posts were known then. An entry goes when its post count rises, after 12 lookups, or after 30 minutes; the list is cleaned on every return to a tab.
+- `watch`: the uploads awaiting a lookup, each with when it was opened and how many posts were known then. An entry goes when its post count rises, after 12 lookups started by returns, or after 30 minutes; the list is cleaned on every return to a tab.
 - `account`: the last account check (host, time, logged out or not, safe mode or not; no ID or name).
 
 ### Verifying a change
@@ -501,6 +501,7 @@ Not seen yet: muted or hidden works.
 | 1.5.0 | `28c9ca1` | Desktop upload buttons: 32px for a mouse (`pointer: fine`), darker under it; a middle click or one with Ctrl or Command opens the upload behind; Tab reaches them and Enter uploads (behind `PC pages`); opening the link from the browser's menu watches the work. A phone's buttons are as they were |
 | 1.6.0 | `1d99486` | Desktop returns (behind `PC pages`): the window getting the focus back, or the mouse coming back over the page, looks the uploads up again once, at most once per 15 s and not counted while nothing is watched; the focus also tries failed lookups again; a page brought back from the browser's cache is a return. The same return told twice at once starts one ladder |
 | 1.7.0 | `13ac483` | Desktop (behind `PC pages`): the legend shows the six lines and says what a click and a hover do; toasts say "Click", with a pointer; no like switch in the menu. Escape closes the legend on a phone as well. The toast's place, bottom centre, was checked against the desktop capture: pixiv keeps only its bottom-right corner there |
+| 1.7.1 | | Found by a review of the desktop work. Phones: a ranking's rank was read as the page count of a work of one page (1.2.0 read beside every cell for the desktop ranking's badge; now only beside a cell that is its link). Desktop (behind `PC pages`): a feed card of the home page shows its line, over the picture's bottom edge (its link cuts off what hangs below); a page's line counts the posts whose sources name no page, not "(0 sources)"; a line acts for the artwork its thumbnail shows now when pixiv reuses the elements; glances no longer use up an upload's 12 rechecks (they have 12 of their own); Enter held on an upload button uploads once |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

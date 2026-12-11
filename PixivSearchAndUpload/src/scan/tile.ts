@@ -82,14 +82,17 @@ function isBadge(text: string): boolean {
  * Reads the page badges in a cell: a counter ("2" "/3" or "1/4") makes the
  * thumbnail one page of a work, a number alone is the work's page count.
  * The badge for one page is left out by pixiv. Other texts ("R-18") are
- * passed over. A ranking's rank is outside the cell. Unless `besides` is
- * false, a cell without a badge is read beside it (see below).
+ * passed over.
+ *
+ * With `besides`, a cell without a badge is read beside it: a desktop
+ * ranking's link is the picture's box and nothing more, and the badge lies
+ * next to the link. Only for such a cell: the touch app's ranking keeps
+ * the rank, a number alone, next to its cell.
  */
-export function readPageInfo(cell: HTMLElement, besides = true): PageInfo {
+export function readPageInfo(cell: HTMLElement, besides = false): PageInfo {
   const inside = textsIn(cell);
-  // A desktop ranking keeps the badge beside the picture, in an element
-  // next to the cell. One that holds a link is something else: a title, a
-  // name.
+  // Next to the cell, an element that holds a link is something else: a
+  // title, a name.
   const texts =
     inside.some(isBadge) || !besides
       ? inside
@@ -283,7 +286,7 @@ export function readTile(
     cell,
     picture: null,
     date: own?.named.date ?? null,
-    ...readPageInfo(cell),
+    ...readPageInfo(cell, cell === link),
     signature,
   };
 }

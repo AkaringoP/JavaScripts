@@ -79,7 +79,7 @@ export function readPcPicture(
   ) {
     return null;
   }
-  const {pageCount} = readPageInfo(figure, false);
+  const {pageCount} = readPageInfo(figure);
   const whole = pageCount > 1 && pictures <= 1;
   return {
     kind: whole || pageCount <= 1 ? 'main' : 'page',
@@ -204,7 +204,7 @@ export function readPcSummary(
     cell,
     picture: null,
     date: named?.named.date ?? null,
-    pageCount: ugoira ? 1 : readPageInfo(figure, false).pageCount,
+    pageCount: ugoira ? 1 : readPageInfo(figure).pageCount,
     pageOfWork: null,
     signature,
   };

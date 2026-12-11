@@ -41,6 +41,24 @@ export function lineOf(judgement: Judgement, postCount: number): string {
   }
 }
 
+/**
+ * The posts a line counts: all of a whole work's; for a page, the posts of
+ * that page, or when none names it the posts that name no page, on which
+ * the page's judgement rests then.
+ * @param posts The work's posts.
+ * @param pageOfWork The page the line stands for, or null for the work.
+ */
+export function postsCounted(
+  posts: readonly PostSummary[],
+  pageOfWork: number | null,
+): PostSummary[] {
+  if (pageOfWork === null) {
+    return [...posts];
+  }
+  const ofPage = posts.filter(post => post.page === pageOfWork);
+  return ofPage.length > 0 ? ofPage : posts.filter(post => post.page === null);
+}
+
 /** What a click on a line does. */
 export type LineAction =
   | {readonly kind: 'open'; readonly url: string}
@@ -163,13 +181,41 @@ function keyOf(judgement: Judgement, text: string): string {
   );
 }
 
-/**
- * Whether a cell cuts off what goes past its edges: then the line cannot
- * hang below the picture inside it, and goes after it instead.
- */
-function clips(cell: HTMLElement): boolean {
-  const {overflowX, overflowY} = getComputedStyle(cell);
+/** Whether an element cuts off what goes past its edges. */
+function clips(element: Element): boolean {
+  const {overflowX, overflowY} = getComputedStyle(element);
   return overflowX !== 'visible' || overflowY !== 'visible';
+}
+
+/**
+ * Where a tile's line goes: hung below the picture inside its cell; after
+ * the cell, in the flow of the list; or inside the cell, over the bottom
+ * edge of the picture.
+ */
+type Place = 'below' | 'after' | 'inside';
+
+/**
+ * Finds where a tile's line can be seen. A cell that cuts off what goes
+ * past its edges cannot have the line hung below the picture inside it:
+ * the line goes after it. A cell that lies inside its link, in a box that
+ * cuts off (the rounded picture of a feed card on the home page, one of a
+ * row that scrolls sideways), has no room after it either: the line lies
+ * over the picture's bottom edge.
+ */
+function placeOf(tile: Tile, after: boolean): Place {
+  if (after || clips(tile.cell)) {
+    return 'after';
+  }
+  for (
+    let outer = tile.cell.parentElement;
+    outer !== null && tile.key.contains(outer);
+    outer = outer.parentElement
+  ) {
+    if (clips(outer)) {
+      return 'inside';
+    }
+  }
+  return 'below';
 }
 
 /** What lines need from the rest of the script. */
@@ -200,8 +246,10 @@ function inFront(event: MouseEvent): boolean {
  * changes nothing of the layout. A cell that cuts off what goes past it
  * (the home page's grid) gets its line after it instead, which pushes what
  * follows down by the line's height, as the line of Pixiv Image Searches
- * and Stuff did. The page is touched only when what a line shows changes.
- * A click on a line opens its post, a hover shows its tip.
+ * and Stuff did; one with no room after it either gets it over the
+ * picture's bottom edge (see placeOf). The page is touched only when what
+ * a line shows changes. A click on a line opens its post, a hover shows
+ * its tip.
  */
 export class Lines {
   private readonly host: LineHost;
@@ -210,7 +258,7 @@ export class Lines {
   /** The line put for each cell, and what it shows. */
   private readonly lines = new WeakMap<
     HTMLElement,
-    {readonly line: HTMLElement; readonly after: boolean; key: string}
+    {readonly line: HTMLElement; readonly place: Place; key: string}
   >();
 
   /** Adds nothing to the page until the first line. */
@@ -233,13 +281,16 @@ export class Lines {
     const key = keyOf(judgement, text);
     const placed = this.intact(tile) ? this.lines.get(tile.cell) : undefined;
     if (placed?.key === key) {
+      // The same words may be another artwork's: an element pixiv reuses.
+      this.tiles.set(placed.line, tile);
       return;
     }
     this.host.prepare();
-    const placedAfter = placed?.after ?? (after || clips(tile.cell));
+    const place = placed?.place ?? placeOf(tile, after);
     const line = placed?.line ?? this.create();
     if (placed === undefined) {
-      line.toggleAttribute('data-after', placedAfter);
+      line.toggleAttribute('data-after', place === 'after');
+      line.toggleAttribute('data-inside', place === 'inside');
     }
     this.tiles.set(line, tile);
     line.toggleAttribute('data-acts', this.host.act(tile).kind !== 'none');
@@ -250,13 +301,13 @@ export class Lines {
     if (placed === undefined) {
       // A line the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
-      if (placedAfter) {
+      if (place === 'after') {
         tile.cell.after(line);
       } else {
         tile.cell.append(line);
       }
     }
-    this.lines.set(tile.cell, {line, after: placedAfter, key});
+    this.lines.set(tile.cell, {line, place, key});
   }
 
   /**
@@ -268,7 +319,7 @@ export class Lines {
     if (placed === undefined) {
       return true;
     }
-    return placed.after
+    return placed.place === 'after'
       ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line
       : placed.line.parentNode === tile.cell;
   }

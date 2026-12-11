@@ -4,6 +4,7 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
 import {
+  artworkIdOf,
   dateOf,
   excerpt,
   renderNode,
@@ -17,6 +18,7 @@ import {
   PC_VIEWS,
   freshAccount,
   pcArtworkPage,
+  pcList,
   postsOf,
   run,
   touchList,
@@ -257,6 +259,48 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it('put the line over the bottom edge of a picture whose link cuts off around it: a feed card of the home page', async () => {
+    const item = excerpt('pc-home', 'feed card carousel item, not loaded yet');
+    const html = renderNode(withArtworkId(item, artworkIdOf(item), '7100'));
+    const session = await run(
+      browser,
+      `<div style="width:420px">${html}</div>`,
+      {
+        path: '/',
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+        posts: postsShown('7100', [0], 900, '2000/01/01/00/00/01'),
+      },
+    );
+    // The item is the first of the work's two pages.
+    expect(await lines(session)).toMatchObject([
+      {id: '7100', text: 'post #900', state: 'found'},
+    ]);
+    const seen = await session.page.evaluate(() => {
+      const line = document.querySelector('.pdsu-line');
+      const cell = line?.parentElement;
+      if (line === null || cell === null || cell === undefined) {
+        return null;
+      }
+      const box = line.getBoundingClientRect();
+      const picture = cell.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return {
+        hit: hit === line,
+        inside:
+          box.height >= 12 &&
+          Math.abs(box.bottom - picture.bottom) <= 1 &&
+          Math.abs(box.width - picture.width) <= 1,
+      };
+    });
+    expect(seen).toEqual({hit: true, inside: true});
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
   it('say they are searching while the lookup runs', async () => {
     const layout = PC_LAYOUTS[0];
     const session = await run(browser, layout?.body ?? '', {
@@ -435,6 +479,27 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it('counts the post whose source names no page under each page', async () => {
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1005);
+    const session = await run(browser, body, {
+      path,
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+      posts: [
+        pixivPost(10050, 1005, 0, {
+          source: 'https://www.pixiv.net/artworks/1005',
+        }),
+      ],
+    });
+    const shown = await shownPictures(session.page);
+    expect(shown.map(picture => [picture.text, picture.state])).toEqual([
+      ['post #10050 · some pages', 'partial'],
+      ['post #10050 · some pages', 'partial'],
+      ['post #10050 · some pages', 'partial'],
+    ]);
+    await session.close();
+  });
+
   it('uploads a ugoira as a whole work, from a button on its canvas', async () => {
     const session = await artwork('ugoira', 1004, []);
     const upload = await session.page.evaluate(() => {
@@ -577,6 +642,49 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     await firstLine(session).click();
     const url = new URL('posts', 'https://danbooru.donmai.us/');
     url.searchParams.set('tags', `pixiv:${id} status:any`);
+    expect(
+      await session.page.evaluate(() => [...window.pdsuTest.opened]),
+    ).toEqual([url.href]);
+    await session.close();
+  });
+
+  it('acts for the artwork its thumbnail shows now, when pixiv reuses the thumbnail for another with the same words', async () => {
+    const node = excerpt('pc-list', 'following: one page, no badge');
+    const date = dateOf(node) ?? '';
+    const both = thumbnails(node, 7001, 2);
+    const session = await run(browser, pcList(both.html), {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+      posts: [
+        ...postsShown('7001', [0, 1], 100, date),
+        ...postsShown('7002', [0, 1], 200, date),
+      ],
+    });
+    expect((await lines(session)).map(line => line.text)).toEqual([
+      '(2 sources)',
+      '(2 sources)',
+    ]);
+    // The first thumbnail's elements now show the second artwork.
+    await session.page.evaluate(() => {
+      const first = document.querySelector('[data-pdsu-artwork="7001"]');
+      const item = first?.closest('li') ?? first?.parentElement;
+      for (const element of item?.querySelectorAll('*') ?? []) {
+        for (const {name, value} of Array.from(element.attributes)) {
+          if (!name.startsWith('data-pdsu') && value.includes('7001')) {
+            element.setAttribute(name, value.replaceAll('7001', '7002'));
+          }
+        }
+      }
+    });
+    await session.page.waitForTimeout(800);
+    expect((await lines(session)).map(line => line.id)).toEqual([
+      '7002',
+      '7002',
+    ]);
+    await firstLine(session).click();
+    const url = new URL('posts', 'https://danbooru.donmai.us/');
+    url.searchParams.set('tags', 'pixiv:7002 status:any');
     expect(
       await session.page.evaluate(() => [...window.pdsuTest.opened]),
     ).toEqual([url.href]);
@@ -764,6 +872,19 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
       element => getComputedStyle(element).outlineStyle,
     );
     expect(ring).not.toBe('none');
+    await session.close();
+  });
+
+  it('upload once for an Enter held down, or pressed twice in a row', async () => {
+    const {session, upload} = await feedWithButton();
+    await session.page.locator('.pdsu-upload').first().focus();
+    // A key held down repeats.
+    await session.page.keyboard.down('Enter');
+    await session.page.keyboard.down('Enter');
+    await session.page.keyboard.down('Enter');
+    await session.page.keyboard.up('Enter');
+    await session.page.keyboard.press('Enter');
+    expect(await opened(session.page)).toEqual([[upload, true]]);
     await session.close();
   });
 });
