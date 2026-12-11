@@ -414,6 +414,23 @@ What is left over the Mod's is that pass, 8 times: the script's own work while s
 
 **Requests.** One for each burst of thumbnails that comes near, up to 100 artworks in it. A run ends with every thumbnail passed (the 1,500, and 600 more that the list grew by): 0.9.0 made 31 requests for them, where 100 at a time would be 21, and 0.8.0 with its range of one screen made 61. The Mod made 16, gathering a second's worth each time; its first, for all 1,500 artworks at once, is over Danbooru's limit of 1,000 and found nothing. On 600 thumbnails, where the Mod's requests all go through: 19 requests and 80 KB against the Mod's 17 and 220 KB (217 against 610 bytes a post for the fields asked for). Going back to a list sends nothing (scenario "asks nothing on the way back to a list it has seen").
 
+**On a desktop** (with `PC pages` on; P9, 2026-12-11): the same run on the desktop following feed and tag search, built from the desktop excerpts, on the captured desktop (1920x911), CPU slowed four times, ms:
+
+| Following feed | Page alone | Mod | 1.7.0 |
+| :--- | ---: | ---: | ---: |
+| 60 thumbnails (one page of the feed): start | 4 | 102 | 53 |
+| 60: scrolling, main thread busy per second | 63 | 62 | 63 |
+| 60: requests, bytes | | 13, 121 KB | 9, 49 KB |
+| 600: start | 10 | 1,021 | 126 |
+| 600: one pass (the poll) | | 15 | 3.7 |
+| 600: scrolling, script, layout and style per second | 16 | 36 | 51 |
+| 600: scrolling, main thread busy per second | 442 | 520 | 664 |
+| 600: the list growing, per second | 66 | 179 | 90 |
+| 1,500: start | 0 | 2,015 | 391 |
+| 1,500: scrolling, main thread busy per second | 710 | 733 | 896 |
+
+The tag search reads the same. The following feed, tag search, bookmarks and an artist's works are pages of 48 to 60 thumbnails: there the script costs what the Mod does, or less, and asks for less (49 against 121 KB). Long lists come from the home page and the ranking, which go on as they scroll. On them the start, the poll and a growing list cost a fifth to an eighth of the Mod's, and scrolling costs more, for the reason given above for the phone: the script draws on the thumbnails as they come near, in bursts five screens deep, and each burst costs the browser a pass over the whole page; the Mod drew on everything at the start. About 150 ms a second more with the CPU slowed four times, some 40 ms on the desktop itself. Left as it is, with the trials above. On 1,500 the Mod sends fewer requests (15 against 28) because its first asks for all 1,500 at once, over Danbooru's limit of 1,000, and finds nothing.
+
 **Long sessions.** At most 2,400 artworks are remembered. The watched uploads are cleaned from the manager's storage on every return to the tab. With nothing to do, the one timer is the poll, and it stops while the tab is hidden.
 
 ### pixiv's mobile markup
