@@ -576,7 +576,7 @@ From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, 
 | 2.0.2 | `282d100` | Asked for after the desktop check: the line's words are larger (13px, the line 16px high: the artist's strip on an artwork page has 16px under its items, and a taller line would reach under its scroll bar); each `post #` in the tip is a link to the post |
 | 2.0.3 | `2ff7d58` | Desktop artwork page: the one picture shown of a work of several pages has no line any more. pixiv's "show all" button lies over the place above the row of reactions where the line went (seen on a real desktop); the summary bar under it tells each page's state, and once the pages are shown each has its line |
 | 2.0.4 | `9b218bb` | Desktop lines say less, to fit a thumbnail: a work partly posted says how many of its pages are (`post #N · 2/5`, from the judgement's new `pages`), not "some pages"; an older version says `· older`. Both were cut off on 184px thumbnails. `(no sources)` is plain red (`#ff0000`) |
-| 2.0.5 | `HASH205` | Red is plain red (`#ff0000`) on a phone too: the bars, the upload buttons' rings, the round button, the desktop line. The band under a bar and a line is black at 80% (was 75%), so that red still stands out from it by 3:1 over a white picture. First release of the desktop pages on `main` |
+| 2.0.5 | `778c06e` | Red is plain red (`#ff0000`) on a phone too: the bars, the upload buttons' rings, the round button, the desktop line. The band under a bar and a line is black at 80% (was 75%), so that red still stands out from it by 3:1 over a white picture. First release of the desktop pages on `main` |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
