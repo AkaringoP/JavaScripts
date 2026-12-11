@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.0.0
+// @version      2.0.1
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -927,16 +927,13 @@
     margin: 0 12px 8px;
   }
   .${LINE_CLASS} {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 100%;
+    position: relative;
     z-index: 5;
     display: block;
     box-sizing: border-box;
     height: 14px;
     margin: 0;
-    padding: 0 4px;
+    padding: 0 2px;
     overflow: hidden;
     background: ${BAND};
     font: bold 11px/14px sans-serif;
@@ -972,12 +969,10 @@
     color: #8cc8ff;
     text-decoration: underline;
   }
-  .${LINE_CLASS}[data-after] {
-    position: relative;
-    top: 0;
-  }
   .${LINE_CLASS}[data-inside] {
-    top: auto;
+    position: absolute;
+    left: 0;
+    right: 0;
     bottom: 0;
   }
   .${LINE_CLASS}[data-rechecking] {
@@ -1513,10 +1508,34 @@
 		const { overflowX, overflowY } = getComputedStyle(element);
 		return overflowX !== "visible" || overflowY !== "visible";
 	}
+	function stacks(element) {
+		const { display } = getComputedStyle(element);
+		return display === "block" || display === "list-item" || display === "flow-root";
+	}
+	function hasOthers(element, child) {
+		return [...element.children].some((other) => other !== child && !other.hasAttribute("data-pdsu-own"));
+	}
+	function hasLinkBeside(element, child) {
+		return [...element.children].some((other) => other !== child && !other.hasAttribute("data-pdsu-own") && (other.matches("a") || other.querySelector("a") !== null));
+	}
 	function placeOf(tile, after) {
-		if (after || clips(tile.cell)) return "after";
-		for (let outer = tile.cell.parentElement; outer !== null && tile.key.contains(outer); outer = outer.parentElement) if (clips(outer)) return "inside";
-		return "below";
+		if (after || clips(tile.cell)) return {
+			kind: "after",
+			anchor: tile.cell
+		};
+		for (let outer = tile.cell.parentElement; outer !== null && tile.key.contains(outer); outer = outer.parentElement) if (clips(outer)) return { kind: "inside" };
+		let anchor = tile.cell;
+		for (let parent = anchor.parentElement; parent === null || !stacks(parent); parent = anchor.parentElement) {
+			if (parent === null || hasLinkBeside(parent, anchor)) return { kind: "inside" };
+			anchor = parent;
+		}
+		const box = anchor.parentElement;
+		const around = box?.parentElement ?? null;
+		if (box !== null && around !== null && clips(box) && !hasOthers(box, anchor) && stacks(around)) anchor = box;
+		return {
+			kind: "after",
+			anchor
+		};
 	}
 	function inFront(event) {
 		return event.button === 0 && !event.ctrlKey && !event.metaKey;
@@ -1540,8 +1559,8 @@
 			const place = placed?.place ?? placeOf(tile, after);
 			const line = placed?.line ?? this.create();
 			if (placed === void 0) {
-				line.toggleAttribute("data-after", place === "after");
-				line.toggleAttribute("data-inside", place === "inside");
+				line.toggleAttribute("data-after", place.kind === "after");
+				line.toggleAttribute("data-inside", place.kind === "inside");
 			}
 			this.tiles.set(line, tile);
 			line.toggleAttribute("data-acts", this.host.act(tile).kind !== "none");
@@ -1551,7 +1570,7 @@
 			line.setAttribute("aria-label", judgement.label);
 			if (placed === void 0) {
 				this.hide(tile);
-				if (place === "after") tile.cell.after(line);
+				if (place.kind === "after") place.anchor.after(line);
 				else tile.cell.append(line);
 			}
 			this.lines.set(tile.cell, {
@@ -1563,7 +1582,7 @@
 		intact(tile) {
 			const placed = this.lines.get(tile.cell);
 			if (placed === void 0) return true;
-			return placed.place === "after" ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line : placed.line.parentNode === tile.cell;
+			return placed.place.kind === "after" ? placed.line.isConnected && placed.place.anchor.nextElementSibling === placed.line && placed.place.anchor.contains(tile.cell) : placed.line.parentNode === tile.cell;
 		}
 		hide(tile) {
 			this.lines.get(tile.cell)?.line.remove();
@@ -2922,12 +2941,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.0.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.0.1 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.0.0";
-		console.info(`[PDSU] v2.0.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.1";
+		console.info(`[PDSU] v2.0.1 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

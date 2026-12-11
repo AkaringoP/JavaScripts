@@ -105,16 +105,13 @@ export const STYLE = `
     margin: 0 12px 8px;
   }
   .${LINE_CLASS} {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 100%;
+    position: relative;
     z-index: 5;
     display: block;
     box-sizing: border-box;
     height: 14px;
     margin: 0;
-    padding: 0 4px;
+    padding: 0 2px;
     overflow: hidden;
     background: ${BAND};
     font: bold 11px/14px sans-serif;
@@ -150,12 +147,10 @@ export const STYLE = `
     color: #8cc8ff;
     text-decoration: underline;
   }
-  .${LINE_CLASS}[data-after] {
-    position: relative;
-    top: 0;
-  }
   .${LINE_CLASS}[data-inside] {
-    top: auto;
+    position: absolute;
+    left: 0;
+    right: 0;
     bottom: 0;
   }
   .${LINE_CLASS}[data-rechecking] {

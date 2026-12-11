@@ -168,27 +168,44 @@ async function lines(session: Session): Promise<
 > {
   return session.page.$$eval('[data-pdsu-artwork]', cells =>
     cells.map(cell => {
-      const line =
-        cell.querySelector(':scope > .pdsu-line') ??
-        (cell.nextElementSibling?.classList.contains('pdsu-line') === true
-          ? cell.nextElementSibling
-          : null);
+      // The line is in the cell, or follows it or a box around it.
+      const own = cell.querySelector(':scope > .pdsu-line');
+      let line: Element | null = own;
+      for (
+        let box: Element | null = cell;
+        line === null && box !== null && box.tagName !== 'LI';
+        box = box.parentElement
+      ) {
+        const next = box.nextElementSibling;
+        line = next?.classList.contains('pdsu-line') === true ? next : null;
+      }
+      // Not scrollIntoView on the line: it would scroll a box that cuts
+      // the line off until the line showed.
+      window.scrollBy(0, cell.getBoundingClientRect().top - 200);
       const picture = cell.getBoundingClientRect();
       const box = line?.getBoundingClientRect();
+      const hit =
+        box === undefined
+          ? null
+          : document.elementFromPoint(
+              box.left + box.width / 2,
+              box.top + box.height / 2,
+            );
       return {
         id: cell.getAttribute('data-pdsu-artwork') ?? '',
         text: line?.textContent ?? '',
         state: line?.getAttribute('data-state') ?? null,
         label: line?.getAttribute('aria-label') ?? '',
-        // Right under the picture, as wide, and not cut off. A line after
-        // a cell that cuts off is in the flow of the list, past its gap.
+        // Right under the picture, at least as wide, and seen: a box
+        // around a picture cuts off what hangs out of it, as pixiv's
+        // thumbnails do.
         below:
           box !== undefined &&
+          hit === line &&
           box.top - picture.bottom >= -1 &&
-          box.top - picture.bottom <=
-            (line?.hasAttribute('data-after') === true ? 8 : 1) &&
+          box.top - picture.bottom <= 8 &&
           box.height >= 12 &&
-          Math.abs(box.width - picture.width) <= 1,
+          box.width >= picture.width - 1,
       };
     }),
   );
@@ -311,6 +328,30 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it.each([
+    ['side column: the works before and after', 2],
+    ["the artist's works: the strip, cut to three items", 3],
+    ['related works: the first two', 2],
+  ])(
+    'show the line under each thumbnail of an artwork page: %s',
+    async (what, count) => {
+      const session = await run(
+        browser,
+        renderNode(excerpt('pc-artwork-lists', what)),
+        {path: '/artworks/100000005', profile: CHROME_PC, store: SWITCHED_ON},
+      );
+      const shown = await lines(session);
+      expect(shown.length).toBe(count);
+      expect(shown.map(line => line.text)).toEqual(
+        shown.map(() => '(no sources)'),
+      );
+      // pixiv keeps each cell alone in a box of its size that cuts off.
+      expect(shown.map(line => line.below)).toEqual(shown.map(() => true));
+      expect(session.errors).toEqual([]);
+      await session.close();
+    },
+  );
+
   it('say they are searching while the lookup runs', async () => {
     const layout = PC_LAYOUTS[0];
     const session = await run(browser, layout?.body ?? '', {
@@ -325,28 +366,44 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await session.close();
   });
 
-  it('leave the layout of a list as it was, except under a picture whose cell cuts off', async () => {
+  it('put the line between a picture and its title, moving the title down by its height at most', async () => {
     for (const layout of PC_LAYOUTS) {
-      const session = await run(browser, layout.body, {
+      const tops = async (session: Session): Promise<[boolean, number][]> =>
+        session.page.$$eval('a[href*="/artworks/"]', links =>
+          links.map((link): [boolean, number] => {
+            const picture = link.querySelector('img, figure');
+            return [
+              picture !== null,
+              (picture ?? link).getBoundingClientRect().top,
+            ];
+          }),
+        );
+      const off = await run(browser, layout.body, {
         path: '/bookmark_new_illust.php',
         profile: CHROME_PC,
         store: SWITCHED_OFF,
       });
-      const before = await session.page.$$eval('a[href*="/artworks/"]', links =>
-        links.map(link => link.getBoundingClientRect().top),
-      );
-      await session.close();
+      const before = await tops(off);
+      await off.close();
       const on = await run(browser, layout.body, {
         path: '/bookmark_new_illust.php',
         profile: CHROME_PC,
         store: SWITCHED_ON,
       });
-      const after = await on.page.$$eval('a[href*="/artworks/"]', links =>
-        links.map(link => link.getBoundingClientRect().top),
-      );
-      const moved = layout.name === 'desktop, home grid';
+      const after = await tops(on);
       expect(after.length).toBe(before.length);
-      expect(after.some((top, i) => top !== before[i])).toBe(moved);
+      const moves = after.map(
+        ([picture, top], i) => [picture, top - (before[i]?.[1] ?? 0)] as const,
+      );
+      // The title under a picture moves down by the line's 14px at most.
+      // No picture moves here, where the boxes keep their captured
+      // heights; on pixiv the rows below move down with the titles.
+      expect(moves.filter(([picture]) => picture).map(([, by]) => by)).toEqual(
+        moves.filter(([picture]) => picture).map(() => 0),
+      );
+      const titles = moves.filter(([picture]) => !picture).map(([, by]) => by);
+      expect(titles.length).toBeGreaterThan(0);
+      expect(titles.every(by => by > 0 && by <= 14)).toBe(true);
       await on.close();
     }
   });

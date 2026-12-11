@@ -187,24 +187,57 @@ function clips(element: Element): boolean {
   return overflowX !== 'visible' || overflowY !== 'visible';
 }
 
-/**
- * Where a tile's line goes: hung below the picture inside its cell; after
- * the cell, in the flow of the list; or inside the cell, over the bottom
- * edge of the picture.
- */
-type Place = 'below' | 'after' | 'inside';
+/** Whether an element lays its children out one under the other. */
+function stacks(element: Element): boolean {
+  const {display} = getComputedStyle(element);
+  return (
+    display === 'block' || display === 'list-item' || display === 'flow-root'
+  );
+}
+
+/** Whether an element has children other than `child` and the script's own. */
+function hasOthers(element: Element, child: Element): boolean {
+  return [...element.children].some(
+    other => other !== child && !other.hasAttribute(OWN_ATTRIBUTE),
+  );
+}
+
+/** Whether an element has a link among its children other than `child`. */
+function hasLinkBeside(element: Element, child: Element): boolean {
+  return [...element.children].some(
+    other =>
+      other !== child &&
+      !other.hasAttribute(OWN_ATTRIBUTE) &&
+      (other.matches('a') || other.querySelector('a') !== null),
+  );
+}
 
 /**
- * Finds where a tile's line can be seen. A cell that cuts off what goes
- * past its edges cannot have the line hung below the picture inside it:
- * the line goes after it. A cell that lies inside its link, in a box that
- * cuts off (the rounded picture of a feed card on the home page, one of a
- * row that scrolls sideways), has no room after it either: the line lies
- * over the picture's bottom edge.
+ * Where a tile's line goes: after an element, in the flow of the list, or
+ * inside the cell, over the bottom edge of the picture.
+ */
+type Place =
+  | {readonly kind: 'after'; readonly anchor: Element}
+  | {readonly kind: 'inside'};
+
+/**
+ * Finds where a tile's line can be seen. Nothing hangs out of a cell:
+ * pixiv's thumbnail keeps its cell alone in a box of the cell's size that
+ * cuts off what goes past it, so the line goes in the flow of the list,
+ * after the cell or after the box around it, and pushes what follows down
+ * by its height. Only styles are read, not boxes.
+ *  - A cell that lies inside its link, in a box that cuts off (the rounded
+ *    picture of a feed card on the home page, one of a row that scrolls
+ *    sideways), has no room after it: the line lies over the picture's
+ *    bottom edge.
+ *  - A cell beside others in a row (the ranking, whose page count and
+ *    bookmark button lie beside the link) gets it after the row; in a row
+ *    of several links there is no place for it but over the picture.
+ *  - A cell alone in a box that cuts off gets it after that box.
  */
 function placeOf(tile: Tile, after: boolean): Place {
   if (after || clips(tile.cell)) {
-    return 'after';
+    return {kind: 'after', anchor: tile.cell};
   }
   for (
     let outer = tile.cell.parentElement;
@@ -212,10 +245,32 @@ function placeOf(tile: Tile, after: boolean): Place {
     outer = outer.parentElement
   ) {
     if (clips(outer)) {
-      return 'inside';
+      return {kind: 'inside'};
     }
   }
-  return 'below';
+  let anchor: Element = tile.cell;
+  for (
+    let parent = anchor.parentElement;
+    parent === null || !stacks(parent);
+    parent = anchor.parentElement
+  ) {
+    if (parent === null || hasLinkBeside(parent, anchor)) {
+      return {kind: 'inside'};
+    }
+    anchor = parent;
+  }
+  const box = anchor.parentElement;
+  const around = box?.parentElement ?? null;
+  if (
+    box !== null &&
+    around !== null &&
+    clips(box) &&
+    !hasOthers(box, anchor) &&
+    stacks(around)
+  ) {
+    anchor = box;
+  }
+  return {kind: 'after', anchor};
 }
 
 /** What lines need from the rest of the script. */
@@ -241,15 +296,12 @@ function inFront(event: MouseEvent): boolean {
 
 /**
  * The desktop's lines under list thumbnails: a line of words under each
- * picture, where Pixiv Image Searches and Stuff put its own. It hangs from
- * the bottom of the picture's cell, in the margin pixiv leaves there, and
- * changes nothing of the layout. A cell that cuts off what goes past it
- * (the home page's grid) gets its line after it instead, which pushes what
- * follows down by the line's height, as the line of Pixiv Image Searches
- * and Stuff did; one with no room after it either gets it over the
- * picture's bottom edge (see placeOf). The page is touched only when what
- * a line shows changes. A click on a line opens its post, a hover shows
- * its tip.
+ * picture, where Pixiv Image Searches and Stuff put its own. It goes in
+ * the flow of the list, after the picture's cell or the box around it, and
+ * pushes what follows down by its height, as the margin of Pixiv Image
+ * Searches and Stuff did; a picture with no room after it gets it over its
+ * bottom edge (see placeOf). The page is touched only when what a line
+ * shows changes. A click on a line opens its post, a hover shows its tip.
  */
 export class Lines {
   private readonly host: LineHost;
@@ -267,9 +319,9 @@ export class Lines {
   }
 
   /**
-   * Shows a judgement on a tile's line. With `after`, the line goes after
-   * the cell rather than inside it, whatever the cell: under a picture
-   * whose box ends where the picture does and cuts off what goes past it.
+   * Shows a judgement on a tile's line. With `after`, the line goes right
+   * after the cell, whatever is around it: under a picture of the artwork
+   * page.
    */
   show(
     tile: Tile,
@@ -289,8 +341,8 @@ export class Lines {
     const place = placed?.place ?? placeOf(tile, after);
     const line = placed?.line ?? this.create();
     if (placed === undefined) {
-      line.toggleAttribute('data-after', place === 'after');
-      line.toggleAttribute('data-inside', place === 'inside');
+      line.toggleAttribute('data-after', place.kind === 'after');
+      line.toggleAttribute('data-inside', place.kind === 'inside');
     }
     this.tiles.set(line, tile);
     line.toggleAttribute('data-acts', this.host.act(tile).kind !== 'none');
@@ -301,8 +353,8 @@ export class Lines {
     if (placed === undefined) {
       // A line the page moved elsewhere goes; the new one takes its place.
       this.hide(tile);
-      if (place === 'after') {
-        tile.cell.after(line);
+      if (place.kind === 'after') {
+        place.anchor.after(line);
       } else {
         tile.cell.append(line);
       }
@@ -319,8 +371,10 @@ export class Lines {
     if (placed === undefined) {
       return true;
     }
-    return placed.place === 'after'
-      ? placed.line.isConnected && tile.cell.nextElementSibling === placed.line
+    return placed.place.kind === 'after'
+      ? placed.line.isConnected &&
+          placed.place.anchor.nextElementSibling === placed.line &&
+          placed.place.anchor.contains(tile.cell)
       : placed.line.parentNode === tile.cell;
   }
 
