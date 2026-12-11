@@ -17,11 +17,14 @@ export interface TipContent {
  * The desktop's tip for a thumbnail's line, shown while the pointer is on
  * the line or on the tip: its lines of words, then the picture's searches
  * (PD5) as links, which open in a new tab only when clicked. One tip at a
- * time.
+ * time. An element taken out of the page under the pointer tells nobody
+ * the pointer left it: settle() takes its tip away.
  */
 export class HoverTip {
   private readonly prepare: () => void;
   private element: HTMLElement | null = null;
+  /** What the tip shown is about. */
+  private at: Element | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   /**
@@ -36,6 +39,7 @@ export class HoverTip {
   show(at: Element, content: TipContent): void {
     this.prepare();
     this.stay();
+    this.at = at;
     const element = this.element ?? this.create();
     const lines = content.lines.map(text => {
       const line = document.createElement('div');
@@ -74,9 +78,22 @@ export class HoverTip {
   leave(): void {
     this.stay();
     this.timer = setTimeout(() => {
-      this.timer = null;
-      this.element?.toggleAttribute('data-shown', false);
+      this.hide();
     }, LEAVE_MS);
+  }
+
+  /** Takes the tip away when what it is about is gone from the page. */
+  settle(): void {
+    if (this.at?.isConnected === false) {
+      this.hide();
+    }
+  }
+
+  /** Takes the tip away. */
+  private hide(): void {
+    this.stay();
+    this.at = null;
+    this.element?.toggleAttribute('data-shown', false);
   }
 
   /** Keeps the tip. */

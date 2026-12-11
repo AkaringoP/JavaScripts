@@ -1,9 +1,11 @@
 # PixivSearchAndUpload - Claude Instructions
 
 ## Overview
-Danbooru-presence bars and an upload button for pixiv's mobile pages, and
-on Danbooru's upload page a notice when someone else posts the file first;
-the pixiv counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
+Danbooru-presence bars and an upload button for pixiv's mobile pages, the
+same with a line of words in place of the bar on its desktop pages (since
+2.0.0, in place of Pixiv Image Searches and Stuff), and on Danbooru's
+upload page a notice when someone else posts the file first; the pixiv
+counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
 vite-plugin-monkey into `PixivSearchAndUpload.user.js`. `README.md` holds
 what was learned about pixiv's markup and about Danbooru; read its
 maintainer part, "Rules that must keep holding" first, before changing
@@ -37,7 +39,8 @@ behaviour.
 - **Header.** It lives in `vite.config.ts`. `@name`, `@match`, `@connect`
   and the like change only with the user's confirmation (the present values
   were confirmed on 2026-11-30, the match for `*.donmai.us/uploads/*` on
-  2026-12-01). `@version` follows `package.json`.
+  2026-12-01, the `@description` that names the desktop pages on
+  2026-12-11). `@version` follows `package.json`.
 - **Release.** The release is the bundle on `main`; nothing is deployed.
   `@updateURL` and `@downloadURL` (since 1.0.0) point at
   `https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js`.
@@ -45,10 +48,12 @@ behaviour.
   it from the branch updates from `main` afterwards.
 - **Browser only.** No Node API in `src/`, no HTML built from strings, CSS in
   one constant injected by the script.
-- **Desktop behind a switch.** The desktop pages are being done (decided
-  2026-12-11). On a desktop browser the script must not read or change the
-  page until the user switches `PC pages` on from the menu; that entry is
-  the one thing it adds there.
+- **A desktop can switch it off.** The desktop pages are on as installed
+  (decided 2026-12-11, 2.0.0). With `PC pages` switched off from the menu
+  the script must not read or change the page on that desktop; that entry
+  is the one thing it adds there. Phone and desktop part ways in few
+  places (`src/gate.ts`, the lines, the desktop artwork page): keep it so,
+  and run the phone scenarios with every desktop change.
 - **Danbooru.** Check behaviour in the Danbooru source first and add it to
   the README's table with the file and commit.
 - **Capture tool.** `test/capture.user.js` is plain JavaScript in Google

@@ -170,10 +170,10 @@ function watchUpload(): void {
  * Starts the script in a page of www.pixiv.net, or on Danbooru's page for
  * posting an uploaded file.
  *
- * On a desktop it does nothing until the user switches the desktop pages on
- * from the manager's menu: it neither reads nor changes the page, so it can
- * stay installed next to the scripts used there. The switch is the one
- * thing it adds, on pixiv only.
+ * On a desktop the user can switch the desktop pages off from the
+ * manager's menu. Then it does nothing there: it neither reads nor changes
+ * the page, so it can stay installed next to the scripts used there. The
+ * switch is the one thing it adds, on pixiv only.
  */
 function main(): void {
   const browser = readBrowserInfo(navigator);
@@ -455,6 +455,7 @@ function main(): void {
           paint(tile);
         }
       }
+      hoverTip.settle();
     },
     moved: () => {
       lookup.wake();

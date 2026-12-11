@@ -23,7 +23,7 @@ export function isMobileBrowser(info: BrowserInfo): boolean {
 
 /**
  * Whether the script runs in this browser: always on a phone, and on a
- * desktop once the user has switched the desktop pages on.
+ * desktop unless the user has switched the desktop pages off.
  */
 export function runsHere(info: BrowserInfo, desktopPages: boolean): boolean {
   return isMobileBrowser(info) || desktopPages;

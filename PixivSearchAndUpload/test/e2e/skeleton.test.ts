@@ -43,9 +43,13 @@ describe('the gate', () => {
   );
 
   it.each([FIREFOX_DESKTOP, CHROME_DESKTOP])(
-    'leaves the page alone in $name',
+    'leaves the page alone in $name, with the desktop pages switched off',
     async profile => {
-      const session = await openPixiv(browser, {profile, path: '/artworks/1'});
+      const session = await openPixiv(browser, {
+        profile,
+        path: '/artworks/1',
+        store: {desktopPages: false},
+      });
       const before = await session.page.evaluate(
         () => window.pdsuTest.mutations,
       );
@@ -70,40 +74,43 @@ describe('the gate', () => {
     },
   );
 
-  it('starts on a desktop once the desktop pages are switched on, and stops when they are switched off', async () => {
+  it('runs on a desktop as installed, stops when the desktop pages are switched off, and starts again when they are switched on', async () => {
     const session = await openPixiv(browser, {
       profile: CHROME_DESKTOP,
       path: '/artworks/1',
     });
     await runUserscript(session);
-    await chooseAndReload(session, 'PC pages: off');
-    expect(
-      await session.page.evaluate(() => ({
+    const state = async (): Promise<unknown> =>
+      session.page.evaluate(() => ({
         marker: document.documentElement.dataset['pdsu'],
         stored: window.pdsuTest.store['desktopPages'],
         menu: [...window.pdsuTest.menu],
-      })),
-    ).toEqual({
+      }));
+    // No like switch: a like on a desktop's artwork page is not watched.
+    const running = [
+      'Danbooru: danbooru.donmai.us',
+      'Legend',
+      'Upload buttons on lists: on',
+      'PC pages: on',
+    ];
+    expect(await state()).toEqual({
       marker: pkg.version,
-      stored: true,
-      // No like switch: a like on a desktop's artwork page is not
-      // watched.
-      menu: [
-        'Danbooru: danbooru.donmai.us',
-        'Legend',
-        'Upload buttons on lists: on',
-        'PC pages: on',
-      ],
+      stored: undefined,
+      menu: running,
     });
     expect(session.logs).toContain(`[PDSU] v${pkg.version} loaded`);
     await chooseAndReload(session, 'PC pages: on');
-    expect(
-      await session.page.evaluate(() => ({
-        marker: document.documentElement.dataset['pdsu'],
-        stored: window.pdsuTest.store['desktopPages'],
-        menu: [...window.pdsuTest.menu],
-      })),
-    ).toEqual({marker: undefined, stored: false, menu: ['PC pages: off']});
+    expect(await state()).toEqual({
+      marker: undefined,
+      stored: false,
+      menu: ['PC pages: off'],
+    });
+    await chooseAndReload(session, 'PC pages: off');
+    expect(await state()).toEqual({
+      marker: pkg.version,
+      stored: true,
+      menu: running,
+    });
     expect(session.errors).toEqual([]);
     await session.close();
   });

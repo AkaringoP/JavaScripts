@@ -1,17 +1,22 @@
 # Pixiv Danbooru Search and Upload
 
-A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
+A userscript for [pixiv](https://www.pixiv.net), on a phone and on a desktop, that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap or click, and tells you on Danbooru's upload page when someone else posts the picture first. It was built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). Since 2.0.0 it also runs on desktop pixiv, where it takes the place of *Pixiv Image Searches and Stuff (Mod)*: see [On a desktop](#on-a-desktop).
 
-[**Click here to install (v1.7.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v2.0.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
-Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
+Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. The desktop pages (2.0.0) were built and checked from a capture of desktop pixiv, and not tried on a real desktop yet. What was not seen on a real device is listed under [Open items](#open-items).
 
 ## Quick start
 
-1. Install the script in the phone's browser and open pixiv.
+1. Install the script in the browser, on the phone or on the desktop, and open pixiv.
 2. Log in to Danbooru in the same browser. Lookups work logged out too; uploads need an account, and the script tells you when you are logged out.
-3. If *Pixiv Image Searches and Stuff (Mod)* runs on the phone as well, switch it off there: it does the same lookups, and both would mark the same thumbnails. *Upload To Danbooru (Mod)* is not needed for pixiv on the phone any more: this script has the upload buttons, and on Danbooru's upload page the notice when an upload is sniped. Add `*://www.pixiv.net/*` to its user excludes in the manager on the phone, and keep it for the other sites you use it on. Where both run, this script hides the Mod's buttons and its notice, so nothing shows twice. On a desktop keep both Mods as they are.
-4. Scroll. A thin strip appears along the bottom edge of each thumbnail, and a small Danbooru button in its top-left corner.
+3. Where this script runs, the two Mods are not needed for pixiv any more:
+   - *Pixiv Image Searches and Stuff (Mod)* does the same lookups, and both would mark the same thumbnails. Switch it off in that browser.
+   - *Upload To Danbooru (Mod)*: this script has the upload buttons, and on Danbooru's upload page the notice when an upload is sniped. Add `*://www.pixiv.net/*` to its user excludes in the manager, and keep it for the other sites you use it on. Where both run, this script hides the Mod's buttons and its notice, so nothing shows twice.
+   - To keep the Mods on a desktop instead, switch `PC pages` off in this script's menu there: then it does nothing on that desktop.
+4. Scroll. On a phone a thin strip appears along the bottom edge of each thumbnail, and a small Danbooru button in its top-left corner. On a desktop the button is the same and a line of words under the picture takes the strip's place.
+
+The sections that follow describe the phone. [On a desktop](#on-a-desktop) says what is different there.
 
 ## The status bar
 
@@ -68,13 +73,41 @@ The button in the top-left corner of a picture opens Danbooru's upload page in a
 On Danbooru's upload page the script keeps asking, every 2 seconds while the tab is shown, whether the picture you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap it, which opens that post, or send it away with its cross.
 
 - Nothing is said of a picture that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
-- Only for uploads from pixiv, and only on a phone.
+- Only for uploads from pixiv.
 
 ## After you upload
 
 Come back to the pixiv tab and the work is looked up again by itself: at once, then 5, 20 and 60 seconds later while the post is not there yet. The bar and the buttons keep their old state and pulse while this runs. A work stays watched until a post shows up, for up to 30 minutes and 12 lookups, in every pixiv tab.
 
 **Like** on an artwork page also looks that work up again. This can be turned off in the menu.
+
+## On a desktop
+
+Since 2.0.0 the script runs on desktop pixiv as it is installed. The lookups, the judgement of each state, the upload addresses and the notice on Danbooru's upload page are the phone's. What differs is where things are shown and what a mouse and a keyboard do. To stop it on a desktop, switch `PC pages` off in the menu: it then leaves the page alone.
+
+**A line of words under each thumbnail**, where *Pixiv Image Searches and Stuff* put its own, instead of the phone's strip. Its colour is the state's.
+
+| Line | Meaning |
+| :--- | :--- |
+| `post #123` | On Danbooru, in that one post |
+| `(3 sources)` | On Danbooru, in that many posts |
+| `… · some pages` | Some pages are on Danbooru |
+| `… · older version` | Danbooru has only an older version of the artwork |
+| `(no sources)` | Not on Danbooru |
+| `(error)` | The lookup failed |
+| `Searching...` | Checking |
+
+- **A click** on a line opens its post, or a search of the work's posts when there are several; on `(error)` it looks the work up again. A middle click, or a click with Ctrl or Command, opens the tab behind. A line of a work that is not on Danbooru does nothing: the upload button is for that.
+- **A hover** shows a tip: the state in words, then each post with its page, rating and score (up to five), and two links for the picture, **IQDB** (Danbooru's search by look, which needs an account) and **SauceNAO**. SauceNAO is another site: it gets the picture's address only when you click the link.
+- The line hangs in the gap under the picture and moves nothing. On the home page's grid it sits after the picture and pushes the title down by its height; on a feed card of the home page it lies over the picture's bottom edge.
+
+**On an artwork page** each picture has its line under it and its upload button on it. While one picture of a work of several pages is shown, both stand for the whole work; once the pages are shown, each stands for its page, and the button uploads that page's original. The summary bar sits between the pictures and the row of reactions, as on a phone, and a click on a segment reads it. Click a picture to open pixiv's viewer: there every page has an upload button whose ring shows that page's state.
+
+**The upload button** is 32px. A click opens the upload in front; a middle click, or one with Ctrl or Command, opens it behind, so several can be queued. Tab reaches the buttons and Enter uploads. The browser's menu on a button (right click) offers the link as usual.
+
+**After you upload**, the work is looked up again when you come back to the tab, as on a phone. A desktop often leaves the pixiv tab shown while the upload is done in another window: the window getting the focus back, or the mouse coming back over the page, looks the watched uploads up again too, at most once every 15 seconds.
+
+**Not on a desktop:** Like does not look the work up again there.
 
 ## Menu commands
 
@@ -86,7 +119,7 @@ Open your userscript manager's menu on pixiv:
 | `Legend` | Shows the meaning of the six bar states and of the buttons; on a desktop, of the six lines, and what a click and a hover do. A click or Escape closes it |
 | `Upload buttons on lists: on / off` | Turns the buttons on list thumbnails on or off. Applies at once |
 | `Like looks the work up again: on / off` | Turns the Like trigger on or off. Applies at once. On a phone only: a desktop's like is not watched |
-| `PC pages: off / on` | On a desktop only. The desktop pages are being done: until switched on, the script does nothing on a desktop, and this is its one entry there. The page reloads after a change |
+| `PC pages: on / off` | On a desktop only. On as installed (since 2.0.0). Switched off, the script does nothing on that desktop, and this is its one entry there: for a desktop that keeps the two Mods. The page reloads after a change |
 
 ## Messages
 
@@ -100,7 +133,7 @@ A message that comes up while the pixiv tab is in the background waits until you
 
 ## What is not covered
 
-- Desktop pixiv, and Danbooru's upload page on a desktop, unless `PC pages` is switched on. The desktop pages are being done; until then the script does not read or change the page there.
+- On a desktop, the Like trigger, and anything at all once `PC pages` is switched off.
 - Novels, FANBOX, pixiv Sketch and pixivコミック.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
 - Lookup results are not kept across a reload or shared between tabs. The uploads being watched and the account check are.
@@ -123,16 +156,17 @@ npm run build      # check, then bundle
 | `src/` | The userscript. `main.ts` is the entry |
 | `PixivSearchAndUpload.user.js` | The built userscript. Never edited by hand; rebuilt and committed with every change to `src/`. On `main` it is the release, the file the Install link names; on a branch its raw address installs the build in progress |
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
+| `src/gate.ts` | Whether the script runs in this browser: a phone, or a desktop with `PC pages` on |
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
 | `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
-| `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`), the artwork page's summary (`work.ts`) and the pictures in pixiv's two viewers (`viewer.ts`), and measures how far they are from the screen (`geometry.ts`) |
+| `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`), the artwork page's summary (`work.ts`), the pictures in pixiv's two viewers (`viewer.ts`) and the desktop's artwork page and viewer (`pc-work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the round button does |
 | `src/snipe.ts`, `src/upload-page.ts` | On Danbooru's upload page: reading the form, and the watch that tells when someone else posts the file first |
 | `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
 | `src/account.ts` | The check of the account asking Danbooru: logged in, safe mode |
 | `src/settings.ts`, `src/menu.ts` | The settings kept in the manager's storage, and the menu that changes them |
-| `src/paint/` | The bars (`bar.ts`), the buttons (`button.ts`), the toasts (`toast.ts`), the tips (`tip.ts`), the legend (`legend.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
+| `src/paint/` | The bars (`bar.ts`), the desktop's lines of words (`line.ts`) and their tip (`hover.ts`), the buttons (`button.ts`), the toasts (`toast.ts`), the tips (`tip.ts`), the legend (`legend.ts`), their colours (`palette.ts`) and the one style sheet (`style.ts`) |
 | `test/unit/` | vitest tests of logic that needs no browser |
 | `test/e2e/` | vitest scenarios that run the built file in Chromium (`harness.ts`), with stand-ins for the `GM_*` functions and for Danbooru (`danbooru-stub.ts`) |
 | `test/perf/` | Measures what the script costs a long page, next to the script it replaces and to the page alone (`npm run perf`) |
@@ -222,7 +256,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **Round button.** In the zoom viewer only, in the bottom-left corner of the screen, 48px, lifted to 12px above the viewer's controls (`.zoom-controls`, which lie along the bottom; their place is read when the button is drawn and at every scan). It stands for the picture viewed. Its ring shows that picture's state, by shape as well as colour (solid, dashed, double, red, dotted, thin and pulsing). A tap opens the post judged for its page, or for a work of one page its post (a search for `pixiv:<id> status:any` when there are several); uploads that picture, by the original's address, when it is missing, partly posted or revised; looks it up again after a failure (lifting a pause); and does nothing while it is checked. It follows the viewer from picture to picture and goes when the viewer closes. An artwork page has none: its summary shows the state, and each picture has its upload button.
 - **Taps.** A tap opens a new tab in front through the manager (`GM_openInTab`) and goes no further: not to pixiv's link behind the button, nor to the button's own. A second tap within 1.5 s does nothing.
 - **Links.** The round button is a real link. An upload button becomes one when a finger comes down on it (`pointerdown`), in time for a long press to offer the browser's link menu; until then it has no address. Chromium follows every link of a page across the screen while the page scrolls, so 1,500 buttons that are links cost a list as much again as pixiv's own 1,500 links (see "What it costs").
-- **Upload To Danbooru.** While this script runs (on a phone), the buttons of Upload To Danbooru (`.ex-utb-upload-button`) are hidden: this script has its own on the same pictures. On a desktop they stay.
+- **Upload To Danbooru.** While this script runs, the buttons of Upload To Danbooru (`.ex-utb-upload-button`) are hidden: this script has its own on the same pictures. On a desktop with `PC pages` switched off they stay.
 
 ### Looking up again
 
@@ -256,6 +290,19 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 - **Tips.** The artwork page's summary is the one bar that takes taps. A tap on a segment shows its words just above it (below when there is no room), inside the screen, for 2.5 s; a tap again starts them over; a scroll or a touch elsewhere takes the tip away. A segment is 6px high but takes taps from 12px above to 6px below.
 
+### On a desktop
+
+`src/gate.ts`, `src/scan/pc-work.ts`, `src/paint/line.ts`, `src/paint/hover.ts`; the markup is under "pixiv's desktop markup". The lookup, the judgement, the upload addresses, the watch list and the account check are the phone's. What a desktop adds is gathered in a few places: the gate, the readers of the desktop artwork page, the lines in place of the strip, and what a mouse and a keyboard do.
+
+- **List thumbnails** are found by the same rule as a phone's (a link to an artwork that holds its picture or a `figure`), with no table of pages: the following feed, tag search, a user's works, bookmarks, the home grid and the lists under an artwork all come out with the cell `div.sc-aa16d79e-0`. A ranking's link is the picture's box and nothing more, and its page badge lies next to the link: `readPageInfo` reads beside a cell only when the cell is its link. Beside a touch-app cell lies the rank, a number alone, which is why it reads beside no other cell (1.7.1).
+- **The line** (`Lines`) takes the strip's place on thumbnails, on the artwork page's pictures and on the pages once they are shown. Its words are `lineOf`'s; it counts the posts `postsCounted` gives (a page's own, or those that name no page when none names it, as the page's judgement does). Where it goes is `placeOf`'s: hung at `top: 100%` inside the cell, in the gap pixiv leaves under a picture, which moves nothing; after the cell, in the flow, when the cell cuts off what goes past it (the home grid) and for a picture of the artwork page; inside the cell, over the picture's bottom edge, when the cell lies inside its link in a box that cuts off (a feed card of the home page, in a row that scrolls sideways). It is updated in place, and keeps the tile it stands for now: pixiv may reuse an element for another artwork with the same words.
+- **A click on a line** is `lineAction`'s: the post, a search for `pixiv:<id> status:any`, or a retry. Like the buttons it acts on the user's own click only, stops there, and has no address of its own. **The tip** (`HoverTip`, `tipLines`, `searchLinks`) shows while the pointer is on the line or on the tip, and goes when its line is gone from the page (`settle()` after every scan: an element removed under the pointer fires no `pointerleave`). The searches take the picture's sample (`master1200`) in place of a thumbnail's cut.
+- **The artwork page** (`pc-work.ts`): each picture is `main figure a[href*="/img-original/"]` and its cell is that link. While one picture of a work of several pages is shown it stands for the whole work, and its button uploads the artwork page; once the pages are shown each stands for its page and uploads the link's original, extension and all. A ugoira is a `canvas` and uploads the whole work. The summary is keyed on `main .gtm-main-bookmark` and goes between the pictures and the row of reactions. The page count is the counter's ("1/8"), remembered for the viewer.
+- **The viewer** opened by a click on a picture: each page is `a[data-page][href*="/img-original/"]`, with an upload button whose ring shows the page's state, as in the phone's vertical viewer. There is no round button on a desktop.
+- **Buttons for a mouse** (`pointer: fine`): 32px, darker under the pointer, with a focus ring. `onTap` takes `click` and `auxclick`: a plain left click opens in front, a middle click or one with Ctrl or Command behind (`GM_openInTab` with `active: false`). Enter acts as a click does, under the same 1.5 s lock, and a key held down acts once. The browser's menu on a button sets its address and watches the work: the page cannot tell whether the menu went on to open the link, and a watch nothing comes of ends by itself.
+- **Returns** are under "Looking up again". **The legend** draws the six lines and says what a click and a hover do; toasts say "Click"; the menu has no like switch, since a desktop's like is not watched.
+- **Not handled:** the like trigger.
+
 ### On Danbooru's upload page
 
 `src/snipe.ts`, `src/upload-page.ts`; the header matches `*://*.donmai.us/uploads/*` for it.
@@ -267,7 +314,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 ### Rules that must keep holding
 
-- **Phones, and desktops only when switched on.** `main()` returns before it reads or changes the page unless the browser is a mobile one (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width. On a desktop it runs only once the user switches `PC pages` on (`desktopPages` in the manager's storage, off unless a stored `true`); off, it registers that one menu entry on pixiv and nothing else, and on Danbooru's upload page nothing at all.
+- **A desktop can switch it off, and then it is left alone.** `main()` tells a phone from a desktop (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width. On a desktop it runs unless the user switched `PC pages` off (`desktopPages` in the manager's storage, on unless a stored `false`; on by default since 2.0.0). Switched off, `main()` returns before it reads or changes the page: it registers that one menu entry on pixiv and nothing else, and on Danbooru's upload page nothing at all.
 - **On Danbooru the script only watches.** On an upload page it reads the media asset's number and the post's source, asks about that asset (one request at a time, none from a hidden tab), and shows one toast. It does nothing at all for a file that is not from pixiv, and the number is the only thing of the page that goes into an address.
 - **One request at a time**, for the artworks nearest the viewport first and only for those within five screens of it. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 - **Answers go into the entries taken when the request went out.** An artwork forgotten or looked up again meanwhile is not touched by a late answer.
@@ -279,10 +326,10 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **An upload address is built only from known facts.** A picture whose address names its artwork, page and revision date uploads that page; anything else, a ugoira included, uploads the whole work.
 - **A tap on one of the script's buttons stops there**: it reaches neither pixiv's link behind it nor the button's own address. A bar over a picture takes no taps.
 - **Only the user's own tap or click opens a tab, and only an address the script holds** (on a desktop, a line's click too: it has no address, the script works it out when clicked). A script in the page (pixiv's, or another extension's) can click the script's elements and write on them, and a tab the manager opens is not held back by the browser as a page's own would be. So a button or toast acts on `isTrusted` clicks only, and what it opens is kept in the script (`Buttons.targets`, `FixedButton.shown`, the toast's queue), never read back from `href` or a `data-` attribute. The `href` on an element is for the long-press menu and for screen readers.
-- **Nothing leaves the browser except to the Danbooru set**: the IDs of the artworks near the screen (`posts.json`), a request for the account's profile, and on Danbooru's upload page the asset's number. A tap opens Danbooru with the picture's and the artwork's address. The script reads no cookie and no storage of the page, and what it reads of the profile is `id` and `enable_safe_mode`.
+- **The script sends nothing except to the Danbooru set**: the IDs of the artworks near the screen (`posts.json`), a request for the account's profile, and on Danbooru's upload page the asset's number. A tap opens Danbooru with the picture's and the artwork's address. The one address of another site is the SauceNAO link in the desktop's tip, which carries the picture's address: it is a plain link (`rel="noopener noreferrer"`), and nothing goes there unless the user clicks it. The script reads no cookie and no storage of the page, and what it reads of the profile is `id` and `enable_safe_mode`.
 - **No pulse on a picture for a first lookup, and no upload button that is a link before it is touched.** Both were among the largest costs of the script on a scrolling list (see "What it costs").
-- **The two Mods' files are left alone** by work on this script, unless the owner asks. At run time the script hides Upload To Danbooru's buttons only where it runs itself, which is on phones.
-- **What is stored names no account**: the Danbooru address, two switches, the uploads being watched (`watch`) and the last account check (`account`: the host, when, logged out or not, safe mode or not).
+- **The two Mods' files are left alone** by work on this script, unless the owner asks. At run time the script hides Upload To Danbooru's buttons and notice only where it runs itself, and it does nothing to what Pixiv Image Searches and Stuff draws.
+- **What is stored names no account**: the Danbooru address, three switches, the uploads being watched (`watch`) and the last account check (`account`: the host, when, logged out or not, safe mode or not).
 - **The header changes only after the owner confirms**: `@name`, `@match`, `@connect`, `@updateURL` and the like. `@grant` follows the `GM_*` imports and `@version` follows `package.json`.
 - **Real markup only.** Scenario pages are built from the excerpts in `test/fixtures/`. The captures of the R-18 list pages are never committed, and the capture tool's replacement rules are never loosened.
 
@@ -328,6 +375,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `MAX_ENTRIES` | 2,400 | Artworks remembered in a tab left open |
 | `RECHECK_DELAYS_MS` (`recheck.ts`) | 5 s, 15 s, 40 s | The waits between the lookups that follow a return to the tab |
 | `WATCH_MAX_AGE_MS`, `WATCH_MAX_CHECKS` | 30 min, 12 | How long, and for how many lookups, an upload is watched |
+| `RETURN_GAP_MS`, `GLANCE_MAX_CHECKS` | 15 s, 12 | On a desktop: the least time between two glances' lookups, and how many lookups glances start for one upload, besides the 12 |
 | `SNIPE_CHECK_MS` (`snipe.ts`) | 2 s | How long after an answer an open upload form is asked about again |
 | `RESULT_MAX_AGE_MS` | 10 min | Age past which a "missing", "partly posted" or "revised" answer is asked again when its thumbnail is shown again |
 | `ACCOUNT_MAX_AGE_MS` (`account.ts`) | 10 min | Age past which the account check is repeated on a return, and up to which another tab's check is taken over |
@@ -337,7 +385,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 
 Stored with `GM_setValue`, and so shared by every pixiv tab:
 
-- `danbooru` (the address), `listButtons`, `likeRechecks`.
+- `danbooru` (the address), `listButtons`, `likeRechecks`, `desktopPages`.
 - `watch`: the uploads awaiting a lookup, each with when it was opened and how many posts were known then. An entry goes when its post count rises, after 12 lookups started by returns, or after 30 minutes; the list is cleaned on every return to a tab.
 - `account`: the last account check (host, time, logged out or not, safe mode or not; no ID or name).
 
@@ -357,11 +405,11 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 
 | File | Covers |
 | :--- | :--- |
-| `skeleton.test.ts` | Starting on a phone, idle on a desktop until `PC pages` is switched on, the harness itself |
+| `skeleton.test.ts` | Starting on a phone and on a desktop, idle on a desktop with `PC pages` switched off, the harness itself |
 | `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
 | `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
-| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, the rechecks on a return to a window that stayed shown, and the legend and toasts for a mouse |
+| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone with `PC pages` switched off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, the rechecks on a return to a window that stayed shown, and the legend and toasts for a mouse |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
 | `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
@@ -471,6 +519,25 @@ From DOM captures made on 2026-11-30 (see `test/fixtures/`). pixiv serves a brow
 
 Not seen yet: muted or hidden works.
 
+### pixiv's desktop markup
+
+From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, both Mods running; `test/fixtures/pc-*.json`). Every desktop page is one React app (styled-components `sc-*` classes mixed with Tailwind's); there is no touch app. Moving between pages is in-page navigation.
+
+| Where | Structure | Notes |
+| :--- | :--- | :--- |
+| List thumbnail (following feed, tag search, a user's works, bookmarks, home grid, lists under an artwork) | `div.sc-aa16d79e-0` (relative) `> a[data-ga4-label=thumbnail_link][data-gtm-value=<id>][href=/artworks/<id>] > img` | The bookmark heart is in the cell, outside the link, bottom right; the R-18 badge (top left) and the page count (top right) are inside the link. A thumbnail off screen has a `figure` in place of the `img` |
+| Home grid | `div.group.relative.overflow-hidden > a > div > img` | The cell cuts off what goes past it |
+| Home feed card | `a[href=/artworks/<id>#<page>] > div.rounded-8.overflow-hidden > div (relative) > figure`, a counter "1" "/2" | One item for each page of the work, in a row that scrolls sideways. Only one item was captured, not the row around it |
+| Ranking `/ranking.php` | `ol > li[id=<rank>] > div.group.relative > a.relative[href=/artworks/<id>] > img` | The picture is not cropped. The page count and the bookmark button are next to the link, not in it; the rank ("#1") is a link of its own above |
+| Artwork page | `main figure`, each picture `div[role=presentation] > a[href=<original>] > img` (`master1200`) | A counter "1/8" for several pages; one picture before the pages are shown, all of them after. A ugoira is a `canvas`, with no `img` |
+| Row of reactions | a sticky `section` under the pictures with the like button and `.gtm-main-bookmark` | |
+| Viewer (a click on a picture; the address gets `#1`) | `a[data-page=<N>][href=<original>] > div[role=img]` | Recorded as events, without boxes or styles |
+
+- The R-18 following feed is `/bookmark_new_illust_r18.php`, not the phone's `?mode=r18`.
+- Coming back from an artwork to a list draws the list again (165 links removed and added in the recording); no element was seen reused. The home feed only grows while it scrolls (284 links added in 31 s, none removed).
+- Themes: `html[data-theme=light]`; the dark theme has no attribute, or `data-theme=dark` in a narrow window. A window 750px wide gets the same markup.
+- The two Mods there: Upload To Danbooru puts a button in the thumbnail's cell and one inside the picture's link on the artwork page; Pixiv Image Searches and Stuff puts its links and its line (`div.pisas-dummydiv`) under the picture in the cell and marks each `img` with a `pisas` attribute. One excerpt of `pc-list.json` keeps them on purpose.
+
 ### History
 
 | Version | Commit | Change |
@@ -502,6 +569,7 @@ Not seen yet: muted or hidden works.
 | 1.6.0 | `1d99486` | Desktop returns (behind `PC pages`): the window getting the focus back, or the mouse coming back over the page, looks the uploads up again once, at most once per 15 s and not counted while nothing is watched; the focus also tries failed lookups again; a page brought back from the browser's cache is a return. The same return told twice at once starts one ladder |
 | 1.7.0 | `13ac483` | Desktop (behind `PC pages`): the legend shows the six lines and says what a click and a hover do; toasts say "Click", with a pointer; no like switch in the menu. Escape closes the legend on a phone as well. The toast's place, bottom centre, was checked against the desktop capture: pixiv keeps only its bottom-right corner there |
 | 1.7.1 | `7f9620a` | Found by a review of the desktop work. Phones: a ranking's rank was read as the page count of a work of one page (1.2.0 read beside every cell for the desktop ranking's badge; now only beside a cell that is its link). Desktop (behind `PC pages`): a feed card of the home page shows its line, over the picture's bottom edge (its link cuts off what hangs below); a page's line counts the posts whose sources name no page, not "(0 sources)"; a line acts for the artwork its thumbnail shows now when pixiv reuses the elements; glances no longer use up an upload's 12 rechecks (they have 12 of their own); Enter held on an upload button uploads once |
+| 2.0.0 | | **Desktop pixiv.** `PC pages` is on as installed: the script runs on a desktop unless it is switched off there (a stored `false`), and takes the place of Pixiv Image Searches and Stuff. The header's `@description` names both kinds of pages. The desktop's tip goes when pixiv takes its line away under the pointer. Not tried on a real desktop yet (see Open items) |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
@@ -516,4 +584,6 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **A Danbooru outside `donmai.us`** is not in `@connect`: the manager asks first or refuses.
 - **Danbooru's upload page.** The scenarios run on a page built from Danbooru's templates, not on a capture of the real one. To check on a phone: that the notice comes when someone else posts the file first, and that Upload To Danbooru's does not show next to it.
 - **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. Since 1.0.0 `@updateURL` and `@downloadURL` point at that file, so a copy installed from a branch moves to `main` with its next update. The CI job (`.github/workflows/build.yml`) runs on pushes and pull requests to `main`; its first run, on the merge of 1.0.0, passed.
-- **Left out so far:** a link to an IQDB search for works shown as missing (the same picture posted from another site), lookup results shared between tabs or kept across a reload, and desktop pixiv, being done behind the `PC pages` switch: the two Mods go on serving there meanwhile.
+- **Not tried on a real desktop yet.** The desktop pages (2.0.0) rest on one capture and the scenarios built from it. To check there: the lines under thumbnails on each kind of list, and that the home page's feed cards show theirs over the picture's bottom edge (only one item of a card was captured, not the row around it); the place of the upload buttons in the viewer opened by a click on a picture, whose links were recorded without boxes or styles (if a link there is inline, its button has no room: capture the open viewer then); the tip's links; middle click and Ctrl; the lookups after coming back from an upload done in another window; that nothing shows twice once the Mods are off for pixiv.
+- **A right click on an upload button** watches the work for 30 minutes whether or not the menu went on to open the link: the page cannot tell. It costs at most the watch's lookups.
+- **Left out so far:** a link to an IQDB search for works shown as missing on a phone (the desktop's tip has it), lookup results shared between tabs or kept across a reload, and the like trigger on a desktop.

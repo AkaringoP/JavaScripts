@@ -47,11 +47,17 @@ const PAGES = [
   })),
 ];
 
+/** The store of a desktop whose user switched the desktop pages off. */
+const SWITCHED_OFF = {...freshAccount(), desktopPages: false};
+
 describe('the desktop pages built from the P0 capture', () => {
   it.each(PC_LAYOUTS)(
     'lay each picture out at its captured size: $name',
     async layout => {
-      const session = await run(browser, layout.body, {profile: CHROME_PC});
+      const session = await run(browser, layout.body, {
+        profile: CHROME_PC,
+        store: SWITCHED_OFF,
+      });
       const boxes = await session.page.$$eval(
         'a[href*="/artworks/"] img, a[href*="/artworks/"] figure',
         pictures =>
@@ -70,7 +76,11 @@ describe('the desktop pages built from the P0 capture', () => {
     'show the artwork page with its pictures linking to the originals: %s',
     async (name, view) => {
       const {body, path} = pcArtworkPage(view, 991);
-      const session = await run(browser, body, {path, profile: CHROME_PC});
+      const session = await run(browser, body, {
+        path,
+        profile: CHROME_PC,
+        store: SWITCHED_OFF,
+      });
       const originals = await session.page.$$eval(
         'figure a[href*="/img-original/"] > img',
         images =>
@@ -96,6 +106,7 @@ describe('the desktop pages, with the desktop pages switched off', () => {
     const session = await run(browser, page.body, {
       path: page.path,
       profile: CHROME_PC,
+      store: SWITCHED_OFF,
       posts: postsOf(990, [0]),
     });
     const before = await session.page.evaluate(() => window.pdsuTest.mutations);
@@ -112,13 +123,12 @@ describe('the desktop pages, with the desktop pages switched off', () => {
     await session.close();
   });
 
-  it('start once they are switched on', async () => {
+  it('are not left alone as installed: the desktop pages are on until switched off', async () => {
     const page = PAGES[0];
     expect(page).toBeDefined();
     const session = await run(browser, page?.body ?? '', {
       path: page?.path ?? '/',
       profile: CHROME_PC,
-      store: {...freshAccount(), desktopPages: true},
     });
     expect(
       await session.page.evaluate(
@@ -320,6 +330,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       const session = await run(browser, layout.body, {
         path: '/bookmark_new_illust.php',
         profile: CHROME_PC,
+        store: SWITCHED_OFF,
       });
       const before = await session.page.$$eval('a[href*="/artworks/"]', links =>
         links.map(link => link.getBoundingClientRect().top),
@@ -775,6 +786,24 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     // And goes when the pointer leaves it.
     await session.page.mouse.move(5, 5);
     await session.page.waitForTimeout(400);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      0,
+    );
+    await session.close();
+  });
+
+  it('takes its tip away when pixiv takes the thumbnail away under the pointer', async () => {
+    const {session} = await feed([0]);
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(200);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      1,
+    );
+    // The list is drawn again: the pointer has not moved.
+    await session.page.evaluate(() => {
+      document.querySelector('.pdsu-line')?.closest('ul')?.remove();
+    });
+    await session.page.waitForTimeout(600);
     expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
       0,
     );

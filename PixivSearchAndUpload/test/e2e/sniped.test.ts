@@ -64,7 +64,7 @@ function danbooru(): {
 async function open(
   source: string,
   site: {readonly answer: () => StubReply},
-  options: {clock?: boolean; desktop?: boolean; desktopPages?: boolean} = {},
+  options: {clock?: boolean; desktop?: boolean; desktopOff?: boolean} = {},
 ): Promise<Session> {
   return run(browser, uploadPage(source), {
     origin: DANBOORU,
@@ -72,8 +72,8 @@ async function open(
     responder: site.answer,
     clock: options.clock ?? false,
     ...(options.desktop === true ? {profile: FIREFOX_DESKTOP} : {}),
-    ...(options.desktopPages === true
-      ? {store: {...freshAccount(), desktopPages: true}}
+    ...(options.desktopOff === true
+      ? {store: {...freshAccount(), desktopPages: false}}
       : {}),
   });
 }
@@ -252,12 +252,9 @@ describe("on Danbooru's upload page, otherwise", () => {
     await session.close();
   });
 
-  it('tells on a desktop too once the desktop pages are switched on', async () => {
+  it('tells on a desktop too', async () => {
     const site = danbooru();
-    const session = await open(FROM_PIXIV, site, {
-      desktop: true,
-      desktopPages: true,
-    });
+    const session = await open(FROM_PIXIV, site, {desktop: true});
     site.post = 9009;
     await session.page.waitForTimeout(2500);
     expect((await toast(session.page))?.text).toBe(
@@ -268,9 +265,12 @@ describe("on Danbooru's upload page, otherwise", () => {
     await session.close();
   });
 
-  it('does nothing on a desktop', async () => {
+  it('does nothing on a desktop with the desktop pages switched off', async () => {
     const site = danbooru();
-    const session = await open(FROM_PIXIV, site, {desktop: true});
+    const session = await open(FROM_PIXIV, site, {
+      desktop: true,
+      desktopOff: true,
+    });
     site.post = 9008;
     await session.page.waitForTimeout(2500);
     expect(session.requests).toEqual([]);

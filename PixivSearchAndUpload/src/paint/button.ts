@@ -259,6 +259,9 @@ export class Buttons {
     );
     if (desktop !== null) {
       button.tabIndex = 0;
+      // The page cannot tell whether the menu went on to open the link:
+      // the menu alone watches, and a watch nothing comes of ends by
+      // itself (see the rechecks).
       button.addEventListener('contextmenu', () => {
         const target = this.targets.get(button);
         if (target !== undefined) {
