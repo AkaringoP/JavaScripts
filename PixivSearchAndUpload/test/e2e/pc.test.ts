@@ -279,7 +279,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     });
     // Rank 1 has two pages; one is posted.
     expect((await lines(session))[0]).toMatchObject({
-      text: 'post #800 · some pages',
+      text: 'post #800 · 1/2',
       state: 'partial',
       label: '1 of 2 pages on Danbooru: 1',
     });
@@ -372,6 +372,22 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       await session.close();
     },
   );
+
+  it('write "(no sources)" in plain red', async () => {
+    const layout = PC_LAYOUTS[0];
+    const session = await run(browser, layout?.body ?? '', {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+    });
+    const colours = await session.page.$$eval(
+      '.pdsu-line[data-state="missing"]',
+      found => found.map(line => getComputedStyle(line).color),
+    );
+    expect(colours.length).toBeGreaterThan(0);
+    expect(new Set(colours)).toEqual(new Set(['rgb(255, 0, 0)']));
+    await session.close();
+  });
 
   it('say they are searching while the lookup runs', async () => {
     const layout = PC_LAYOUTS[0];
@@ -1154,8 +1170,8 @@ describe('the legend and the messages on a desktop, with the desktop pages switc
     });
     expect(legend.samples).toEqual([
       ['found', 'post #123'],
-      ['partial', 'post #123 · some pages'],
-      ['revised', 'post #123 · older version'],
+      ['partial', 'post #123 · 1/3'],
+      ['revised', 'post #123 · older'],
       ['missing', '(no sources)'],
       ['failed', '(error)'],
       ['checking', 'Searching...'],

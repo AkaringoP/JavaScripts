@@ -29,15 +29,16 @@ describe('lineOf', () => {
   });
 
   it('says when only some pages are posted', () => {
+    const partly = {...judgement('partial', 7), pages: {posted: 2, of: 32}};
+    expect(lineOf(partly, 1)).toBe('post #7 · 2/32');
+    expect(lineOf(partly, 2)).toBe('(2 sources) · 2/32');
+    // A page whose posts name no page: it is not known which are posted.
     expect(lineOf(judgement('partial', 7), 1)).toBe('post #7 · some pages');
-    expect(lineOf(judgement('partial', 7), 2)).toBe('(2 sources) · some pages');
   });
 
   it('says when Danbooru has an older version only', () => {
-    expect(lineOf(judgement('revised', 9), 1)).toBe('post #9 · older version');
-    expect(lineOf(judgement('revised', 9), 2)).toBe(
-      '(2 sources) · older version',
-    );
+    expect(lineOf(judgement('revised', 9), 1)).toBe('post #9 · older');
+    expect(lineOf(judgement('revised', 9), 2)).toBe('(2 sources) · older');
   });
 
   it.each([

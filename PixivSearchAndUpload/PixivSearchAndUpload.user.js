@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.0.3
+// @version      2.0.4
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -190,7 +190,13 @@
 		const covered = pages.size + unnamed;
 		if (covered >= pageCount) return verdictOf("found", `On Danbooru: ${String(covered)} posts for ${String(pageCount)} pages${note}`, current);
 		const listed = unnamed === 0 && pageCount <= MAX_LISTED_PAGES ? `: ${[...pages].sort((a, b) => a - b).map((p) => String(p + 1)).join(", ")}` : "";
-		return verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current);
+		return {
+			...verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current),
+			pages: {
+				posted: covered,
+				of: pageCount
+			}
+		};
 	}
 	function judge(entry, subject) {
 		if (entry === void 0) return CHECKING;
@@ -893,6 +899,7 @@
 	var LEGEND_CLASS = "pdsu-legend";
 	var SAMPLE_CLASS = "pdsu-sample";
 	var BAND = `rgba(0, 0, 0, ${String(BAND_OPACITY)})`;
+	var LINE_MISSING = "#ff0000";
 	var EDGE = "rgba(255, 255, 255, 0.35)";
 	var STYLE = `
   .${BAR_CLASS} {
@@ -989,7 +996,7 @@
     color: ${PALETTE.revised};
   }
   .${LINE_CLASS}[data-state="missing"] {
-    color: ${PALETTE.missing};
+    color: ${LINE_MISSING};
   }
   .${LINE_CLASS}[data-state="failed"] {
     color: ${PALETTE.failed};
@@ -1430,7 +1437,7 @@
 	};
 	var QUALIFIER = {
 		partial: "some pages",
-		revised: "older version"
+		revised: "older"
 	};
 	function lineOf(judgement, postCount) {
 		switch (judgement.verdict) {
@@ -1441,7 +1448,8 @@
 			case "partial":
 			case "revised": {
 				const posts = postCount === 1 && judgement.postId !== null ? `post #${String(judgement.postId)}` : `(${String(postCount)} source${postCount === 1 ? "" : "s"})`;
-				const qualifier = QUALIFIER[judgement.verdict];
+				const { pages } = judgement;
+				const qualifier = judgement.verdict === "partial" && pages !== void 0 ? `${String(pages.posted)}/${String(pages.of)}` : QUALIFIER[judgement.verdict];
 				return qualifier === void 0 ? posts : `${posts} · ${qualifier}`;
 			}
 		}
@@ -2057,7 +2065,11 @@
 			verdict,
 			label: words,
 			postId: 123,
-			rechecking: false
+			rechecking: false,
+			...verdict === "partial" ? { pages: {
+				posted: 1,
+				of: 3
+			} } : {}
 		};
 		const sample = document.createElement("span");
 		sample.className = `${LINE_CLASS} ${SAMPLE_CLASS}`;
@@ -2960,12 +2972,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.0.3 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.0.4 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.0.3";
-		console.info(`[PDSU] v2.0.3 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.4";
+		console.info(`[PDSU] v2.0.4 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

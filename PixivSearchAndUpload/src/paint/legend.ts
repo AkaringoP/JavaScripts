@@ -47,6 +47,7 @@ function lineRow([verdict, words]: readonly [Verdict, string]): HTMLElement {
     label: words,
     postId: 123,
     rechecking: false,
+    ...(verdict === 'partial' ? {pages: {posted: 1, of: 3}} : {}),
   };
   const sample = document.createElement('span');
   sample.className = `${LINE_CLASS} ${SAMPLE_CLASS}`;

@@ -5,17 +5,22 @@ import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
 import {LINE_CLASS} from './style';
 
-/** What the line adds to the posts for a state that is not plainly found. */
+/**
+ * What the line adds to the posts for a state that is not plainly found,
+ * kept short: a line is as wide as its thumbnail. A work partly posted
+ * says how many of its pages are posted instead, when that is known.
+ */
 const QUALIFIER: Readonly<Partial<Record<Verdict, string>>> = {
   partial: 'some pages',
-  revised: 'older version',
+  revised: 'older',
 };
 
 /**
  * The words of a thumbnail's line on a desktop, in the manner of Pixiv
  * Image Searches and Stuff, which the desktop user is used to: the post,
- * or the number of posts, or "(no sources)". Partly posted works and older
- * versions say so after the posts; the line's colour tells the state too,
+ * or the number of posts, or "(no sources)". A work partly posted says
+ * after the posts how many of its pages are ("· 2/5"), an older version
+ * says so ("· older"); the line's colour tells the state too,
  * and its tooltip the whole of it.
  * @param judgement What is known of the work.
  * @param postCount The posts found for it.
@@ -35,7 +40,11 @@ export function lineOf(judgement: Judgement, postCount: number): string {
         postCount === 1 && judgement.postId !== null
           ? `post #${String(judgement.postId)}`
           : `(${String(postCount)} source${postCount === 1 ? '' : 's'})`;
-      const qualifier = QUALIFIER[judgement.verdict];
+      const {pages} = judgement;
+      const qualifier =
+        judgement.verdict === 'partial' && pages !== undefined
+          ? `${String(pages.posted)}/${String(pages.of)}`
+          : QUALIFIER[judgement.verdict];
       return qualifier === undefined ? posts : `${posts} · ${qualifier}`;
     }
   }
