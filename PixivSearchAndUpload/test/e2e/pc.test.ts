@@ -527,15 +527,14 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
-  it('words the whole work under the one picture shown, and uploads the whole work, before its pages are shown', async () => {
+  it('leaves the one picture shown without a line, and uploads the whole work, before its pages are shown', async () => {
     const session = await artwork('multi', 1002, [0, 3]);
+    // pixiv lays its "show all" button over what lies above the row of
+    // reactions, a line there included; the summary says it page by page.
     expect(await shownPictures(session.page)).toEqual([
-      {
-        text: '(2 sources) · some pages',
-        state: 'partial',
-        upload: wholeWork(1002),
-      },
+      {text: '', state: null, upload: wholeWork(1002)},
     ]);
+    expect(await session.page.locator('main .pdsu-line').count()).toBe(0);
     expect(await summary(session.page)).toEqual([
       'found',
       'missing',

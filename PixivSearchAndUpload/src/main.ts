@@ -359,8 +359,13 @@ function main(): void {
       return;
     }
     // The main picture has no bar: the summary shows its state. Nor has a
-    // page of the vertical viewer: its button's ring does.
-    if (
+    // page of the vertical viewer: its button's ring does. On a desktop the
+    // one picture shown of a work of several pages has no line either:
+    // pixiv lays its "show all" button over what lies above the row of
+    // reactions, and the summary says the same page by page.
+    if (desktop && tile.kind === 'main' && tile.pageCount > 1) {
+      lines.hide(tile);
+    } else if (
       desktop &&
       (tile.kind === 'thumbnail' ||
         tile.kind === 'main' ||
