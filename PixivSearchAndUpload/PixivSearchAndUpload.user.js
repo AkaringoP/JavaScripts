@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.5.0
+// @version      1.6.0
 // @author       AkaringoP
 // @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
 // @license      MIT
@@ -2030,6 +2030,7 @@
 		15e3,
 		4e4
 	];
+	var SAME_RETURN_MS = 500;
 	function isWatched(value) {
 		return typeof value === "object" && value !== null && "t0" in value && "n0" in value && Number.isFinite(value.t0) && Number.isFinite(value.n0);
 	}
@@ -2051,6 +2052,8 @@
 		store;
 		checks = new Map();
 		timer = null;
+		lastReturnAt = Number.NEGATIVE_INFINITY;
+		lastPassAt = Number.NEGATIVE_INFINITY;
 		constructor(host, store) {
 			this.host = host;
 			this.store = store;
@@ -2066,8 +2069,18 @@
 			this.checks.set(artworkId, 0);
 		}
 		returned() {
+			const now = Date.now();
+			if (now - this.lastReturnAt < SAME_RETURN_MS) return;
+			this.lastReturnAt = now;
+			if (readWatched(this.store.read(), now).size > 0) this.lastPassAt = now;
 			if (this.timer !== null) clearTimeout(this.timer);
 			this.step(0);
+		}
+		glanced() {
+			const now = Date.now();
+			if (!this.host.isVisible() || now - this.lastPassAt < 15e3 || readWatched(this.store.read(), now).size === 0) return;
+			this.lastPassAt = now;
+			this.pass();
 		}
 		step(index) {
 			this.timer = null;
@@ -2770,6 +2783,24 @@
 			setParent: true
 		});
 	}
+	function watchDesktopReturns(host) {
+		let resumedAt = Number.NEGATIVE_INFINITY;
+		window.addEventListener("focus", () => {
+			if (!host.isShown()) return;
+			const now = Date.now();
+			if (now - resumedAt >= 15e3) {
+				resumedAt = now;
+				host.resume();
+			}
+			host.glanced();
+		});
+		document.documentElement.addEventListener("pointerenter", (event) => {
+			if (event.pointerType === "mouse") host.glanced();
+		});
+		window.addEventListener("pageshow", (event) => {
+			if (event.persisted) host.returned();
+		});
+	}
 	function watchUpload() {
 		const page = readUploadPage(document);
 		if (page === null || !isPixivSource(page.source)) return;
@@ -2811,12 +2842,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v1.5.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v1.6.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.5.0";
-		console.info(`[PDSU] v1.5.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "1.6.0";
+		console.info(`[PDSU] v1.6.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2980,7 +3011,22 @@
 				painted.forEach(paint);
 			}
 		});
-		if (desktop) registerDesktopSwitch(true, menuHost);
+		if (desktop) {
+			registerDesktopSwitch(true, menuHost);
+			watchDesktopReturns({
+				isShown,
+				resume: () => {
+					lookup.resume();
+				},
+				returned: () => {
+					lookup.resume();
+					rechecker.returned();
+				},
+				glanced: () => {
+					rechecker.glanced();
+				}
+			});
+		}
 		const tips = new Tips(prepare);
 		const segmentOf = (target) => target instanceof Element ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`) : null;
 		document.addEventListener("click", (event) => {

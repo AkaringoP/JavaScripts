@@ -5,6 +5,7 @@ import type {Entry} from '../../src/lookup/lookup';
 import {
   RECHECK_DELAYS_MS,
   RESULT_MAX_AGE_MS,
+  RETURN_GAP_MS,
   Rechecker,
   WATCH_MAX_AGE_MS,
   WATCH_MAX_CHECKS,
@@ -302,5 +303,71 @@ describe('isStale', () => {
       isStale({...old, state: 'failed'}, judged('failed'), 1_000_000),
     ).toBe(false);
     expect(isStale(undefined, judged('checking'), 1_000_000)).toBe(false);
+  });
+});
+
+describe('Rechecker: a glance back while the tab stays shown (a desktop)', () => {
+  it('looks the uploads up again once, without a ladder', async () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    r.rechecker.glanced();
+    expect(r.refreshed).toEqual(['111']);
+    expect(vi.getTimerCount()).toBe(0);
+    await wait(60_000);
+    expect(r.refreshed).toEqual(['111']);
+  });
+
+  it(`does nothing within ${String(RETURN_GAP_MS)} ms of a return's pass, or of another glance's`, async () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    r.rechecker.returned();
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(1);
+    await wait(RETURN_GAP_MS - 1);
+    // The ladder's step at 5 s went out meanwhile, and does not count.
+    expect(r.refreshed).toHaveLength(2);
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(2);
+    await wait(1);
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(3);
+    r.rechecker.glanced();
+    expect(r.refreshed).toHaveLength(3);
+  });
+
+  it('does not count a return while nothing is watched (the page coming up is one)', () => {
+    const r = rig();
+    r.rechecker.returned();
+    r.rechecker.watch('111');
+    r.rechecker.glanced();
+    expect(r.refreshed).toEqual(['111']);
+  });
+
+  it('does not count a glance while nothing is watched', () => {
+    const r = rig();
+    r.rechecker.glanced();
+    r.rechecker.watch('111');
+    r.rechecker.glanced();
+    expect(r.refreshed).toEqual(['111']);
+  });
+
+  it('sends nothing from a hidden tab, or with nothing watched', () => {
+    const r = rig();
+    r.rechecker.glanced();
+    expect(r.refreshed).toEqual([]);
+    r.rechecker.watch('111');
+    r.page.visible = false;
+    r.rechecker.glanced();
+    expect(r.refreshed).toEqual([]);
+  });
+});
+
+describe('Rechecker: one return told twice', () => {
+  it('starts one ladder when a return is told twice at once (pageshow and visibilitychange)', () => {
+    const r = rig();
+    r.rechecker.watch('111');
+    r.rechecker.returned();
+    r.rechecker.returned();
+    expect(r.refreshed).toEqual(['111']);
   });
 });

@@ -3,7 +3,13 @@ import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
 import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
-import {dateOf, excerpt, renderNode, withArtworkId} from './fixtures';
+import {
+  dateOf,
+  excerpt,
+  renderNode,
+  thumbnails,
+  withArtworkId,
+} from './fixtures';
 import {CHROME_PC, launch} from './harness';
 import type {Session, StubReply} from './harness';
 import {
@@ -13,6 +19,7 @@ import {
   pcArtworkPage,
   postsOf,
   run,
+  touchList,
 } from './pages';
 
 let browser: Browser;
@@ -757,6 +764,114 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
       element => getComputedStyle(element).outlineStyle,
     );
     expect(ring).not.toBe('none');
+    await session.close();
+  });
+});
+
+describe('a return to a desktop window that stayed shown, with the desktop pages switched on', () => {
+  /** A feed whose first work gets posted after its upload is opened. */
+  async function uploaded(
+    profile: typeof CHROME_PC,
+  ): Promise<{session: Session; post: () => void}> {
+    const layout = PC_LAYOUTS[0];
+    const id = layout?.ids[0] ?? '';
+    const date = dateOf(excerpt('pc-list', 'following: one page, no badge'));
+    const site: {posts: StubPost[]} = {posts: []};
+    const session = await run(browser, layout?.body ?? '', {
+      path: '/bookmark_new_illust.php',
+      profile,
+      store: SWITCHED_ON,
+      responder: request => ({
+        kind: 'reply',
+        ...answerDanbooru(request.url, site),
+      }),
+    });
+    await session.page.locator('.pdsu-upload').first().click();
+    return {
+      session,
+      post: () => {
+        site.posts.push(...postsShown(id, [0], 5000, date ?? ''));
+      },
+    };
+  }
+
+  /** The lookups sent so far. */
+  function lookups(session: Session): number {
+    return session.requests.filter(request =>
+      request.url.includes('/posts.json'),
+    ).length;
+  }
+
+  it('looks the upload up again when the window gets the focus back', async () => {
+    const {session, post} = await uploaded(CHROME_PC);
+    const before = lookups(session);
+    post();
+    await session.page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('focus'));
+    });
+    await session.page.waitForTimeout(800);
+    expect(lookups(session)).toBe(before + 1);
+    expect(await session.page.locator('.pdsu-line').first().textContent()).toBe(
+      'post #5000',
+    );
+    await session.close();
+  });
+
+  it('looks the upload up again when the mouse comes back over the page', async () => {
+    const {session, post} = await uploaded(CHROME_PC);
+    const before = lookups(session);
+    post();
+    await session.page.evaluate(() => {
+      document.documentElement.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'mouse'}),
+      );
+    });
+    await session.page.waitForTimeout(800);
+    expect(lookups(session)).toBe(before + 1);
+    await session.close();
+  });
+
+  it('asks once for a focus and the mouse coming back together', async () => {
+    const {session, post} = await uploaded(CHROME_PC);
+    const before = lookups(session);
+    post();
+    await session.page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('focus'));
+      document.documentElement.dispatchEvent(
+        new PointerEvent('pointerenter', {pointerType: 'mouse'}),
+      );
+      window.dispatchEvent(new FocusEvent('focus'));
+    });
+    await session.page.waitForTimeout(800);
+    expect(lookups(session)).toBe(before + 1);
+    await session.close();
+  });
+});
+
+describe('a return to a phone tab that stayed shown', () => {
+  it('is not one: a focus asks nothing', async () => {
+    const layout = PC_LAYOUTS[0];
+    const site: {posts: StubPost[]} = {posts: []};
+    const session = await run(
+      browser,
+      touchList(
+        thumbnails(excerpt('touch-list', 'one page, no badge'), 7100, 1).html,
+      ),
+      {
+        responder: request => ({
+          kind: 'reply',
+          ...answerDanbooru(request.url, site),
+        }),
+      },
+    );
+    expect(layout).toBeDefined();
+    await session.page.locator('.pdsu-upload').first().tap();
+    const before = session.requests.length;
+    await session.page.evaluate(() => {
+      window.dispatchEvent(new FocusEvent('focus'));
+    });
+    await session.page.waitForTimeout(800);
+    expect(session.requests.length).toBe(before);
     await session.close();
   });
 });

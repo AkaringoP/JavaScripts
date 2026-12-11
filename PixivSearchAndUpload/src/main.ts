@@ -24,7 +24,7 @@ import {parseArtworkPage, parsePixivImage} from './pixiv-url';
 import {registerDesktopSwitch, registerMenu} from './menu';
 import {showLegend} from './paint/legend';
 import {Tips} from './paint/tip';
-import {Rechecker, isStale} from './recheck';
+import {RETURN_GAP_MS, Rechecker, isStale} from './recheck';
 import {readSettings} from './settings';
 import {Scanner} from './scan/scanner';
 import type {Tile} from './scan/tile';
@@ -62,6 +62,46 @@ function subjectOf(tile: Tile): Subject {
 /** Opens a page in a new tab, in front unless asked for behind. */
 function open(url: string, inFront = true): void {
   GM_openInTab(url, {active: inFront, setParent: true});
+}
+
+/**
+ * A desktop's returns that leave the tab shown, which a phone does not
+ * have: the window gets the focus back (a click into it, Alt+Tab), or the
+ * mouse comes back over the page (an upload posted in a window on another
+ * screen). Each looks the uploads up again once (Rechecker.glanced). The
+ * focus also tries failed lookups again and lifts a pause, as a return to
+ * the tab does (a browser check may have been passed in the other
+ * window), but at most once per RETURN_GAP_MS: focus changes are frequent.
+ * A page brought back from the browser's cache is a return to the tab.
+ */
+function watchDesktopReturns(host: {
+  readonly isShown: () => boolean;
+  readonly resume: () => void;
+  readonly returned: () => void;
+  readonly glanced: () => void;
+}): void {
+  let resumedAt = Number.NEGATIVE_INFINITY;
+  window.addEventListener('focus', () => {
+    if (!host.isShown()) {
+      return;
+    }
+    const now = Date.now();
+    if (now - resumedAt >= RETURN_GAP_MS) {
+      resumedAt = now;
+      host.resume();
+    }
+    host.glanced();
+  });
+  document.documentElement.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') {
+      host.glanced();
+    }
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      host.returned();
+    }
+  });
 }
 
 /**
@@ -444,6 +484,19 @@ function main(): void {
   });
   if (desktop) {
     registerDesktopSwitch(true, menuHost);
+    watchDesktopReturns({
+      isShown,
+      resume: () => {
+        lookup.resume();
+      },
+      returned: () => {
+        lookup.resume();
+        rechecker.returned();
+      },
+      glanced: () => {
+        rechecker.glanced();
+      },
+    });
   }
   const tips = new Tips(prepare);
   const segmentOf = (target: EventTarget | null): Element | null =>

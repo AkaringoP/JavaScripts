@@ -2,7 +2,7 @@
 
 A userscript for the mobile pages of [pixiv](https://www.pixiv.net) that tells you, for every artwork, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload with one tap, and tells you on Danbooru's upload page when someone else posts the picture first. It is built for a phone held in one hand (Firefox for Android + Tampermonkey) and is the pixiv counterpart of [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload). On a desktop browser it does nothing at all.
 
-[**Click here to install (v1.5.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v1.6.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 Everything below is checked in a browser harness built from pixiv's real markup, and was tried on a phone (Firefox for Android) before 1.0.0. What was not seen on the phone yet is listed under [Open items](#open-items).
 
@@ -229,7 +229,8 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 `src/recheck.ts`, with `Lookup.refresh` in `src/lookup/lookup.ts`.
 
 - **Uploads.** An artwork opened for upload with any of the script's buttons is watched. The list is kept in the manager's storage (`GM_setValue`, key `watch`), so every pixiv tab looks up the uploads of all, and it outlives a tab the browser threw away.
-- **On a return.** When the tab is shown again, every watched artwork shown in the page is looked up again at once, then 5, 20 and 60 s later while the tab stays shown. An upload stops being watched once it has more posts than when it was opened, after 30 minutes, or after 12 lookups; a pass that could not look it up (not shown, or being looked up) does not count. Nothing is sent from a hidden tab.
+- **On a return.** When the tab is shown again, every watched artwork shown in the page is looked up again at once, then 5, 20 and 60 s later while the tab stays shown. An upload stops being watched once it has more posts than when it was opened, after 30 minutes, or after 12 lookups; a pass that could not look it up (not shown, or being looked up) does not count. Nothing is sent from a hidden tab. The same return told twice within half a second (a page from the browser's cache fires `pageshow` and `visibilitychange`) starts one ladder.
+- **A return on a desktop that left the tab shown** (with `PC pages` on): the window getting the focus back, or the mouse coming back over the page, looks the watched uploads up once, with no ladder, unless a return or such a glance did in the last 15 s; one while nothing is watched does not count (the page coming up is a return too). The focus also lifts a pause and tries failed lookups again, at most once per 15 s.
 - **While it is looked up.** The bar, the buttons and the round button keep the last answer and pulse (still, at 60%, with reduced motion). When the answer comes, all of them change together. A lookup again that fails turns the round button into a retry, without an address.
 - **A like.** A tap on the artwork page's like button looks that work up again. Other buttons of the row do nothing.
 - **Old answers.** A thumbnail shown again (new elements, as on a return to a list) whose work was answered missing, partly posted or revised more than 10 minutes ago is looked up again. A work found is not, nor one that failed: failures have their own retries.
@@ -360,7 +361,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 | `scan.test.ts` | Which links are thumbnails in each markup, reused and added thumbnails, what is looked up when |
 | `bars.test.ts` | The states, their shapes and words, lazy pictures, bars kept right |
 | `work.test.ts` | The artwork page: summary, pages after "See all", moving between artworks, retries after a failure |
-| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, and the upload buttons for a mouse and a keyboard |
+| `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone while `PC pages` is off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, and the rechecks on a return to a window that stayed shown |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
 | `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
@@ -481,6 +482,7 @@ Not seen yet: muted or hidden works.
 | 1.3.0 | `c0c4ed9` | Desktop artwork page and viewer (behind `PC pages`): a line under each picture (the whole work while one picture of several pages is shown, each page once they are), the summary between the picture and the row of reactions, upload buttons that take each page's original, and a button with a ring on each page of the viewer |
 | 1.4.0 | `79389ce` | Desktop lines (behind `PC pages`): a click opens the post, or a search of the work's posts, or looks a failed work up again; middle click or Ctrl opens it behind. A hover shows a tip with the state, each post's page, rating and score, and links to IQDB and SauceNAO for the picture. The lookup asks for `rating` and `score` |
 | 1.5.0 | `28c9ca1` | Desktop upload buttons: 32px for a mouse (`pointer: fine`), darker under it; a middle click or one with Ctrl or Command opens the upload behind; Tab reaches them and Enter uploads (behind `PC pages`); opening the link from the browser's menu watches the work. A phone's buttons are as they were |
+| 1.6.0 | `HASH` | Desktop returns (behind `PC pages`): the window getting the focus back, or the mouse coming back over the page, looks the uploads up again once, at most once per 15 s and not counted while nothing is watched; the focus also tries failed lookups again; a page brought back from the browser's cache is a return. The same return told twice at once starts one ladder |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

@@ -11,6 +11,13 @@ export const WATCH_MAX_CHECKS = 12;
  */
 export const RECHECK_DELAYS_MS: readonly number[] = [5_000, 15_000, 40_000];
 /**
+ * A glance back to a tab that stayed shown (see glanced) looks the uploads
+ * up again only if no return or glance did in this long.
+ */
+export const RETURN_GAP_MS = 15_000;
+/** Returns told within this long are one (pageshow and visibilitychange). */
+const SAME_RETURN_MS = 500;
+/**
  * An answer that the work is missing, partly posted or revised is asked
  * again when a thumbnail of it is shown again this long after: someone may
  * have posted it since.
@@ -97,6 +104,10 @@ export class Rechecker {
   private readonly store: WatchStore;
   private readonly checks = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the last return was told. */
+  private lastReturnAt = Number.NEGATIVE_INFINITY;
+  /** When a return or a glance last looked the uploads up. */
+  private lastPassAt = Number.NEGATIVE_INFINITY;
 
   /** Starts nothing until an upload or a return. */
   constructor(host: RecheckHost, store: WatchStore) {
@@ -113,12 +124,47 @@ export class Rechecker {
     this.checks.set(artworkId, 0);
   }
 
-  /** The user came back to the tab: starts the ladder over. */
+  /**
+   * The user came back to the tab: starts the ladder over. The same return
+   * told twice at once starts it once.
+   */
   returned(): void {
+    const now = Date.now();
+    if (now - this.lastReturnAt < SAME_RETURN_MS) {
+      return;
+    }
+    this.lastReturnAt = now;
+    // A return with nothing watched (the page coming up is one) does not
+    // count against a glance.
+    if (readWatched(this.store.read(), now).size > 0) {
+      this.lastPassAt = now;
+    }
     if (this.timer !== null) {
       clearTimeout(this.timer);
     }
     this.step(0);
+  }
+
+  /**
+   * The user came back to a tab that stayed shown, as on a desktop: the
+   * window got the focus back, or the mouse came back over the page (an
+   * upload done in another window). Looks the uploads up again once, with
+   * no ladder, unless a return or a glance did in the last RETURN_GAP_MS:
+   * focus changes are frequent. The ladder's own steps do not count.
+   */
+  glanced(): void {
+    const now = Date.now();
+    // With nothing watched it does nothing, and does not count either: a
+    // glance before an upload must not hold back the one after it.
+    if (
+      !this.host.isVisible() ||
+      now - this.lastPassAt < RETURN_GAP_MS ||
+      readWatched(this.store.read(), now).size === 0
+    ) {
+      return;
+    }
+    this.lastPassAt = now;
+    this.pass();
   }
 
   /** One step of the ladder, and the timer for the next while any is left. */
