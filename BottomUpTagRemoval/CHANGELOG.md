@@ -5,6 +5,15 @@ All notable changes to **Danbooru Bottom-Up Tag Removal** will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-12-06
+
+### Fixed
+- **Update / Submit button did nothing on a mouse click** (no popover, no request, button still enabled) while `Ctrl+Enter` worked — a v1.2.0 regression. It needed three things at once: a tag was removed, the removal needs no popover (no parent to offer, or every parent is still implied), and the cached plan was out of date — typically after adding tags through the related-tags list, which changes the tag box without an `input` event, or when clicking within 300 ms of the last keystroke. The fresh check then answered entirely from the per-page implication cache added in v1.2.0, i.e. in microtasks, and after a real click those run while the browser is still dispatching the submit event the script had just cancelled; `requestSubmit()` is a silent no-op there. `Ctrl+Enter` escaped because Danbooru's shortcut calls `.click()` from script, which delays microtasks until the dispatch is over. The re-submit now waits for the next task.
+- Replacing a tag with one of its own parents that is already on the post (`grin` → `smile` while `smile` is there, leaving `smile` twice in the box) offered to remove that parent. A tag that occurs more often in the box than it did at page load was typed in this edit and is no longer offered; the parents it still implies are dropped with it, as for any tag that stays.
+
+### Changed
+- When the implication lookup fails while the spinner is showing, the "Submit anyway" dialog appears after one round of retries (~7 s) instead of two (~14 s).
+
 ## [1.2.1] - 2026-11-15
 
 Follows the server fix for [danbooru#6812](https://github.com/danbooru/danbooru/issues/6812) (commit `6b167f9`): Danbooru now reads `-char:tag` as `-tag`, and parses any other invalid metatag as a regular tag instead of stopping there and removing every tag after it.

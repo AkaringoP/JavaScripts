@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Bottom-Up Tag Removal
 // @namespace    https://github.com/AkaringoP
-// @version      1.2.1
+// @version      1.2.2
 // @description  When you remove a tag on submit, also offer to remove its implied parent tags via a confirmation dialog.
 // @author       AkaringoP
 // @license      MIT
@@ -202,7 +202,7 @@
    * @version for auto-update detection, while this constant is only for the
    * in-popover credit display. Keep them in sync on each release.
    */
-  const SCRIPT_VERSION = '1.2.1';
+  const SCRIPT_VERSION = '1.2.2';
 
   /**
    * @const {number} Debounce window for typing-style edits before kicking
@@ -227,6 +227,15 @@
    * @type {?Set<string>}
    */
   let originalTags = null;
+
+  /**
+   * How many times each token occurred in the textarea at page load
+   * (canonical tokens, same normalization as `originalTags`). A Set cannot
+   * tell "the user typed `smile` again" from "`smile` was already there";
+   * the counts can — see `retypedTokens`.
+   * @type {?Map<string, number>}
+   */
+  let originalTokenCounts = null;
 
   /**
    * Tag input textarea bound on init. Null when not present on the current page.
@@ -546,6 +555,53 @@
       if (t.startsWith('-')) continue;
       if (rawTokens.has('-' + t)) continue;
       result.add(t);
+    }
+    return result;
+  }
+
+  /**
+   * Counts the occurrences of each canonical token in a tag string. Same
+   * normalization as `tokenize`, but duplicates are kept as counts.
+   *
+   * @param {?string|undefined} str
+   * @return {!Map<string, number>}
+   */
+  function countTokens(str) {
+    const counts = new Map();
+    for (const raw of String(str ?? '').toLowerCase().split(/\s+/)) {
+      if (!raw) {
+        continue;
+      }
+      const token = canonicalToken(raw);
+      counts.set(token, (counts.get(token) ?? 0) + 1);
+    }
+    return counts;
+  }
+
+  /**
+   * Tags the user typed during this edit: tokens that occur more often in
+   * the textarea now than they did at page load. Covers a tag that is new
+   * to the post and — the case this exists for — a tag typed again while
+   * its old copy is still in the box (replacing `grin` with `smile` on a
+   * post that already has `smile` leaves `smile` twice; v1.2.2).
+   *
+   * Typing a tag is the clearest "keep this" there is, so these are never
+   * offered for removal (`computeDialogPlan`). `-tag` directives are not
+   * tags and are skipped.
+   *
+   * @param {string} currentValue
+   * @return {!Set<string>}
+   */
+  function retypedTokens(currentValue) {
+    const result = new Set();
+    if (!originalTokenCounts) {
+      return result;
+    }
+    for (const [token, count] of countTokens(currentValue)) {
+      if (!token.startsWith('-') &&
+          count > (originalTokenCounts.get(token) ?? 0)) {
+        result.add(token);
+      }
     }
     return result;
   }
@@ -1928,6 +1984,7 @@
     }
 
     originalTags = tokenize(tagInput.value);
+    originalTokenCounts = countTokens(tagInput.value);
     prevInputLength = tagInput.value.length;
 
     tagForm.addEventListener('submit', handleSubmit, true);
@@ -1972,6 +2029,7 @@
     hideDialog();
 
     originalTags = null;
+    originalTokenCounts = null;
     tagInput = null;
     tagForm = null;
     isProcessing = false;
@@ -1988,6 +2046,13 @@
    * sets even with identical removed). Sorted joins ensure determinism
    * regardless of token insertion order.
    *
+   * The third part is the retyped set (`retypedTokens`). `currentTokens`
+   * is a Set, so "deleted `grin`" and "replaced `grin` with a second
+   * `smile`" look identical in it, yet they plan differently. It is read
+   * from the textarea here rather than passed in so that `handleSubmit`
+   * (fragile zone) keeps its call unchanged; both callers build the key
+   * synchronously from the same `tagInput.value`.
+   *
    * @param {!Array<string>} removed
    * @param {!Set<string>} currentTokens
    * @return {string}
@@ -1995,7 +2060,8 @@
   function makeCacheKey(removed, currentTokens) {
     const r = [...removed].sort().join(' ');
     const c = [...currentTokens].sort().join(' ');
-    return `${r}|${c}`;
+    const t = [...retypedTokens(tagInput?.value ?? '')].sort().join(' ');
+    return `${r}|${c}|${t}`;
   }
 
   /**
@@ -2317,8 +2383,13 @@
       currentChildToParents = buildChildToParents(prefetchResult.meta);
       renderSections(prefetchResult.filteredGroups);
       submitHandler = applyAndSubmit;
+    } else if (prefetchResult && prefetchResult.status === 'error') {
+      // The prefetch the user has been watching the spinner for just ran
+      // out of retries. Starting a fresh fetch here doubled the wait
+      // (~14 s instead of ~7 s) before the same "Submit anyway" dialog.
+      showFallbackDialog();
     } else {
-      // Errored — fall back to fresh fetch.
+      // No result (discarded mid-flight) — fall back to fresh fetch.
       runDialogFlow(removed).catch((err) => {
         if (err && err.name === 'AbortError') {
           return;
@@ -2360,7 +2431,13 @@
     // Critical for `-tag` syntax: without this, a seed being negated would
     // remain in the "stable" set and prop up its implied parents as phantom.
     const final = finalTokens(tokenize(currentValue));
-    const groups = groupBySeedRoot(meta, final);
+
+    // A parent the user typed in this very edit is not a leftover — do not
+    // offer it. It stays in `final`, so below it counts as a stable token
+    // and Policy B+ also drops the parents it still implies.
+    const retyped = retypedTokens(currentValue);
+    const groups = groupBySeedRoot(
+        meta, new Set([...final].filter((t) => !retyped.has(t))));
 
     if (groups.size === 0) {
       return {status: 'bypass', filteredGroups: null, meta};
@@ -2416,6 +2493,16 @@
   }
 
   /**
+   * Resolves in a later task (not a microtask). Used to get out of the
+   * event dispatch the caller may still be inside of.
+   *
+   * @return {!Promise<void>}
+   */
+  function nextTask() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  /**
    * Async orchestration after Submit when no usable prefetch is available:
    * computes the dialog plan, then either bypasses or renders sections.
    * Bails out via signal.aborted between steps so that user cancellation
@@ -2432,6 +2519,20 @@
     }
 
     if (plan.status === 'bypass') {
+      // With every lookup answered from `implicationCache`, the awaits
+      // above settle in microtasks — and after a real mouse click those
+      // run while the browser is still dispatching the submit event that
+      // handleSubmit just cancelled. requestSubmit() is a silent no-op
+      // there (HTML "firing submission events" guard), so the click did
+      // nothing at all: no popover, no request, button still enabled.
+      // Ctrl+Enter was unaffected only because Danbooru's shortcut calls
+      // .click() from script, which holds microtasks back until the
+      // dispatch is over (v1.2.0 regression, fixed v1.2.2). Leave the
+      // dispatch before re-submitting.
+      await nextTask();
+      if (signal.aborted) {
+        return;
+      }
       submitWithoutModification();
       return;
     }

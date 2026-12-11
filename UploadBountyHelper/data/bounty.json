@@ -82,8 +82,8 @@
       ],
       "registered_at_utc": "2024-10-27T06:06:38.288Z",
       "completed": false,
-      "post_count_at_build": 79,
-      "post_count_30d_delta": 0
+      "post_count_at_build": 82,
+      "post_count_30d_delta": 3
     },
     "37kuki770": {
       "post_ids": [
@@ -166,7 +166,8 @@
     "aizawa_sachi": {
       "post_ids": [
         462239,
-        464155
+        464155,
+        489008
       ],
       "approvers": [
         "Haruuspex"
@@ -179,9 +180,9 @@
         "sachichy"
       ],
       "registered_at_utc": "2026-08-21T00:40:40.192Z",
-      "completed": true,
-      "post_count_at_build": 430,
-      "post_count_30d_delta": 22
+      "completed": false,
+      "post_count_at_build": 439,
+      "post_count_30d_delta": 30
     }
   },
   "by_pixiv": {

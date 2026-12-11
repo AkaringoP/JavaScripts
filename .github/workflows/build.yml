@@ -99,6 +99,22 @@ jobs:
           name: groupingtags-dist
           path: deploy/
 
+      # PersonalFavoritePages moved to AkaringoP/Danbooru-Personal-Favorite-Pages
+      # (v2.4.1). The build branch is replaced as a whole (force_orphan), so
+      # every deploy puts back its 2.4.1 release, kept on main byte for byte
+      # as that repository published it: installs from here (2.0-2.4.0, and
+      # 1.x through the 1.1.1 file at the old path) update to it and then
+      # follow its update URL there.
+      - name: Checkout the PersonalFavoritePages transition release
+        uses: actions/checkout@v4
+        with:
+          path: source
+          sparse-checkout: PersonalFavoritePages/transition
+          sparse-checkout-cone-mode: false
+
+      - name: Keep the PersonalFavoritePages transition release
+        run: cp source/PersonalFavoritePages/transition/PersonalFavoritePages.user.js deploy/
+
       - name: Preserve DanbooruInsights transition build
         run: |
           # The DanbooruInsights project has moved to its own repo

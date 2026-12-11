@@ -22,7 +22,9 @@ A collection of UserScripts developed by **AkaringoP** (with Claude Code).
 | **[X (Twitter) Danbooru Search and Upload](./XSearchAndUpload)** | Runs on x.com / twitter.com. Shows a Danbooru-presence bar under tweet images and adds a one-click Danbooru upload button; on Danbooru's upload page, tells when someone else posts the image first. For desktop and mobile. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) |
 | **[Pixiv Danbooru Search and Upload](./PixivSearchAndUpload)** | Runs on pixiv, on phones and desktops. Shows on every thumbnail and artwork whether it is on Danbooru (a bar on a phone, a line of words on a desktop) and adds a one-click Danbooru upload button; on Danbooru's upload page, tells when someone else posts the picture first. On a desktop it takes the place of Pixiv Image Searches and Stuff (Mod). | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js) |
 | **[Danbooru Upload Bounty Helper](./UploadBountyHelper)** | Surfaces the Upload Bounty forum thread on the pages where it matters — Danbooru upload form, Pixiv artist pages, and X (Twitter) profiles / timelines — plus a sortable popover on the thread itself. Powered by a GitHub Actions cron that pre-builds a JSON index every 8 hours. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js) |
-| **[Danbooru Personal Favorite Pages](./PersonalFavoritePages)** | Keeps your own list of Danbooru pages — searches, wiki pages, forum topics, reports — per account, with memos, pins, a custom order, a quick panel (`Shift+L`) and export / import between devices. Stored in the browser only. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PersonalFavoritePages/PersonalFavoritePages.user.js) |
+| **[Danbooru Highlight Important Tags](./HighlightImportantTags)** | Lets users mark the few tags a post really needs — 3 marks for the uploader, 7 for everyone else — and shows them highlighted to everyone running the script. Marks are shared through a small server; verification is a DMail to yourself. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/HighlightImportantTags/HighlightImportantTags.user.js) |
+| **[Danbooru Mistyped Tag Fixer](./MistypedTagFixer)** | Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits. Also asks about a wrong pick of the autocomplete and about tag pairs you choose to watch; works on posts, uploads, quick edit and the tag script, with optional sync through your own GitHub account. | [Install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/MistypedTagFixer/MistypedTagFixer.user.js) |
+| **[Danbooru Personal Favorite Pages](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages)** *(moved)* | Keeps your own list of Danbooru pages — searches, wiki pages, forum topics, reports — per account, with memos, pins, a custom order, a quick panel (`Shift+L`), export / import and optional sync between devices. Now lives in its own dedicated repository; installs from here move there on their next update. | [Install](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages/raw/refs/heads/build/PersonalFavoritePages.user.js) |
 
 ## How to Install
 
@@ -55,8 +57,21 @@ npm run test:e2e      # the scenarios in Chromium
 
 Its bundle is also copied to `PixivSearchAndUpload/PixivSearchAndUpload.user.js` and committed with the sources, so the Install link above is that file.
 
+**HighlightImportantTags** has no build step for the userscript; its server in `HighlightImportantTags/server` is a Cloudflare Worker (Node.js 22 or later):
+
+```bash
+cd HighlightImportantTags/server
+npm ci
+npm run check        # lint, type check, tests in the Workers runtime
+```
+
+Deploying it is described in [HighlightImportantTags/README.md](./HighlightImportantTags/README.md#for-the-operator).
+
 > **Danbooru Insights** has its own repository with its own build setup.
 > See [AkaringoP/Danbooru-Insights](https://github.com/AkaringoP/Danbooru-Insights) for instructions.
 
 > **Danbooru Mobile Note Assist** has its own repository.
 > See [AkaringoP/Danbooru-Mobile-Note-Assist](https://github.com/AkaringoP/Danbooru-Mobile-Note-Assist).
+
+> **Danbooru Personal Favorite Pages** has its own repository with its own build setup.
+> See [AkaringoP/Danbooru-Personal-Favorite-Pages](https://github.com/AkaringoP/Danbooru-Personal-Favorite-Pages). What it left here for older installs is listed in [PersonalFavoritePages/README.md](./PersonalFavoritePages/README.md).

@@ -27,6 +27,7 @@ CLAUDE.ko.md
 # Claude session files (generated during AI-assisted work sessions)
 PLAN.md
 TASK.md
+TASK.ko.md
 context.md
 checklist.md
 .archive/
@@ -34,3 +35,4 @@ checklist.md
 # XSearchAndUpload test harness: outputs and script copies used for comparisons
 XSearchAndUpload/test/out/
 XSearchAndUpload/test/*.user.js
+
