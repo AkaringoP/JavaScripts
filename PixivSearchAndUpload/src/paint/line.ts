@@ -144,33 +144,44 @@ const RATINGS: Readonly<Record<string, string>> = {
 /** Posts listed in a tip at most. */
 const TIP_POSTS = 5;
 
+/** A line of a thumbnail's tip. */
+export interface TipLine {
+  /** The post it is about, as a link: "post #5" and its address. */
+  readonly post: {readonly text: string; readonly url: string} | null;
+  /** The words, after the post's link when there is one. */
+  readonly text: string;
+}
+
 /**
  * The lines of a thumbnail's tip: what the line means, then each post it
- * counts with its page, rating and score (PD6), up to TIP_POSTS.
+ * counts with its page, rating and score (PD6), up to TIP_POSTS. Each post
+ * links to its page on the Danbooru used.
  */
 export function tipLines(
+  base: string,
   judgement: Judgement,
   posts: readonly PostSummary[],
-): string[] {
-  const listed = posts
-    .slice(0, TIP_POSTS)
-    .map(post =>
-      [
-        `post #${String(post.id)}`,
-        post.page === null ? null : `page ${String(post.page + 1)}`,
-        post.rating === null ? null : (RATINGS[post.rating] ?? post.rating),
-        post.score === null ? null : `score ${String(post.score)}`,
-        post.deleted ? 'deleted' : null,
-        post.banned ? 'banned' : null,
-      ]
-        .filter(part => part !== null)
-        .join(' · '),
-    );
+): TipLine[] {
+  const listed = posts.slice(0, TIP_POSTS).map((post): TipLine => ({
+    post: {
+      text: `post #${String(post.id)}`,
+      url: new URL(`posts/${String(post.id)}`, base).href,
+    },
+    text: [
+      post.page === null ? null : `page ${String(post.page + 1)}`,
+      post.rating === null ? null : (RATINGS[post.rating] ?? post.rating),
+      post.score === null ? null : `score ${String(post.score)}`,
+      post.deleted ? 'deleted' : null,
+      post.banned ? 'banned' : null,
+    ]
+      .filter(part => part !== null)
+      .join(' · '),
+  }));
   const more = posts.length - listed.length;
   return [
-    judgement.label,
+    {post: null, text: judgement.label},
     ...listed,
-    ...(more > 0 ? [`and ${String(more)} more`] : []),
+    ...(more > 0 ? [{post: null, text: `and ${String(more)} more`}] : []),
   ];
 }
 

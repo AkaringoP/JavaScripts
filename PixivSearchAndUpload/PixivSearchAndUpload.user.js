@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.0.1
+// @version      2.0.2
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -931,12 +931,12 @@
     z-index: 5;
     display: block;
     box-sizing: border-box;
-    height: 14px;
+    height: 16px;
     margin: 0;
     padding: 0 2px;
     overflow: hidden;
     background: ${BAND};
-    font: bold 11px/14px sans-serif;
+    font: bold 13px/16px sans-serif;
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -968,6 +968,9 @@
     margin-right: 12px;
     color: #8cc8ff;
     text-decoration: underline;
+  }
+  .${HOVER_LINE_CLASS} a {
+    margin-right: 0;
   }
   .${LINE_CLASS}[data-inside] {
     position: absolute;
@@ -1345,6 +1348,14 @@
 	};
 	var GAP_PX$1 = 4;
 	var LEAVE_MS = 250;
+	function linkTo(text, url) {
+		const link = document.createElement("a");
+		link.textContent = text;
+		link.href = url;
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
+		return link;
+	}
 	var HoverTip = class {
 		prepare;
 		element = null;
@@ -1358,20 +1369,17 @@
 			this.stay();
 			this.at = at;
 			const element = this.element ?? this.create();
-			const lines = content.lines.map((text) => {
+			const lines = content.lines.map(({ post, text }) => {
 				const line = document.createElement("div");
 				line.className = HOVER_LINE_CLASS;
-				line.textContent = text;
+				if (post === null) line.textContent = text;
+				else {
+					line.append(linkTo(post.text, post.url));
+					if (text !== "") line.append(` · ${text}`);
+				}
 				return line;
 			});
-			const links = content.links === null ? [] : [["IQDB", content.links.iqdb], ["SauceNAO", content.links.saucenao]].map(([text, href]) => {
-				const link = document.createElement("a");
-				link.textContent = text ?? "";
-				link.href = href ?? "";
-				link.target = "_blank";
-				link.rel = "noopener noreferrer";
-				return link;
-			});
+			const links = content.links === null ? [] : [linkTo("IQDB", content.links.iqdb), linkTo("SauceNAO", content.links.saucenao)];
 			const searches = document.createElement("div");
 			searches.append(...links);
 			element.replaceChildren(...lines, ...links.length > 0 ? [searches] : []);
@@ -1480,20 +1488,31 @@
 		e: "Explicit"
 	};
 	var TIP_POSTS = 5;
-	function tipLines(judgement, posts) {
-		const listed = posts.slice(0, TIP_POSTS).map((post) => [
-			`post #${String(post.id)}`,
-			post.page === null ? null : `page ${String(post.page + 1)}`,
-			post.rating === null ? null : RATINGS[post.rating] ?? post.rating,
-			post.score === null ? null : `score ${String(post.score)}`,
-			post.deleted ? "deleted" : null,
-			post.banned ? "banned" : null
-		].filter((part) => part !== null).join(" · "));
+	function tipLines(base, judgement, posts) {
+		const listed = posts.slice(0, TIP_POSTS).map((post) => ({
+			post: {
+				text: `post #${String(post.id)}`,
+				url: new URL(`posts/${String(post.id)}`, base).href
+			},
+			text: [
+				post.page === null ? null : `page ${String(post.page + 1)}`,
+				post.rating === null ? null : RATINGS[post.rating] ?? post.rating,
+				post.score === null ? null : `score ${String(post.score)}`,
+				post.deleted ? "deleted" : null,
+				post.banned ? "banned" : null
+			].filter((part) => part !== null).join(" · ")
+		}));
 		const more = posts.length - listed.length;
 		return [
-			judgement.label,
+			{
+				post: null,
+				text: judgement.label
+			},
 			...listed,
-			...more > 0 ? [`and ${String(more)} more`] : []
+			...more > 0 ? [{
+				post: null,
+				text: `and ${String(more)} more`
+			}] : []
 		];
 	}
 	function keyOf(judgement, text) {
@@ -2941,12 +2960,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.0.1 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.0.2 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.0.1";
-		console.info(`[PDSU] v2.0.1 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.2";
+		console.info(`[PDSU] v2.0.2 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -3006,7 +3025,7 @@
 			},
 			hover: (tile, line) => {
 				hoverTip.show(line, {
-					lines: tipLines(judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
+					lines: tipLines(base, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
 					links: searchLinks(base, pictureOf(tile))
 				});
 			},

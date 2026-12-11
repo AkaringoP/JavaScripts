@@ -109,12 +109,12 @@ export const STYLE = `
     z-index: 5;
     display: block;
     box-sizing: border-box;
-    height: 14px;
+    height: 16px;
     margin: 0;
     padding: 0 2px;
     overflow: hidden;
     background: ${BAND};
-    font: bold 11px/14px sans-serif;
+    font: bold 13px/16px sans-serif;
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -146,6 +146,9 @@ export const STYLE = `
     margin-right: 12px;
     color: #8cc8ff;
     text-decoration: underline;
+  }
+  .${HOVER_LINE_CLASS} a {
+    margin-right: 0;
   }
   .${LINE_CLASS}[data-inside] {
     position: absolute;

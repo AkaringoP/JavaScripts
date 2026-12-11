@@ -306,6 +306,7 @@ function main(): void {
     hover: (tile, line) => {
       hoverTip.show(line, {
         lines: tipLines(
+          base,
           judge(lookup?.get(tile.artworkId), subjectOf(tile)),
           postsOf(tile),
         ),

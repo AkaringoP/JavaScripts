@@ -204,7 +204,7 @@ async function lines(session: Session): Promise<
           hit === line &&
           box.top - picture.bottom >= -1 &&
           box.top - picture.bottom <= 8 &&
-          box.height >= 12 &&
+          box.height >= 15 &&
           box.width >= picture.width - 1,
       };
     }),
@@ -347,6 +347,27 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       );
       // pixiv keeps each cell alone in a box of its size that cuts off.
       expect(shown.map(line => line.below)).toEqual(shown.map(() => true));
+      // The artist's strip scrolls sideways only. Its items lie in a box
+      // of a set height with 16px under them: a taller line would reach
+      // past it, under the strip's scroll bar or into a scroll bar of its
+      // own.
+      expect(
+        await session.page.$$eval(
+          '.pdsu-line',
+          found =>
+            found.filter(line => {
+              const nav = line.closest('nav');
+              const box =
+                nav !== null && getComputedStyle(nav).overflowY !== 'visible'
+                  ? nav.firstElementChild?.getBoundingClientRect()
+                  : undefined;
+              return (
+                box !== undefined &&
+                line.getBoundingClientRect().bottom > box.bottom + 0.5
+              );
+            }).length,
+        ),
+      ).toBe(0);
       expect(session.errors).toEqual([]);
       await session.close();
     },
@@ -395,7 +416,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       const moves = after.map(
         ([picture, top], i) => [picture, top - (before[i]?.[1] ?? 0)] as const,
       );
-      // The title under a picture moves down by the line's 14px at most.
+      // The title under a picture moves down by the line's 16px at most.
       // No picture moves here, where the boxes keep their captured
       // heights; on pixiv the rows below move down with the titles.
       expect(moves.filter(([picture]) => picture).map(([, by]) => by)).toEqual(
@@ -403,7 +424,7 @@ describe('the desktop lists, with the desktop pages switched on', () => {
       );
       const titles = moves.filter(([picture]) => !picture).map(([, by]) => by);
       expect(titles.length).toBeGreaterThan(0);
-      expect(titles.every(by => by > 0 && by <= 14)).toBe(true);
+      expect(titles.every(by => by > 0 && by <= 16)).toBe(true);
       await on.close();
     }
   });
@@ -809,6 +830,7 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
               text: link.textContent,
               href: link.getAttribute('href'),
               target: link.getAttribute('target'),
+              rel: link.getAttribute('rel'),
             })),
           };
     });
@@ -823,14 +845,22 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
       text: ['On Danbooru', 'post #3000 · page 1 · Sensitive · score 42'],
       links: [
         {
+          text: 'post #3000',
+          href: 'https://danbooru.donmai.us/posts/3000',
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+        {
           text: 'IQDB',
           href: `https://danbooru.donmai.us/iqdb_queries?url=${encodeURIComponent(searched)}`,
           target: '_blank',
+          rel: 'noopener noreferrer',
         },
         {
           text: 'SauceNAO',
           href: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`,
           target: '_blank',
+          rel: 'noopener noreferrer',
         },
       ],
     });
@@ -846,6 +876,19 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
       0,
     );
+    await session.close();
+  });
+
+  it('opens a post of the tip when its "post #" is clicked', async () => {
+    const {session} = await feed([0, 1]);
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(200);
+    const link = session.page.locator('.pdsu-hover a', {hasText: 'post #3001'});
+    const [tab] = await Promise.all([
+      session.page.context().waitForEvent('page'),
+      link.click(),
+    ]);
+    expect(tab.url()).toBe('https://danbooru.donmai.us/posts/3001');
     await session.close();
   });
 

@@ -177,31 +177,54 @@ describe('searchLinks', () => {
 });
 
 describe('tipLines', () => {
+  const base = 'https://danbooru.donmai.us/';
+
   it('says the state, then each post with its rating and score', () => {
     expect(
-      tipLines(judgement('partial', 5), [
+      tipLines(base, judgement('partial', 5), [
         post(5, 0, {rating: 's', score: 12}),
         post(6, 2, {rating: 'e', score: 0, deleted: true}),
       ]),
     ).toEqual([
-      'partial label',
-      'post #5 · page 1 · Sensitive · score 12',
-      'post #6 · page 3 · Explicit · score 0 · deleted',
+      {post: null, text: 'partial label'},
+      {
+        post: {text: 'post #5', url: 'https://danbooru.donmai.us/posts/5'},
+        text: 'page 1 · Sensitive · score 12',
+      },
+      {
+        post: {text: 'post #6', url: 'https://danbooru.donmai.us/posts/6'},
+        text: 'page 3 · Explicit · score 0 · deleted',
+      },
     ]);
+  });
+
+  it('links each post on the Danbooru used', () => {
+    const [, line] = tipLines(
+      'https://testbooru.donmai.us/',
+      judgement('found', 5),
+      [post(5, 0)],
+    );
+    expect(line?.post?.url).toBe('https://testbooru.donmai.us/posts/5');
   });
 
   it('leaves out what a post does not say', () => {
     expect(
-      tipLines(judgement('found', 5), [
+      tipLines(base, judgement('found', 5), [
         post(5, null, {rating: null, score: null}),
       ]),
-    ).toEqual(['found label', 'post #5']);
+    ).toEqual([
+      {post: null, text: 'found label'},
+      {
+        post: {text: 'post #5', url: 'https://danbooru.donmai.us/posts/5'},
+        text: '',
+      },
+    ]);
   });
 
   it('lists five posts at most', () => {
     const posts = Array.from(Array(8).keys(), i => post(i + 1, i));
-    const lines = tipLines(judgement('found', 1), posts);
+    const lines = tipLines(base, judgement('found', 1), posts);
     expect(lines).toHaveLength(7);
-    expect(lines.at(-1)).toBe('and 3 more');
+    expect(lines.at(-1)).toEqual({post: null, text: 'and 3 more'});
   });
 });
