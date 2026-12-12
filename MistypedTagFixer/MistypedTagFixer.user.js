@@ -236,9 +236,10 @@
   /**
    * @const {number} Shortest typed text the lookup searches for: three
    * letters one key off reach only large tags (`bat`: hat, bare_shoulders
-   * first; on the site 2026-12-10).
+   * first; on the site 2026-12-10). Four, not five: in the trial's first
+   * 31 saves, 140 of 186 picks were typed shorter than five letters.
    */
-  const LOOKUP_TYPED_MIN = 5;
+  const LOOKUP_TYPED_MIN = 4;
 
   /** @const {number} The first letters of the text the search varies. */
   const LOOKUP_REGEX_CHARS = 12;
@@ -4545,8 +4546,9 @@
   /**
    * The picks of a save the lookup checks, the smallest tag first, and
    * why the others are not checked (`kept`, counted by the caller: a
-   * kept pick's or an ignored tag): `short` (text under
-   * LOOKUP_TYPED_MIN, a pattern or an abbreviation), `prefix` (a text no
+   * kept pick's or an ignored tag): `short1`, `short2`, `short3`
+   * (text of that many letters, under LOOKUP_TYPED_MIN), `pattern` (`*`
+   * or an abbreviation, `/`), `prefix` (a text no
    * tag's name starts with: `-`, `~`, a category's `artist:`), `large`
    * (the tag on
    * more than SLIP_SMALL_MAX posts, or not in the tag list), `trusted`
@@ -4575,8 +4577,10 @@
       const postCount = info ? info.postCount : null;
       const prefix = /^([a-z]+):/.exec(pick.typed);
       const reason =
-          !isHabitText(pick.typed) || pick.typed.length < LOOKUP_TYPED_MIN ?
-            'short' :
+          !isTypedText(pick.typed) || pick.typed.includes('*') ||
+              pick.typed.startsWith('/') ? 'pattern' :
+          pick.typed.length < LOOKUP_TYPED_MIN ?
+            `short${pick.typed.length}` :
           /^[-~_`%(){}[\]]/.test(pick.typed) ||
               prefix && CATEGORY_PREFIXES.has(prefix[1]) ? 'prefix' :
           postCount === null || postCount > SLIP_SMALL_MAX ? 'large' :

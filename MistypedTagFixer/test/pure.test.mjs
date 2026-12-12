@@ -2251,7 +2251,7 @@ describe('slip lookup trial', () => {
     ({typed, chosen, position, blind: false, meant: '', others: []});
 
   test('the constants are those decided', () => {
-    assert.equal(mtf.LOOKUP_TYPED_MIN, 5);
+    assert.equal(mtf.LOOKUP_TYPED_MIN, 4);
     assert.equal(mtf.SLIP_VERIFY, 3);
     assert.equal(mtf.SLIP_CONTEXT_RATIO, 10);
     assert.equal(mtf.SLIP_CONTEXT_MIN, 5);
@@ -2388,7 +2388,11 @@ describe('slip lookup trial', () => {
       pick('batsub', 'batsubyou'),
       pick('tinyt', 'tiny_tag'),
       pick('tiny', 'tiny_tag'),
+      pick('tin', 'tiny_tag'),
+      pick('ti', 'tiny_tag'),
+      pick('t', 'tiny_tag'),
       pick('tiny*', 'tiny_tag'),
+      pick('/tt', 'tiny_tag'),
       pick('large', 'large_tag'),
       pick('notin', 'unknown_tag'),
       pick('truste', 'trusted_tag'),
@@ -2402,9 +2406,10 @@ describe('slip lookup trial', () => {
     new Set(['watched_tag']));
     // The smallest tag first; the same pick once, looked up or not.
     assert.deepEqual(picks.map(({typed}) => typed),
-        ['tinyt', 're:tiny', 'batsub']);
-    assert.deepEqual(skipped, {short: 2, prefix: 2, large: 2, trusted: 1,
-      usual: 1, watched: 1});
+        ['tinyt', 'tiny', 're:tiny', 'batsub']);
+    // Short texts by their length; a pattern and an abbreviation apart.
+    assert.deepEqual(skipped, {short1: 1, short2: 1, short3: 1, pattern: 2,
+      prefix: 2, large: 2, trusted: 1, usual: 1, watched: 1});
     // Without a record, no habit to go by.
     assert.deepEqual(
         mtf.lookupPicks([pick('truste', 'trusted_tag')],

@@ -4737,11 +4737,11 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   test('a short text or a trusted pick is not looked up', async () => {
     const {page, asked, nearby, close} = await openPost(withManager(habitsOf({
       'batsub batsubyou': [3, today(), 1],
-    })), [placed('bats', 'batsubyou'), placed('batsub', 'batsubyou')],
+    })), [placed('bat', 'batsubyou'), placed('batsub', 'batsubyou')],
     TRIAL_TAGS, ['batsubyou']);
     const log = await slipLog(page, 0);
     assert.deepEqual(log, {v: 1, checked: 0, saves: {edit: 1},
-      skipped: {short: 1, trusted: 1}, entries: []});
+      skipped: {short3: 1, trusted: 1}, entries: []});
     await page.waitForTimeout(300);
     assert.equal((await slipLog(page, 0)).entries.length, 0);
     assert.deepEqual([...asked, ...nearby], []);

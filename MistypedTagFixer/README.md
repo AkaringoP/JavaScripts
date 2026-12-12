@@ -196,8 +196,9 @@ which tags a pick may have been a slip for, when your typing habits have
 nothing to say: the tags whose names start with your text one key off,
 and how often each goes with the post's copyright (or character) tag. **No
 card comes from it**: what a card would have asked is noted, for deciding
-the rules before the cards come. Only a text of 5 letters or more that put
-in a tag on 1,000 posts or fewer is looked up; at most 5 searches and 10
+the rules before the cards come. Only a text of 4 letters or more that put
+in a tag on 1,000 posts or fewer is looked up (the log counts the shorter
+ones by their length); at most 5 searches and 10
 counts a save, one pick after another. The counts have the post you just
 saved in them, so the picked tag's is taken one lower (not when the same
 pair was counted in the last 5 minutes: Danbooru may then answer from
