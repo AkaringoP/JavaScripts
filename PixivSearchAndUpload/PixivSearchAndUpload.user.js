@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      2.0.5
 // @author       AkaringoP
-// @description  Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).
+// @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/PixivSearchAndUpload/PixivSearchAndUpload.user.js
@@ -105,6 +105,9 @@
 	function isMobileBrowser(info) {
 		return info.uaDataMobile ?? info.userAgent.includes("Mobi");
 	}
+	function runsHere(info, desktopPages) {
+		return isMobileBrowser(info) || desktopPages;
+	}
 	function readBrowserInfo(nav) {
 		const data = Reflect.get(nav, "userAgentData");
 		const mobile = typeof data === "object" && data !== null && "mobile" in data ? data.mobile : void 0;
@@ -187,7 +190,13 @@
 		const covered = pages.size + unnamed;
 		if (covered >= pageCount) return verdictOf("found", `On Danbooru: ${String(covered)} posts for ${String(pageCount)} pages${note}`, current);
 		const listed = unnamed === 0 && pageCount <= MAX_LISTED_PAGES ? `: ${[...pages].sort((a, b) => a - b).map((p) => String(p + 1)).join(", ")}` : "";
-		return verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current);
+		return {
+			...verdictOf("partial", `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`, current),
+			pages: {
+				posted: covered,
+				of: pageCount
+			}
+		};
 	}
 	function judge(entry, subject) {
 		if (entry === void 0) return CHECKING;
@@ -373,6 +382,8 @@
 		const source = field(item, "source");
 		if (typeof pixivId !== "number" || typeof source !== "string") return null;
 		const meta = field(item, "tag_string_meta");
+		const rating = field(item, "rating");
+		const score = field(item, "score");
 		const image = parsePixivImage(source);
 		return {
 			artworkId: String(pixivId),
@@ -383,7 +394,9 @@
 				ugoira: image?.ugoira ?? false,
 				deleted: field(item, "is_deleted") === true,
 				banned: field(item, "is_banned") === true,
-				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision")
+				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision"),
+				rating: typeof rating === "string" ? rating : null,
+				score: typeof score === "number" ? score : null
 			}
 		};
 	}
@@ -449,7 +462,7 @@
 			retryNow: false
 		};
 	}
-	var LOOKUP_FIELDS = "id,pixiv_id,source,is_deleted,is_banned,tag_string_meta";
+	var LOOKUP_FIELDS = "id,pixiv_id,source,is_deleted,is_banned,tag_string_meta,rating,score";
 	var RETRY_DELAY_MS = 1500;
 	var PAUSE_MS = 6e4;
 	var ERROR_BACKOFF_MS = [
@@ -751,13 +764,21 @@
 		return Math.abs(a.left - b.left) <= 1 && Math.abs(a.top - b.top) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1;
 	}
 	var OWN_ATTRIBUTE = "data-pdsu-own";
-	function readPageInfo(cell) {
+	function textsIn(element) {
 		const texts = [];
-		const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+		const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
 		for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
 			const text = node.textContent?.trim() ?? "";
 			if (text !== "") texts.push(text);
 		}
+		return texts;
+	}
+	function isBadge(text) {
+		return /^\/?\s*\d+(\s*\/\s*\d+)?$/.test(text);
+	}
+	function readPageInfo(cell, besides = false) {
+		const inside = textsIn(cell);
+		const texts = inside.some(isBadge) || !besides ? inside : Array.from(cell.parentElement?.children ?? []).filter((sibling) => sibling !== cell && sibling instanceof HTMLElement && sibling.querySelector("a") === null).flatMap((sibling) => sibling instanceof HTMLElement ? textsIn(sibling) : []);
 		for (const [i, text] of texts.entries()) {
 			const joined = /^\d+$/.test(text) ? `${text}${texts[i + 1] ?? ""}` : text;
 			const counter = /^(\d+)\s*\/\s*(\d+)$/.exec(joined);
@@ -850,7 +871,7 @@
 			cell,
 			picture: null,
 			date: own?.named.date ?? null,
-			...readPageInfo(cell),
+			...readPageInfo(cell, cell === link),
 			signature
 		};
 	}
@@ -858,13 +879,16 @@
 		found: "#3dd56d",
 		partial: "#3dd56d",
 		revised: "#ffb347",
-		missing: "#ff6b6b",
+		missing: "#ff0000",
 		failed: "#8c9bff",
 		checking: "#b3b3b3"
 	};
-	var BAND_OPACITY = .75;
+	var BAND_OPACITY = .8;
 	var BAR_CLASS = "pdsu-bar";
 	var STRIP_CLASS = "pdsu-strip";
+	var LINE_CLASS = "pdsu-line";
+	var HOVER_CLASS = "pdsu-hover";
+	var HOVER_LINE_CLASS = "pdsu-hover-line";
 	var SUMMARY_CLASS = "pdsu-summary";
 	var SEGMENT_CLASS = "pdsu-bar-seg";
 	var UPLOAD_CLASS = "pdsu-upload";
@@ -908,6 +932,77 @@
   .${BAR_CLASS}.${SUMMARY_CLASS} {
     margin: 0 12px 8px;
   }
+  .${LINE_CLASS} {
+    position: relative;
+    z-index: 5;
+    display: block;
+    box-sizing: border-box;
+    height: 16px;
+    margin: 0;
+    padding: 0 2px;
+    overflow: hidden;
+    background: ${BAND};
+    font: bold 13px/16px sans-serif;
+    text-align: center;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .${LINE_CLASS}[data-acts] {
+    cursor: pointer;
+  }
+  .${LINE_CLASS}[data-acts]:hover {
+    text-decoration: underline;
+  }
+  .${HOVER_CLASS} {
+    position: fixed;
+    z-index: 2147483000;
+    display: none;
+    box-sizing: border-box;
+    max-width: 360px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgba(0, 0, 0, 0.9);
+    box-shadow: 0 0 0 1px ${EDGE};
+    color: #fff;
+    font: 12px/1.5 sans-serif;
+    text-align: left;
+  }
+  .${HOVER_CLASS}[data-shown] {
+    display: block;
+  }
+  .${HOVER_CLASS} a {
+    margin-right: 12px;
+    color: #8cc8ff;
+    text-decoration: underline;
+  }
+  .${HOVER_LINE_CLASS} a {
+    margin-right: 0;
+  }
+  .${LINE_CLASS}[data-inside] {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+  }
+  .${LINE_CLASS}[data-rechecking] {
+    opacity: 0.7;
+  }
+  .${LINE_CLASS}[data-state="found"],
+  .${LINE_CLASS}[data-state="partial"] {
+    color: ${PALETTE.found};
+  }
+  .${LINE_CLASS}[data-state="revised"] {
+    color: ${PALETTE.revised};
+  }
+  .${LINE_CLASS}[data-state="missing"] {
+    color: ${PALETTE.missing};
+  }
+  .${LINE_CLASS}[data-state="failed"] {
+    color: ${PALETTE.failed};
+  }
+  .${LINE_CLASS}[data-state="checking"] {
+    color: ${PALETTE.checking};
+  }
   .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
     position: relative;
   }
@@ -915,6 +1010,13 @@
     content: "";
     position: absolute;
     inset: -12px 0 -6px;
+  }
+  .${LINE_CLASS}.${SAMPLE_CLASS} {
+    position: static;
+    display: inline-block;
+    width: 180px;
+    margin: 0 12px 0 0;
+    vertical-align: middle;
   }
   .${BAR_CLASS}.${SAMPLE_CLASS} {
     flex: none;
@@ -988,6 +1090,21 @@
     background: ${BAND};
     box-shadow: 0 0 0 1px ${EDGE};
     fill: #fff;
+  }
+  @media (pointer: fine) {
+    .${UPLOAD_CLASS} {
+      width: 32px;
+      height: 32px;
+    }
+  }
+  @media (hover: hover) {
+    .${UPLOAD_CLASS}:hover > svg {
+      background: rgba(0, 0, 0, 0.95);
+    }
+  }
+  .${UPLOAD_CLASS}:focus-visible {
+    outline: 2px solid #8cc8ff;
+    outline-offset: -2px;
   }
   .${UPLOAD_CLASS}[data-posted] > svg {
     box-shadow: 0 0 0 2px ${PALETTE.found};
@@ -1084,6 +1201,11 @@
     transform: translateX(-50%);
     -webkit-tap-highlight-color: transparent;
   }
+  @media (hover: hover) {
+    .${TOAST_CLASS}[href] {
+      cursor: pointer;
+    }
+  }
   .${TOAST_CLASS}[data-shown] {
     display: block;
   }
@@ -1163,7 +1285,7 @@
     display: none !important;
   }
 `;
-	function keyOf(judgement, segments) {
+	function keyOf$1(judgement, segments) {
 		return [
 			judgement.verdict,
 			judgement.label,
@@ -1195,7 +1317,7 @@
 			this.prepare = prepare;
 		}
 		show(tile, judgement, segments = [judgement]) {
-			const key = keyOf(judgement, segments);
+			const key = keyOf$1(judgement, segments);
 			const placed = this.intact(tile) ? this.bars.get(tile.cell) : void 0;
 			if (placed?.key === key) return;
 			this.prepare();
@@ -1230,6 +1352,297 @@
 			this.bars.delete(tile.cell);
 		}
 	};
+	var GAP_PX$1 = 4;
+	var LEAVE_MS = 250;
+	function linkTo(text, url) {
+		const link = document.createElement("a");
+		link.textContent = text;
+		link.href = url;
+		link.target = "_blank";
+		link.rel = "noopener noreferrer";
+		return link;
+	}
+	var HoverTip = class {
+		prepare;
+		element = null;
+		at = null;
+		timer = null;
+		constructor(prepare) {
+			this.prepare = prepare;
+		}
+		show(at, content) {
+			this.prepare();
+			this.stay();
+			this.at = at;
+			const element = this.element ?? this.create();
+			const lines = content.lines.map(({ post, text }) => {
+				const line = document.createElement("div");
+				line.className = HOVER_LINE_CLASS;
+				if (post === null) line.textContent = text;
+				else {
+					line.append(linkTo(post.text, post.url));
+					if (text !== "") line.append(` · ${text}`);
+				}
+				return line;
+			});
+			const links = content.links === null ? [] : [linkTo("IQDB", content.links.iqdb), linkTo("SauceNAO", content.links.saucenao)];
+			const searches = document.createElement("div");
+			searches.append(...links);
+			element.replaceChildren(...lines, ...links.length > 0 ? [searches] : []);
+			element.toggleAttribute("data-shown", true);
+			const box = at.getBoundingClientRect();
+			const tip = element.getBoundingClientRect();
+			const room = document.documentElement.clientWidth - tip.width - GAP_PX$1;
+			const below = box.bottom + GAP_PX$1;
+			const fits = below + tip.height <= window.innerHeight - GAP_PX$1;
+			element.style.left = `${String(Math.max(GAP_PX$1, Math.min(box.left, room)))}px`;
+			element.style.top = `${String(fits ? below : Math.max(GAP_PX$1, box.top - tip.height - GAP_PX$1))}px`;
+		}
+		leave() {
+			this.stay();
+			this.timer = setTimeout(() => {
+				this.hide();
+			}, LEAVE_MS);
+		}
+		settle() {
+			if (this.at?.isConnected === false) this.hide();
+		}
+		hide() {
+			this.stay();
+			this.at = null;
+			this.element?.toggleAttribute("data-shown", false);
+		}
+		stay() {
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+		}
+		create() {
+			const element = document.createElement("div");
+			element.setAttribute(OWN_ATTRIBUTE, "");
+			element.className = HOVER_CLASS;
+			element.setAttribute("role", "tooltip");
+			element.addEventListener("pointerenter", () => {
+				this.stay();
+			});
+			element.addEventListener("pointerleave", () => {
+				this.leave();
+			});
+			document.body.append(element);
+			this.element = element;
+			return element;
+		}
+	};
+	var QUALIFIER = {
+		partial: "some pages",
+		revised: "older"
+	};
+	function lineOf(judgement, postCount) {
+		switch (judgement.verdict) {
+			case "checking": return "Searching...";
+			case "missing": return "(no sources)";
+			case "failed": return "(error)";
+			case "found":
+			case "partial":
+			case "revised": {
+				const posts = postCount === 1 && judgement.postId !== null ? `post #${String(judgement.postId)}` : `(${String(postCount)} source${postCount === 1 ? "" : "s"})`;
+				const { pages } = judgement;
+				const qualifier = judgement.verdict === "partial" && pages !== void 0 ? `${String(pages.posted)}/${String(pages.of)}` : QUALIFIER[judgement.verdict];
+				return qualifier === void 0 ? posts : `${posts} · ${qualifier}`;
+			}
+		}
+	}
+	function postsCounted(posts, pageOfWork) {
+		if (pageOfWork === null) return [...posts];
+		const ofPage = posts.filter((post) => post.page === pageOfWork);
+		return ofPage.length > 0 ? ofPage : posts.filter((post) => post.page === null);
+	}
+	function lineAction(base, artworkId, judgement, posts) {
+		switch (judgement.verdict) {
+			case "failed": return { kind: "retry" };
+			case "missing":
+			case "checking": return { kind: "none" };
+			case "found":
+			case "partial":
+			case "revised": {
+				const one = posts.length === 1 ? judgement.postId ?? posts[0]?.id : void 0;
+				if (one !== void 0) return {
+					kind: "open",
+					url: new URL(`posts/${String(one)}`, base).href
+				};
+				const url = new URL("posts", base);
+				url.searchParams.set("tags", `pixiv:${artworkId} status:any`);
+				return {
+					kind: "open",
+					url: url.href
+				};
+			}
+		}
+	}
+	function searchLinks(base, picture) {
+		if (picture === null || parsePixivImage(picture) === null) return null;
+		const searched = picture.replace(/\/c\/[^/]+\/(?:custom-thumb|img-master)\//, "/img-master/").replace(/_(?:square|custom)1200\./, "_master1200.");
+		return {
+			iqdb: `${new URL("iqdb_queries", base).href}?url=${encodeURIComponent(searched)}`,
+			saucenao: `https://saucenao.com/search.php?db=999&url=${encodeURIComponent(searched)}`
+		};
+	}
+	var RATINGS = {
+		g: "General",
+		s: "Sensitive",
+		q: "Questionable",
+		e: "Explicit"
+	};
+	var TIP_POSTS = 5;
+	function tipLines(base, judgement, posts) {
+		const listed = posts.slice(0, TIP_POSTS).map((post) => ({
+			post: {
+				text: `post #${String(post.id)}`,
+				url: new URL(`posts/${String(post.id)}`, base).href
+			},
+			text: [
+				post.page === null ? null : `page ${String(post.page + 1)}`,
+				post.rating === null ? null : RATINGS[post.rating] ?? post.rating,
+				post.score === null ? null : `score ${String(post.score)}`,
+				post.deleted ? "deleted" : null,
+				post.banned ? "banned" : null
+			].filter((part) => part !== null).join(" · ")
+		}));
+		const more = posts.length - listed.length;
+		return [
+			{
+				post: null,
+				text: judgement.label
+			},
+			...listed,
+			...more > 0 ? [{
+				post: null,
+				text: `and ${String(more)} more`
+			}] : []
+		];
+	}
+	function keyOf(judgement, text) {
+		return [
+			judgement.verdict,
+			judgement.label,
+			judgement.rechecking,
+			text
+		].join("|");
+	}
+	function clips(element) {
+		const { overflowX, overflowY } = getComputedStyle(element);
+		return overflowX !== "visible" || overflowY !== "visible";
+	}
+	function stacks(element) {
+		const { display } = getComputedStyle(element);
+		return display === "block" || display === "list-item" || display === "flow-root";
+	}
+	function hasOthers(element, child) {
+		return [...element.children].some((other) => other !== child && !other.hasAttribute("data-pdsu-own"));
+	}
+	function hasLinkBeside(element, child) {
+		return [...element.children].some((other) => other !== child && !other.hasAttribute("data-pdsu-own") && (other.matches("a") || other.querySelector("a") !== null));
+	}
+	function placeOf(tile, after) {
+		if (after || clips(tile.cell)) return {
+			kind: "after",
+			anchor: tile.cell
+		};
+		for (let outer = tile.cell.parentElement; outer !== null && tile.key.contains(outer); outer = outer.parentElement) if (clips(outer)) return { kind: "inside" };
+		let anchor = tile.cell;
+		for (let parent = anchor.parentElement; parent === null || !stacks(parent); parent = anchor.parentElement) {
+			if (parent === null || hasLinkBeside(parent, anchor)) return { kind: "inside" };
+			anchor = parent;
+		}
+		const box = anchor.parentElement;
+		const around = box?.parentElement ?? null;
+		if (box !== null && around !== null && clips(box) && !hasOthers(box, anchor) && stacks(around)) anchor = box;
+		return {
+			kind: "after",
+			anchor
+		};
+	}
+	function inFront(event) {
+		return event.button === 0 && !event.ctrlKey && !event.metaKey;
+	}
+	var Lines = class {
+		host;
+		tiles = new WeakMap();
+		lines = new WeakMap();
+		constructor(host) {
+			this.host = host;
+		}
+		show(tile, judgement, postCount, after = false) {
+			const text = lineOf(judgement, postCount);
+			const key = keyOf(judgement, text);
+			const placed = this.intact(tile) ? this.lines.get(tile.cell) : void 0;
+			if (placed?.key === key) {
+				this.tiles.set(placed.line, tile);
+				return;
+			}
+			this.host.prepare();
+			const place = placed?.place ?? placeOf(tile, after);
+			const line = placed?.line ?? this.create();
+			if (placed === void 0) {
+				line.toggleAttribute("data-after", place.kind === "after");
+				line.toggleAttribute("data-inside", place.kind === "inside");
+			}
+			this.tiles.set(line, tile);
+			line.toggleAttribute("data-acts", this.host.act(tile).kind !== "none");
+			line.dataset["state"] = judgement.verdict;
+			line.toggleAttribute("data-rechecking", judgement.rechecking);
+			line.textContent = text;
+			line.setAttribute("aria-label", judgement.label);
+			if (placed === void 0) {
+				this.hide(tile);
+				if (place.kind === "after") place.anchor.after(line);
+				else tile.cell.append(line);
+			}
+			this.lines.set(tile.cell, {
+				line,
+				place,
+				key
+			});
+		}
+		intact(tile) {
+			const placed = this.lines.get(tile.cell);
+			if (placed === void 0) return true;
+			return placed.place.kind === "after" ? placed.line.isConnected && placed.place.anchor.nextElementSibling === placed.line && placed.place.anchor.contains(tile.cell) : placed.line.parentNode === tile.cell;
+		}
+		hide(tile) {
+			this.lines.get(tile.cell)?.line.remove();
+			this.lines.delete(tile.cell);
+		}
+		create() {
+			const line = document.createElement("span");
+			line.setAttribute(OWN_ATTRIBUTE, "");
+			line.className = LINE_CLASS;
+			const onClick = (event) => {
+				if (event.button > 1) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const tile = this.tiles.get(line);
+				if (!event.isTrusted || tile === void 0) return;
+				const action = this.host.act(tile);
+				if (action.kind === "open") this.host.open(action.url, inFront(event));
+				else if (action.kind === "retry") this.host.retry(tile);
+			};
+			line.addEventListener("click", onClick);
+			line.addEventListener("auxclick", onClick);
+			line.addEventListener("mousedown", (event) => {
+				if (event.button === 1) event.preventDefault();
+			});
+			line.addEventListener("pointerenter", () => {
+				const tile = this.tiles.get(line);
+				if (tile !== void 0) this.host.hover(tile, line);
+			});
+			line.addEventListener("pointerleave", () => {
+				this.host.leave();
+			});
+			return line;
+		}
+	};
 	var SVG_NS = "http://www.w3.org/2000/svg";
 	var ICONS = {
 		upload: "M12 4l-6 6h4v6h4v-6h4zM5 18h14v2H5z",
@@ -1260,26 +1673,42 @@
 		link.rel = "noopener";
 		return link;
 	}
-	function onTap(element, act) {
+	function onTap(element, act, withKeys = false) {
 		let lastAt = -1e400;
-		element.addEventListener("click", (event) => {
-			event.preventDefault();
-			event.stopPropagation();
-			if (!event.isTrusted) return;
+		const actOnce = (inFront) => {
 			const now = Date.now();
 			if (now - lastAt < 1500) return;
 			lastAt = now;
-			act();
+			act(inFront);
+		};
+		const onClick = (event) => {
+			if (event.button > 1) return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.isTrusted) actOnce(event.button === 0 && !event.ctrlKey && !event.metaKey);
+		};
+		element.addEventListener("click", onClick);
+		element.addEventListener("auxclick", onClick);
+		element.addEventListener("mousedown", (event) => {
+			if (event.button === 1) event.preventDefault();
+		});
+		if (withKeys) element.addEventListener("keydown", (event) => {
+			if (event.key !== "Enter") return;
+			event.preventDefault();
+			event.stopPropagation();
+			if (event.isTrusted && !event.repeat) actOnce(true);
 		});
 	}
 	var Buttons = class {
 		prepare;
 		upload;
+		desktop;
 		buttons = new WeakMap();
 		targets = new WeakMap();
-		constructor(prepare, upload) {
+		constructor(prepare, upload, desktop = null) {
 			this.prepare = prepare;
 			this.upload = upload;
+			this.desktop = desktop;
 		}
 		show(tile, url, posted, state = null) {
 			const label = state === null ? posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru" : `Upload to Danbooru: ${state.label}`;
@@ -1330,10 +1759,21 @@
 				const target = this.targets.get(button);
 				if (target !== void 0) button.href = target.url;
 			});
-			onTap(button, () => {
+			const { desktop } = this;
+			onTap(button, (inFront) => {
 				const target = this.targets.get(button);
-				if (target !== void 0) this.upload(target.url, target.artworkId);
-			});
+				if (target !== void 0) this.upload(target.url, target.artworkId, inFront);
+			}, desktop !== null);
+			if (desktop !== null) {
+				button.tabIndex = 0;
+				button.addEventListener("contextmenu", () => {
+					const target = this.targets.get(button);
+					if (target !== void 0) {
+						button.href = target.url;
+						desktop.watch(target.artworkId);
+					}
+				});
+			}
 			return button;
 		}
 	};
@@ -1393,11 +1833,11 @@
 		}
 		create() {
 			const button = createLink(FIXED_CLASS);
-			onTap(button, () => {
+			onTap(button, (inFront) => {
 				if (this.shown === null) return;
 				const { artworkId, action } = this.shown;
 				if (action.kind === "retry") this.retry(artworkId);
-				else if (action.kind === "upload") this.upload(action.url, artworkId);
+				else if (action.kind === "upload") this.upload(action.url, artworkId, inFront);
 				else if (action.kind === "open") this.open(action.url);
 			});
 			return button;
@@ -1428,17 +1868,21 @@
 		element = null;
 		showing = false;
 		timer = null;
+		clicked = false;
 		constructor(prepare, open, base, isVisible) {
 			this.prepare = prepare;
 			this.open = open;
 			this.base = base;
 			this.isVisible = isVisible;
 		}
+		forMouse() {
+			this.clicked = true;
+		}
 		show(kind) {
 			if (this.told.has(kind)) return;
 			this.told.add(kind);
 			this.queue.push({
-				text: TOASTS[kind].text,
+				text: this.clicked ? TOASTS[kind].text.replace("Tap ", "Click ") : TOASTS[kind].text,
 				url: new URL(TOASTS[kind].path, this.base).href,
 				sticky: false
 			});
@@ -1518,7 +1962,8 @@
 	var SETTING_KEYS = {
 		danbooruUrl: "danbooru",
 		listButtons: "listButtons",
-		likeRechecks: "likeRechecks"
+		likeRechecks: "likeRechecks",
+		desktopPages: "desktopPages"
 	};
 	function normalizeDanbooruUrl(value) {
 		if (typeof value !== "string") return null;
@@ -1538,8 +1983,18 @@
 		return {
 			danbooruUrl: normalizeDanbooruUrl(read(SETTING_KEYS.danbooruUrl)) ?? "https://danbooru.donmai.us/",
 			listButtons: flag(SETTING_KEYS.listButtons),
-			likeRechecks: flag(SETTING_KEYS.likeRechecks)
+			likeRechecks: flag(SETTING_KEYS.likeRechecks),
+			desktopPages: flag(SETTING_KEYS.desktopPages)
 		};
+	}
+	function desktopLabel(on) {
+		return `PC pages: ${on ? "on" : "off"}`;
+	}
+	function registerDesktopSwitch(on, host) {
+		host.register(desktopLabel(on), () => {
+			host.write(SETTING_KEYS.desktopPages, !on);
+			host.reload();
+		}, "pdsu-desktop");
 	}
 	var SWITCHES = [{
 		key: "listButtons",
@@ -1550,7 +2005,7 @@
 		label: "Like looks the work up again",
 		id: "pdsu-like"
 	}];
-	function registerMenu(initial, host) {
+	function registerMenu(initial, host, desktop = false) {
 		let settings = initial;
 		host.register(`Danbooru: ${new URL(settings.danbooruUrl).host}`, () => {
 			const typed = host.prompt("Danbooru address", settings.danbooruUrl);
@@ -1564,7 +2019,7 @@
 			host.reload();
 		}, "pdsu-danbooru");
 		host.register("Legend", host.legend, "pdsu-legend");
-		SWITCHES.forEach(({ key, label, id }) => {
+		SWITCHES.filter(({ key }) => !desktop || key !== "likeRechecks").forEach(({ key, label, id }) => {
 			const labelled = () => `${label}: ${settings[key] ? "on" : "off"}`;
 			const flip = () => {
 				settings = {
@@ -1604,7 +2059,28 @@
 		element.append(sample, words);
 		return element;
 	}
-	function showLegend(prepare) {
+	function lineRow([verdict, words]) {
+		const judgement = {
+			verdict,
+			label: words,
+			postId: 123,
+			rechecking: false,
+			...verdict === "partial" ? { pages: {
+				posted: 1,
+				of: 3
+			} } : {}
+		};
+		const sample = document.createElement("span");
+		sample.className = `${LINE_CLASS} ${SAMPLE_CLASS}`;
+		sample.dataset["state"] = verdict;
+		sample.setAttribute("aria-hidden", "true");
+		sample.textContent = lineOf(judgement, 1);
+		const element = line("div", "");
+		element.append(sample, words);
+		return element;
+	}
+	var DESKTOP_WORDS = ["Click a line to open its post, or a search of the work's posts when there are several; a failed lookup is tried again. A middle click, or one with Ctrl, opens it behind. Hover over a line for its posts, their rating and score, and links to IQDB and SauceNAO.", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before its pages are shown the whole work; a green ring: it is on Danbooru. In the viewer (click a picture) the ring shows the state of each page. On an artwork page, the bar between the picture and the likes shows each page; click a part of it to read it."];
+	function showLegend(prepare, desktop = false) {
 		if (document.querySelector(`.pdsu-legend`) !== null) return;
 		prepare();
 		const panel = document.createElement("div");
@@ -1612,11 +2088,23 @@
 		panel.className = LEGEND_CLASS;
 		panel.setAttribute("role", "dialog");
 		panel.setAttribute("aria-label", "Legend");
-		panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		if (desktop) panel.append(line("p", "The line under each picture:"), ...ROWS.map(lineRow), ...DESKTOP_WORDS.map((words) => line("p", words)), line("p", "Click to close."));
+		else panel.append(line("p", "The bar on each picture:"), ...ROWS.map(row), line("p", "The button in the top-left corner uploads the picture, or on a list and on a work of several pages before \"See all\" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again."), line("p", "Tap to close."));
+		const listening = new AbortController();
+		const close = () => {
+			panel.remove();
+			listening.abort();
+		};
+		document.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") close();
+		}, {
+			capture: true,
+			signal: listening.signal
+		});
 		panel.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
-			panel.remove();
+			close();
 		});
 		document.body.append(panel);
 	}
@@ -1666,6 +2154,7 @@
 		15e3,
 		4e4
 	];
+	var SAME_RETURN_MS = 500;
 	function isWatched(value) {
 		return typeof value === "object" && value !== null && "t0" in value && "n0" in value && Number.isFinite(value.t0) && Number.isFinite(value.n0);
 	}
@@ -1686,7 +2175,10 @@
 		host;
 		store;
 		checks = new Map();
+		glances = new Map();
 		timer = null;
+		lastReturnAt = Number.NEGATIVE_INFINITY;
+		lastPassAt = Number.NEGATIVE_INFINITY;
 		constructor(host, store) {
 			this.host = host;
 			this.store = store;
@@ -1700,10 +2192,21 @@
 			});
 			this.store.write(JSON.stringify([...watched]));
 			this.checks.set(artworkId, 0);
+			this.glances.set(artworkId, 0);
 		}
 		returned() {
+			const now = Date.now();
+			if (now - this.lastReturnAt < SAME_RETURN_MS) return;
+			this.lastReturnAt = now;
+			if (readWatched(this.store.read(), now).size > 0) this.lastPassAt = now;
 			if (this.timer !== null) clearTimeout(this.timer);
 			this.step(0);
+		}
+		glanced() {
+			const now = Date.now();
+			if (!this.host.isVisible() || now - this.lastPassAt < 15e3 || readWatched(this.store.read(), now).size === 0) return;
+			this.lastPassAt = now;
+			this.pass(true);
 		}
 		step(index) {
 			this.timer = null;
@@ -1714,17 +2217,20 @@
 				this.step(index + 1);
 			}, delay);
 		}
-		pass() {
+		pass(glance = false) {
 			const raw = this.store.read();
 			const watched = readWatched(raw, Date.now());
 			[...watched].filter(([id, { n0 }]) => {
 				if (this.host.postCount(id) > n0) return true;
-				if (!this.host.refresh(id)) return false;
-				const checks = (this.checks.get(id) ?? 0) + 1;
-				this.checks.set(id, checks);
-				return checks >= 12;
+				const counts = glance ? this.glances : this.checks;
+				const before = counts.get(id) ?? 0;
+				if (glance && before >= 12 || !this.host.refresh(id)) return false;
+				counts.set(id, before + 1);
+				return !glance && before + 1 >= 12;
 			}).forEach(([id]) => watched.delete(id));
-			[...this.checks.keys()].filter((id) => !watched.has(id)).forEach((id) => this.checks.delete(id));
+			[this.checks, this.glances].forEach((counts) => {
+				[...counts.keys()].filter((id) => !watched.has(id)).forEach((id) => counts.delete(id));
+			});
 			const value = JSON.stringify([...watched]);
 			if (raw !== void 0 && value !== raw) this.store.write(value);
 			return watched.size;
@@ -1785,6 +2291,120 @@
 			date: found.named?.date ?? null,
 			pageCount: container.closest(PAGES$1)?.querySelectorAll("#manga-viewer .page-container").length ?? 1,
 			pageOfWork: page,
+			signature
+		};
+	}
+	var PC_PICTURE_LINKS = "main figure a[href*=\"/img-original/\"]:not([data-page])";
+	var PC_UGOIRA = "main figure canvas";
+	var PC_BOOKMARK = "main .gtm-main-bookmark";
+	var PC_VIEWED = "a[data-page][href*=\"/img-original/\"]";
+	function pictureOf(link, artworkId) {
+		for (const img of link.querySelectorAll("img")) {
+			const named = parsePixivImage(img.getAttribute("src") ?? "");
+			if (named?.artworkId === artworkId && named.page !== null) return {
+				img,
+				named
+			};
+		}
+		return null;
+	}
+	function figureOf(element) {
+		return element.closest("main figure");
+	}
+	function pcPictureSignature(link, currentArtworkId, pictures) {
+		return [
+			currentArtworkId,
+			pictures,
+			link.getAttribute("href") ?? "",
+			...Array.from(link.querySelectorAll("img"), (img) => img.getAttribute("src") ?? "")
+		].join("|");
+	}
+	function readPcPicture(link, currentArtworkId, signature, pictures) {
+		const found = pictureOf(link, currentArtworkId);
+		const original = parsePixivImage(link.getAttribute("href") ?? "");
+		const figure = figureOf(link);
+		if (found === null || figure === null || original?.artworkId !== currentArtworkId) return null;
+		const { pageCount } = readPageInfo(figure);
+		const whole = pageCount > 1 && pictures <= 1;
+		return {
+			kind: whole || pageCount <= 1 ? "main" : "page",
+			key: link,
+			artworkId: currentArtworkId,
+			cell: link,
+			picture: whole ? null : link.href,
+			date: found.named.date,
+			pageCount,
+			pageOfWork: whole || pageCount <= 1 ? null : found.named.page,
+			signature
+		};
+	}
+	function pcUgoiraSignature(canvas, currentArtworkId) {
+		return [currentArtworkId, canvas.closest("[data-ga4-entity-id]")?.getAttribute("data-ga4-entity-id")].join("|");
+	}
+	function readPcUgoira(canvas, currentArtworkId, signature) {
+		const root = canvas.closest("[data-ga4-entity-id]")?.getAttribute("data-ga4-entity-id");
+		const cell = canvas.parentElement;
+		if (cell === null || root !== void 0 && root !== null && root !== `illust/${currentArtworkId}`) return null;
+		return {
+			kind: "main",
+			key: canvas,
+			artworkId: currentArtworkId,
+			cell,
+			picture: null,
+			date: null,
+			pageCount: 1,
+			pageOfWork: null,
+			signature
+		};
+	}
+	function viewOf(bookmark) {
+		for (let cell = bookmark.parentElement; cell?.parentElement !== null && cell !== null; cell = cell.parentElement) {
+			const figure = cell.parentElement.querySelector(":scope > figure");
+			if (figure !== null) return {
+				figure,
+				cell
+			};
+		}
+		return null;
+	}
+	function pcSummarySignature(bookmark, currentArtworkId) {
+		const view = viewOf(bookmark);
+		return [currentArtworkId, ...Array.from(view?.figure.querySelectorAll("img, canvas") ?? [], (picture) => picture.getAttribute("src") ?? picture.tagName)].join("|");
+	}
+	function readPcSummary(bookmark, currentArtworkId, signature) {
+		const view = viewOf(bookmark);
+		if (view === null) return null;
+		const { figure, cell } = view;
+		const named = Array.from(figure.querySelectorAll(PC_PICTURE_LINKS)).map((link) => pictureOf(link, currentArtworkId)).find((found) => found !== null);
+		const ugoira = figure.querySelector("canvas") !== null;
+		if (named === void 0 && !ugoira) return null;
+		return {
+			kind: "summary",
+			key: bookmark,
+			artworkId: currentArtworkId,
+			cell,
+			picture: null,
+			date: named?.named.date ?? null,
+			pageCount: ugoira ? 1 : readPageInfo(figure).pageCount,
+			pageOfWork: null,
+			signature
+		};
+	}
+	function pcViewedSignature(link, currentArtworkId) {
+		return [currentArtworkId, link.getAttribute("href") ?? ""].join("|");
+	}
+	function readPcViewed(link, currentArtworkId, signature, pageCount) {
+		const named = parsePixivImage(link.getAttribute("href") ?? "");
+		if (named?.artworkId !== currentArtworkId || named.page === null) return null;
+		return {
+			kind: "viewed",
+			key: link,
+			artworkId: currentArtworkId,
+			cell: link,
+			picture: link.href,
+			date: named.date,
+			pageCount: pageCount ?? named.page + 1,
+			pageOfWork: named.page,
 			signature
 		};
 	}
@@ -1980,7 +2600,25 @@
 				const signature = mainSignature(main, current);
 				this.consider(main, signature, () => readMain(main, current, signature));
 			}
-			const summary = row === null ? void 0 : this.tiles.get(row);
+			const bookmark = current === null ? null : document.querySelector(PC_BOOKMARK);
+			if (bookmark !== null && current !== null) {
+				const signature = pcSummarySignature(bookmark, current);
+				this.consider(bookmark, signature, () => readPcSummary(bookmark, current, signature));
+			}
+			if (current !== null) {
+				const links = Array.from(document.querySelectorAll(PC_PICTURE_LINKS));
+				for (const link of links) {
+					const signature = pcPictureSignature(link, current, links.length);
+					this.consider(link, signature, () => readPcPicture(link, current, signature, links.length));
+				}
+			}
+			const canvas = current === null ? null : document.querySelector(PC_UGOIRA);
+			if (canvas !== null && current !== null) {
+				const signature = pcUgoiraSignature(canvas, current);
+				this.consider(canvas, signature, () => readPcUgoira(canvas, current, signature));
+			}
+			const summaryKey = row ?? bookmark;
+			const summary = summaryKey === null ? void 0 : this.tiles.get(summaryKey);
 			if (summary !== void 0) this.pages = {
 				artworkId: summary.artworkId,
 				count: summary.pageCount
@@ -1995,12 +2633,21 @@
 				const signature = viewedSignature(box, current);
 				this.consider(box, signature, () => readViewed(box, current, signature));
 			}
+			if (current !== null) {
+				const pages = this.pages?.artworkId === current ? this.pages.count : null;
+				for (const link of document.querySelectorAll(PC_VIEWED)) {
+					const signature = pcViewedSignature(link, current);
+					this.consider(link, signature, () => readPcViewed(link, current, signature, pages));
+				}
+			}
 			const single = new Set([
 				row,
 				main,
-				zoomed
+				zoomed,
+				bookmark,
+				canvas
 			]);
-			for (const [key, tile] of this.tiles) if (tile.kind === "summary" || tile.kind === "main" || tile.kind === "zoomed" ? !single.has(key) : !key.isConnected) this.forget(tile);
+			for (const [key, tile] of this.tiles) if ((tile.kind === "summary" || tile.kind === "main" || tile.kind === "zoomed") && !(key instanceof HTMLAnchorElement) ? !single.has(key) : !key.isConnected) this.forget(tile);
 			this.handOn(false);
 			this.host.scanned();
 		}
@@ -2259,10 +2906,28 @@
 			date: tile.date
 		};
 	}
-	function open(url) {
+	function open(url, inFront = true) {
 		_GM_openInTab(url, {
-			active: true,
+			active: inFront,
 			setParent: true
+		});
+	}
+	function watchDesktopReturns(host) {
+		let resumedAt = Number.NEGATIVE_INFINITY;
+		window.addEventListener("focus", () => {
+			if (!host.isShown()) return;
+			const now = Date.now();
+			if (now - resumedAt >= 15e3) {
+				resumedAt = now;
+				host.resume();
+			}
+			host.glanced();
+		});
+		document.documentElement.addEventListener("pointerenter", (event) => {
+			if (event.pointerType === "mouse") host.glanced();
+		});
+		window.addEventListener("pageshow", (event) => {
+			if (event.persisted) host.returned();
 		});
 	}
 	function watchUpload() {
@@ -2291,12 +2956,27 @@
 		watch.start();
 	}
 	function main() {
-		if (!isMobileBrowser(readBrowserInfo(navigator))) {
-			console.info(`[PDSU] v1.0.2 idle: not a mobile browser`);
+		const browser = readBrowserInfo(navigator);
+		const desktop = !isMobileBrowser(browser);
+		const desktopPages = readSettings((key) => _GM_getValue(key)).desktopPages;
+		const menuHost = {
+			register: (label, run, id) => {
+				_GM_registerMenuCommand(label, run, { id });
+			},
+			write: (key, value) => {
+				_GM_setValue(key, value);
+			},
+			reload: () => {
+				location.reload();
+			}
+		};
+		if (!runsHere(browser, desktopPages)) {
+			console.info(`[PDSU] v2.0.5 idle: the desktop pages are switched off`);
+			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "1.0.2";
-		console.info(`[PDSU] v1.0.2 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.5";
+		console.info(`[PDSU] v2.0.5 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -2323,6 +3003,7 @@
 			isVisible: isShown
 		}, storeOf(WATCH_KEY));
 		const toaster = new Toaster(prepare, open, base, isShown);
+		if (desktop) toaster.forMouse();
 		const account = new AccountCheck({
 			fetch,
 			isVisible: isShown,
@@ -2333,12 +3014,39 @@
 			}
 		}, storeOf(ACCOUNT_KEY), base);
 		let accountWanted = false;
-		const upload = (url, id) => {
+		const upload = (url, id, inFront) => {
 			rechecker.watch(id);
-			open(url);
+			open(url, inFront);
 		};
 		const painter = new Painter(prepare);
-		const buttons = new Buttons(prepare, upload);
+		const hoverTip = new HoverTip(prepare);
+		const postsOf = (tile) => postsCounted(lookup?.get(tile.artworkId)?.posts ?? [], tile.pageOfWork);
+		const pictureOf = (tile) => tile.picture ?? Array.from(tile.cell.querySelectorAll("img"), (img) => img.getAttribute("src")).find((src) => parsePixivImage(src ?? "")?.artworkId === tile.artworkId) ?? null;
+		const lines = new Lines({
+			prepare,
+			act: (tile) => lineAction(base, tile.artworkId, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
+			open: (url, inFront) => {
+				_GM_openInTab(url, {
+					active: inFront,
+					setParent: true
+				});
+			},
+			retry: (tile) => {
+				lookup?.retry(tile.artworkId);
+			},
+			hover: (tile, line) => {
+				hoverTip.show(line, {
+					lines: tipLines(base, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
+					links: searchLinks(base, pictureOf(tile))
+				});
+			},
+			leave: () => {
+				hoverTip.leave();
+			}
+		});
+		const buttons = new Buttons(prepare, upload, desktop ? { watch: (id) => {
+			rechecker.watch(id);
+		} } : null);
 		const fixed = new FixedButton(prepare, open, upload, (id) => {
 			lookup?.retry(id);
 		});
@@ -2355,7 +3063,11 @@
 				fixed.show(artworkId, fixedAction(base, artworkId, entry, whole, tile.picture, tile.pageOfWork), whole, document.querySelector(ZOOM_CONTROLS));
 				return;
 			}
-			if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
+			if (desktop && tile.kind === "main" && tile.pageCount > 1) lines.hide(tile);
+			else if (desktop && (tile.kind === "thumbnail" || tile.kind === "main" || tile.kind === "page")) {
+				const posts = postsOf(tile);
+				lines.show(tile, whole, posts.length, tile.kind !== "thumbnail");
+			} else if (tile.kind === "thumbnail" || tile.kind === "page") painter.show(tile, whole);
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};
@@ -2396,11 +3108,13 @@
 			lost: (tile) => {
 				painted.delete(tile);
 				painter.hide(tile);
+				lines.hide(tile);
 				buttons.hide(tile);
 				if (tile.kind === "zoomed") fixed.hide();
 			},
 			scanned: () => {
-				for (const tile of painted) if (!(painter.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
+				for (const tile of painted) if (!(painter.intact(tile) && lines.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
+				hoverTip.settle();
 			},
 			moved: () => {
 				lookup.wake();
@@ -2414,18 +3128,12 @@
 		});
 		scanner.start();
 		registerMenu(settings, {
-			register: (label, run, id) => {
-				_GM_registerMenuCommand(label, run, { id });
-			},
+			register: menuHost.register,
 			prompt: (message, value) => window.prompt(message, value),
-			write: (key, value) => {
-				_GM_setValue(key, value);
-			},
-			reload: () => {
-				location.reload();
-			},
+			write: menuHost.write,
+			reload: menuHost.reload,
 			legend: () => {
-				showLegend(prepare);
+				showLegend(prepare, desktop);
 			},
 			say: (text) => {
 				toaster.say(text);
@@ -2434,7 +3142,23 @@
 				settings = next;
 				painted.forEach(paint);
 			}
-		});
+		}, desktop);
+		if (desktop) {
+			registerDesktopSwitch(true, menuHost);
+			watchDesktopReturns({
+				isShown,
+				resume: () => {
+					lookup.resume();
+				},
+				returned: () => {
+					lookup.resume();
+					rechecker.returned();
+				},
+				glanced: () => {
+					rechecker.glanced();
+				}
+			});
+		}
 		const tips = new Tips(prepare);
 		const segmentOf = (target) => target instanceof Element ? target.closest(`.${SUMMARY_CLASS} > .${SEGMENT_CLASS}`) : null;
 		document.addEventListener("click", (event) => {

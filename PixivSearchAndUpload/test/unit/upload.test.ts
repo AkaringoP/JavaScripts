@@ -77,6 +77,8 @@ function post(id: number): PostSummary {
     deleted: false,
     banned: false,
     badRevision: false,
+    rating: null,
+    score: null,
   };
 }
 

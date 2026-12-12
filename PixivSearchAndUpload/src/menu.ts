@@ -15,6 +15,30 @@ export interface MenuHost {
   readonly changed: (settings: Settings) => void;
 }
 
+/** The label of the switch for the desktop pages. */
+function desktopLabel(on: boolean): string {
+  return `PC pages: ${on ? 'on' : 'off'}`;
+}
+
+/**
+ * Adds the switch for the desktop pages, on a desktop only. It takes effect
+ * on a reload, which it does itself: the script starts or stays idle from
+ * the start of a page.
+ */
+export function registerDesktopSwitch(
+  on: boolean,
+  host: Pick<MenuHost, 'register' | 'write' | 'reload'>,
+): void {
+  host.register(
+    desktopLabel(on),
+    () => {
+      host.write(SETTING_KEYS.desktopPages, !on);
+      host.reload();
+    },
+    'pdsu-desktop',
+  );
+}
+
 /** The menu's switches. */
 const SWITCHES = [
   {key: 'listButtons', label: 'Upload buttons on lists', id: 'pdsu-lists'},
@@ -26,7 +50,11 @@ const SWITCHES = [
  * which takes effect on a reload; the legend; and the switches, which take
  * effect at once, are confirmed on screen and relabel their entry.
  */
-export function registerMenu(initial: Settings, host: MenuHost): void {
+export function registerMenu(
+  initial: Settings,
+  host: MenuHost,
+  desktop = false,
+): void {
   let settings = initial;
   host.register(
     `Danbooru: ${new URL(settings.danbooruUrl).host}`,
@@ -48,15 +76,20 @@ export function registerMenu(initial: Settings, host: MenuHost): void {
     'pdsu-danbooru',
   );
   host.register('Legend', host.legend, 'pdsu-legend');
-  SWITCHES.forEach(({key, label, id}) => {
-    const labelled = (): string => `${label}: ${settings[key] ? 'on' : 'off'}`;
-    const flip = (): void => {
-      settings = {...settings, [key]: !settings[key]};
-      host.write(SETTING_KEYS[key], settings[key]);
+  // A desktop's like is not watched (its button has no stable mark): no
+  // switch for it there.
+  SWITCHES.filter(({key}) => !desktop || key !== 'likeRechecks').forEach(
+    ({key, label, id}) => {
+      const labelled = (): string =>
+        `${label}: ${settings[key] ? 'on' : 'off'}`;
+      const flip = (): void => {
+        settings = {...settings, [key]: !settings[key]};
+        host.write(SETTING_KEYS[key], settings[key]);
+        host.register(labelled(), flip, id);
+        host.say(labelled());
+        host.changed(settings);
+      };
       host.register(labelled(), flip, id);
-      host.say(labelled());
-      host.changed(settings);
-    };
-    host.register(labelled(), flip, id);
-  });
+    },
+  );
 }

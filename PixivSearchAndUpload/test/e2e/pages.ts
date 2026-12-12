@@ -200,6 +200,85 @@ export const LAYOUTS: readonly Layout[] = [
   ),
 ];
 
+/** A list of the desktop app: a wrapping row, as on the following feed. */
+export function pcList(cells: string): string {
+  return `<ul style="display:flex;flex-wrap:wrap;gap:24px;width:1224px;margin:0;padding:0;list-style:none">${cells}</ul>`;
+}
+
+/** One desktop page for each kind of list thumbnail, two of each kind. */
+export const PC_LAYOUTS: readonly Layout[] = [
+  layoutOf(
+    'desktop, following feed',
+    [
+      excerpt('pc-list', 'following: one page, no badge'),
+      excerpt('pc-list', 'following: R-18, several pages'),
+      excerpt('pc-list', 'following: custom thumbnail, several pages'),
+      excerpt(
+        'pc-list',
+        'following: not loaded yet, a figure in place of the img, several pages',
+      ),
+    ],
+    pcList,
+  ),
+  layoutOf(
+    'desktop, tag search',
+    [
+      excerpt('pc-tags', 'tag search: one page, no badge'),
+      excerpt(
+        'pc-tags',
+        'tag search: not loaded yet, a figure in place of the img',
+      ),
+    ],
+    pcList,
+  ),
+  layoutOf(
+    'desktop, ranking',
+    [
+      excerpt('pc-ranking', 'rank 1: several pages'),
+      excerpt('pc-ranking', 'rank 4: one page'),
+    ],
+    cells =>
+      `<ol style="display:flex;flex-wrap:wrap;gap:40px;width:1100px;margin:0;padding:0;list-style:none">${cells}</ol>`,
+  ),
+  layoutOf(
+    'desktop, home grid',
+    [
+      excerpt('pc-home', 'grid thumbnail, loaded'),
+      excerpt('pc-home', 'grid thumbnail, not loaded yet'),
+    ],
+    pcList,
+  ),
+];
+
+/** The desktop artwork page excerpts, by what they show. */
+export const PC_VIEWS = {
+  single: excerpt('pc-artwork', 'one page'),
+  multi: excerpt('pc-artwork', 'eight pages, before they are shown'),
+  expanded: excerpt(
+    'pc-artwork',
+    'eight pages, shown: the first three of them',
+  ),
+  ugoira: excerpt('pc-artwork', 'ugoira: a canvas, no img'),
+} as const;
+
+/**
+ * A desktop artwork page excerpt as artwork `id`, with its path. Each
+ * excerpt names its own stand-in artwork, on its page root.
+ */
+export function pcArtworkPage(
+  view: FixtureNode,
+  id: number,
+): {body: string; path: string} {
+  const shown = /illust\/(\d+)/.exec(JSON.stringify(view))?.[1];
+  if (shown === undefined) {
+    throw new Error('the excerpt names no artwork');
+  }
+  return {
+    body: renderNode(withArtworkId(view, shown, String(id))),
+    path: `/artworks/${String(id)}`,
+  };
+}
+
 /** The stand-in ID of the artwork the artwork page excerpts show. */
 export const SHOWN = '100000001';
 

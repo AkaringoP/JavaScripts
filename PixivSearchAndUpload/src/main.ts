@@ -7,22 +7,30 @@ import {
 } from '$';
 
 import {AccountCheck} from './account';
-import {isMobileBrowser, readBrowserInfo} from './gate';
+import {isMobileBrowser, readBrowserInfo, runsHere} from './gate';
 import {judge, judgeSegments} from './judge';
 import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
 import {managerXhr} from './lookup/manager-xhr';
-import type {FetchResult} from './lookup/response';
+import type {FetchResult, PostSummary} from './lookup/response';
 import {Painter} from './paint/bar';
+import {HoverTip} from './paint/hover';
+import {
+  Lines,
+  lineAction,
+  postsCounted,
+  searchLinks,
+  tipLines,
+} from './paint/line';
 import {Buttons, FixedButton} from './paint/button';
 import {SEGMENT_CLASS, STYLE, SUMMARY_CLASS} from './paint/style';
 import {Toaster} from './paint/toast';
-import {parseArtworkPage} from './pixiv-url';
-import {registerMenu} from './menu';
+import {parseArtworkPage, parsePixivImage} from './pixiv-url';
+import {registerDesktopSwitch, registerMenu} from './menu';
 import {showLegend} from './paint/legend';
 import {Tips} from './paint/tip';
-import {Rechecker, isStale} from './recheck';
+import {RETURN_GAP_MS, Rechecker, isStale} from './recheck';
 import {readSettings} from './settings';
 import {Scanner} from './scan/scanner';
 import type {Tile} from './scan/tile';
@@ -57,9 +65,49 @@ function subjectOf(tile: Tile): Subject {
   return {pageCount: tile.pageCount, page: tile.pageOfWork, date: tile.date};
 }
 
-/** Opens a page in a new tab, in front. */
-function open(url: string): void {
-  GM_openInTab(url, {active: true, setParent: true});
+/** Opens a page in a new tab, in front unless asked for behind. */
+function open(url: string, inFront = true): void {
+  GM_openInTab(url, {active: inFront, setParent: true});
+}
+
+/**
+ * A desktop's returns that leave the tab shown, which a phone does not
+ * have: the window gets the focus back (a click into it, Alt+Tab), or the
+ * mouse comes back over the page (an upload posted in a window on another
+ * screen). Each looks the uploads up again once (Rechecker.glanced). The
+ * focus also tries failed lookups again and lifts a pause, as a return to
+ * the tab does (a browser check may have been passed in the other
+ * window), but at most once per RETURN_GAP_MS: focus changes are frequent.
+ * A page brought back from the browser's cache is a return to the tab.
+ */
+function watchDesktopReturns(host: {
+  readonly isShown: () => boolean;
+  readonly resume: () => void;
+  readonly returned: () => void;
+  readonly glanced: () => void;
+}): void {
+  let resumedAt = Number.NEGATIVE_INFINITY;
+  window.addEventListener('focus', () => {
+    if (!host.isShown()) {
+      return;
+    }
+    const now = Date.now();
+    if (now - resumedAt >= RETURN_GAP_MS) {
+      resumedAt = now;
+      host.resume();
+    }
+    host.glanced();
+  });
+  document.documentElement.addEventListener('pointerenter', event => {
+    if (event.pointerType === 'mouse') {
+      host.glanced();
+    }
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) {
+      host.returned();
+    }
+  });
 }
 
 /**
@@ -122,13 +170,35 @@ function watchUpload(): void {
  * Starts the script in a page of www.pixiv.net, or on Danbooru's page for
  * posting an uploaded file.
  *
- * Until the desktop pages are supported the script does nothing on a
- * desktop: it neither reads nor changes the page, so it can stay installed
- * next to the scripts used there.
+ * On a desktop the user can switch the desktop pages off from the
+ * manager's menu. Then it does nothing there: it neither reads nor changes
+ * the page, so it can stay installed next to the scripts used there. The
+ * switch is the one thing it adds, on pixiv only.
  */
 function main(): void {
-  if (!isMobileBrowser(readBrowserInfo(navigator))) {
-    console.info(`[PDSU] v${PDSU_VERSION} idle: not a mobile browser`);
+  const browser = readBrowserInfo(navigator);
+  const desktop = !isMobileBrowser(browser);
+  const desktopPages = readSettings(key =>
+    GM_getValue<unknown>(key),
+  ).desktopPages;
+  const menuHost = {
+    register: (label: string, run: () => void, id: string): void => {
+      GM_registerMenuCommand(label, run, {id});
+    },
+    write: (key: string, value: unknown): void => {
+      GM_setValue(key, value);
+    },
+    reload: (): void => {
+      location.reload();
+    },
+  };
+  if (!runsHere(browser, desktopPages)) {
+    console.info(
+      `[PDSU] v${PDSU_VERSION} idle: the desktop pages are switched off`,
+    );
+    if (location.hostname === PIXIV_HOST) {
+      registerDesktopSwitch(false, menuHost);
+    }
     return;
   }
   // Tells other scripts, and the tests, which version runs in the page.
@@ -176,6 +246,9 @@ function main(): void {
     storeOf(WATCH_KEY),
   );
   const toaster = new Toaster(prepare, open, base, isShown);
+  if (desktop) {
+    toaster.forMouse();
+  }
   const account = new AccountCheck(
     {
       fetch,
@@ -197,12 +270,66 @@ function main(): void {
   // sends nothing.
   let accountWanted = false;
   // An upload is watched, to be looked up again on the return to the tab.
-  const upload = (url: string, id: string): void => {
+  const upload = (url: string, id: string, inFront: boolean): void => {
     rechecker.watch(id);
-    open(url);
+    open(url, inFront);
   };
   const painter = new Painter(prepare);
-  const buttons = new Buttons(prepare, upload);
+  // On a desktop a list thumbnail shows its state in a line of words under
+  // the picture, where Pixiv Image Searches and Stuff put its own (PD4).
+  const hoverTip = new HoverTip(prepare);
+  const postsOf = (tile: Tile): PostSummary[] =>
+    postsCounted(lookup?.get(tile.artworkId)?.posts ?? [], tile.pageOfWork);
+  // The picture a tile's searches take: its own, or the picture of the
+  // artwork in its cell.
+  const pictureOf = (tile: Tile): string | null =>
+    tile.picture ??
+    Array.from(tile.cell.querySelectorAll('img'), img =>
+      img.getAttribute('src'),
+    ).find(src => parsePixivImage(src ?? '')?.artworkId === tile.artworkId) ??
+    null;
+  const lines = new Lines({
+    prepare,
+    act: tile =>
+      lineAction(
+        base,
+        tile.artworkId,
+        judge(lookup?.get(tile.artworkId), subjectOf(tile)),
+        postsOf(tile),
+      ),
+    open: (url, inFront) => {
+      GM_openInTab(url, {active: inFront, setParent: true});
+    },
+    retry: tile => {
+      lookup?.retry(tile.artworkId);
+    },
+    hover: (tile, line) => {
+      hoverTip.show(line, {
+        lines: tipLines(
+          base,
+          judge(lookup?.get(tile.artworkId), subjectOf(tile)),
+          postsOf(tile),
+        ),
+        links: searchLinks(base, pictureOf(tile)),
+      });
+    },
+    leave: () => {
+      hoverTip.leave();
+    },
+  });
+  // A desktop's buttons take the keyboard, and watch an upload opened from
+  // the browser's link menu.
+  const buttons = new Buttons(
+    prepare,
+    upload,
+    desktop
+      ? {
+          watch: id => {
+            rechecker.watch(id);
+          },
+        }
+      : null,
+  );
   const fixed = new FixedButton(prepare, open, upload, id => {
     lookup?.retry(id);
   });
@@ -232,8 +359,24 @@ function main(): void {
       return;
     }
     // The main picture has no bar: the summary shows its state. Nor has a
-    // page of the vertical viewer: its button's ring does.
-    if (tile.kind === 'thumbnail' || tile.kind === 'page') {
+    // page of the vertical viewer: its button's ring does. On a desktop the
+    // one picture shown of a work of several pages has no line either:
+    // pixiv lays its "show all" button over what lies above the row of
+    // reactions, and the summary says the same page by page.
+    if (desktop && tile.kind === 'main' && tile.pageCount > 1) {
+      lines.hide(tile);
+    } else if (
+      desktop &&
+      (tile.kind === 'thumbnail' ||
+        tile.kind === 'main' ||
+        tile.kind === 'page')
+    ) {
+      const posts = postsOf(tile);
+      // A picture of the artwork page fills its box to the bottom, which
+      // cuts off what goes past it: the line follows it, as Pixiv Image
+      // Searches and Stuff's did.
+      lines.show(tile, whole, posts.length, tile.kind !== 'thumbnail');
+    } else if (tile.kind === 'thumbnail' || tile.kind === 'page') {
       painter.show(tile, whole);
     }
     if (tile.kind === 'thumbnail' && !settings.listButtons) {
@@ -302,6 +445,7 @@ function main(): void {
     lost: tile => {
       painted.delete(tile);
       painter.hide(tile);
+      lines.hide(tile);
       buttons.hide(tile);
       if (tile.kind === 'zoomed') {
         fixed.hide();
@@ -311,11 +455,13 @@ function main(): void {
       // Puts back what the page took away; otherwise touches nothing. The
       // round button follows the viewer's controls, wherever they are now.
       for (const tile of painted) {
-        const intact = painter.intact(tile) && buttons.intact(tile);
+        const intact =
+          painter.intact(tile) && lines.intact(tile) && buttons.intact(tile);
         if (!intact || tile.kind === 'zoomed') {
           paint(tile);
         }
       }
+      hoverTip.settle();
     },
     moved: () => {
       lookup.wake();
@@ -330,31 +476,45 @@ function main(): void {
     },
   });
   scanner.start();
-  registerMenu(settings, {
-    register: (label, run, id) => {
-      GM_registerMenuCommand(label, run, {id});
+  registerMenu(
+    settings,
+    {
+      register: menuHost.register,
+      // The manager's menu has no text field: a prompt is the one way to
+      // ask for an address from it.
+      // eslint-disable-next-line no-alert
+      prompt: (message, value) => window.prompt(message, value),
+      write: menuHost.write,
+      reload: menuHost.reload,
+      legend: () => {
+        showLegend(prepare, desktop);
+      },
+      say: text => {
+        toaster.say(text);
+      },
+      changed: next => {
+        settings = next;
+        painted.forEach(paint);
+      },
     },
-    // The manager's menu has no text field: a prompt is the one way to
-    // ask for an address from it.
-    // eslint-disable-next-line no-alert
-    prompt: (message, value) => window.prompt(message, value),
-    write: (key, value) => {
-      GM_setValue(key, value);
-    },
-    reload: () => {
-      location.reload();
-    },
-    legend: () => {
-      showLegend(prepare);
-    },
-    say: text => {
-      toaster.say(text);
-    },
-    changed: next => {
-      settings = next;
-      painted.forEach(paint);
-    },
-  });
+    desktop,
+  );
+  if (desktop) {
+    registerDesktopSwitch(true, menuHost);
+    watchDesktopReturns({
+      isShown,
+      resume: () => {
+        lookup.resume();
+      },
+      returned: () => {
+        lookup.resume();
+        rechecker.returned();
+      },
+      glanced: () => {
+        rechecker.glanced();
+      },
+    });
+  }
   const tips = new Tips(prepare);
   const segmentOf = (target: EventTarget | null): Element | null =>
     target instanceof Element

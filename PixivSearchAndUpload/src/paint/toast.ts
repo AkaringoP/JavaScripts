@@ -51,6 +51,8 @@ export class Toaster {
   /** Whether a toast is shown now. */
   private showing = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Whether a mouse clicks the toasts rather than a finger tapping them. */
+  private clicked = false;
 
   /**
    * Adds nothing to the page until the first toast.
@@ -71,6 +73,13 @@ export class Toaster {
     this.isVisible = isVisible;
   }
 
+  /**
+   * Words the toasts for a mouse: "Click to …" where a phone says "Tap".
+   */
+  forMouse(): void {
+    this.clicked = true;
+  }
+
   /** Tells something, unless this tab told it already. */
   show(kind: ToastKind): void {
     if (this.told.has(kind)) {
@@ -78,7 +87,9 @@ export class Toaster {
     }
     this.told.add(kind);
     this.queue.push({
-      text: TOASTS[kind].text,
+      text: this.clicked
+        ? TOASTS[kind].text.replace('Tap ', 'Click ')
+        : TOASTS[kind].text,
       url: new URL(TOASTS[kind].path, this.base).href,
       sticky: false,
     });

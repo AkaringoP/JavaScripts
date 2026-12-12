@@ -120,6 +120,8 @@ function styleOf(node: FixtureNode, positioned: FixtureNode | null): string {
   }
   if (node.s?.o?.includes('hidden') === true) {
     declarations.push('overflow:hidden');
+  } else if (node.s?.o === 'auto') {
+    declarations.push('overflow:auto');
   }
   const box = node.r;
   const sized = REPLACED.has(node.t ?? '')
