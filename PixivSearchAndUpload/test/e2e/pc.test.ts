@@ -962,6 +962,21 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     expect([box?.width, box?.height]).toEqual([32, 32]);
     // The disc inside the button is what darkens.
     const disc = button.locator('svg');
+    // Off every button first: the first one sits in the page's top-left
+    // corner, where the mouse may start (it does on the CI's runner).
+    const away = await session.page.evaluate(() => [
+      window.innerWidth - 5,
+      window.innerHeight - 5,
+    ]);
+    await session.page.mouse.move(away[0] ?? 0, away[1] ?? 0);
+    expect(
+      await session.page.evaluate(
+        ([x, y]) =>
+          document.elementFromPoint(x ?? 0, y ?? 0)?.closest('.pdsu-upload') ??
+          null,
+        away,
+      ),
+    ).toBeNull();
     const before = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
