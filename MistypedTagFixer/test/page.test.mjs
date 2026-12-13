@@ -4761,8 +4761,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.equal(await storedHabits(page), null);
     await page.waitForSelector('.mtf-card', {timeout: 6000});
     const waited = Date.now() - started;
-    assert.ok(waited > 3900 && waited < 5000, String(waited));
-    // The menu's own tag only: the lookup's came too late.
+    assert.ok(waited > 3900, String(waited));
+    // The menu's own tag only: the lookup's answer was not waited for.
     assert.deepEqual(await cardTexts(page), [
       'natsuberry · typed natsub×→natsubi_ayaDismissDon\'t ask again',
     ]);

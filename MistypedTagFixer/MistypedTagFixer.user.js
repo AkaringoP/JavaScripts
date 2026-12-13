@@ -4255,7 +4255,7 @@
     };
     window.addEventListener('pagehide', leave);
     // A failed lookup of the typed texts leaves the menu's own tags to
-    // ask about, and counts no habit.
+    // ask about, and counts no habit (but those of a page left before).
     const large = names.length === 0 ? {status: 200, data: []} :
       requestJson(largeTagsPath(names));
     Promise.all([large, lookups?.answers ?? NO_SLIPS]).then(

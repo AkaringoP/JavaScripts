@@ -196,8 +196,9 @@ card closed while you type the correct tag included), when **Close all**
 closes the card, or when a lookup for it gave no answer (a request
 failed, a count was not known, the requests of the save ran out, or it
 was not done in time): it is looked up again the next time. When you
-leave the page while a lookup is awaited, the picks that wait for no
-answer count at once. A tag script's pick
+leave the page while Danbooru's answers are awaited, the picks that wait
+for none, and that no card would ask about, count at once. A tag
+script's pick
 counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
 The record keeps 10,000 pairs: when it is full, those used fewer than 10
