@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.0
+// @version      1.0.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -399,12 +399,14 @@
 
   /**
    * @const {string} The tag counter over the tag box of the edit and
-   *     upload forms (posts/partials/show/_edit.html.erb,
-   *     upload_post_component.html.erb). TagCounter rewrites only its
-   *     `.tag-count`, so a link put beside that stays.
+   *     upload forms (tag_editor_component.html.erb at danbooru
+   *     70794d9; `[data-tag-counter]` until 5ae5759, 2026-12-11). Alpine
+   *     rewrites its text (`x-text`), so a link goes beside it, not in
+   *     it. The quick edit form of a post list has a counter too, and
+   *     gets no link, as before.
    */
   const TAG_COUNTER_SELECTOR =
-      '[data-tag-counter][data-for="#post_tag_string"]';
+      'form:not(#quick-edit-form) .tag-editor .tag-count';
 
   // Danbooru's autocomplete menu (autocomplete.js, a jQuery UI
   // autocomplete; autocomplete_component.html.erb): one list for each
@@ -473,6 +475,13 @@
   flex: 1;
   min-width: 0;
   font-weight: bold;
+}
+
+/* The link by the tag counter: both at the right end of their row
+   (Danbooru's justify-between), the space after the dot kept. */
+.mtf-list-link {
+  margin-left: auto;
+  white-space: pre;
 }
 
 .mtf-toasts-head .mtf-open {
@@ -6554,8 +6563,11 @@
    */
   function addListLinks() {
     for (const counter of document.querySelectorAll(TAG_COUNTER_SELECTOR)) {
-      if (!counter.querySelector('.mtf-open')) {
-        counter.prepend(makeListLink(), ' · ');
+      if (!counter.parentElement.querySelector('.mtf-open')) {
+        // In the counter's own classes: its size and its grey.
+        counter.before(makeElement('span', {
+          'class': 'mtf-list-link text-muted text-sm',
+        }, [makeListLink(), ' · ']));
       }
     }
   }

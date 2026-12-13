@@ -56,9 +56,14 @@ const UPLOAD_PAGE = `<!doctype html><title>upload</title>
     accept-charset="UTF-8" method="post">
   <input type="hidden" name="media_asset_id" value="7">
   <input type="hidden" name="upload_media_asset_id" value="9">
-  <span data-tag-counter data-for="#post_tag_string"
-      class="text-muted text-sm"><span class="tag-count"></span></span>
+  <div class="tag-editor">
+  <div class="flex justify-between">
+    <span class="inline-flex gap-1 items-center"><label
+        for="post_tag_string">Tags</label></span>
+    <span class="tag-count text-muted text-sm"></span>
+  </div>
   <textarea name="post[tag_string]" id="post_tag_string"></textarea>
+  </div>
   <input type="submit" name="commit" value="Post">
 </form>
 </body>`;
@@ -71,7 +76,14 @@ const INDEX_PAGE = `<!doctype html><title>posts</title>
     accept-charset="UTF-8" method="post" data-post-id="123">
   <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
       value="1girl solo">
+  <div class="tag-editor">
+  <div class="flex justify-between">
+    <span class="inline-flex gap-1 items-center"><label
+        for="post_tag_string">Tags</label></span>
+    <span class="tag-count text-muted text-sm"></span>
+  </div>
   <textarea name="post[tag_string]" id="post_tag_string"></textarea>
+  </div>
   <input type="submit" name="commit" value="Update">
   <button name="cancel" type="button">Cancel</button>
 </form>
@@ -294,12 +306,17 @@ ${createdAt === null ? '' : `<ul><li id="post-info-date">Date: <time
     accept-charset="UTF-8" method="post">
   <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string"
       value="${names}">
-  <span data-tag-counter data-for="#post_tag_string"
-      class="text-muted text-sm"><span class="tag-count"></span></span>
   <input type="radio" name="post[rating]" value="g" checked>
   <input type="radio" name="post[rating]" value="s">
   <input type="text" name="post[source]" id="post_source" value="">
+  <div class="tag-editor">
+  <div class="flex justify-between">
+    <span class="inline-flex gap-1 items-center"><label
+        for="post_tag_string">Tags</label></span>
+    <span class="tag-count text-muted text-sm"></span>
+  </div>
   <textarea name="post[tag_string]" id="post_tag_string">${names} </textarea>
+  </div>
   <input type="submit" name="commit" value="Submit">
 </form>
 </body>`;
@@ -2175,7 +2192,7 @@ describe('typo list', {skip: SKIP}, () => {
     assert.equal(await page.title(), 'Typo list | Danbooru');
     // Elsewhere the script waits for the page as before.
     await page.goto(`${ORIGIN}/uploads/5`);
-    await page.waitForSelector('[data-tag-counter] .mtf-open');
+    await page.waitForSelector('.tag-editor .mtf-open');
     assert.equal(await page.title(), 'upload');
     await context.close();
   });
@@ -2200,27 +2217,50 @@ describe('typo list', {skip: SKIP}, () => {
       html: postPage({tags: TAGS}),
       dict: LISTS,
     });
-    assert.equal(
-        await page.textContent('[data-tag-counter]'), 'Typo list · ');
+    // By the counter, after the label: label, link, counter.
+    const row = page.locator('.tag-editor > .flex');
     assert.deepEqual(
-        await page.locator('[data-tag-counter] .mtf-open').evaluate(
+        await row.evaluate(element => [...element.children].map(
+            child => child.textContent.replace(/\s+/g, ' ').trim())),
+        ['Tags', 'Typo list ·', '']);
+    assert.deepEqual(
+        await row.locator('.mtf-open').evaluate(
             link => [link.getAttribute('href'), link.target, link.rel]),
         ['/typo_list', '_blank', 'noopener']);
     await page.evaluate(() => {
-      // TagCounter#update.
-      document.querySelector('[data-tag-counter] .tag-count').textContent =
+      // Alpine's x-text on the counter (tag_editor.js, tagCountText).
+      document.querySelector('.tag-editor .tag-count').textContent =
           '2 / 20 tags';
     });
     assert.equal(
-        await page.textContent('[data-tag-counter]'),
-        'Typo list · 2 / 20 tags');
+        (await row.textContent()).replace(/\s+/g, ' ').trim(),
+        'Tags Typo list · 2 / 20 tags');
+    // The link and the counter stay together at the row's right end.
+    await page.addStyleTag({content: '.flex {display: flex;} ' +
+        '.justify-between {justify-content: space-between;}'});
+    const [link, count, rowBox] = await Promise.all([
+      row.locator('.mtf-list-link').boundingBox(),
+      row.locator('.tag-count').boundingBox(),
+      row.boundingBox()]);
+    assert.ok(Math.abs(link.x + link.width - count.x) < 1,
+        JSON.stringify([link, count]));
+    assert.ok(Math.abs(count.x + count.width - rowBox.x - rowBox.width) < 1,
+        JSON.stringify([count, rowBox]));
+    await close();
+  });
+
+  test('the quick edit form gets no link', async () => {
+    const {page, close} = await open('/posts', {dict: LISTS});
+    await page.waitForSelector('#quick-edit-form .tag-count',
+        {state: 'attached'});
+    assert.equal(await page.locator('.mtf-open').count(), 0);
     await close();
   });
 
   test('the upload form has the link too', async () => {
     const {page, close} = await open('/uploads/5', {dict: LISTS});
     assert.equal(
-        await page.getAttribute('[data-tag-counter] .mtf-open', 'href'),
+        await page.getAttribute('.tag-editor .mtf-open', 'href'),
         '/typo_list');
     await close();
   });
