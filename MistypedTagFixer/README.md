@@ -174,46 +174,53 @@ is counted: what you typed, the tag it put in, how often and when last.
   or more is looked at (shorter ones are one key off from too much), and
   only when the tag it put in is on 1,000 posts or fewer and is not one
   you take by habit yourself. Nothing is asked of Danbooru for this.
+- **A slip your habits do not know is looked up.** On a post's page,
+  after the save, a pick of 4 letters or more that put in a tag on 1,000
+  posts or fewer, and that your habits say nothing about, is looked up on
+  Danbooru: the tags whose names start with your text one key off, then,
+  for the 3 with the most posts, how often each goes with the post's
+  largest copyright tag (then its largest character tag) against the tag
+  you picked. A tag at least 10 times as common there gets the pick card,
+  with that tag to swap in; when those tags say nothing, one with 100
+  times the posts on the whole site does. At most 5 searches and 10 counts
+  a save. The cards of the save wait for this, 4 seconds at the longest;
+  what is not looked up by then asks nothing. Not on post lists.
 - **A habit asks nothing.** A text you took the same tag for 3 times or
   more is trusted: its pick is not asked about any more, the pick card
-  for the first item included.
+  for the first item included, and it is not looked up.
 
 A pick counts when no card asks about its tag, or when
 the card is closed at its question with **Dismiss**, **Don't ask again**
 or **×**. It does not count when you start a fix from the card (a typo
 card closed while you type the correct tag included), when **Close all**
-closes the card, or when a lookup for it failed. A tag script's pick
+closes the card, or when a lookup for it failed or gave no answer in
+time (it is looked up again the next time). A tag script's pick
 counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
 The record keeps 10,000 pairs: when it is full, those used fewer than 10
 times go first, the one unused longest first. A pair unused for 90 days is
 forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
 
-### Slip lookup trial (test builds only)
+### Slip lookup log (test builds only)
 
-A test build of 1.1.0 also asks Danbooru, after a save on a post's page,
-which tags a pick may have been a slip for, when your typing habits have
-nothing to say: the tags whose names start with your text one key off,
-and how often each goes with the post's copyright (or character) tag. **No
-card comes from it**: what a card would have asked is noted, for deciding
-the rules before the cards come. Only a text of 4 letters or more that put
-in a tag on 1,000 posts or fewer is looked up (the log counts the shorter
-ones by their length); at most 5 searches and 10
-counts a save, one pick after another. The counts have the post you just
-saved in them, so the picked tag's is taken one lower (not when the same
-pair was counted in the last 5 minutes: Danbooru may then answer from
-its cache, from before).
+A test build of 1.1.0 notes each pick it looked up, with what its card
+asked or why none came, and counts the picks it did not look up by why
+(the shorter ones by their length). The counts Danbooru gives have the
+post you just saved in them, so the picked tag's is taken one lower (not
+when the same pair was counted in the last 5 minutes: Danbooru may then
+answer from its cache, from before).
 
-The Typo list page has a **Slip lookup trial** section: "N of 300 picks
-checked, in N saves with picks (N uploads, N edits).", the latest picks
-checked, **Copy log** (JSON, an entry a line: "Copied."; when the browser
+The Typo list page has a **Slip lookup trial** section: "N picks looked
+up, in N saves with picks (N uploads, N edits).", the latest picks
+looked up, **Copy log** (JSON, an entry a line: "Copied."; when the browser
 refuses the clipboard, "Could not copy: select the text below and copy
 it." and the text) and **Clear log** (asks "Clear the trial log? This
 cannot be undone." first, **Clear** or **Cancel**; then "Trial log
 cleared." or "Could not clear it."). Without the userscript manager's
 storage it says "Not kept: the userscript manager's storage cannot be
 reached." A pick still being looked up when you leave the page is noted
-as left. The released 1.1.0 has neither the lookup nor the section.
+as left; one found after the cards had come as "too late to ask". The
+released 1.1.0 has the lookup, without the log and the section.
 
 ### Post lists: quick edit and the tag script
 
@@ -352,7 +359,7 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   Danbooru's pages and other scripts cannot read. They are never synced and
   never sent anywhere. The Typo list page shows how many there are, and
   **Forget typing habits** deletes them all.
-- A test build's slip lookup trial log (the picks it checked: post ids,
+- A test build's slip lookup log (the picks it looked up: post ids,
   typed text, tags and counts) is kept in the same storage, never sent; it leaves the
   browser only when you press **Copy log**.
 - The permissions in the header are for sync and the typing habits:

@@ -2244,6 +2244,45 @@ describe('slips of a key', () => {
                 mtf.emptyDict(), new Set(), HABITS, SMALL)[0].candidates,
             ['gatsu_meant', UNIFORM, 'gatsubu']);
       });
+
+  test('findPicked: the lookup\'s tags after the slips', () => {
+    const dict = mtf.emptyDict();
+    const found = new Map([['gatsub gatsubi', ['gatsu_found', UNIFORM]]]);
+    const blind = {...pick('gatsub', 'gatsubi'), blind: true,
+      meant: 'gatsu_meant', others: ['gatsubu', 'gatsuby']};
+    const candidates = (picks, large, habits) => mtf.findPicked(
+        ['gatsubi'], ['gatsubi'], picks, dict, new Set(large), habits,
+        SMALL, found)[0].candidates;
+    assert.deepEqual(candidates([blind], [], HABITS),
+        ['gatsu_meant', UNIFORM, 'gatsu_found']);
+    // Before the typed text that is a large tag and the menu's others.
+    assert.deepEqual(
+        candidates([{...blind, meant: ''}], ['gatsub'], null),
+        ['gatsu_found', UNIFORM, 'gatsub']);
+    // A pick that is not blind is asked about with them alone.
+    assert.deepEqual(
+        candidates([pick('gatsub', 'gatsubi')], ['gatsub'], null),
+        ['gatsu_found', UNIFORM]);
+    // Another text's lookup says nothing of this pick; a tag on the post
+    // is left out; a trusted pick asks nothing.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [pick('gatsun', 'gatsubi')], dict, new Set(), null, SMALL,
+            found),
+        []);
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi', 'gatsu_found'],
+            [pick('gatsub', 'gatsubi')], dict, new Set(), null, SMALL,
+            found)[0].candidates,
+        [UNIFORM]);
+    const trusted = {...HABITS, entries: {...HABITS.entries,
+      'gatsub gatsubi': [3, DAY, 1]}};
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [pick('gatsub', 'gatsubi')], dict, new Set(), trusted, SMALL,
+            found),
+        []);
+  });
 });
 
 describe('slip lookup trial', () => {
@@ -2258,7 +2297,7 @@ describe('slip lookup trial', () => {
     assert.equal(mtf.SLIP_WIDE_RATIO, 100);
     assert.equal(mtf.SLIP_COUNT_BUDGET, 10);
     assert.equal(mtf.SLIP_SEARCH_MAX, 5);
-    assert.equal(mtf.SLIP_TRIAL_RUNS, 300);
+    assert.equal(mtf.SLIP_WAIT_MS, 4000);
     assert.equal(mtf.SLIP_LOG_MAX, 500);
     assert.equal(mtf.SLIP_LOG_KEY, 'mtf:slip-log');
   });
@@ -2448,11 +2487,16 @@ describe('slip lookup trial', () => {
     assert.deepEqual(JSON.parse(mtf.slipLogText(odd)), odd);
     assert.equal(text.split('\n').length, 3);
     assert.equal(mtf.slipEntryText(entry), 'batsub → batsubyou (432): ' +
-        'would ask: hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
+        'asked: hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
     assert.equal(
         mtf.slipEntryText({...entry, verdict: 'ask', via: 'wide'}),
-        'batsub → batsubyou (432): would ask: ' +
+        'batsub → batsubyou (432): asked: ' +
         'hatsuboshi_gakuen_school_uniform (by posts)');
+    // Found after the cards had come: nothing was asked.
+    assert.equal(
+        mtf.slipEntryText({...entry, late: true}),
+        'batsub → batsubyou (432): too late to ask: ' +
+        'hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
     assert.equal(mtf.slipEntryText({...entry, verdict: 'none'}),
         'batsub → batsubyou (432): no tag one key off');
     assert.equal(mtf.slipEntryText({...entry, verdict: 'left'}),

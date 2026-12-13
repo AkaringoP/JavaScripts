@@ -278,8 +278,11 @@
   /** @const {number} The most name_regex searches a save sends. */
   const SLIP_SEARCH_MAX = 5;
 
-  /** @const {number} The picks the trial checks before it is read. */
-  const SLIP_TRIAL_RUNS = 300;
+  /**
+   * @const {number} How long the cards of a save wait for its lookups.
+   * What is not looked up by then asks nothing.
+   */
+  const SLIP_WAIT_MS = 4000;
 
   /** @const {number} The trial log's entries kept, the latest. */
   const SLIP_LOG_MAX = 500;
@@ -3834,9 +3837,10 @@
    * Picks the added tags to ask about because of how the autocomplete
    * put them in. The tags that may have been meant: of a blind pick,
    * the tag a kept pick says the text puts in; then those the habits
-   * say the text was a slip for (slipCandidates), of any pick; then, of
-   * a blind pick, the typed text itself when it is a large tag, then
-   * the menu's other tags that match it. Those on the post already are
+   * say the text was a slip for (slipCandidates), of any pick; then
+   * those the lookup found (lookedUp); then, of a blind pick, the typed
+   * text itself when it is a large tag, then the menu's other tags that
+   * match it. Those on the post already are
    * left out (both were meant), and with none left there is nothing to
    * ask. A pick the habits trust (isTrusted) asks nothing.
    *
@@ -3850,10 +3854,12 @@
    * @param {function(string): ?{postCount: number}=} infoOf What is
    *     known of an added tag; a slip is looked for only when its posts
    *     are.
+   * @param {!Map<string, !Array<string>>=} lookedUp The tags the
+   *     lookup asks about (startSlipLookups), by pickKey.
    * @return {!Array<!PickQuestion>}
    */
   function findPicked(added, postTags, picks, dict, largeTags,
-      habits = null, infoOf = () => null) {
+      habits = null, infoOf = () => null, lookedUp = new Map()) {
     const isAdded = new Set(added);
     const onPost = new Set(postTags);
     const questions = new Map();
@@ -3868,6 +3874,7 @@
       const candidates = [
         ...(blind && pick.meant ? [pick.meant] : []),
         ...slips,
+        ...(lookedUp.get(pickKey(typed, chosen)) ?? []),
         ...(blind && largeTags.has(typed) ? [typed] : []),
         ...(blind ? pick.others : []),
       ].filter(
@@ -4170,7 +4177,8 @@
    * On a post's page: asks about the tags the last submit added. The
    * note is taken on every page, so one that is not used here is gone.
    * When the typed text of an autocomplete pick may be a tag itself,
-   * Danbooru is asked first, and the cards come after its answer.
+   * or a pick may be a slip the habits do not know (startSlipLookups),
+   * Danbooru is asked first, and the cards come after its answers.
    */
   function detectOnLoad() {
     const pending = takePending(storageOf('sessionStorage'));
@@ -4196,50 +4204,71 @@
     const record = habits.length > 0 ? readHabits() : null;
     const dict = loadDict(storageOf('localStorage'));
     const picks = openPicks(habits, dict);
+    let lookups = null;
     if (habits.length > 0) {
-      // The trial of a test build stops no card, nor comes before one.
-      setTimeout(() => {
-        try {
-          runSlipTrial({
-            kind: pending.kind, postId: page.postId, tags, picks,
-            kept: habits.length - picks.length, record,
-            watched: new Set(findWatched(added, page.tags, dict)
-                .map(watch => watch.tag)),
-          });
-        } catch (error) {
-          console.warn('[MTF] slip trial failed:', error);
-        }
-      }, 0);
+      // A lookup that cannot start stops no card.
+      try {
+        lookups = startSlipLookups({
+          kind: pending.kind, postId: page.postId, tags, picks,
+          kept: habits.length - picks.length, record,
+          watched: new Set(findWatched(added, page.tags, dict)
+              .map(watch => watch.tag)),
+        });
+      } catch (error) {
+        console.warn('[MTF] slip lookup failed:', error);
+      }
     }
     const names =
         typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
-    const ask = (largeTags, counted) => askAbout(page.postId, added,
-        page.tags, infoOf, {picks, largeTags, habits: counted, record});
-    if (names.length === 0) {
+    // A pick whose lookup gave no answer is no habit yet: it is looked
+    // up again the next time.
+    const ask = (largeTags, counted, slips = NO_SLIPS) => askAbout(
+        page.postId, added, page.tags, infoOf, {
+          picks, largeTags, record, slips: slips.asks,
+          habits: counted.filter(pick =>
+            !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
+        });
+    if (names.length === 0 && !lookups) {
       ask(new Set(), habits);
       return;
     }
-    // A failed lookup leaves the menu's own tags to ask about, and
-    // counts no habit.
-    requestJson(largeTagsPath(names)).then(({status, data}) => {
-      ask(largeTagsIn(status === 200 ? data : [], names),
-          status === 200 ? habits : []);
-    }).catch(error => console.warn('[MTF] detection failed:', error));
+    // A failed lookup of the typed texts leaves the menu's own tags to
+    // ask about, and counts no habit.
+    const large = names.length === 0 ? {status: 200, data: []} :
+      requestJson(largeTagsPath(names));
+    Promise.all([large, lookups ?? NO_SLIPS]).then(
+        ([{status, data}, slips]) => {
+          ask(largeTagsIn(status === 200 ? data : [], names),
+              status === 200 ? habits : [], slips);
+        }).catch(error => console.warn('[MTF] detection failed:', error));
   }
 
   // --- SLIP TRIAL ---
 
   /**
-   * A pick the trial checked (TASK.md 5.9): what was typed and picked,
-   * the candidates the search gave with their posts, each context tried
-   * with its counts (null: Danbooru gave none), and what a card would
-   * have asked. `verdict` is `ask`, or why not: `none` (no candidate),
+   * @const {{asks: !Map<string, !Array<string>>,
+   *     unanswered: !Set<string>}} A save with nothing looked up.
+   */
+  const NO_SLIPS = {asks: new Map(), unanswered: new Set()};
+
+  /**
+   * @const {!Set<string>} The verdicts that are an answer: the pick was
+   * looked up, and asks or does not.
+   */
+  const SLIP_ANSWERS = new Set(['ask', 'none', 'ratio']);
+
+  /**
+   * A pick the lookup checked (TASK.md 5.4, 5.9): what was typed and
+   * picked, the candidates the search gave with their posts, each context
+   * tried with its counts (null: Danbooru gave none), and what its card
+   * asks. `verdict` is `ask`, or why not: `none` (no candidate),
    * `ratio` (none common enough), `unknown` (the picked tag's count not
    * known), `budget` (no requests left), `failed` (a request failed),
    * `left` (the page was left first). `via` is the context that decided,
    * or `wide` (the post counts alone); `wide` what those would ask in any
    * case; `cut` whether a context was not counted for want of requests;
-   * `ms` the pick's own time.
+   * `ms` the pick's own time; `late` whether the cards did not wait for
+   * it (SLIP_WAIT_MS), so that it asked nothing whatever it found.
    *
    * @typedef {{
    *   at: number,
@@ -4262,6 +4291,7 @@
    *   cut: boolean,
    *   requests: number,
    *   ms: number,
+   *   late: (boolean|undefined),
    * }}
    */
   let SlipEntry;
@@ -4630,9 +4660,8 @@
   }
 
   /**
-   * Looks up the picks of a save, one after another, as a card would,
-   * and fills in their entries with what it would have asked: no card
-   * comes (user decision S13). The counts are of posts with this post
+   * Looks up the picks of a save, one after another, and fills in their
+   * entries with what a card is to ask. The counts are of posts with this post
    * among them, so the picked tag's is taken one lower, unless the pair
    * was counted in the last 5 minutes (Danbooru's cache may answer from
    * before; `levels` keep the counts as given). A failed request ends
@@ -4730,21 +4759,26 @@
   }
 
   /**
-   * On a post's page after a save with picks of added tags: the save
-   * written to the log at once, then the trial's lookups, written when
-   * they end or when the page is left (what was not looked up yet as
-   * `left`). Nothing on a page without the manager's storage.
+   * On a post's page after a save with picks of added tags: looks up
+   * those the habits say nothing about (lookupPicks, lookUpSlips), for
+   * the cards. The test builds' log gets the save at once and the
+   * entries when the lookups end or when the page is left (what was not
+   * looked up yet as `left`); without the manager's storage nothing is
+   * noted, and the lookups run all the same.
    *
    * @param {{kind: string, postId: number,
    *     tags: !Map<string, {category: number, postCount: number}>,
    *     picks: !Array<!Pick>, kept: number, record: ?Habits,
    *     watched: !Set<string>}} save The picks of added tags still open,
    *     and how many others there were.
+   * @return {?Promise<{asks: !Map<string, !Array<string>>,
+   *     unanswered: !Set<string>}>} Null with nothing to look up. Else,
+   *     when the lookups end or after SLIP_WAIT_MS, by pickKey: the tags
+   *     to ask about, and the picks with no answer (a request failed or
+   *     was not sent, a count not known, not looked up in time). Never
+   *     rejected.
    */
-  function runSlipTrial(save) {
-    if (typeof GM_getValue !== 'function') {
-      return;
-    }
+  function startSlipLookups(save) {
     const {kind, tags, record, watched} = save;
     const infoOf = tag => tags.get(tag) ?? null;
     const {picks, skipped} = lookupPicks(
@@ -4752,10 +4786,10 @@
     if (save.kept > 0) {
       skipped.kept = save.kept;
     }
-    const before = writeSlipLog({kind, skipped}, []);
-    // No lookups that could not be noted.
-    if (!before || picks.length === 0) {
-      return;
+    const before = typeof GM_getValue === 'function' ?
+      writeSlipLog({kind, skipped}, []) : null;
+    if (picks.length === 0) {
+      return null;
     }
     const entries = picks.map(pick => slipEntry(pick, save));
     let written = false;
@@ -4763,13 +4797,16 @@
       if (!written) {
         written = true;
         window.removeEventListener('pagehide', write);
-        writeSlipLog(null, entries);
+        if (before) {
+          writeSlipLog(null, entries);
+        }
       }
     };
     window.addEventListener('pagehide', write);
-    lookUpSlips(tags, picks, entries, recentCounts(before, Date.now()))
+    const done = lookUpSlips(tags, picks, entries,
+        before ? recentCounts(before, Date.now()) : new Set())
         .catch(error => {
-          console.warn('[MTF] slip trial failed:', error);
+          console.warn('[MTF] slip lookup failed:', error);
           for (const entry of entries) {
             if (entry.verdict === 'left') {
               entry.verdict = 'failed';
@@ -4777,6 +4814,25 @@
           }
         })
         .finally(write);
+    const late = new Promise(resolve => {
+      setTimeout(resolve, SLIP_WAIT_MS);
+    });
+    return Promise.race([done, late]).then(() => {
+      const asks = new Map();
+      const unanswered = new Set();
+      for (const [index, entry] of entries.entries()) {
+        const key = pickKey(picks[index].typed, picks[index].chosen);
+        if (entry.verdict === 'left') {
+          entry.late = true;
+        }
+        if (entry.verdict === 'ask') {
+          asks.set(key, entry.asks);
+        } else if (!SLIP_ANSWERS.has(entry.verdict)) {
+          unanswered.add(key);
+        }
+      }
+      return {asks, unanswered};
+    });
   }
 
   // --- POST LISTS ---
@@ -5668,9 +5724,11 @@
    * @param {{picks: (!Array<!Pick>|undefined),
    *     largeTags: (!Set<string>|undefined),
    *     habits: (!Array<!Pick>|undefined),
-   *     record: (?Habits|undefined)}=} how
+   *     record: (?Habits|undefined),
+   *     slips: (!Map<string, !Array<string>>|undefined)}=} how
    *     - `picks`: the submit's autocomplete picks to ask about;
    *     - `largeTags`: their typed texts that are large tags;
+   *     - `slips`: the tags the lookup asks about, by pickKey;
    *     - `habits`: the picks to count as habits, those whose tags were
    *       added; those of a tag a card asks about count when the card
    *       is answered without a fix;
@@ -5678,8 +5736,8 @@
    *       trust.
    */
   function askAbout(postId, added, postTags, infoOf, how = {}) {
-    const {picks = [], largeTags = new Set(), habits = [], record = null} =
-        how;
+    const {picks = [], largeTags = new Set(), habits = [], record = null,
+      slips = new Map()} = how;
     const dict = loadDict(storageOf('localStorage'));
     const target = () => makeTarget([postId]);
     const makers = [];
@@ -5691,8 +5749,8 @@
     // its pick's.
     const asked = new Set(watched.map(watch => watch.tag));
     const questions =
-        findPicked(added, postTags, picks, dict, largeTags, record, infoOf)
-            .filter(question => !asked.has(question.tag));
+        findPicked(added, postTags, picks, dict, largeTags, record, infoOf,
+            slips).filter(question => !asked.has(question.tag));
     for (const question of questions) {
       makers.push([question.tag, () => makePickCard(question, target())]);
       asked.add(question.tag);
@@ -8168,11 +8226,11 @@
 
   /**
    * @param {!SlipEntry} entry
-   * @return {string} The entry in a line: the pick and what a card would
-   *     have asked, or why not.
+   * @return {string} The entry in a line: the pick and what its card
+   *     asked, or why none came.
    */
   function slipEntryText(entry) {
-    const {typed, chosen, postCount, verdict, via, asks} = entry;
+    const {typed, chosen, postCount, verdict, via, asks, late} = entry;
     const why = {
       none: 'no tag one key off',
       ratio: 'nothing to ask',
@@ -8182,7 +8240,7 @@
       left: 'the page was left first',
     };
     const answer = verdict === 'ask' ?
-      `would ask: ${asks.join(', ')} ` +
+      `${late ? 'too late to ask' : 'asked'}: ${asks.join(', ')} ` +
           (via === 'wide' ? '(by posts)' : `(in ${via})`) :
       why[verdict] ?? verdict;
     return `${typed} → ${chosen} (${postCount}): ${answer}`;
@@ -8218,10 +8276,9 @@
           }),
           makeElement('div', {
             'class': 'mtf-muted',
-            'text': 'This test build asks Danbooru, after a save on a ' +
-                'post\'s page, which tags a pick may have been a slip ' +
-                'for, and notes here what it would have asked. No card ' +
-                'comes from it. Kept in this browser\'s userscript ' +
+            'text': 'This test build notes here each pick it looked up ' +
+                'on Danbooru after a save on a post\'s page, and what ' +
+                'its card asked. Kept in this browser\'s userscript ' +
                 'manager; it leaves only when you copy it.',
           }),
           makeElement('div', {'class': 'mtf-setting'}, [count, actions]),
@@ -8243,8 +8300,8 @@
       const saves = Object.values(log.saves).reduce((a, b) => a + b, 0);
       const counted = (number, one) =>
         `${number} ${one}${number === 1 ? '' : 's'}`;
-      count.textContent = `${log.checked} of ${SLIP_TRIAL_RUNS} picks ` +
-          `checked, in ${counted(saves, 'save')} with picks ` +
+      count.textContent = `${counted(log.checked, 'pick')} looked up, ` +
+          `in ${counted(saves, 'save')} with picks ` +
           `(${counted(log.saves.upload ?? 0, 'upload')}, ` +
           `${counted(log.saves.edit ?? 0, 'edit')}).`;
       const copy = makeButton('Copy log', event => {
@@ -9739,7 +9796,7 @@
       SLIP_LOG_MAX,
       SLIP_SEARCH_MAX,
       SLIP_SMALL_MAX,
-      SLIP_TRIAL_RUNS,
+      SLIP_WAIT_MS,
       SLIP_TYPED_MIN,
       SLIP_VERIFY,
       SLIP_WIDE_RATIO,
