@@ -5,6 +5,11 @@ All notable changes to **Danbooru Mistyped Tag Fixer** will be documented in thi
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-12-13
+
+### Fixed
+- The **Typo list** link by the tag counter of the edit and upload forms is back. Danbooru rebuilt its tag box on 2026-12-11 (`TagEditorComponent`), and the counter the link was put in is no longer there; the link now goes beside the new counter. Cards, silent correction and the Typo list page itself were not affected.
+
 ## [1.0.0] - 2026-12-07
 
 First release.
