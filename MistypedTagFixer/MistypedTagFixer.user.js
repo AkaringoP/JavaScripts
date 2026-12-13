@@ -30,6 +30,15 @@
   // --- CONSTANTS ---
 
   /**
+   * @const {string} The header's `@name` and `@version`, for the foot of
+   * the Typo list page. Changed with the header (a test compares them).
+   */
+  const SCRIPT_NAME = 'Danbooru Mistyped Tag Fixer';
+
+  /** @const {string} */
+  const SCRIPT_VERSION = '1.1.0';
+
+  /**
    * @const {number} A general tag added in this edit is asked about when
    * its post count after the save is at most this (a new tag has 1).
    */
@@ -885,6 +894,11 @@
 
 .mtf-page .mtf-page-title {
   margin: 0 0 0.75rem;
+}
+
+.mtf-page .mtf-page-foot {
+  margin-top: 1.5rem;
+  font-size: var(--text-sm);
 }
 
 /* A filter in Danbooru's square box, with a magnifier in it. */
@@ -8007,7 +8021,11 @@
     const trial = makeSlipTrialSection();
     page.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        pickSection.section, settings.section, trial.section, syncSection);
+        pickSection.section, settings.section, trial.section, syncSection,
+        makeElement('div', {
+          'class': 'mtf-page-foot mtf-muted',
+          'text': `${SCRIPT_NAME} v${SCRIPT_VERSION}`,
+        }));
     render();
 
     filter.addEventListener('input', render);
@@ -9830,6 +9848,8 @@
       GitHubError,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
+      SCRIPT_NAME,
+      SCRIPT_VERSION,
       HABITS_KEY,
       HABIT_EVICT_MIN,
       HABIT_KEEP_MS,

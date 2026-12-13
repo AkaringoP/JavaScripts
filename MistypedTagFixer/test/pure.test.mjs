@@ -5,11 +5,22 @@
  */
 
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {describe, test} from 'node:test';
 
 const require = createRequire(import.meta.url);
 const mtf = require('../MistypedTagFixer.user.js');
+
+test('the name and version shown are the header\'s', () => {
+  const header = readFileSync(
+      new URL('../MistypedTagFixer.user.js', import.meta.url), 'utf8')
+      .split('// ==/UserScript==')[0];
+  const field = name =>
+    new RegExp(`^// @${name} +(.+)$`, 'm').exec(header)[1];
+  assert.equal(mtf.SCRIPT_NAME, field('name'));
+  assert.equal(mtf.SCRIPT_VERSION, field('version'));
+});
 
 /**
  * @param {!Object<string, string>} pairs typo → correct tag.

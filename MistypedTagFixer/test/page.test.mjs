@@ -2145,6 +2145,11 @@ describe('typo list', {skip: SKIP}, () => {
       ['Slip lookup trial'],
       ['Sync'],
     ]);
+    // The script's name and version, at the foot of the page.
+    assert.equal(await page.locator('.mtf-page-foot').textContent(),
+        'Danbooru Mistyped Tag Fixer v1.1.0');
+    assert.equal(await page.locator('.mtf-page > :last-child')
+        .getAttribute('class'), 'mtf-page-foot mtf-muted');
     // Remove is Danbooru's trash can, a round icon with no border,
     // named for its row (its colours take Danbooru's stylesheet, which
     // this page lacks); a long list scrolls in its section.
@@ -2904,7 +2909,7 @@ describe('sync', {skip: SKIP}, () => {
   };
   /** Waits for the sync of this tab to end, and its row to be drawn. */
   const settled = page => page.waitForFunction(() =>
-    !document.querySelector('.mtf-page .mtf-section:last-child')
+    !document.querySelector('.mtf-page .mtf-section:last-of-type')
         ?.textContent.includes('Syncing…') &&
     localStorage.getItem('mtf:sync-lease') === null);
 
@@ -2969,7 +2974,7 @@ describe('sync', {skip: SKIP}, () => {
       timeout: 5000});
     // GitHub is asked again after 5 s; the token comes then.
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-of-type').textContent
         .includes('Sync is on.'), null, {timeout: 15000});
     await settled(page);
     const text = await syncText(page);
@@ -3036,7 +3041,7 @@ describe('sync', {skip: SKIP}, () => {
         const {page, close} = await openList(github, {gm: CONNECTED});
         await settled(page);
         await page.waitForFunction(() => document.querySelector(
-            '.mtf-page .mtf-section:last-child .mtf-error'));
+            '.mtf-page .mtf-section:last-of-type .mtf-error'));
         await syncSection(page).locator('button',
             {hasText: 'Connect again…'}).click();
         assert.equal(await syncText(page),
@@ -3096,7 +3101,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-of-type').textContent
         .includes('Sync is on.'));
     assert.equal(github.gists.size, 1);
     await close();
@@ -3114,7 +3119,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent
         .startsWith('Sync could not start.'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Sync could not start. GitHub did not accept the token: it was ' +
@@ -3165,7 +3170,7 @@ describe('sync', {skip: SKIP}, () => {
     gist.revision++;
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent
         .startsWith('Synced'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Synced: the lists here changed.');
@@ -3173,7 +3178,7 @@ describe('sync', {skip: SKIP}, () => {
         .locator('.mtf-list li').allTextContents(), ['rare_tag']);
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent ===
         'Synced: nothing new.');
     await close();
   });
@@ -3203,7 +3208,7 @@ describe('sync', {skip: SKIP}, () => {
     const {page, close} = await openList(github, {gm: CONNECTED});
     await settled(page);
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-error'));
+        '.mtf-page .mtf-section:last-of-type .mtf-error'));
     assert.equal(await syncSection(page).locator('.mtf-error').textContent(),
         'GitHub did not accept the token: it was revoked or has expired. ' +
         'Connect again.');
@@ -3235,7 +3240,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Turn off$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent ===
         'Sync is off, and the synced Gist is deleted.');
     assert.equal(github.gists.size, 0);
     assert.deepEqual(await gmValues(page), {});

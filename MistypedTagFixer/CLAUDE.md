@@ -11,7 +11,7 @@ User guide: [README.md](README.md). Releases: [CHANGELOG.md](CHANGELOG.md). Desi
 ## Working Principles (extends root [/CLAUDE.md])
 
 - **Self-verify after each edit**: the Evaluator Rubric below, not only at the end.
-- **Version bump on every functional change** (`@version`; patch = fix, minor = feature), with a `CHANGELOG.md` entry.
+- **Version bump on every functional change** (`@version`; patch = fix, minor = feature), with a `CHANGELOG.md` entry. `SCRIPT_VERSION` (shown at the foot of the Typo list page) is changed with it; a test compares the two.
 - **Check the Danbooru source** before relying on its behaviour; the facts below were read at `AkaringoP/danbooru` `3315bd4` (the live site was `61ca1b8`, 2026-12-07) and each place in the code names its file.
 - **Phones are verified by the user** (Tampermonkey on Firefox for Android). There is no auto-update from a working branch: the user reinstalls from the branch's raw URL.
 - **Doc**: when what a user sees changes (a label, a message, a limit, a rule for asking), update `README.md`, which quotes the labels word for word.

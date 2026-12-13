@@ -272,7 +272,9 @@ section.
 
 The lists are folded at first. **Filter by tag** searches all four; the
 bin by an entry removes it, and removing an ignored tag or a kept pick
-makes the script ask again. A list holds 2,000 entries at most.
+makes the script ask again. A list holds 2,000 entries at most. The foot
+of the page names the script and the version installed ("Danbooru
+Mistyped Tag Fixer v1.1.0").
 
 ## Sync through GitHub
 
