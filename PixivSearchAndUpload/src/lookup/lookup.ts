@@ -6,9 +6,12 @@ import type {
   PostSummary,
 } from './response';
 
-/** The fields of posts.json the lookup asks for. */
+/**
+ * The fields of posts.json the lookup asks for. The rating and the score
+ * are for the desktop's tooltip (PD6); they add a few bytes a post.
+ */
 export const LOOKUP_FIELDS =
-  'id,pixiv_id,source,is_deleted,is_banned,tag_string_meta';
+  'id,pixiv_id,source,is_deleted,is_banned,tag_string_meta,rating,score';
 /** Posts per page: Danbooru's PostSets::Post::MAX_PER_PAGE. */
 export const PAGE_SIZE = 200;
 /**

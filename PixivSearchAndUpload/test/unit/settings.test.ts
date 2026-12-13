@@ -39,6 +39,7 @@ describe('readSettings', () => {
       danbooruUrl: DEFAULT_DANBOORU_URL,
       listButtons: true,
       likeRechecks: true,
+      desktopPages: true,
     });
   });
 
@@ -47,11 +48,13 @@ describe('readSettings', () => {
       danbooru: 'https://testbooru.donmai.us/',
       listButtons: false,
       likeRechecks: false,
+      desktopPages: false,
     };
     expect(readSettings(key => stored[key])).toEqual({
       danbooruUrl: 'https://testbooru.donmai.us/',
       listButtons: false,
       likeRechecks: false,
+      desktopPages: false,
     });
   });
 
@@ -60,11 +63,32 @@ describe('readSettings', () => {
       danbooru: 'ftp://nope',
       listButtons: 'no',
       likeRechecks: 0,
+      desktopPages: 'yes',
     };
     expect(readSettings(key => stored[key])).toEqual({
       danbooruUrl: DEFAULT_DANBOORU_URL,
       listButtons: true,
       likeRechecks: true,
+      desktopPages: true,
     });
+  });
+});
+
+describe('the switch for the desktop pages', () => {
+  it.each([undefined, true, 'false', 0, null, {}])(
+    'is on for %j: only a stored false turns it off (on by default since 2.0.0)',
+    value => {
+      expect(
+        readSettings(key => (key === 'desktopPages' ? value : undefined))
+          .desktopPages,
+      ).toBe(true);
+    },
+  );
+
+  it('is off for a stored false', () => {
+    expect(
+      readSettings(key => (key === 'desktopPages' ? false : undefined))
+        .desktopPages,
+    ).toBe(false);
   });
 });

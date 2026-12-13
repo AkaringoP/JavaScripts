@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {isMobileBrowser} from '../../src/gate';
+import {isMobileBrowser, runsHere} from '../../src/gate';
 
 /** A user agent and whether pixiv serves it the mobile pages. */
 interface Case {
@@ -71,5 +71,28 @@ const CASES: readonly Case[] = [
 describe('isMobileBrowser', () => {
   it.each(CASES)('$name', ({userAgent, uaDataMobile, mobile}) => {
     expect(isMobileBrowser({userAgent, uaDataMobile})).toBe(mobile);
+  });
+});
+
+describe('runsHere', () => {
+  const phone = {
+    userAgent:
+      'Mozilla/5.0 (Android 17; Mobile; rv:160.0) Gecko/160.0 Firefox/160.0',
+    uaDataMobile: undefined,
+  };
+  const desktop = {
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+    uaDataMobile: false,
+  };
+
+  it('runs on a phone, whatever the switch says', () => {
+    expect(runsHere(phone, false)).toBe(true);
+    expect(runsHere(phone, true)).toBe(true);
+  });
+
+  it('runs on a desktop only once the desktop pages are switched on', () => {
+    expect(runsHere(desktop, false)).toBe(false);
+    expect(runsHere(desktop, true)).toBe(true);
   });
 });

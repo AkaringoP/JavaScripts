@@ -11,6 +11,18 @@ export const WATCH_MAX_CHECKS = 12;
  */
 export const RECHECK_DELAYS_MS: readonly number[] = [5_000, 15_000, 40_000];
 /**
+ * A glance back to a tab that stayed shown (see glanced) looks the uploads
+ * up again only if no return or glance did in this long.
+ */
+export const RETURN_GAP_MS = 15_000;
+/**
+ * How many lookups glances may start for one upload, besides the rechecks'
+ * own: a glance must not use up what a return is for.
+ */
+export const GLANCE_MAX_CHECKS = 12;
+/** Returns told within this long are one (pageshow and visibilitychange). */
+const SAME_RETURN_MS = 500;
+/**
  * An answer that the work is missing, partly posted or revised is asked
  * again when a thumbnail of it is shown again this long after: someone may
  * have posted it since.
@@ -95,8 +107,15 @@ function readWatched(raw: unknown, now: number): Map<string, Watched> {
 export class Rechecker {
   private readonly host: RecheckHost;
   private readonly store: WatchStore;
+  /** The lookups the returns started for each upload. */
   private readonly checks = new Map<string, number>();
+  /** The lookups the glances started for each upload. */
+  private readonly glances = new Map<string, number>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** When the last return was told. */
+  private lastReturnAt = Number.NEGATIVE_INFINITY;
+  /** When a return or a glance last looked the uploads up. */
+  private lastPassAt = Number.NEGATIVE_INFINITY;
 
   /** Starts nothing until an upload or a return. */
   constructor(host: RecheckHost, store: WatchStore) {
@@ -111,14 +130,53 @@ export class Rechecker {
     watched.set(artworkId, {t0: now, n0: this.host.postCount(artworkId)});
     this.store.write(JSON.stringify([...watched]));
     this.checks.set(artworkId, 0);
+    this.glances.set(artworkId, 0);
   }
 
-  /** The user came back to the tab: starts the ladder over. */
+  /**
+   * The user came back to the tab: starts the ladder over. The same return
+   * told twice at once starts it once.
+   */
   returned(): void {
+    const now = Date.now();
+    if (now - this.lastReturnAt < SAME_RETURN_MS) {
+      return;
+    }
+    this.lastReturnAt = now;
+    // A return with nothing watched (the page coming up is one) does not
+    // count against a glance.
+    if (readWatched(this.store.read(), now).size > 0) {
+      this.lastPassAt = now;
+    }
     if (this.timer !== null) {
       clearTimeout(this.timer);
     }
     this.step(0);
+  }
+
+  /**
+   * The user came back to a tab that stayed shown, as on a desktop: the
+   * window got the focus back, or the mouse came back over the page (an
+   * upload done in another window). Looks the uploads up again once, with
+   * no ladder, unless a return or a glance did in the last RETURN_GAP_MS:
+   * focus changes are frequent. The ladder's own steps do not count. A
+   * glance's lookups are counted apart from a return's, up to
+   * GLANCE_MAX_CHECKS for an upload, and end no watch: uploads opened
+   * behind are often posted long after, and found by the return then.
+   */
+  glanced(): void {
+    const now = Date.now();
+    // With nothing watched it does nothing, and does not count either: a
+    // glance before an upload must not hold back the one after it.
+    if (
+      !this.host.isVisible() ||
+      now - this.lastPassAt < RETURN_GAP_MS ||
+      readWatched(this.store.read(), now).size === 0
+    ) {
+      return;
+    }
+    this.lastPassAt = now;
+    this.pass(true);
   }
 
   /** One step of the ladder, and the timer for the next while any is left. */
@@ -136,28 +194,34 @@ export class Rechecker {
     }
   }
 
-  /** Looks every upload up again; returns how many are still watched. */
-  private pass(): number {
+  /**
+   * Looks every upload up again; returns how many are still watched. For a
+   * glance, the uploads it has lookups left for.
+   */
+  private pass(glance = false): number {
     const raw = this.store.read();
     const watched = readWatched(raw, Date.now());
     const done = [...watched].filter(([id, {n0}]) => {
       if (this.host.postCount(id) > n0) {
         return true;
       }
+      const counts = glance ? this.glances : this.checks;
+      const before = counts.get(id) ?? 0;
       // Only a lookup that went out counts.
-      if (!this.host.refresh(id)) {
+      if ((glance && before >= GLANCE_MAX_CHECKS) || !this.host.refresh(id)) {
         return false;
       }
-      const checks = (this.checks.get(id) ?? 0) + 1;
-      this.checks.set(id, checks);
-      return checks >= WATCH_MAX_CHECKS;
+      counts.set(id, before + 1);
+      return !glance && before + 1 >= WATCH_MAX_CHECKS;
     });
     done.forEach(([id]) => watched.delete(id));
     // A count ends with its watch: an upload watched again, from any tab,
     // starts afresh.
-    [...this.checks.keys()]
-      .filter(id => !watched.has(id))
-      .forEach(id => this.checks.delete(id));
+    [this.checks, this.glances].forEach(counts => {
+      [...counts.keys()]
+        .filter(id => !watched.has(id))
+        .forEach(id => counts.delete(id));
+    });
     const value = JSON.stringify([...watched]);
     if (raw !== undefined && value !== raw) {
       this.store.write(value);

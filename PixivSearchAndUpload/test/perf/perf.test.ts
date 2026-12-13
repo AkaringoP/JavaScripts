@@ -25,9 +25,16 @@ import {
   withArtworkId,
 } from '../e2e/fixtures';
 import type {FixtureNode} from '../e2e/fixtures';
-import {launch, openPixiv, runUserscript} from '../e2e/harness';
-import type {Session} from '../e2e/harness';
-import {SHOWN, VIEWS, freshAccount, nextGrid, touchList} from '../e2e/pages';
+import {CHROME_PC, launch, openPixiv, runUserscript} from '../e2e/harness';
+import type {Profile, Session} from '../e2e/harness';
+import {
+  SHOWN,
+  VIEWS,
+  freshAccount,
+  nextGrid,
+  pcList,
+  touchList,
+} from '../e2e/pages';
 
 /** How much slower than this machine the page's CPU runs. */
 const CPU_THROTTLE = 4;
@@ -125,6 +132,11 @@ interface Layout {
   readonly wrap: (cells: string) => string;
   /** Where more thumbnails are appended, as the list grows. */
   readonly list: string;
+  /**
+   * A desktop's page: measured on the desktop the captures were made on,
+   * with the desktop pages switched on. A phone's otherwise.
+   */
+  readonly desktop?: Profile;
 }
 
 const TOUCH_CELL = excerpt('touch-list', 'one page, no badge');
@@ -152,6 +164,22 @@ const LAYOUTS: readonly Layout[] = [
       renderNode(withArtworkId(VIEWS.multi, SHOWN, '299999999')) +
       touchList(cells),
     list: '.works-grid-list span',
+  },
+  {
+    name: 'desktop following feed',
+    path: '/bookmark_new_illust.php',
+    cell: excerpt('pc-list', 'following: one page, no badge'),
+    wrap: pcList,
+    list: 'body > ul',
+    desktop: CHROME_PC,
+  },
+  {
+    name: 'desktop tag search',
+    path: '/tags/s1/artworks',
+    cell: excerpt('pc-tags', 'tag search: one page, no badge'),
+    wrap: pcList,
+    list: 'body > ul',
+    desktop: CHROME_PC,
   },
 ];
 
@@ -363,7 +391,11 @@ async function measure(
   const session = await openPixiv(browser, {
     path: layout.path,
     body: layout.wrap(thumbnails(layout.cell, FIRST_ID, count).html),
-    store: freshAccount(),
+    ...(layout.desktop === undefined ? {} : {profile: layout.desktop}),
+    store:
+      layout.desktop === undefined
+        ? freshAccount()
+        : {...freshAccount(), desktopPages: true},
     responder: request => {
       const answer = answerDanbooru(request.url, {posts});
       bytes += answer.body.length;

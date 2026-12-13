@@ -58,6 +58,16 @@ function as(node: FixtureNode, id: number): {html: string; date: string} {
   };
 }
 
+/** A copy of a node in which the elements of a class hold nothing. */
+function withoutChildrenOf(node: FixtureNode, className: string): FixtureNode {
+  if (node.a?.['class'] === className) {
+    return {...node, c: []};
+  }
+  return node.c === undefined
+    ? node
+    : {...node, c: node.c.map(child => withoutChildrenOf(child, className))};
+}
+
 /** A post of a page of artwork id, of the given revision. */
 function postOf(
   postId: number,
@@ -128,6 +138,26 @@ describe('the bars', () => {
     );
     expect(hits.length).toBeGreaterThan(0);
     expect(hits.every(Boolean)).toBe(true);
+    await session.close();
+  });
+
+  it('does not take the rank of a ranking for the page count', async () => {
+    // Rank 7, still to load; pixiv leaves the badge out for one page, as
+    // in the excerpt 'one page, no badge'.
+    const ranked = withoutChildrenOf(
+      excerpt(
+        'touch-list-ranking',
+        'not loaded yet: img.thumb holds a data: placeholder',
+      ),
+      'status-page-count-container',
+    );
+    const html = renderNode(withArtworkId(ranked, artworkIdOf(ranked), '520'));
+    const session = await run(browser, touchList(html), {
+      posts: [postOf(1, 520, 0, '2000/01/01/00/00/01')],
+    });
+    expect(await bars(session)).toEqual([
+      {id: '520', state: 'found', label: 'On Danbooru'},
+    ]);
     await session.close();
   });
 

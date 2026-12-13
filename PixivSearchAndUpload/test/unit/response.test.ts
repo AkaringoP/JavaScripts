@@ -21,6 +21,8 @@ describe('classifyResponse', () => {
           is_deleted: false,
           is_banned: false,
           tag_string_meta: 'highres has_bad_revision',
+          rating: 's',
+          score: 7,
         },
         {
           id: 11,
@@ -57,6 +59,8 @@ describe('classifyResponse', () => {
               deleted: false,
               banned: false,
               badRevision: true,
+              rating: 's',
+              score: 7,
             },
           },
           {
@@ -70,6 +74,8 @@ describe('classifyResponse', () => {
               deleted: true,
               banned: true,
               badRevision: false,
+              rating: null,
+              score: null,
             },
           },
           {
@@ -82,6 +88,8 @@ describe('classifyResponse', () => {
               deleted: false,
               banned: false,
               badRevision: false,
+              rating: null,
+              score: null,
             },
           },
         ],

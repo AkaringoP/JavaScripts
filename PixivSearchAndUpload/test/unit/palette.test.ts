@@ -33,6 +33,10 @@ function bandOver(grey: number): number[] {
 }
 
 describe('PALETTE', () => {
+  it('shows a work not on Danbooru in plain red, as the owner asked', () => {
+    expect(PALETTE.missing).toBe('#ff0000');
+  });
+
   const colours = Object.entries(PALETTE).map(([state, hex]) => ({state, hex}));
   it.each(colours)(
     '$state stands out by 3:1 from the band over a white or a black picture',

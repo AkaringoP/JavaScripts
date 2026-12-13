@@ -1066,7 +1066,7 @@ describe('next to Upload To Danbooru', () => {
     await session.close();
   });
 
-  it('leaves them alone on a desktop, where this script does nothing', async () => {
+  it('leaves them alone on a desktop with the desktop pages switched off, where this script does nothing', async () => {
     const {html} = thumbnails(
       excerpt('touch-list', 'one page, no badge'),
       650,
@@ -1074,6 +1074,7 @@ describe('next to Upload To Danbooru', () => {
     );
     const session = await run(browser, touchList(html), {
       profile: FIREFOX_DESKTOP,
+      store: {...freshAccount(), desktopPages: false},
     });
     await addTheirButtons(session.page);
     expect(await theirsShown(session.page)).toEqual([true, true]);

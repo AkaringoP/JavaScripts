@@ -24,6 +24,8 @@ function post(
     deleted: false,
     banned: false,
     badRevision: false,
+    rating: null,
+    score: null,
     ...more,
   };
 }
@@ -149,7 +151,19 @@ describe('judge: a whole artwork', () => {
       verdict: 'partial',
       label: '2 of 4 pages on Danbooru: 1, 3',
       postId: 3,
+      pages: {posted: 2, of: 4},
     });
+  });
+
+  it('counts the posts that name no page among the pages posted', () => {
+    const posts = [post(1, 0), post(2, null)];
+    expect(judge(done(posts), artwork(4)).pages).toEqual({posted: 2, of: 4});
+  });
+
+  it('counts the pages posted only for a work partly posted', () => {
+    expect(judge(done([post(1, 0)]), artwork(1)).pages).toBeUndefined();
+    const all = [post(2, 1), post(1, 0)];
+    expect(judge(done(all), artwork(2)).pages).toBeUndefined();
   });
 
   it('passes over posts of pages the work does not have', () => {

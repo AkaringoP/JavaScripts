@@ -87,6 +87,23 @@ export const CHROME_DESKTOP: Profile = {
   hideUaData: false,
 };
 
+/**
+ * The desktop the PC captures were made on (P0, 2026-12-11): Chrome on
+ * Windows, a window of 1920x911 at scale 1, a mouse.
+ */
+export const CHROME_PC: Profile = {
+  name: 'Chrome on Windows, as captured',
+  context: {
+    viewport: {width: 1920, height: 911},
+    deviceScaleFactor: 1,
+    hasTouch: false,
+    isMobile: false,
+    userAgent:
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+  },
+  hideUaData: false,
+};
+
 /** A request the userscript made through GM_xmlhttpRequest. */
 export interface StubRequest {
   readonly url: string;
@@ -110,6 +127,8 @@ export interface PageState {
   mutations: number;
   /** Addresses passed to GM_openInTab. */
   readonly opened: string[];
+  /** For each of them, whether the tab was to open in front. */
+  readonly openedInFront: boolean[];
   /**
    * The menu's labels, in order. An entry registered again with the same
    * id is replaced in place, as Tampermonkey does.
@@ -201,6 +220,7 @@ function installStandIns({
   const state: PageState = {
     mutations: 0,
     opened: [],
+    openedInFront: [],
     menu: [],
     store:
       kept === null
@@ -253,8 +273,12 @@ function installStandIns({
       document.head.append(style);
       return style;
     },
-    GM_openInTab: (url: string): void => {
+    GM_openInTab: (
+      url: string,
+      options?: {readonly active?: boolean},
+    ): void => {
       state.opened.push(url);
+      state.openedInFront.push(options?.active ?? false);
     },
     GM_registerMenuCommand: (
       label: string,

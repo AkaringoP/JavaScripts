@@ -229,6 +229,8 @@ describe('Lookup: batches', () => {
         deleted: false,
         banned: false,
         badRevision: true,
+        rating: 'g',
+        score: 0,
       },
     ]);
     expect(r.lookup.get('333')).toMatchObject({state: 'done', posts: []});

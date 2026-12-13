@@ -48,8 +48,10 @@ export default defineConfig({
         name: 'Pixiv Danbooru Search and Upload',
         namespace: 'https://github.com/AkaringoP',
         version: pkg.version,
+        // Reworded for the desktop pages (confirmed by the owner,
+        // 2026-12-11).
         description:
-          'Show Danbooru-presence bars on pixiv thumbnails and artworks and add a one-click Danbooru upload button. For the mobile pages (Tampermonkey).',
+          'Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).',
         author: 'AkaringoP',
         license: 'MIT',
         // Danbooru's upload pages: there the script tells when someone

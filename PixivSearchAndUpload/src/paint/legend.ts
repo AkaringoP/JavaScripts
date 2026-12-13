@@ -1,6 +1,13 @@
-import type {Verdict} from '../judge';
+import type {Judgement, Verdict} from '../judge';
 import {OWN_ATTRIBUTE} from '../scan/tile';
-import {BAR_CLASS, LEGEND_CLASS, SAMPLE_CLASS, SEGMENT_CLASS} from './style';
+import {lineOf} from './line';
+import {
+  BAR_CLASS,
+  LEGEND_CLASS,
+  LINE_CLASS,
+  SAMPLE_CLASS,
+  SEGMENT_CLASS,
+} from './style';
 
 /** Each state, in the legend's order, and what it means. */
 const ROWS: readonly (readonly [Verdict, string])[] = [
@@ -33,11 +40,38 @@ function row([verdict, words]: readonly [Verdict, string]): HTMLElement {
   return element;
 }
 
+/** A desktop's row: a sample line in a state, and its meaning. */
+function lineRow([verdict, words]: readonly [Verdict, string]): HTMLElement {
+  const judgement: Judgement = {
+    verdict,
+    label: words,
+    postId: 123,
+    rechecking: false,
+    ...(verdict === 'partial' ? {pages: {posted: 1, of: 3}} : {}),
+  };
+  const sample = document.createElement('span');
+  sample.className = `${LINE_CLASS} ${SAMPLE_CLASS}`;
+  sample.dataset['state'] = verdict;
+  sample.setAttribute('aria-hidden', 'true');
+  sample.textContent = lineOf(judgement, 1);
+  const element = line('div', '');
+  element.append(sample, words);
+  return element;
+}
+
+/** What a desktop's legend says under its rows. */
+const DESKTOP_WORDS = [
+  "Click a line to open its post, or a search of the work's posts when there are several; a failed lookup is tried again. A middle click, or one with Ctrl, opens it behind. Hover over a line for its posts, their rating and score, and links to IQDB and SauceNAO.",
+  'The button in the top-left corner uploads the picture, or on a list and on a work of several pages before its pages are shown the whole work; a green ring: it is on Danbooru. In the viewer (click a picture) the ring shows the state of each page. On an artwork page, the bar between the picture and the likes shows each page; click a part of it to read it.',
+];
+
 /**
  * Shows what the bars and buttons mean, over the page, until tapped. Drawn
- * with the bars' own style, so each state shows its shape.
+ * with the bars' own style, so each state shows its shape. A desktop's
+ * legend shows its lines instead, says what a click and a hover do, and
+ * closes with a click or Escape.
  */
-export function showLegend(prepare: () => void): void {
+export function showLegend(prepare: () => void, desktop = false): void {
   if (document.querySelector(`.${LEGEND_CLASS}`) !== null) {
     return;
   }
@@ -47,19 +81,42 @@ export function showLegend(prepare: () => void): void {
   panel.className = LEGEND_CLASS;
   panel.setAttribute('role', 'dialog');
   panel.setAttribute('aria-label', 'Legend');
-  panel.append(
-    line('p', 'The bar on each picture:'),
-    ...ROWS.map(row),
-    line(
-      'p',
-      'The button in the top-left corner uploads the picture, or on a list and on a work of several pages before "See all" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again.',
-    ),
-    line('p', 'Tap to close.'),
+  if (desktop) {
+    panel.append(
+      line('p', 'The line under each picture:'),
+      ...ROWS.map(lineRow),
+      ...DESKTOP_WORDS.map(words => line('p', words)),
+      line('p', 'Click to close.'),
+    );
+  } else {
+    panel.append(
+      line('p', 'The bar on each picture:'),
+      ...ROWS.map(row),
+      line(
+        'p',
+        'The button in the top-left corner uploads the picture, or on a list and on a work of several pages before "See all" the whole work; a green ring: it is on Danbooru. Where a picture has no bar, the ring shows its state. On an artwork page, a tap on the bar above the likes reads it out. With a picture zoomed (tap it), the round button in the corner of the screen opens its post, uploads it or tries again.',
+      ),
+      line('p', 'Tap to close.'),
+    );
+  }
+  const listening = new AbortController();
+  const close = (): void => {
+    panel.remove();
+    listening.abort();
+  };
+  document.addEventListener(
+    'keydown',
+    event => {
+      if (event.key === 'Escape') {
+        close();
+      }
+    },
+    {capture: true, signal: listening.signal},
   );
   panel.addEventListener('click', event => {
     event.preventDefault();
     event.stopPropagation();
-    panel.remove();
+    close();
   });
   document.body.append(panel);
 }

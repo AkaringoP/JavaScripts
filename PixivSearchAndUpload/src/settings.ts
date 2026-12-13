@@ -9,6 +9,13 @@ export interface Settings {
   readonly listButtons: boolean;
   /** Whether a like on an artwork page looks the work up again (D5). */
   readonly likeRechecks: boolean;
+  /**
+   * Whether the script runs on a desktop browser too. On unless the user
+   * switches it off (since 2.0.0; off by default while the desktop pages
+   * were being done): someone who keeps Pixiv Image Searches and Stuff on
+   * a desktop switches this off there.
+   */
+  readonly desktopPages: boolean;
 }
 
 /** Where each setting is kept in the manager's storage. */
@@ -16,6 +23,7 @@ export const SETTING_KEYS = {
   danbooruUrl: 'danbooru',
   listButtons: 'listButtons',
   likeRechecks: 'likeRechecks',
+  desktopPages: 'desktopPages',
 } as const;
 
 /**
@@ -48,6 +56,7 @@ export function normalizeDanbooruUrl(value: unknown): string | null {
 
 /** The settings stored, with the defaults for what is missing or unusable. */
 export function readSettings(read: (key: string) => unknown): Settings {
+  // On unless switched off: only a stored false counts.
   const flag = (key: string): boolean => read(key) !== false;
   return {
     danbooruUrl:
@@ -55,5 +64,6 @@ export function readSettings(read: (key: string) => unknown): Settings {
       DEFAULT_DANBOORU_URL,
     listButtons: flag(SETTING_KEYS.listButtons),
     likeRechecks: flag(SETTING_KEYS.likeRechecks),
+    desktopPages: flag(SETTING_KEYS.desktopPages),
   };
 }

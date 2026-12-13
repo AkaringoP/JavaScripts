@@ -23,6 +23,11 @@ export interface Judgement {
   readonly postId: number | null;
   /** A known answer shown while it is looked up again. */
   readonly rechecking: boolean;
+  /**
+   * For a work partly posted: how many of its pages are posted (a post
+   * that names no page counts as one), and of how many.
+   */
+  readonly pages?: {readonly posted: number; readonly of: number};
 }
 
 /** A judgement of posts, before it is known whether they are asked again. */
@@ -229,11 +234,14 @@ function judgeWork(
           .map(p => String(p + 1))
           .join(', ')}`
       : '';
-  return verdictOf(
-    'partial',
-    `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`,
-    current,
-  );
+  return {
+    ...verdictOf(
+      'partial',
+      `${String(covered)} of ${String(pageCount)} pages on Danbooru${listed}${note}`,
+      current,
+    ),
+    pages: {posted: covered, of: pageCount},
+  };
 }
 
 /**

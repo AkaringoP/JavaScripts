@@ -24,6 +24,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Two tabs saving at the same moment can lose one count of the typing habits.
 - With a full record of 10,000 habits, a save with 20 picks takes about 0.21 s to check and 0.15 s to count and write, measured in Chromium slowed 4 times with every habit used 3 times or more (0.12 s and 0.07 s with 5,000).
 
+## [1.0.1] - 2026-12-13
+
+### Fixed
+- The **Typo list** link by the tag counter of the edit and upload forms is back. Danbooru rebuilt its tag box on 2026-12-11 (`TagEditorComponent`), and the counter the link was put in is no longer there; the link now goes beside the new counter. Cards, silent correction and the Typo list page itself were not affected.
+
 ## [1.0.0] - 2026-12-07
 
 First release.
