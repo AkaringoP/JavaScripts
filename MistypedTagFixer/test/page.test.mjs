@@ -446,8 +446,8 @@ after(async () => {
  *     in place of the one PAGES has for the path, and `similar` the
  *     answer to a tag search (a number is an error status). `nearby`
  *     answers the search by first letters (`name_regex`), none by
- *     default, after `nearbyDelay` ms when given. `categories` gives the categories a lookup of them
- *     answers with, none by default. `api`
+ *     default, after `nearbyDelay` ms when given. `categories` gives
+ *     the categories a lookup of them answers with, none by default. `api`
  *     answers a JSON request (its method, address and form fields) in
  *     place of `similar` when it returns anything: the JSON, a status
  *     number, or 'abort' for no answer. `context` is the browser
@@ -4690,12 +4690,17 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           {id: 123, tag_string: `1girl solo ${UNIFORM}`} :
           options.api(method, url);
       },
-    }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    }, [placed('batsub', 'batsubyou'), placed('solo', 'solo')], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
     await fixed.page.waitForSelector('.mtf-card');
     await fixed.page.click(`.mtf-chip:text-is("${UNIFORM}")`);
-    await fixed.page.waitForFunction(() => !document.querySelector(
-        '.mtf-card button:not(.mtf-close)'));
+    await fixed.page.waitForFunction(() => document.title === 'post' &&
+        !document.querySelector('.mtf-card'));
     assert.deepEqual(sent, [`-batsubyou ${UNIFORM}`]);
+    // The fixed pick is no habit; the other tag's pick is.
+    await habitsWritten(fixed.page);
+    assert.deepEqual(await storedHabits(fixed.page),
+        {'solo solo': [1, today(), 1]});
     await fixed.close();
     // Don't ask again: the pick is kept, and not looked up again.
     const kept = await openPost(options,
@@ -4741,25 +4746,77 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await failed.close();
   });
 
-  test('the cards do not wait for a slow lookup', async () => {
+  test('the cards wait 4 seconds for a slow lookup, no longer', async () => {
     const blind = {...placed('natsub', 'natsuberry'), blind: true,
       others: ['natsubi_aya']};
+    const started = Date.now();
     const {page, close} = await openPost({
       ...withManager(),
       ...trialApi({}),
       nearbyDelay: 5000,
-    }, [blind], [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry']);
-    const started = Date.now();
+    }, [blind, placed('solo', 'solo')],
+    [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry', 'solo']);
+    // Nothing is counted either while the answer is awaited.
+    await page.waitForTimeout(1000);
+    assert.equal(await storedHabits(page), null);
     await page.waitForSelector('.mtf-card', {timeout: 6000});
     const waited = Date.now() - started;
-    assert.ok(waited > 3000 && waited < 5000, String(waited));
+    assert.ok(waited > 3900 && waited < 5000, String(waited));
     // The menu's own tag only: the lookup's came too late.
     assert.deepEqual(await cardTexts(page), [
       'natsuberry · typed natsub×→natsubi_ayaDismissDon\'t ask again',
     ]);
+    // A pick with no answer in time is no habit, its card dismissed or
+    // not: it is looked up again.
+    await page.click('.mtf-card button:text-is("Dismiss")');
+    await habitsWritten(page);
+    assert.deepEqual(await storedHabits(page),
+        {'solo solo': [1, today(), 1]});
     const [entry] = (await slipLog(page)).entries;
     assert.deepEqual([entry.verdict, entry.late, entry.asks],
         ['ask', true, [UNIFORM]]);
+    await close();
+  });
+
+  test('left while a lookup is awaited, the picks that wait for none ' +
+      'count, once', async () => {
+    const {page, problems, close} = await openPost({
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+      nearbyDelay: 1500,
+    }, [placed('batsub', 'batsubyou'), placed('solo', 'solo')],
+    TRIAL_TAGS, ['batsubyou', 'solo']);
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    const counted = {'solo solo': [1, today(), 1]};
+    assert.deepEqual(await storedHabits(page), counted);
+    // The page was not left after all (or came back): the lookup's card
+    // comes, and the pick counted is not counted again.
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
+    await page.click('.mtf-card button:text-is("Dismiss")');
+    await page.waitForFunction(([key, name]) => Object.keys(JSON.parse(
+        sessionStorage.getItem(key))[name].entries).length === 2,
+    [GM_KEY, HABITS_KEY]);
+    assert.deepEqual(await storedHabits(page),
+        {...counted, 'batsub batsubyou': [1, today(), 1]});
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a failed lookup holds back no other card', async () => {
+    const dict = {...NO_LISTS,
+      watches: {solo: {to: 'duo', addedAt: 1, at: 1}}};
+    const {page, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, 500),
+      dict,
+    }, [placed('batsub', 'batsubyou')],
+    [...TRIAL_TAGS, ['sollo', 0, 1]], ['batsubyou', 'solo', 'sollo']);
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 2);
+    const texts = await cardTexts(page);
+    assert.match(texts[0], /^solo/);
+    assert.match(texts[1], /^sollo/);
     await close();
   });
 

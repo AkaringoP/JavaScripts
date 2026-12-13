@@ -4220,24 +4220,47 @@
     }
     const names =
         typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
+    // The picks counted already, the page left before the answers.
+    const early = new Set();
     // A pick whose lookup gave no answer is no habit yet: it is looked
     // up again the next time.
     const ask = (largeTags, counted, slips = NO_SLIPS) => askAbout(
         page.postId, added, page.tags, infoOf, {
           picks, largeTags, record, slips: slips.asks,
-          habits: counted.filter(pick =>
-            !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
+          habits: counted.filter(pick => !early.has(pick) &&
+              !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
         });
     if (names.length === 0 && !lookups) {
       ask(new Set(), habits);
       return;
     }
+    // Left while the answers are awaited: the picks of the tags that
+    // wait for none, and that no card would ask about, count now.
+    const awaited = new Set([
+      ...(lookups?.tags ?? []),
+      ...picks.filter(pick => names.includes(pick.typed))
+          .map(pick => pick.chosen),
+    ]);
+    const leave = () => {
+      const asked = new Set(
+          questionsAbout(added, page.tags, infoOf, {picks, record})
+              .map(question => question.tag));
+      const counted = habits.filter(pick => !early.has(pick) &&
+          !awaited.has(pick.chosen) && !asked.has(pick.chosen));
+      for (const pick of counted) {
+        early.add(pick);
+      }
+      recordHabitsSoon(counted);
+      flushHabits();
+    };
+    window.addEventListener('pagehide', leave);
     // A failed lookup of the typed texts leaves the menu's own tags to
     // ask about, and counts no habit.
     const large = names.length === 0 ? {status: 200, data: []} :
       requestJson(largeTagsPath(names));
-    Promise.all([large, lookups ?? NO_SLIPS]).then(
+    Promise.all([large, lookups?.answers ?? NO_SLIPS]).then(
         ([{status, data}, slips]) => {
+          window.removeEventListener('pagehide', leave);
           ask(largeTagsIn(status === 200 ? data : [], names),
               status === 200 ? habits : [], slips);
         }).catch(error => console.warn('[MTF] detection failed:', error));
@@ -4771,11 +4794,13 @@
    *     picks: !Array<!Pick>, kept: number, record: ?Habits,
    *     watched: !Set<string>}} save The picks of added tags still open,
    *     and how many others there were.
-   * @return {?Promise<{asks: !Map<string, !Array<string>>,
-   *     unanswered: !Set<string>}>} Null with nothing to look up. Else,
-   *     when the lookups end or after SLIP_WAIT_MS, by pickKey: the tags
-   *     to ask about, and the picks with no answer (a request failed or
-   *     was not sent, a count not known, not looked up in time). Never
+   * @return {?{tags: !Set<string>,
+   *     answers: !Promise<{asks: !Map<string, !Array<string>>,
+   *         unanswered: !Set<string>}>}} Null with nothing to look up.
+   *     Else `tags`, the picked tags looked up, and `answers`: when the
+   *     lookups end or after SLIP_WAIT_MS, by pickKey, the tags to ask
+   *     about, and the picks with no answer (a request failed or was
+   *     not sent, a count not known, not looked up in time). Never
    *     rejected.
    */
   function startSlipLookups(save) {
@@ -4817,7 +4842,7 @@
     const late = new Promise(resolve => {
       setTimeout(resolve, SLIP_WAIT_MS);
     });
-    return Promise.race([done, late]).then(() => {
+    const answers = Promise.race([done, late]).then(() => {
       const asks = new Map();
       const unanswered = new Set();
       for (const [index, entry] of entries.entries()) {
@@ -4833,6 +4858,7 @@
       }
       return {asks, unanswered};
     });
+    return {tags: new Set(picks.map(pick => pick.chosen)), answers};
   }
 
   // --- POST LISTS ---
@@ -5736,35 +5762,56 @@
    *       trust.
    */
   function askAbout(postId, added, postTags, infoOf, how = {}) {
-    const {picks = [], largeTags = new Set(), habits = [], record = null,
+    const questions = questionsAbout(added, postTags, infoOf, how);
+    const picksOf = countUnasked(how.habits ?? [],
+        new Set(questions.map(question => question.tag)));
+    for (const {tag, make} of questions) {
+      waiting.push(
+          withHabits(() => make(makeTarget([postId])), picksOf(tag)));
+    }
+    showWaiting();
+  }
+
+  /**
+   * @param {!Array<string>} added
+   * @param {!Array<string>} postTags All the post's tags.
+   * @param {function(string): ?{category: number, postCount: number}}
+   *     infoOf
+   * @param {{picks: (!Array<!Pick>|undefined),
+   *     largeTags: (!Set<string>|undefined),
+   *     record: (?Habits|undefined),
+   *     slips: (!Map<string, !Array<string>>|undefined)}=} how As
+   *     askAbout's.
+   * @return {!Array<{tag: string,
+   *     make: function(!CardTarget): !HTMLElement}>} The questions about
+   *     the added tags, in the order of their cards, each with its
+   *     card's maker. Nothing is drawn or sent.
+   */
+  function questionsAbout(added, postTags, infoOf, how = {}) {
+    const {picks = [], largeTags = new Set(), record = null,
       slips = new Map()} = how;
     const dict = loadDict(storageOf('localStorage'));
-    const target = () => makeTarget([postId]);
-    const makers = [];
-    const watched = findWatched(added, postTags, dict);
-    for (const watch of watched) {
-      makers.push([watch.tag, () => makeWatchCard(watch, target())]);
-    }
+    const questions = [];
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
-    const asked = new Set(watched.map(watch => watch.tag));
-    const questions =
-        findPicked(added, postTags, picks, dict, largeTags, record, infoOf,
-            slips).filter(question => !asked.has(question.tag));
-    for (const question of questions) {
-      makers.push([question.tag, () => makePickCard(question, target())]);
-      asked.add(question.tag);
+    const asked = new Set();
+    const add = (tag, make) => {
+      questions.push({tag, make});
+      asked.add(tag);
+    };
+    for (const watch of findWatched(added, postTags, dict)) {
+      add(watch.tag, target => makeWatchCard(watch, target));
+    }
+    const picked = findPicked(
+        added, postTags, picks, dict, largeTags, record, infoOf, slips);
+    for (const question of picked.filter(({tag}) => !asked.has(tag))) {
+      add(question.tag, target => makePickCard(question, target));
     }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
-      makers.push([suspect.tag, () => makeTypoCard(suspect, target())]);
-      asked.add(suspect.tag);
+      add(suspect.tag, target => makeTypoCard(suspect, target));
     }
-    const picksOf = countUnasked(habits, asked);
-    for (const [tag, make] of makers) {
-      waiting.push(withHabits(make, picksOf(tag)));
-    }
-    showWaiting();
+    return questions;
   }
 
   /**

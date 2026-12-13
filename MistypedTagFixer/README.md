@@ -193,8 +193,11 @@ A pick counts when no card asks about its tag, or when
 the card is closed at its question with **Dismiss**, **Don't ask again**
 or **×**. It does not count when you start a fix from the card (a typo
 card closed while you type the correct tag included), when **Close all**
-closes the card, or when a lookup for it failed or gave no answer in
-time (it is looked up again the next time). A tag script's pick
+closes the card, or when a lookup for it gave no answer (a request
+failed, a count was not known, the requests of the save ran out, or it
+was not done in time): it is looked up again the next time. When you
+leave the page while a lookup is awaited, the picks that wait for no
+answer count at once. A tag script's pick
 counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
 The record keeps 10,000 pairs: when it is full, those used fewer than 10
@@ -350,8 +353,9 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   (`localStorage`), for the browser and not for a Danbooru account.
 - Without sync the script talks to Danbooru only: tag lookups when a card
   comes or a pair is added, and the edit when you press a fix. Opening a
-  post page asks nothing. A test build also sends the slip lookup trial's
-  searches and counts after a save with picks (see above).
+  post page asks nothing. The one exception is the slip lookup: its
+  search and counts go out after a save with a pick to look up, whether
+  a card comes of them or not (see above).
 - With sync on, the lists go to one secret Gist in your own GitHub account
   and nowhere else (see above).
 - The typing habits (pairs of typed text and tag, with a count and the day
