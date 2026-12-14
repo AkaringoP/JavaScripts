@@ -389,6 +389,40 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it("leave the tag's header picture on tag search alone", async () => {
+    const header = excerpt(
+      'pc-tags',
+      "the tag's header: its picture, linking to an artwork",
+    );
+    const headerId = artworkIdOf(header);
+    const layout = PC_LAYOUTS.find(
+      found => found.name === 'desktop, tag search',
+    );
+    const session = await run(
+      browser,
+      renderNode(header) + (layout?.body ?? ''),
+      {path: '/tags/s9/artworks', profile: CHROME_PC, store: SWITCHED_ON},
+    );
+    // The list under it is drawn as ever.
+    expect((await lines(session)).map(line => line.id)).toEqual(layout?.ids);
+    expect(
+      await session.page.evaluate(id => {
+        const link = document.querySelector(`a[href="/artworks/${id}"]`);
+        const box = link?.closest('[data-ga4-label="header"]');
+        return {
+          marked: link?.closest('[data-pdsu-artwork]') !== null,
+          ours: box?.querySelectorAll('[data-pdsu-own]').length ?? -1,
+          after: box?.nextElementSibling?.className ?? '',
+        };
+      }, headerId),
+    ).toEqual({marked: false, ours: 0, after: ''});
+    // Nor is it looked up.
+    expect(
+      session.requests.some(request => request.url.includes(headerId)),
+    ).toBe(false);
+    await session.close();
+  });
+
   it('say they are searching while the lookup runs', async () => {
     const layout = PC_LAYOUTS[0];
     const session = await run(browser, layout?.body ?? '', {

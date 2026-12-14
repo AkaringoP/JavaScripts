@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.0.5
+// @version      2.0.6
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -821,6 +821,7 @@
 	}
 	var PAGE_CELL = ".manga-page";
 	var MAIN_BOX = ".work-main-image";
+	var TAG_HEADER = "[data-ga4-label=\"header\"]";
 	function readPage(link, artworkId, signature) {
 		const found = Array.from(link.querySelectorAll("img")).flatMap((img) => {
 			const address = img.getAttribute("src") ?? "";
@@ -850,7 +851,7 @@
 	function readTile(link, currentArtworkId, signature) {
 		const artworkId = parseArtworkPage(link.href);
 		if (artworkId === null) return null;
-		if (link.closest(".work-main-image") !== null) return null;
+		if (link.closest(".work-main-image") !== null || link.closest(TAG_HEADER) !== null) return null;
 		if (link.closest(PAGE_CELL) !== null) return artworkId === currentArtworkId ? readPage(link, artworkId, signature) : null;
 		const images = Array.from(link.querySelectorAll("img"));
 		const artworkImages = images.flatMap((img) => {
@@ -2971,12 +2972,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.0.5 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.0.6 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.0.5";
-		console.info(`[PDSU] v2.0.5 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.6";
+		console.info(`[PDSU] v2.0.6 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

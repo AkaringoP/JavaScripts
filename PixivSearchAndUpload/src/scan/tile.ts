@@ -188,6 +188,11 @@ function findCell(picture: Element, link: HTMLAnchorElement): HTMLElement {
 const PAGE_CELL = '.manga-page';
 /** The box of an artwork page's main picture, which may hold a link. */
 export const MAIN_BOX = '.work-main-image';
+/**
+ * The header of a desktop tag page, whose picture stands for the tag and
+ * links to an artwork: no thumbnail of a list.
+ */
+const TAG_HEADER = '[data-ga4-label="header"]';
 
 /**
  * Reads a link to the artwork the page shows, inside the list of its pages
@@ -256,7 +261,7 @@ export function readTile(
   if (artworkId === null) {
     return null;
   }
-  if (link.closest(MAIN_BOX) !== null) {
+  if (link.closest(MAIN_BOX) !== null || link.closest(TAG_HEADER) !== null) {
     return null;
   }
   if (link.closest(PAGE_CELL) !== null) {
