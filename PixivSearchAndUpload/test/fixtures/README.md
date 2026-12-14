@@ -33,7 +33,7 @@ Nothing here is cut from the captures of the R-18 list pages. Their markup is de
 | `next-home.json` | Next.js app, home: carousel items and feed cards |
 | `page-markers.json` | What tells the apps and themes apart |
 | `pc-list.json` | Desktop, following feed (the markup of the artist and bookmark lists too): plain, R-18 with several pages, custom thumbnail, not loaded yet, and one as the two Mods left it |
-| `pc-tags.json` | Desktop, tag search: the same thumbnail in `[data-ga4-label=thumbnail][data-ga4-entity-id]` |
+| `pc-tags.json` | Desktop, tag search: the same thumbnail in `[data-ga4-label=thumbnail][data-ga4-entity-id]`, and the tag's header (`[data-ga4-label=header]`), whose picture links to an artwork |
 | `pc-ranking.json` | Desktop, ranking: another markup; page count and bookmark button beside the link |
 | `pc-home.json` | Desktop, home: grid thumbnails, and an item of a feed card's carousel (`#<page>` links) |
 | `pc-artwork.json` | Desktop artwork pages from the page root to the reactions: one page, eight pages before and after they are shown (cut to three), a ugoira |
