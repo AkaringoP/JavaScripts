@@ -578,7 +578,7 @@ From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, 
 | 2.0.3 | `2ff7d58` | Desktop artwork page: the one picture shown of a work of several pages has no line any more. pixiv's "show all" button lies over the place above the row of reactions where the line went (seen on a real desktop); the summary bar under it tells each page's state, and once the pages are shown each has its line |
 | 2.0.4 | `9b218bb` | Desktop lines say less, to fit a thumbnail: a work partly posted says how many of its pages are (`post #N · 2/5`, from the judgement's new `pages`), not "some pages"; an older version says `· older`. Both were cut off on 184px thumbnails. `(no sources)` is plain red (`#ff0000`) |
 | 2.0.5 | `778c06e` | Red is plain red (`#ff0000`) on a phone too: the bars, the upload buttons' rings, the round button, the desktop line. The band under a bar and a line is black at 80% (was 75%), so that red still stands out from it by 3:1 over a white picture. First release of the desktop pages on `main` |
-| 2.0.6 | `HASH206` | Desktop tag pages: the tag's picture in the header is no thumbnail any more. It had a line across the page under the header (seen on a real desktop), and an upload button |
+| 2.0.6 | `9743842` | Desktop tag pages: the tag's picture in the header is no thumbnail any more. It had a line across the page under the header (seen on a real desktop), and an upload button |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
