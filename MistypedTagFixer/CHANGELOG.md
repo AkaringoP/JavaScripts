@@ -18,10 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A save's note carries up to 100 autocomplete picks, each with its place in the menu. The picks that may be asked about stay at 20, as in 1.0.0, and the others never push them out.
 - A pick taken 3 times or more for the same text is trusted and asks nothing, the 1.0.0 pick card for the first item included.
 - Typo list page, Settings: each setting's note is in a tip behind an ⓘ at the end of its row, shown under the pointer or after a tap or a click, instead of a line of text under it.
-- The log of the 1.1.0 test builds (`mtf:slip-log`) is deleted from the userscript manager's storage at the first save looked up.
+- The log of the 1.1.0 test builds (`mtf:slip-log`) is deleted from the userscript manager's storage after the first save with a pick.
 
 ### Known limits
-- Two tabs saving at the same moment can lose one count of the typing habits.
+- Two tabs saving at the same moment can lose one count of the typing habits, or the slip lookup's note of a pair counted (the picked tag's next count in 5 minutes is then taken one lower).
 - With a full record of 10,000 habits, a save with 20 picks takes about 0.21 s to check and 0.15 s to count and write, measured in Chromium slowed 4 times with every habit used 3 times or more (0.12 s and 0.07 s with 5,000).
 
 ## [1.0.1] - 2026-12-13

@@ -352,12 +352,13 @@ GitHub's settings (Applications → Authorized OAuth Apps).
 - The pairs of tags the slip lookup counted in the last 5 minutes (a
   copyright or character tag and the tag you picked, with the time) are
   kept in the same storage and never sent.
-- The permissions in the header are for sync and the typing habits:
-  `GM_xmlhttpRequest` to reach GitHub (`github.com`, `api.github.com`,
-  `gist.githubusercontent.com`), and `GM_getValue` / `GM_setValue` /
-  `GM_deleteValue` to keep the GitHub token, the typing habits and the
-  slip lookup's recent counts in the userscript manager's storage. Your manager may ask about them when the
-  script is installed or updated.
+- The permissions in the header are for sync, the typing habits and the
+  slip lookup: `GM_xmlhttpRequest` to reach GitHub (`github.com`,
+  `api.github.com`, `gist.githubusercontent.com`), and `GM_getValue` /
+  `GM_setValue` / `GM_deleteValue` to keep the GitHub token, the typing
+  habits and the slip lookup's recent counts in the userscript manager's
+  storage. Your manager may ask about them when the script is installed or
+  updated.
 - There is no way to share lists with other people, on purpose: everyone
   tends their own, and a pair from someone else would change your tags
   without asking.

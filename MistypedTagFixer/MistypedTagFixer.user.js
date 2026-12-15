@@ -303,7 +303,7 @@
 
   /**
    * @const {string} The log of the 1.1.0 test builds, deleted from the
-   * manager's storage when a save is looked up.
+   * manager's storage after a save with a pick (dropTrialLog).
    */
   const TRIAL_LOG_KEY = 'mtf:slip-log';
 
@@ -4329,11 +4329,15 @@
     }
   }
 
-  /** @param {string} pair A context and a picked tag, counted now. */
+  /**
+   * @param {string} pair A context and a picked tag, counted now. A pair
+   *     counted already keeps its time: a count Danbooru answered from
+   *     its cache does not keep the cache longer.
+   */
   function noteCount(pair) {
     try {
       GM_setValue(SLIP_COUNTS_KEY,
-          {...readRecentCounts(), [pair]: Date.now()});
+          {[pair]: Date.now(), ...readRecentCounts()});
     } catch (error) {
       // Not kept: a count of the pair in the next 5 minutes is taken
       // one lower, as if Danbooru had counted again.
@@ -4343,7 +4347,9 @@
   /** Deletes the log of the 1.1.0 test builds, if it is there. */
   function dropTrialLog() {
     try {
-      GM_deleteValue(TRIAL_LOG_KEY);
+      if (GM_getValue(TRIAL_LOG_KEY, null) !== null) {
+        GM_deleteValue(TRIAL_LOG_KEY);
+      }
     } catch (error) {
       // No manager's storage, nor a log in it.
     }

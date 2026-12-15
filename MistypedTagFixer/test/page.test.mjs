@@ -4669,9 +4669,10 @@ describe('autocomplete picks', {skip: SKIP}, () => {
             [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
         await first.page.waitForSelector('.mtf-card');
         await first.close();
+        const before = Date.now() - 60 * 1000;
         const again = await openPost({
           ...withManager({[COUNTS_KEY]: {
-            'gakuen_idolmaster batsubyou': Date.now() - 60 * 1000,
+            'gakuen_idolmaster batsubyou': before,
             'gakuen_idolmaster old': Date.now() - 6 * 60 * 1000,
           }}),
           ...counts,
@@ -4680,10 +4681,10 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await habitsWritten(again.page);
         assert.equal(await again.page.locator('.mtf-card').count(), 0);
         assert.equal(countsAsked(again.asked).length, 3);
-        // Counted again now; the old pair is gone.
-        const kept = await gmValue(again.page, COUNTS_KEY);
-        assert.deepEqual(Object.keys(kept), ['gakuen_idolmaster batsubyou']);
-        assert.ok(Date.now() - kept['gakuen_idolmaster batsubyou'] < 30000);
+        // The pair keeps its first time (Danbooru's cache answered, and
+        // lasts no longer for it); the old pair is gone.
+        assert.deepEqual(await gmValue(again.page, COUNTS_KEY),
+            {'gakuen_idolmaster batsubyou': before});
         await again.close();
       });
 
@@ -4898,6 +4899,33 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     ]);
     await close();
   });
+
+  test('a pick that cannot afford its first context is not looked up',
+      async () => {
+        const tags = [...TRIAL_TAGS, ['batsubyoa', 4, 1],
+          ['batsubyob', 4, 2]];
+        const {page, asked, close} = await openPost({
+          ...withManager(),
+          ...trialApi({}, [...TRIAL_ROWS,
+            {name: 'vatsubx', post_count: 300, category: 0}]),
+        }, [placed('batsub', 'batsubyoa'), placed('batsub', 'batsubyob'),
+          SOLO], tags, ['batsubyoa', 'batsubyob', 'solo']);
+        // The first pick: 4 counts with the copyright, 4 with the
+        // character, then the post counts alone. The second has 2 counts
+        // left of 4: no card, and no habit yet.
+        await page.waitForSelector('.mtf-card');
+        await habitsWritten(page);
+        assert.equal(countsAsked(asked).length, 8);
+        assert.deepEqual((await cardTexts(page)).map(
+            text => text.split(' · ')[0]), ['batsubyoa']);
+        await page.click('.mtf-card button:text-is("Dismiss")');
+        await page.waitForFunction(([key, name]) => Object.keys(JSON.parse(
+            sessionStorage.getItem(key))[name].entries).length === 2,
+        [GM_KEY, HABITS_KEY]);
+        assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+            ['batsub batsubyoa', 'solo solo']);
+        await close();
+      });
 
   test('at most 5 searches a save', async () => {
     const chosen = ['batsuba', 'batsubb', 'batsubc', 'batsubd', 'batsube',
