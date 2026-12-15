@@ -2296,7 +2296,7 @@ describe('slips of a key', () => {
   });
 });
 
-describe('slip lookup trial', () => {
+describe('slip lookup', () => {
   const pick = (typed, chosen, position = 1) =>
     ({typed, chosen, position, blind: false, meant: '', others: []});
 
@@ -2309,8 +2309,8 @@ describe('slip lookup trial', () => {
     assert.equal(mtf.SLIP_COUNT_BUDGET, 10);
     assert.equal(mtf.SLIP_SEARCH_MAX, 5);
     assert.equal(mtf.SLIP_WAIT_MS, 4000);
-    assert.equal(mtf.SLIP_LOG_MAX, 500);
-    assert.equal(mtf.SLIP_LOG_KEY, 'mtf:slip-log');
+    assert.equal(mtf.SLIP_COUNTS_KEY, 'mtf:slip-counts');
+    assert.equal(mtf.TRIAL_LOG_KEY, 'mtf:slip-log');
   });
 
   test('slipRegex: one key off at each place', () => {
@@ -2419,7 +2419,7 @@ describe('slip lookup trial', () => {
         ['a']);
   });
 
-  test('lookupPicks: which picks, and why not the others', () => {
+  test('lookupPicks: which picks', () => {
     const DAY = 20000;
     const info = new Map([
       ['batsubyou', {category: 4, postCount: 432}],
@@ -2433,7 +2433,7 @@ describe('slip lookup trial', () => {
       'truste trusted_tag': [3, DAY, 1],
       'usual usual_tag': [3, DAY, 1],
     }};
-    const {picks, skipped} = mtf.lookupPicks([
+    const picks = mtf.lookupPicks([
       pick('batsub', 'batsubyou'),
       pick('batsub', 'batsubyou'),
       pick('tinyt', 'tiny_tag'),
@@ -2454,64 +2454,28 @@ describe('slip lookup trial', () => {
       pick('re:tiny', 'tiny_tag'),
     ], tag => info.get(tag) ?? null, record, new Set(),
     new Set(['watched_tag']));
-    // The smallest tag first; the same pick once, looked up or not.
+    // The smallest tag first, the same pick once. Not: texts under 4
+    // letters, a pattern, an abbreviation, a text no tag starts with, a
+    // large or unknown tag, a trusted pick, a habit's tag, a watched tag.
     assert.deepEqual(picks.map(({typed}) => typed),
         ['tinyt', 'tiny', 're:tiny', 'batsub']);
-    // Short texts by their length; a pattern and an abbreviation apart.
-    assert.deepEqual(skipped, {short1: 1, short2: 1, short3: 1, pattern: 2,
-      prefix: 2, large: 2, trusted: 1, usual: 1, watched: 1});
     // Without a record, no habit to go by.
     assert.deepEqual(
         mtf.lookupPicks([pick('truste', 'trusted_tag')],
-            tag => info.get(tag) ?? null, null, new Set(), new Set()).picks
+            tag => info.get(tag) ?? null, null, new Set(), new Set())
             .length, 1);
   });
 
-  test('the log is read back, and written out an entry a line', () => {
-    const entry = {
-      at: 1, kind: 'edit', postId: 5, typed: 'batsub', position: 1,
-      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
-      candidates: [], levels: [], verdict: 'ask', via: 'gakuen_idolmaster',
-      asks: ['hatsuboshi_gakuen_school_uniform'], requests: 3, ms: 700,
-    };
-    const raw = {v: 1, checked: 2, saves: {edit: 2, upload: -1},
-      skipped: {short: 1, x: 'y'}, entries: [entry, {typed: 5}, 'x']};
-    const log = mtf.sanitizeSlipLog(raw);
-    assert.deepEqual(log, {v: 1, checked: 2, saves: {edit: 2},
-      skipped: {short: 1}, entries: [entry]});
-    assert.deepEqual(mtf.sanitizeSlipLog(null), mtf.sanitizeSlipLog({}));
-    const many = {...raw, entries: Array.from(
-        {length: mtf.SLIP_LOG_MAX + 2}, (_, at) => ({...entry, at}))};
-    const kept = mtf.sanitizeSlipLog(many).entries;
-    assert.equal(kept.length, mtf.SLIP_LOG_MAX);
-    assert.equal(kept[0].at, 2);
-    // The pairs counted in the last 5 minutes.
-    const levels = [{context: 'c', chosen: 1, counts: {}}];
-    assert.deepEqual([...mtf.recentCounts({...log, entries: [
-      {...entry, at: 1000, levels},
-      {...entry, at: 1000 - 5 * 60 * 1000, chosen: 'old', levels},
-    ]}, 2000)], ['c batsubyou']);
-    const text = mtf.slipLogText(log);
-    assert.deepEqual(JSON.parse(text), log);
-    // `$&` in a name is no replacement pattern.
-    const odd = {...log, entries: [{...entry, chosen: 'x$&y$`z'}]};
-    assert.deepEqual(JSON.parse(mtf.slipLogText(odd)), odd);
-    assert.equal(text.split('\n').length, 3);
-    assert.equal(mtf.slipEntryText(entry), 'batsub → batsubyou (432): ' +
-        'asked: hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
-    assert.equal(
-        mtf.slipEntryText({...entry, verdict: 'ask', via: 'wide'}),
-        'batsub → batsubyou (432): asked: ' +
-        'hatsuboshi_gakuen_school_uniform (by posts)');
-    // Found after the cards had come: nothing was asked.
-    assert.equal(
-        mtf.slipEntryText({...entry, late: true}),
-        'batsub → batsubyou (432): too late to ask: ' +
-        'hatsuboshi_gakuen_school_uniform (in gakuen_idolmaster)');
-    assert.equal(mtf.slipEntryText({...entry, verdict: 'none'}),
-        'batsub → batsubyou (432): no tag one key off');
-    assert.equal(mtf.slipEntryText({...entry, verdict: 'left'}),
-        'batsub → batsubyou (432): the page was left first');
+  test('recentCounts: the pairs counted in the last 5 minutes', () => {
+    const now = 10 * 60 * 1000;
+    assert.deepEqual(mtf.recentCounts({
+      'c a': now - 1000,
+      'c old': now - 5 * 60 * 1000,
+      'c later': now + 1,
+      'c odd': 'x',
+    }, now), {'c a': now - 1000});
+    assert.deepEqual(mtf.recentCounts(null, now), {});
+    assert.deepEqual(mtf.recentCounts([1, 2], now), {});
   });
 });
 

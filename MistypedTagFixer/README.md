@@ -182,9 +182,13 @@ is counted: what you typed, the tag it put in, how often and when last.
   largest copyright tag (then its largest character tag) against the tag
   you picked. A tag at least 10 times as common there gets the pick card,
   with that tag to swap in; when those tags say nothing, one with 100
-  times the posts on the whole site does. At most 5 searches and 10 counts
+  times the posts on the whole site does. The counts have the post you
+  just saved in them, so the picked tag's is taken one lower (not when
+  the same pair was counted in the last 5 minutes: Danbooru may then
+  answer from its cache, from before). At most 5 searches and 10 counts
   a save. The cards of the save wait for this, 4 seconds at the longest;
-  what is not looked up by then asks nothing. Not on post lists.
+  what is not looked up by then asks nothing, and no more is sent. Not
+  on post lists.
 - **A habit asks nothing.** A text you took the same tag for 3 times or
   more is trusted: its pick is not asked about any more, the pick card
   for the first item included, and it is not looked up.
@@ -204,27 +208,6 @@ than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
 The record keeps 10,000 pairs: when it is full, those used fewer than 10
 times go first, the one unused longest first. A pair unused for 90 days is
 forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
-
-### Slip lookup log (test builds only)
-
-A test build of 1.1.0 notes each pick it looked up, with what its card
-asked or why none came, and counts the picks it did not look up by why
-(the shorter ones by their length). The counts Danbooru gives have the
-post you just saved in them, so the picked tag's is taken one lower (not
-when the same pair was counted in the last 5 minutes: Danbooru may then
-answer from its cache, from before).
-
-The Typo list page has a **Slip lookup trial** section: "N picks looked
-up, in N saves with picks (N uploads, N edits).", the latest picks
-looked up, **Copy log** (JSON, an entry a line: "Copied."; when the browser
-refuses the clipboard, "Could not copy: select the text below and copy
-it." and the text) and **Clear log** (asks "Clear the trial log? This
-cannot be undone." first, **Clear** or **Cancel**; then "Trial log
-cleared." or "Could not clear it."). Without the userscript manager's
-storage it says "Not kept: the userscript manager's storage cannot be
-reached." A pick still being looked up when you leave the page is noted
-as left; one found after the cards had come as "too late to ask". The
-released 1.1.0 has the lookup, without the log and the section.
 
 ### Post lists: quick edit and the tag script
 
@@ -366,14 +349,14 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   Danbooru's pages and other scripts cannot read. They are never synced and
   never sent anywhere. The Typo list page shows how many there are, and
   **Forget typing habits** deletes them all.
-- A test build's slip lookup log (the picks it looked up: post ids,
-  typed text, tags and counts) is kept in the same storage, never sent; it leaves the
-  browser only when you press **Copy log**.
+- The pairs of tags the slip lookup counted in the last 5 minutes (a
+  copyright or character tag and the tag you picked, with the time) are
+  kept in the same storage and never sent.
 - The permissions in the header are for sync and the typing habits:
   `GM_xmlhttpRequest` to reach GitHub (`github.com`, `api.github.com`,
   `gist.githubusercontent.com`), and `GM_getValue` / `GM_setValue` /
-  `GM_deleteValue` to keep the GitHub token and the typing habits in the
-  userscript manager's storage. Your manager may ask about them when the
+  `GM_deleteValue` to keep the GitHub token, the typing habits and the
+  slip lookup's recent counts in the userscript manager's storage. Your manager may ask about them when the
   script is installed or updated.
 - There is no way to share lists with other people, on purpose: everyone
   tends their own, and a pair from someone else would change your tags

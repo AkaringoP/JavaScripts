@@ -239,14 +239,16 @@
    */
   const SLIP_SMALL_MAX = 1000;
 
-  // The slip lookup on a post's page (TASK.md 5.4), run without cards
-  // for the trial (5.9, user decision S13); taken out once it has run.
+  // The slip lookup on a post's page (TASK.md 5.4).
 
   /**
    * @const {number} Shortest typed text the lookup searches for: three
    * letters one key off reach only large tags (`bat`: hat, bare_shoulders
-   * first; on the site 2026-12-10). Four, not five: in the trial's first
-   * 31 saves, 140 of 186 picks were typed shorter than five letters.
+   * first; on the site 2026-12-10). Four, not five: in the test builds'
+   * trial, 140 of the first 186 picks were typed shorter than five
+   * letters; and in a simulation on the site (30 posts, 2026-12-15) a
+   * card came for 48 of 60 slips at four letters, 41 at five, against
+   * 4 and 2 questions about 45 tags picked on purpose.
    */
   const LOOKUP_TYPED_MIN = 4;
 
@@ -293,11 +295,17 @@
    */
   const SLIP_WAIT_MS = 4000;
 
-  /** @const {number} The trial log's entries kept, the latest. */
-  const SLIP_LOG_MAX = 500;
+  /**
+   * @const {string} The pairs of context and picked tag the lookup
+   * counted in the last 5 minutes, in the manager's storage.
+   */
+  const SLIP_COUNTS_KEY = 'mtf:slip-counts';
 
-  /** @const {string} The trial log's key in the manager's storage. */
-  const SLIP_LOG_KEY = 'mtf:slip-log';
+  /**
+   * @const {string} The log of the 1.1.0 test builds, deleted from the
+   * manager's storage when a save is looked up.
+   */
+  const TRIAL_LOG_KEY = 'mtf:slip-log';
 
   /**
    * @const {!Array<!Array<number|string>>} A computer's keyboard: each
@@ -869,17 +877,6 @@
 
 .mtf-note:empty {
   display: none;
-}
-
-.mtf-trial-list {
-  margin: 0.5rem 0 0 1rem;
-  overflow-wrap: anywhere;
-}
-
-.mtf-trial-copy {
-  box-sizing: border-box;
-  width: 100%;
-  font-family: monospace;
 }
 
 .mtf-card-actions {
@@ -4223,8 +4220,7 @@
       // A lookup that cannot start stops no card.
       try {
         lookups = startSlipLookups({
-          kind: pending.kind, postId: page.postId, tags, picks,
-          kept: habits.length - picks.length, record,
+          tags, picks, record,
           watched: new Set(findWatched(added, page.tags, dict)
               .map(watch => watch.tag)),
         });
@@ -4280,7 +4276,7 @@
         }).catch(error => console.warn('[MTF] detection failed:', error));
   }
 
-  // --- SLIP TRIAL ---
+  // --- SLIP LOOKUP ---
 
   /**
    * @const {{asks: !Map<string, !Array<string>>,
@@ -4295,155 +4291,61 @@
   const SLIP_ANSWERS = new Set(['ask', 'none', 'ratio']);
 
   /**
-   * A pick the lookup checked (TASK.md 5.4, 5.9): what was typed and
-   * picked, the candidates the search gave with their posts, each context
-   * tried with its counts (null: Danbooru gave none), and what its card
-   * asks. `verdict` is `ask`, or why not: `none` (no candidate),
-   * `ratio` (none common enough), `unknown` (the picked tag's count not
-   * known), `budget` (no requests left), `failed` (a request failed),
-   * `left` (the page was left first). `via` is the context that decided,
-   * or `wide` (the post counts alone); `wide` what those would ask in any
-   * case; `cut` whether a context was not counted for want of requests;
-   * `ms` the pick's own time; `late` whether the cards did not wait for
-   * it (SLIP_WAIT_MS), so that it asked nothing whatever it found.
+   * What the lookup found of a pick (TASK.md 5.4): `verdict` is `ask`, or
+   * why not: `none` (no candidate), `ratio` (none common enough),
+   * `unknown` (the picked tag's count not known), `budget` (no requests
+   * left), `failed` (a request failed), `left` (not looked up, or not
+   * yet); `asks` the tags its card asks about.
    *
-   * @typedef {{
-   *   at: number,
-   *   kind: string,
-   *   postId: number,
-   *   typed: string,
-   *   position: number,
-   *   blind: boolean,
-   *   chosen: string,
-   *   category: number,
-   *   postCount: number,
-   *   candidates: !Array<{name: string, postCount: number,
-   *       category: number}>,
-   *   levels: !Array<{context: string, chosen: ?number,
-   *       counts: !Object<string, ?number>}>,
-   *   verdict: string,
-   *   via: string,
-   *   asks: !Array<string>,
-   *   wide: !Array<string>,
-   *   cut: boolean,
-   *   requests: number,
-   *   ms: number,
-   *   late: (boolean|undefined),
-   * }}
+   * @typedef {{verdict: string, asks: !Array<string>}}
    */
-  let SlipEntry;
-
-  /**
-   * The trial log: the picks checked in all (`checked`), the saves with
-   * a pick of an added tag by kind (`saves`), why picks were not looked
-   * up (`skipped`), and the latest SLIP_LOG_MAX entries.
-   *
-   * @typedef {{
-   *   v: number,
-   *   checked: number,
-   *   saves: !Object<string, number>,
-   *   skipped: !Object<string, number>,
-   *   entries: !Array<!SlipEntry>,
-   * }}
-   */
-  let SlipLog;
-
-  /** @return {!SlipLog} */
-  function emptySlipLog() {
-    return {v: 1, checked: 0, saves: {}, skipped: {}, entries: []};
-  }
-
-  /**
-   * @param {*} raw
-   * @return {!SlipLog} The log as stored, or an empty one.
-   */
-  function sanitizeSlipLog(raw) {
-    const log = emptySlipLog();
-    if (!isRecord(raw) || raw.v !== 1) {
-      return log;
-    }
-    const counts = value => Object.fromEntries(
-        Object.entries(isRecord(value) ? value : {})
-            .filter(([, count]) => Number.isSafeInteger(count) && count > 0));
-    log.checked = Number.isSafeInteger(raw.checked) && raw.checked > 0 ?
-      raw.checked : 0;
-    log.saves = counts(raw.saves);
-    log.skipped = counts(raw.skipped);
-    log.entries = (Array.isArray(raw.entries) ? raw.entries : [])
-        .filter(entry => isRecord(entry) && typeof entry.typed === 'string' &&
-            typeof entry.chosen === 'string' &&
-            typeof entry.verdict === 'string')
-        .slice(-SLIP_LOG_MAX);
-    return log;
-  }
-
-  /** @return {?SlipLog} The log; null without the manager's storage. */
-  function readSlipLog() {
-    try {
-      return sanitizeSlipLog(GM_getValue(SLIP_LOG_KEY, null));
-    } catch (error) {
-      return null;
-    }
-  }
-
-  /**
-   * Adds to the log: one read and one write.
-   *
-   * @param {?{kind: string, skipped: !Object<string, number>}} save A
-   *     save to count: its kind (`upload`, `edit`) and the picks not
-   *     looked up, by why.
-   * @param {!Array<!SlipEntry>} entries
-   * @return {?SlipLog} The log as it was read before; null when it could
-   *     not be written.
-   */
-  function writeSlipLog(save, entries) {
-    const log = readSlipLog();
-    if (!log) {
-      return null;
-    }
-    const before = {...log, entries: log.entries};
-    if (save) {
-      log.saves[save.kind] = (log.saves[save.kind] ?? 0) + 1;
-      for (const [reason, count] of Object.entries(save.skipped)) {
-        log.skipped[reason] = (log.skipped[reason] ?? 0) + count;
-      }
-    }
-    log.checked += entries.length;
-    log.entries = [...log.entries, ...entries].slice(-SLIP_LOG_MAX);
-    try {
-      GM_setValue(SLIP_LOG_KEY, log);
-      return before;
-    } catch (error) {
-      console.warn('[MTF] the slip trial was not saved:', error);
-      return null;
-    }
-  }
+  let SlipAnswer;
 
   /** @const {number} How long Danbooru keeps a count (PostQuery). */
   const COUNT_CACHE_MS = 5 * 60 * 1000;
 
   /**
-   * @param {!SlipLog} log
+   * @param {*} raw The pairs counted, as stored: `context tag` → when.
    * @param {number} now
-   * @return {!Set<string>} The pairs of context and picked tag counted in
-   *     the last COUNT_CACHE_MS: Danbooru may answer them from its cache,
-   *     from before this post had them.
+   * @return {!Object<string, number>} Those counted in the last
+   *     COUNT_CACHE_MS: Danbooru may answer them from its cache, from
+   *     before this post had the tag.
    */
-  function recentCounts(log, now) {
-    return new Set(log.entries
-        .filter(entry => now - entry.at < COUNT_CACHE_MS &&
-            Array.isArray(entry.levels))
-        .flatMap(entry => entry.levels.map(
-            level => `${level.context} ${entry.chosen}`)));
+  function recentCounts(raw, now) {
+    return Object.fromEntries(Object.entries(isRecord(raw) ? raw : {})
+        .filter(([, at]) => Number.isFinite(at) && at <= now &&
+            now - at < COUNT_CACHE_MS));
   }
 
-  /** @return {boolean} Whether the log was cleared. */
-  function clearSlipLog() {
+  /**
+   * @return {!Object<string, number>} recentCounts of the manager's
+   *     storage; none without it.
+   */
+  function readRecentCounts() {
     try {
-      GM_deleteValue(SLIP_LOG_KEY);
-      return true;
+      return recentCounts(GM_getValue(SLIP_COUNTS_KEY, null), Date.now());
     } catch (error) {
-      return false;
+      return {};
+    }
+  }
+
+  /** @param {string} pair A context and a picked tag, counted now. */
+  function noteCount(pair) {
+    try {
+      GM_setValue(SLIP_COUNTS_KEY,
+          {...readRecentCounts(), [pair]: Date.now()});
+    } catch (error) {
+      // Not kept: a count of the pair in the next 5 minutes is taken
+      // one lower, as if Danbooru had counted again.
+    }
+  }
+
+  /** Deletes the log of the 1.1.0 test builds, if it is there. */
+  function dropTrialLog() {
+    try {
+      GM_deleteValue(TRIAL_LOG_KEY);
+    } catch (error) {
+      // No manager's storage, nor a log in it.
     }
   }
 
@@ -4620,16 +4522,13 @@
   }
 
   /**
-   * The picks of a save the lookup checks, the smallest tag first, and
-   * why the others are not checked (`kept`, counted by the caller: a
-   * kept pick's or an ignored tag): `short1`, `short2`, `short3`
-   * (text of that many letters, under LOOKUP_TYPED_MIN), `pattern` (`*`
-   * or an abbreviation, `/`), `prefix` (a text no
-   * tag's name starts with: `-`, `~`, a category's `artist:`), `large`
-   * (the tag on
-   * more than SLIP_SMALL_MAX posts, or not in the tag list), `trusted`
-   * (isTrusted), `usual` (a habit's tag), `slip` (the habits found a
-   * slip), `watched` (a watch pair asks about the tag).
+   * The picks of a save the lookup checks, the smallest tag first: a
+   * text of LOOKUP_TYPED_MIN letters or more that is no pattern (`*`),
+   * abbreviation (`/`) or text no tag's name starts with (`-`, `~`, a
+   * category's `artist:`), that put in a tag on SLIP_SMALL_MAX posts or
+   * fewer, not a trusted pick (isTrusted), nor one of a habit's tag or a
+   * slip the habits found, nor of a tag a watch pair asks about. A kept
+   * pick's or an ignored tag's are not here (openPicks).
    *
    * @param {!Array<!Pick>} picks Those of added tags, still open.
    * @param {function(string): ?{category: number, postCount: number}}
@@ -4637,160 +4536,129 @@
    * @param {?Habits} record
    * @param {!Set<string>} onPost
    * @param {!Set<string>} watched
-   * @return {{picks: !Array<!Pick>, skipped: !Object<string, number>}}
+   * @return {!Array<!Pick>}
    */
   function lookupPicks(picks, infoOf, record, onPost, watched) {
-    const skipped = {};
-    const chosen = new Map();
-    const seen = new Set();
+    const usual = record ? habitsToOffer(record).usual : new Set();
+    const looked = new Map();
     for (const pick of picks) {
-      const key = pickKey(pick.typed, pick.chosen);
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      const info = infoOf(pick.chosen);
-      const postCount = info ? info.postCount : null;
-      const prefix = /^([a-z]+):/.exec(pick.typed);
-      const reason =
-          !isTypedText(pick.typed) || pick.typed.includes('*') ||
-              pick.typed.startsWith('/') ? 'pattern' :
-          pick.typed.length < LOOKUP_TYPED_MIN ?
-            `short${pick.typed.length}` :
-          /^[-~_`%(){}[\]]/.test(pick.typed) ||
-              prefix && CATEGORY_PREFIXES.has(prefix[1]) ? 'prefix' :
-          postCount === null || postCount > SLIP_SMALL_MAX ? 'large' :
-          isTrusted(pick, record) ? 'trusted' :
-          record && habitsToOffer(record).usual.has(pick.chosen) ? 'usual' :
-          record && slipCandidates(pick, record, onPost, postCount).length >
-              0 ? 'slip' :
-          watched.has(pick.chosen) ? 'watched' : '';
-      if (reason) {
-        skipped[reason] = (skipped[reason] ?? 0) + 1;
-      } else {
-        chosen.set(key, pick);
+      const {typed, chosen} = pick;
+      const postCount = infoOf(chosen)?.postCount ?? null;
+      const prefix = /^([a-z]+):/.exec(typed);
+      const typedOk = isTypedText(typed) && !typed.includes('*') &&
+          !typed.startsWith('/') && typed.length >= LOOKUP_TYPED_MIN &&
+          !/^[-~_`%(){}[\]]/.test(typed) &&
+          !(prefix && CATEGORY_PREFIXES.has(prefix[1]));
+      if (typedOk && postCount !== null && postCount <= SLIP_SMALL_MAX &&
+          !isTrusted(pick, record) && !usual.has(chosen) &&
+          !(record && slipCandidates(pick, record, onPost, postCount)
+              .length > 0) &&
+          !watched.has(chosen)) {
+        looked.set(pickKey(typed, chosen), pick);
       }
     }
     const postsOf = pick => infoOf(pick.chosen).postCount;
-    return {
-      picks: [...chosen.values()].sort((a, b) => postsOf(a) - postsOf(b)),
-      skipped,
-    };
-  }
-
-  /**
-   * @param {!Pick} pick
-   * @param {{kind: string, postId: number,
-   *     tags: !Map<string, {category: number, postCount: number}>}} save
-   * @return {!SlipEntry} The pick's entry before it is looked up: `left`
-   *     until it is (the page may be left first).
-   */
-  function slipEntry(pick, save) {
-    const {category, postCount} = save.tags.get(pick.chosen);
-    return {
-      at: Date.now(), kind: save.kind, postId: save.postId,
-      typed: pick.typed, position: pick.position,
-      blind: pick.blind !== false, chosen: pick.chosen, category,
-      postCount, candidates: [], levels: [], verdict: 'left', via: '',
-      asks: [], wide: [], cut: false, requests: 0, ms: 0,
-    };
+    return [...looked.values()].sort((a, b) => postsOf(a) - postsOf(b));
   }
 
   /**
    * Looks up the picks of a save, one after another, and fills in their
-   * entries with what a card is to ask. The counts are of posts with this post
-   * among them, so the picked tag's is taken one lower, unless the pair
-   * was counted in the last 5 minutes (Danbooru's cache may answer from
-   * before; `levels` keep the counts as given). A failed request ends
-   * the save's lookups.
+   * answers. The counts are of posts with this post among them, so the
+   * picked tag's is taken one lower, unless the pair was counted in the
+   * last 5 minutes (Danbooru's cache may answer from before). A failed
+   * request ends the save's lookups, and so does `stopped`: no request
+   * is sent once the cards no longer wait.
    *
    * @param {!Map<string, {category: number, postCount: number}>} tags
    * @param {!Array<!Pick>} picks
-   * @param {!Array<!SlipEntry>} entries Theirs, in the same order.
-   * @param {!Set<string>=} cached recentCounts'.
+   * @param {!Array<!SlipAnswer>} answers Theirs, in the same order, all
+   *     `left`.
+   * @param {{recent: !Set<string>, counted: function(string),
+   *     stopped: function(): boolean}} how `recent`: the pairs of
+   *     context and picked tag counted in the last 5 minutes; `counted`
+   *     is told each pair counted now.
    * @return {!Promise}
    */
-  async function lookUpSlips(tags, picks, entries, cached = new Set()) {
+  async function lookUpSlips(tags, picks, answers, how) {
+    const {recent, counted, stopped} = how;
     const onPost = new Set(tags.keys());
+    const fail = from => {
+      for (const answer of answers.slice(from)) {
+        answer.verdict = 'failed';
+      }
+    };
     let budget = SLIP_COUNT_BUDGET;
     let searches = 0;
-    let failed = false;
     for (const [index, pick] of picks.entries()) {
-      const entry = entries[index];
-      const started = performance.now();
-      const finish = verdict => {
-        entry.verdict = verdict;
-        entry.ms = Math.round(performance.now() - started);
-      };
-      if (failed) {
-        finish('failed');
-        continue;
+      const answer = answers[index];
+      if (stopped()) {
+        return;
       }
       // A pick with a candidate costs two counts at the least.
       if (searches >= SLIP_SEARCH_MAX || budget < 2) {
-        finish('budget');
+        answer.verdict = 'budget';
         continue;
       }
       const regex = slipRegex(pick.typed);
       let rows = [];
       if (regex !== null) {
         searches++;
-        entry.requests++;
         const search = await requestJson(slipSearchPath(regex));
         if (search.status !== 200) {
-          failed = true;
-          finish('failed');
-          continue;
+          fail(index);
+          return;
         }
         rows = search.data;
       }
-      entry.candidates = lookupCandidates(rows, pick, onPost);
-      if (entry.candidates.length === 0) {
-        finish('none');
+      const candidates = lookupCandidates(rows, pick, onPost);
+      if (candidates.length === 0) {
+        answer.verdict = 'none';
         continue;
       }
-      entry.wide = wideAsks(entry.postCount - 1, entry.candidates);
+      let cut = false;
+      let contexts = 0;
       for (const context of contextTags(tags, pick.chosen)) {
-        const names = [pick.chosen, ...entry.candidates.map(({name}) => name)];
+        const names = [pick.chosen, ...candidates.map(({name}) => name)];
         if (budget < names.length) {
-          entry.cut = true;
+          cut = true;
           break;
+        }
+        if (stopped()) {
+          return;
         }
         budget -= names.length;
-        entry.requests += names.length;
-        const answers = await Promise.all(
+        const replies = await Promise.all(
             names.map(name => requestJson(countPath(context, name))));
-        if (answers.some(({status}) => status !== 200)) {
-          failed = true;
-          break;
+        if (replies.some(({status}) => status !== 200)) {
+          fail(index);
+          return;
         }
-        const [chosen, ...others] = answers.map(({data}) => countIn(data));
-        const counts = Object.fromEntries(
-            others.map((count, at) => [names[at + 1], count]));
-        entry.levels.push({context, chosen, counts});
-        const own = cached.has(`${context} ${pick.chosen}`) ? 0 : 1;
+        contexts++;
+        const pair = `${context} ${pick.chosen}`;
+        const own = recent.has(pair) ? 0 : 1;
+        counted(pair);
+        const [chosen, ...others] = replies.map(({data}) => countIn(data));
         const {decided, asks} = judgeContext(
-            chosen === null ? null : Math.max(0, chosen - own), counts);
+            chosen === null ? null : Math.max(0, chosen - own),
+            Object.fromEntries(
+                others.map((count, at) => [names[at + 1], count])));
         if (decided) {
-          entry.via = context;
-          entry.asks = asks;
-          finish(asks.length > 0 ? 'ask' : chosen === null ? 'unknown' :
-            'ratio');
+          answer.asks = asks;
+          answer.verdict = asks.length > 0 ? 'ask' :
+            chosen === null ? 'unknown' : 'ratio';
           break;
         }
       }
-      if (failed) {
-        finish('failed');
-      } else if (entry.verdict === 'left') {
-        // No context counted for want of requests: `wide` says what the
-        // post counts alone would ask.
-        if (entry.cut && entry.levels.length === 0) {
-          finish('budget');
-        } else {
-          entry.via = 'wide';
-          entry.asks = entry.wide;
-          finish(entry.asks.length > 0 ? 'ask' : 'ratio');
-        }
+      if (answer.verdict !== 'left') {
+        continue;
+      }
+      if (cut && contexts === 0) {
+        answer.verdict = 'budget';
+      } else {
+        // No context to tell: the post counts alone.
+        answer.asks =
+            wideAsks(tags.get(pick.chosen).postCount - 1, candidates);
+        answer.verdict = answer.asks.length > 0 ? 'ask' : 'ratio';
       }
     }
   }
@@ -4798,16 +4666,11 @@
   /**
    * On a post's page after a save with picks of added tags: looks up
    * those the habits say nothing about (lookupPicks, lookUpSlips), for
-   * the cards. The test builds' log gets the save at once and the
-   * entries when the lookups end or when the page is left (what was not
-   * looked up yet as `left`); without the manager's storage nothing is
-   * noted, and the lookups run all the same.
+   * the cards, for SLIP_WAIT_MS at the longest.
    *
-   * @param {{kind: string, postId: number,
-   *     tags: !Map<string, {category: number, postCount: number}>,
-   *     picks: !Array<!Pick>, kept: number, record: ?Habits,
-   *     watched: !Set<string>}} save The picks of added tags still open,
-   *     and how many others there were.
+   * @param {{tags: !Map<string, {category: number, postCount: number}>,
+   *     picks: !Array<!Pick>, record: ?Habits,
+   *     watched: !Set<string>}} save The picks of added tags still open.
    * @return {?{tags: !Set<string>,
    *     answers: !Promise<{asks: !Map<string, !Array<string>>,
    *         unanswered: !Set<string>}>}} Null with nothing to look up.
@@ -4818,61 +4681,40 @@
    *     rejected.
    */
   function startSlipLookups(save) {
-    const {kind, tags, record, watched} = save;
-    const infoOf = tag => tags.get(tag) ?? null;
-    const {picks, skipped} = lookupPicks(
-        save.picks, infoOf, record, new Set(tags.keys()), watched);
-    if (save.kept > 0) {
-      skipped.kept = save.kept;
-    }
-    const before = typeof GM_getValue === 'function' ?
-      writeSlipLog({kind, skipped}, []) : null;
+    const {tags, record, watched} = save;
+    dropTrialLog();
+    const picks = lookupPicks(save.picks, tag => tags.get(tag) ?? null,
+        record, new Set(tags.keys()), watched);
     if (picks.length === 0) {
       return null;
     }
-    const entries = picks.map(pick => slipEntry(pick, save));
-    let written = false;
-    const write = () => {
-      if (!written) {
-        written = true;
-        window.removeEventListener('pagehide', write);
-        if (before) {
-          writeSlipLog(null, entries);
-        }
-      }
-    };
-    window.addEventListener('pagehide', write);
-    const done = lookUpSlips(tags, picks, entries,
-        before ? recentCounts(before, Date.now()) : new Set())
-        .catch(error => {
-          console.warn('[MTF] slip lookup failed:', error);
-          for (const entry of entries) {
-            if (entry.verdict === 'left') {
-              entry.verdict = 'failed';
-            }
-          }
-        })
-        .finally(write);
+    const answers = picks.map(() => ({verdict: 'left', asks: []}));
+    let stopped = false;
+    let timer = 0;
+    const done = lookUpSlips(tags, picks, answers, {
+      recent: new Set(Object.keys(readRecentCounts())),
+      counted: noteCount,
+      stopped: () => stopped,
+    }).catch(error => console.warn('[MTF] slip lookup failed:', error));
     const late = new Promise(resolve => {
-      setTimeout(resolve, SLIP_WAIT_MS);
+      timer = setTimeout(resolve, SLIP_WAIT_MS);
     });
-    const answers = Promise.race([done, late]).then(() => {
+    const ready = Promise.race([done, late]).then(() => {
+      stopped = true;
+      clearTimeout(timer);
       const asks = new Map();
       const unanswered = new Set();
-      for (const [index, entry] of entries.entries()) {
+      for (const [index, answer] of answers.entries()) {
         const key = pickKey(picks[index].typed, picks[index].chosen);
-        if (entry.verdict === 'left') {
-          entry.late = true;
-        }
-        if (entry.verdict === 'ask') {
-          asks.set(key, entry.asks);
-        } else if (!SLIP_ANSWERS.has(entry.verdict)) {
+        if (answer.verdict === 'ask') {
+          asks.set(key, answer.asks);
+        } else if (!SLIP_ANSWERS.has(answer.verdict)) {
           unanswered.add(key);
         }
       }
       return {asks, unanswered};
     });
-    return {tags: new Set(picks.map(pick => pick.chosen)), answers};
+    return {tags: new Set(picks.map(pick => pick.chosen)), answers: ready};
   }
 
   // --- POST LISTS ---
@@ -8018,10 +7860,9 @@
     };
     const settings = makeSettingsSection();
     const syncSection = makeSyncSection(render, toast);
-    const trial = makeSlipTrialSection();
     page.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        pickSection.section, settings.section, trial.section, syncSection,
+        pickSection.section, settings.section, syncSection,
         makeElement('div', {
           'class': 'mtf-page-foot mtf-muted',
           'text': `${SCRIPT_NAME} v${SCRIPT_VERSION}`,
@@ -8287,159 +8128,6 @@
     };
     show();
     return {parts: [row, note], draw};
-  }
-
-  /**
-   * @param {!SlipEntry} entry
-   * @return {string} The entry in a line: the pick and what its card
-   *     asked, or why none came.
-   */
-  function slipEntryText(entry) {
-    const {typed, chosen, postCount, verdict, via, asks, late} = entry;
-    const why = {
-      none: 'no tag one key off',
-      ratio: 'nothing to ask',
-      unknown: 'its count not known',
-      budget: 'no requests left',
-      failed: 'a request failed',
-      left: 'the page was left first',
-    };
-    const answer = verdict === 'ask' ?
-      `${late ? 'too late to ask' : 'asked'}: ${asks.join(', ')} ` +
-          (via === 'wide' ? '(by posts)' : `(in ${via})`) :
-      why[verdict] ?? verdict;
-    return `${typed} → ${chosen} (${postCount}): ${answer}`;
-  }
-
-  /**
-   * @param {!SlipLog} log
-   * @return {string} The log to copy: JSON, an entry a line.
-   */
-  function slipLogText(log) {
-    const head = JSON.stringify({...log, entries: []});
-    // A function: `$&` in a tag's name is no pattern.
-    return head.replace('"entries":[]', () => '"entries":[\n' +
-        log.entries.map(entry => JSON.stringify(entry)).join(',\n') + '\n]');
-  }
-
-  /**
-   * @return {{section: !HTMLElement, draw: function()}} The slip lookup
-   *     trial's section (TASK.md 5.9): how far it is, the latest entries,
-   *     Copy log and Clear log, both on a real click only.
-   */
-  function makeSlipTrialSection() {
-    const count = makeElement('span', {'id': 'mtf-trial-count'});
-    const actions = makeElement('span', {'class': 'mtf-setting'});
-    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
-    const list = makeElement('ul', {'class': 'mtf-trial-list'});
-    const copyBox = makeElement('div');
-    const section = makeElement(
-        'section', {'class': 'mtf-section', 'data-section': 'trial'}, [
-          makeElement('h2', {
-            'class': 'mtf-section-title',
-            'text': 'Slip lookup trial',
-          }),
-          makeElement('div', {
-            'class': 'mtf-muted',
-            'text': 'This test build notes here each pick it looked up ' +
-                'on Danbooru after a save on a post\'s page, and what ' +
-                'its card asked. Kept in this browser\'s userscript ' +
-                'manager; it leaves only when you copy it.',
-          }),
-          makeElement('div', {'class': 'mtf-setting'}, [count, actions]),
-          note,
-          copyBox,
-          list,
-        ]);
-    let asking = false;
-    const show = () => {
-      asking = false;
-      const log = readSlipLog();
-      if (!log) {
-        count.textContent = 'Not kept: the userscript manager\'s storage ' +
-            'cannot be reached.';
-        actions.replaceChildren();
-        list.replaceChildren();
-        return;
-      }
-      const saves = Object.values(log.saves).reduce((a, b) => a + b, 0);
-      const counted = (number, one) =>
-        `${number} ${one}${number === 1 ? '' : 's'}`;
-      count.textContent = `${counted(log.checked, 'pick')} looked up, ` +
-          `in ${counted(saves, 'save')} with picks ` +
-          `(${counted(log.saves.upload ?? 0, 'upload')}, ` +
-          `${counted(log.saves.edit ?? 0, 'edit')}).`;
-      const copy = makeButton('Copy log', event => {
-        if (!event.isTrusted) return;
-        copyLog(slipLogText(readSlipLog() ?? log));
-      });
-      const clear = makeButton('Clear log', () => {
-        note.textContent = '';
-        confirm();
-      });
-      copy.disabled = saves === 0;
-      clear.disabled = saves === 0;
-      actions.replaceChildren(copy, clear);
-      list.replaceChildren(...log.entries.slice(-20).reverse().map(entry =>
-        makeElement('li', {'text': slipEntryText(entry)})));
-    };
-    const copyLog = text => {
-      copyBox.replaceChildren();
-      const fallback = () => {
-        note.classList.remove('mtf-note-plain');
-        note.textContent = 'Could not copy: select the text below and ' +
-            'copy it.';
-        const box = makeElement('textarea', {
-          'class': 'mtf-trial-copy', 'readonly': '', 'rows': '8',
-        });
-        box.value = text;
-        copyBox.replaceChildren(box);
-        box.select();
-      };
-      const clipboard = navigator.clipboard;
-      if (!clipboard || typeof clipboard.writeText !== 'function') {
-        fallback();
-        return;
-      }
-      clipboard.writeText(text).then(() => {
-        note.classList.add('mtf-note-plain');
-        note.textContent = 'Copied.';
-      }, fallback);
-    };
-    const confirm = () => {
-      asking = true;
-      const yes = makeElement('button', {'type': 'button',
-        'class': 'button-danger button-sm', 'text': 'Clear'});
-      yes.addEventListener('click', event => {
-        // Only a real press: nothing a page script clicks.
-        if (!event.isTrusted) return;
-        const cleared = clearSlipLog();
-        note.classList.toggle('mtf-note-plain', cleared);
-        note.textContent = cleared ? 'Trial log cleared.' :
-          'Could not clear it.';
-        copyBox.replaceChildren();
-        show();
-      });
-      const no = makeButton('Cancel', show);
-      actions.replaceChildren(
-          makeElement('span', {
-            'text': 'Clear the trial log? This cannot be undone.',
-          }),
-          yes, no);
-      no.focus();
-    };
-    const draw = () => {
-      if (!asking) {
-        show();
-      }
-    };
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        draw();
-      }
-    });
-    show();
-    return {section, draw};
   }
 
   /**
@@ -9859,8 +9547,8 @@
       SLIP_CONTEXT_MIN,
       SLIP_CONTEXT_RATIO,
       SLIP_COUNT_BUDGET,
-      SLIP_LOG_KEY,
-      SLIP_LOG_MAX,
+      SLIP_COUNTS_KEY,
+      TRIAL_LOG_KEY,
       SLIP_SEARCH_MAX,
       SLIP_SMALL_MAX,
       SLIP_WAIT_MS,
@@ -9918,9 +9606,6 @@
       lookupCandidates,
       lookupPicks,
       recentCounts,
-      sanitizeSlipLog,
-      slipEntryText,
-      slipLogText,
       slipRegex,
       slipSearchPath,
       wideAsks,

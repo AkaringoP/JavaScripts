@@ -2141,8 +2141,6 @@ describe('typo list', {skip: SKIP}, () => {
       ['Ignored tags · Hide 2 tags', 'another_rare_tag', 'rare_tag'],
       ['Kept picks · Hide 1 pick', 'kog → tatara_kogasa'],
       ['Settings'],
-      // The slip trial, in this test build only.
-      ['Slip lookup trial'],
       ['Sync'],
     ]);
     // The script's name and version, at the foot of the page.
@@ -2316,8 +2314,6 @@ describe('typo list', {skip: SKIP}, () => {
       ['Ignored tags · 0 of 2 tags match'],
       ['Kept picks · 1 of 1 pick match', 'kog → tatara_kogasa'],
       ['Settings'],
-      // The slip trial, in this test build only.
-      ['Slip lookup trial'],
       ['Sync'],
     ]);
     // What matched is marked in each tag's name.
@@ -2361,7 +2357,7 @@ describe('typo list', {skip: SKIP}, () => {
         assert.deepEqual(await sections(page), [
           ['Typo pairs · Show 3 pairs'], ['Watch pairs · Show 1 pair'],
           ['Ignored tags · Show 2 tags'], ['Kept picks · Show 1 pick'],
-          ['Settings'], ['Slip lookup trial'], ['Sync'],
+          ['Settings'], ['Sync'],
         ]);
         assert.ok(await section(page, 0).locator('.mtf-add input').first()
             .isVisible());
@@ -4593,7 +4589,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await close();
       });
 
-  // --- The slip lookup, and its log (this test build only) ---
+  // --- The slip lookup ---
 
   const TRIAL_TAGS = [
     ['1girl', 0, 7000000], ['gakuen_idolmaster', 3, 9000],
@@ -4604,7 +4600,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     {name: 'batsubyou', post_count: 432, category: 4},
     {name: 'natsuba002', post_count: 172, category: 1},
   ];
-  const SLIP_LOG_KEY = 'mtf:slip-log';
+  const COUNTS_KEY = 'mtf:slip-counts';
   /**
    * @param {!Object<string, number>} counts A count for each pair of
    *     tags asked about (`context tag`); 0 for others.
@@ -4618,56 +4614,41 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       {counts: {posts: counts[url.searchParams.get('tags')] ?? 0}} :
       undefined,
   });
+  const countsAsked = asked =>
+    asked.filter(path => path.startsWith('/counts/')).sort();
   /**
-   * @param {!Object} page
-   * @param {number=} count The entries to wait for: the save is written
-   *     at once, its lookups when they end.
-   * @return {!Promise<!Object>} The trial log, once written.
+   * A pick no card asks about, counted once the save's answers are in:
+   * the sign that its lookups were done with.
    */
-  const slipLog = async (page, count = 1) => {
-    await page.waitForFunction(([key, name, count]) => JSON.parse(
-        sessionStorage.getItem(key))[name]?.entries.length === count,
-    [GM_KEY, SLIP_LOG_KEY, count]);
-    return page.evaluate(([key, name]) =>
-      JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, SLIP_LOG_KEY]);
-  };
+  const SOLO = placed('solo', 'solo');
+  const gmValue = (page, name) => page.evaluate(([key, name]) =>
+    JSON.parse(sessionStorage.getItem(key))[name] ?? null, [GM_KEY, name]);
 
   const SLIP_CARD = `batsubyou · typed batsub×→${UNIFORM}` +
       'DismissDon\'t ask again';
 
-  test('the lookup asks with a pick card, and notes it', async () => {
+  test('the lookup asks with a pick card', async () => {
     const {page, asked, nearby, problems, close} = await openPost({
-      ...withManager(),
+      // The test builds' log is deleted.
+      ...withManager({'mtf:slip-log': {v: 1, entries: []}}),
       // The picked tag's count has this post in it.
       ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348,
         'gakuen_idolmaster batsubyou': 1}),
     }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
-    const log = await slipLog(page);
-    assert.equal(log.checked, 1);
-    assert.deepEqual(log.saves, {edit: 1});
-    const [entry] = log.entries;
-    assert.deepEqual({...entry, at: 0, ms: 0}, {
-      at: 0, kind: 'edit', postId: 123, typed: 'batsub', position: 1,
-      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
-      candidates: [
-        {name: UNIFORM, postCount: 5350, category: 0},
-        {name: 'natsuba002', postCount: 172, category: 1},
-      ],
-      levels: [{context: 'gakuen_idolmaster', chosen: 1,
-        counts: {[UNIFORM]: 5348, natsuba002: 0}}],
-      verdict: 'ask', via: 'gakuen_idolmaster', asks: [UNIFORM],
-      // 5,350 is not 100 times 431.
-      wide: [], cut: false, requests: 4, ms: 0,
-    });
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
     assert.equal(nearby.length, 1);
     assert.match(nearby[0], /^\?search\[name_regex\]=\^\(\[ghjnv\]atsub\|/);
-    assert.deepEqual(
-        asked.filter(path => path.startsWith('/counts/')).sort(), [
-          '/counts/posts.json?tags=gakuen_idolmaster+batsubyou',
-          `/counts/posts.json?tags=gakuen_idolmaster+${UNIFORM}`,
-          '/counts/posts.json?tags=gakuen_idolmaster+natsuba002',
-        ]);
-    assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
+    // The picked tag and the 2 others not on the post, with the post's
+    // largest copyright; 5,348 is 10 times (0 + 1).
+    assert.deepEqual(countsAsked(asked), [
+      '/counts/posts.json?tags=gakuen_idolmaster+batsubyou',
+      `/counts/posts.json?tags=gakuen_idolmaster+${UNIFORM}`,
+      '/counts/posts.json?tags=gakuen_idolmaster+natsuba002',
+    ]);
+    assert.deepEqual(Object.keys(await gmValue(page, COUNTS_KEY)),
+        ['gakuen_idolmaster batsubyou']);
+    assert.equal(await gmValue(page, 'mtf:slip-log'), null);
     // No habit yet: the card is open.
     assert.equal(await storedHabits(page), null);
     await page.click('.mtf-card button:text-is("Dismiss")');
@@ -4677,6 +4658,34 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(problems, []);
     await close();
   });
+
+  test('a pair counted in the last 5 minutes is not taken one lower',
+      async () => {
+        // 9 against 1: the picked tag's 1 is this post, unless Danbooru
+        // answered from before it.
+        const counts = trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 9,
+          'gakuen_idolmaster batsubyou': 1});
+        const first = await openPost({...withManager(), ...counts},
+            [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+        await first.page.waitForSelector('.mtf-card');
+        await first.close();
+        const again = await openPost({
+          ...withManager({[COUNTS_KEY]: {
+            'gakuen_idolmaster batsubyou': Date.now() - 60 * 1000,
+            'gakuen_idolmaster old': Date.now() - 6 * 60 * 1000,
+          }}),
+          ...counts,
+        }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+        ['batsubyou', 'solo']);
+        await habitsWritten(again.page);
+        assert.equal(await again.page.locator('.mtf-card').count(), 0);
+        assert.equal(countsAsked(again.asked).length, 3);
+        // Counted again now; the old pair is gone.
+        const kept = await gmValue(again.page, COUNTS_KEY);
+        assert.deepEqual(Object.keys(kept), ['gakuen_idolmaster batsubyou']);
+        assert.ok(Date.now() - kept['gakuen_idolmaster batsubyou'] < 30000);
+        await again.close();
+      });
 
   test('a lookup card\'s tag is swapped in, or its pick kept', async () => {
     const options = {
@@ -4695,7 +4704,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           {id: 123, tag_string: `1girl solo ${UNIFORM}`} :
           options.api(method, url);
       },
-    }, [placed('batsub', 'batsubyou'), placed('solo', 'solo')], TRIAL_TAGS,
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
     ['batsubyou', 'solo']);
     await fixed.page.waitForSelector('.mtf-card');
     await fixed.page.click(`.mtf-chip:text-is("${UNIFORM}")`);
@@ -4715,6 +4724,7 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const picks = await kept.page.evaluate(
         key => JSON.parse(localStorage.getItem(key)).picks, STORAGE_KEY);
     assert.deepEqual(Object.keys(picks), ['batsub batsubyou']);
+    await habitsWritten(kept.page);
     const searches = kept.nearby.length;
     await kept.reload({kind: 'edit', postId: 123,
       oldTags: TRIAL_TAGS.map(tag => tag[0]).filter(
@@ -4722,8 +4732,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       explicit: [], picks: [placed('batsub', 'batsubyou')],
       at: Date.now()});
     await kept.page.waitForFunction(([key, name]) => JSON.parse(
-        sessionStorage.getItem(key))[name]?.skipped.kept === 1,
-    [GM_KEY, SLIP_LOG_KEY]);
+        sessionStorage.getItem(key))[name].entries['batsub batsubyou'][0] ===
+        2, [GM_KEY, 'mtf:habits']);
     assert.equal(kept.nearby.length, searches);
     assert.equal(await kept.page.locator('.mtf-card').count(), 0);
     await kept.close();
@@ -4742,24 +4752,25 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     // The search failed: looked up again the next time. Another pick of
     // the save counts.
     const failed = await openPost({...withManager(), ...trialApi({}, 500)},
-        [placed('batsub', 'batsubyou'), placed('solo', 'solo')],
-        TRIAL_TAGS, ['batsubyou', 'solo']);
-    assert.equal((await slipLog(failed.page)).entries[0].verdict, 'failed');
+        [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+        ['batsubyou', 'solo']);
     await habitsWritten(failed.page);
     assert.deepEqual(await storedHabits(failed.page),
         {'solo solo': [1, today(), 1]});
+    assert.equal(failed.nearby.length, 1);
     await failed.close();
   });
 
-  test('the cards wait 4 seconds for a slow lookup, no longer', async () => {
+  test('the cards wait 4 seconds for a slow lookup, no longer, and it ' +
+      'stops there', async () => {
     const blind = {...placed('natsub', 'natsuberry'), blind: true,
       others: ['natsubi_aya']};
     const started = Date.now();
-    const {page, close} = await openPost({
+    const {page, asked, close} = await openPost({
       ...withManager(),
       ...trialApi({}),
       nearbyDelay: 5000,
-    }, [blind, placed('solo', 'solo')],
+    }, [blind, SOLO],
     [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry', 'solo']);
     // Nothing is counted either while the answer is awaited.
     await page.waitForTimeout(1000);
@@ -4777,9 +4788,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await habitsWritten(page);
     assert.deepEqual(await storedHabits(page),
         {'solo solo': [1, today(), 1]});
-    const [entry] = (await slipLog(page)).entries;
-    assert.deepEqual([entry.verdict, entry.late, entry.asks],
-        ['ask', true, [UNIFORM]]);
+    // The search's late answer sends no count.
+    await page.waitForTimeout(Math.max(0, started + 6500 - Date.now()));
+    assert.deepEqual(countsAsked(asked), []);
     await close();
   });
 
@@ -4789,8 +4800,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       ...withManager(),
       ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
       nearbyDelay: 1500,
-    }, [placed('batsub', 'batsubyou'), placed('solo', 'solo')],
-    TRIAL_TAGS, ['batsubyou', 'solo']);
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
     await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
     const counted = {'solo solo': [1, today(), 1]};
     assert.deepEqual(await storedHabits(page), counted);
@@ -4829,28 +4840,35 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     const {page, asked, close} = await openPost({
       ...withManager(),
       ...trialApi({}),
-    }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
-    const [entry] = (await slipLog(page)).entries;
-    assert.deepEqual(entry.levels.map(({context}) => context),
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
+    await habitsWritten(page);
+    // Every count under 5: the copyright, then the character; then
+    // 5,350 is not 100 times 431. No card, and a habit.
+    const counts = countsAsked(asked);
+    assert.equal(counts.length, 6);
+    assert.deepEqual(
+        [...new Set(counts.map(path => path.split(/[=+]/)[1]))],
         ['gakuen_idolmaster', 'hanami_saki']);
-    // 5,350 is not 100 times 432.
-    assert.equal(entry.verdict, 'ratio');
-    assert.equal(entry.via, 'wide');
-    assert.equal(entry.requests, 7);
-    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 6);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+        ['batsub batsubyou', 'solo solo']);
     await close();
   });
 
-  test('a failed search is noted, and nothing more is asked', async () => {
-    const {page, asked, close} = await openPost({
+  test('a failed search asks nothing more', async () => {
+    const {page, asked, nearby, close} = await openPost({
       ...withManager(),
       ...trialApi({}, 500),
-    }, [placed('batsub', 'batsubyou'), placed('natsub', 'natsuberry')],
-    [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['batsubyou', 'natsuberry']);
-    const log = await slipLog(page, 2);
-    assert.deepEqual(log.entries.map(({typed, verdict}) => [typed, verdict]),
-        [['natsub', 'failed'], ['batsub', 'failed']]);
-    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 0);
+    }, [placed('batsub', 'batsubyou'), placed('natsub', 'natsuberry'), SOLO],
+    [...TRIAL_TAGS, ['natsuberry', 1, 8]],
+    ['batsubyou', 'natsuberry', 'solo']);
+    await habitsWritten(page);
+    assert.equal(nearby.length, 1);
+    assert.deepEqual(countsAsked(asked), []);
+    // Neither was answered.
+    assert.deepEqual(await storedHabits(page),
+        {'solo solo': [1, today(), 1]});
     await close();
   });
 
@@ -4864,21 +4882,20 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     }, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa'].map(
         chosen => placed('batsub', chosen)),
     tags, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa']);
-    const log = await slipLog(page, 4);
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 2);
     // Smallest first, 3 counts a context: the first pick its copyright
-    // and character (6 of 10), the next its copyright only (9); the
-    // rest cannot afford two counts, and are not searched for.
-    assert.deepEqual(log.entries.map(entry => [entry.chosen, entry.verdict,
-      entry.via, entry.cut, entry.levels.length, entry.requests]), [
-      ['batsubyoa', 'ask', 'wide', false, 2, 7],
-      ['batsubyox', 'ask', 'wide', true, 1, 4],
-      ['batsubyoz', 'budget', '', false, 0, 0],
-      ['batsubyou', 'budget', '', false, 0, 0],
-    ]);
+    // and character (6 of 10), the next its copyright only (9), both
+    // then by the post counts alone; the rest cannot afford two counts,
+    // and are not searched for.
     assert.equal(nearby.length, 2);
-    assert.equal(asked.filter(path => path.startsWith('/counts/')).length, 9);
-    // A new tag of 1 post: what the post counts alone would ask.
-    assert.deepEqual(log.entries[0].wide, [UNIFORM, 'natsuba002']);
+    assert.equal(countsAsked(asked).length, 9);
+    assert.deepEqual(await cardTexts(page), [
+      `batsubyox · typed batsub×→${UNIFORM}natsuba002` +
+          'DismissDon\'t ask again',
+      `batsubyoa · typed batsub×→${UNIFORM}natsuba002` +
+          'DismissDon\'t ask again',
+    ]);
     await close();
   });
 
@@ -4890,23 +4907,28 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       ...trialApi({}, []),
     }, chosen.map(tag => placed('batsub', tag)),
     [...TRIAL_TAGS, ...chosen.map((tag, at) => [tag, 4, at + 1])], chosen);
-    const log = await slipLog(page, 6);
-    assert.deepEqual(log.entries.map(({verdict}) => verdict),
-        ['none', 'none', 'none', 'none', 'none', 'budget']);
+    await habitsWritten(page);
     assert.equal(nearby.length, 5);
+    // The sixth, not looked up, is no habit yet.
+    assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+        chosen.slice(0, 5).map(tag => `batsub ${tag}`));
     await close();
   });
 
-  test('a count Danbooru does not give, or refuses', async () => {
-    for (const [answer, verdict] of [[null, 'unknown'], [429, 'failed']]) {
+  test('a count Danbooru does not give, or refuses, asks nothing and ' +
+      'counts no habit', async () => {
+    for (const answer of [null, 429]) {
       const {page, close} = await openPost({
         ...withManager(),
         nearby: TRIAL_ROWS,
         api: (method, url) => url.pathname !== '/counts/posts.json' ?
           undefined : answer === null ? {counts: {posts: null}} : answer,
-      }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
-      const [entry] = (await slipLog(page)).entries;
-      assert.equal(entry.verdict, verdict);
+      }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+      ['batsubyou', 'solo']);
+      await habitsWritten(page);
+      assert.deepEqual(await storedHabits(page),
+          {'solo solo': [1, today(), 1]});
+      assert.equal(await page.locator('.mtf-card').count(), 0);
       await close();
     }
   });
@@ -4924,20 +4946,16 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       `natsuberry · typed natsub×→${UNIFORM}natsubi_aya` +
           'DismissDon\'t ask again',
     ]);
-    const [entry] = (await slipLog(page)).entries;
-    assert.deepEqual([entry.chosen, entry.verdict, entry.via],
-        ['natsuberry', 'ask', 'wide']);
     await close();
   });
 
   test('a habit slip is not looked up', async () => {
-    const {page, close} = await openPost(withManager(habitsOf(HATSUB)),
+    const {page, asked, nearby, close} = await openPost(
+        withManager(habitsOf(HATSUB)),
         [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
     await page.waitForSelector('.mtf-card');
-    const log = await slipLog(page, 0);
-    assert.deepEqual(log.skipped, {slip: 1});
     await page.waitForTimeout(300);
-    assert.deepEqual((await slipLog(page, 0)).entries, []);
+    assert.deepEqual([...asked, ...nearby], []);
     await close();
   });
 
@@ -4946,11 +4964,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
       'batsub batsubyou': [3, today(), 1],
     })), [placed('bat', 'batsubyou'), placed('batsub', 'batsubyou')],
     TRIAL_TAGS, ['batsubyou']);
-    const log = await slipLog(page, 0);
-    assert.deepEqual(log, {v: 1, checked: 0, saves: {edit: 1},
-      skipped: {short3: 1, trusted: 1}, entries: []});
-    await page.waitForTimeout(300);
-    assert.equal((await slipLog(page, 0)).entries.length, 0);
+    await page.waitForFunction(([key, name]) => JSON.parse(
+        sessionStorage.getItem(key))[name].entries['bat batsubyou'],
+    [GM_KEY, HABITS_KEY]);
     assert.deepEqual([...asked, ...nearby], []);
     await close();
   });
@@ -4966,60 +4982,6 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         assert.deepEqual(problems, []);
         await close();
       });
-
-  test('the typo list shows the trial, copies it and clears it', async () => {
-    const entry = {
-      at: 1, kind: 'edit', postId: 5, typed: 'batsub', position: 1,
-      blind: false, chosen: 'batsubyou', category: 4, postCount: 432,
-      candidates: [], levels: [], verdict: 'ask', via: 'gakuen_idolmaster',
-      asks: [UNIFORM], requests: 4, ms: 700,
-    };
-    const stored = {v: 1, checked: 1, saves: {edit: 1, upload: 2},
-      skipped: {short: 3}, entries: [entry]};
-    const {page, close} = await open('/typo_list', {
-      dict: NO_LISTS,
-      ...withManager({[SLIP_LOG_KEY]: stored}),
-    });
-    assert.equal(await page.textContent('#mtf-trial-count'),
-        '1 pick looked up, in 3 saves with picks (2 uploads, 1 edit).');
-    assert.deepEqual(await page.locator('.mtf-trial-list li').allTextContents(),
-        [`batsub → batsubyou (432): asked: ${UNIFORM} ` +
-            '(in gakuen_idolmaster)']);
-    // Copied as JSON, an entry a line.
-    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
-      value: {writeText: async text => {
-        if (window.refuse) {
-          throw new Error('refused');
-        }
-        window.copied = text;
-      }},
-    }));
-    // Not on a click a script makes.
-    await page.evaluate(() => [...document.querySelectorAll('button')]
-        .find(button => button.textContent === 'Copy log').click());
-    await page.waitForTimeout(100);
-    assert.equal(await page.evaluate(() => window.copied ?? null), null);
-    await page.click('button:text-is("Copy log")');
-    await page.waitForFunction(() => window.copied);
-    assert.deepEqual(JSON.parse(await page.evaluate(() => window.copied)),
-        stored);
-    // Where the clipboard refuses, the text to copy by hand.
-    await page.evaluate(() => {
-      window.refuse = true;
-    });
-    await page.click('button:text-is("Copy log")');
-    await page.waitForSelector('textarea.mtf-trial-copy');
-    assert.deepEqual(
-        JSON.parse(await page.inputValue('textarea.mtf-trial-copy')), stored);
-    await page.click('button:text-is("Clear log")');
-    await page.click('button:text-is("Clear")');
-    assert.match(await page.textContent('#mtf-trial-count'),
-        /^0 picks looked up, in 0 saves/);
-    assert.equal(await page.evaluate(([key, name]) =>
-      JSON.parse(sessionStorage.getItem(key))[name] ?? null,
-    [GM_KEY, SLIP_LOG_KEY]), null);
-    await close();
-  });
 
   test('the typo list says when habits cannot be kept', async () => {
     const {page, close} = await open('/typo_list', {dict: NO_LISTS});
