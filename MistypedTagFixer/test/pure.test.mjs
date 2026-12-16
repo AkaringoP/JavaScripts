@@ -5,11 +5,22 @@
  */
 
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {describe, test} from 'node:test';
 
 const require = createRequire(import.meta.url);
 const mtf = require('../MistypedTagFixer.user.js');
+
+test('the name and version shown are the header\'s', () => {
+  const header = readFileSync(
+      new URL('../MistypedTagFixer.user.js', import.meta.url), 'utf8')
+      .split('// ==/UserScript==')[0];
+  const field = name =>
+    new RegExp(`^// @${name} +(.+)$`, 'm').exec(header)[1];
+  assert.equal(mtf.SCRIPT_NAME, field('name'));
+  assert.equal(mtf.SCRIPT_VERSION, field('version'));
+});
 
 /**
  * @param {!Object<string, string>} pairs typo → correct tag.
@@ -1163,6 +1174,9 @@ describe('autocomplete picks', () => {
     ],
   };
 
+  // A blind pick as a submit's note carries it.
+  const KOG_NOTED = {...KOG_PICK, position: 1, blind: true};
+
   test('blindPick notes a first item the text does not start', () => {
     assert.deepEqual(mtf.blindPick('kog', KOG_MENU), KOG_PICK);
   });
@@ -1313,27 +1327,145 @@ describe('autocomplete picks', () => {
 
   test('makePending carries the picks whose tags are still there', () => {
     const picks = [
-      KOG_PICK,
+      KOG_NOTED,
       {typed: 'ha', chosen: 'long_hair', others: ['hat']},
       {typed: 'x', chosen: 'Not A Tag', others: []},
+      mtf.notedPick('so', [item('solo'), item('solo_focus')], 1),
     ];
     assert.deepEqual(
         mtf.makePending({
           isUpload: false, postId: 5, oldTagString: '1girl',
           text: '1girl Tatara_Kogasa solo ', picks,
         }, 9).picks,
-        [KOG_PICK]);
+        [KOG_NOTED, {
+          typed: 'so', chosen: 'solo', position: 1, blind: false,
+          meant: '', others: [],
+        }]);
     assert.deepEqual(
         mtf.makePending({
           isUpload: true, postId: null, oldTagString: null,
           text: 'long_hair', picks,
         }, 9).picks,
-        [{typed: 'ha', chosen: 'long_hair', meant: '', others: ['hat']}]);
+        [{
+          typed: 'ha', chosen: 'long_hair', position: 1, blind: true,
+          meant: '', others: ['hat'],
+        }]);
+  });
+
+  test('notedPick: the first item is blind when blindPick says so', () => {
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 1), KOG_NOTED);
+    assert.deepEqual(
+        mtf.notedPick('kotone', KOTONE_MENU, 1,
+            {'kotone shiomi_kotone': 1}),
+        {
+          ...mtf.blindPick(
+              'kotone', KOTONE_MENU, {'kotone shiomi_kotone': 1}),
+          position: 1, blind: true,
+        });
+    // A kept pick for exactly the text: the tag of that name is one to
+    // ask about, though nothing was completed.
+    assert.equal(
+        mtf.notedPick('kogal', [item('kogal'), item('tatara_kogasa')], 1,
+            {'kogal tatara_kogasa': 1}).blind,
+        true);
+  });
+
+  test('notedPick notes a completed start, not as a blind pick', () => {
+    const menu = [item('long_hair'), item('long_hair_between_eyes')];
+    assert.deepEqual(mtf.notedPick('long_h', menu, 1), {
+      typed: 'long_h', chosen: 'long_hair', position: 1, blind: false,
+      meant: '', others: [],
+    });
+    // The tag a kept pick says the text puts in.
+    assert.deepEqual(
+        mtf.notedPick('kog', KOG_MENU, 1, {'kog tatara_kogasa': 1}), {
+          typed: 'kog', chosen: 'tatara_kogasa', position: 1, blind: false,
+          meant: '', others: [],
+        });
+  });
+
+  test('notedPick: an item further down is never blind', () => {
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 2), {
+      typed: 'kog', chosen: 'kogal', position: 2, blind: false,
+      meant: '', others: [],
+    });
+    assert.deepEqual(mtf.notedPick('kog', KOG_MENU, 3), {
+      typed: 'kog', chosen: 'tsukioka_kogane', position: 3, blind: false,
+      meant: '', others: [],
+    });
+    // No kept pick makes it one.
+    assert.equal(
+        mtf.notedPick('kog', KOG_MENU, 2, {'kog koga_mitsuki': 1}).blind,
+        false);
+  });
+
+  test('notedPick leaves alone what is no pick of a tag', () => {
+    // The text is the tag: nothing was completed.
+    assert.equal(mtf.notedPick('kogal', [item('kogal')], 1), null);
+    assert.equal(mtf.notedPick('kogal', KOG_MENU, 2), null);
+    // No such item.
+    for (const position of [0, -1, 11, 1.5, NaN, undefined, '1']) {
+      assert.equal(mtf.notedPick('kog', KOG_MENU, position), null, position);
+    }
+    assert.equal(mtf.notedPick('kog', [], 1), null);
+    // What is no tag, at its own place only.
+    const mixed = [item('tatara_kogasa'), item('kogal', {type: 'user'}),
+      item('Not A Tag')];
+    assert.equal(mtf.notedPick('kog', mixed, 1).chosen, 'tatara_kogasa');
+    assert.equal(mtf.notedPick('kog', mixed, 2), null);
+    assert.equal(mtf.notedPick('kog', mixed, 3), null);
+    // What cannot be typed text.
+    for (const typed of ['', 'Kog', '한글']) {
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 1), null, typed);
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 2), null, typed);
+    }
+    // A pattern or an abbreviation is a pick by place too, never blind.
+    for (const typed of ['kog*', '/lh']) {
+      assert.equal(mtf.notedPick(typed, KOG_MENU, 1).blind, false, typed);
+    }
+  });
+
+  test('sanitizePicks reads a note of 1.0.0 as a blind first pick', () => {
+    assert.deepEqual(
+        mtf.sanitizePending({kind: 'upload', at: 1, picks: [KOG_PICK]}).picks,
+        [KOG_NOTED]);
+  });
+
+  test('sanitizePicks keeps a place and whether the pick was blind', () => {
+    const pick = fields => ({
+      typed: 'kog', chosen: 'tatara_kogasa', meant: 'kogal',
+      others: ['kogal'], ...fields,
+    });
+    const read = fields => {
+      const {position, blind, meant, others} = mtf.sanitizePending(
+          {kind: 'upload', at: 1, picks: [pick(fields)]}).picks[0];
+      return [position, blind, meant, others];
+    };
+    assert.deepEqual(read({position: 1, blind: true}),
+        [1, true, 'kogal', ['kogal']]);
+    // What is not blind keeps no tags to offer.
+    assert.deepEqual(read({position: 1, blind: false}), [1, false, '', []]);
+    assert.deepEqual(read({position: 3, blind: false}), [3, false, '', []]);
+    assert.deepEqual(read({position: 5}), [5, false, '', []]);
+    // Only the first item's pick can be blind.
+    assert.deepEqual(read({position: 2, blind: true}), [2, false, '', []]);
+    // A place that cannot be leaves the pick out.
+    for (const position of [0, 6, -1, 2.5, '2', null]) {
+      assert.deepEqual(
+          mtf.sanitizePending({
+            kind: 'upload', at: 1, picks: [pick({position, blind: true})],
+          }).picks,
+          [], String(position));
+    }
+    // Only `false` says a first pick was not blind.
+    for (const blind of [undefined, null, 0, 'no']) {
+      assert.equal(read({position: 1, blind})[1], true, String(blind));
+    }
   });
 
   test('sanitizePending keeps only picks of the right shape', () => {
     const many = Array.from(
-        {length: 30},
+        {length: 130},
         (unused, index) => ({typed: 'a', chosen: `tag_${index}`, others: []}));
     const pending = mtf.sanitizePending({
       kind: 'upload',
@@ -1348,26 +1480,75 @@ describe('autocomplete picks', () => {
         ...many,
       ],
     });
-    assert.equal(pending.picks.length, 20);
-    assert.deepEqual(
-        pending.picks[0],
-        {typed: 'kog', chosen: 'tatara_kogasa', meant: '', others: ['kogal']});
+    // The first 20 blind ones (1.0.0's notes are blind).
+    assert.equal(pending.picks.length, mtf.MAX_BLIND_PICKS);
+    assert.equal(mtf.MAX_BLIND_PICKS, 20);
+    assert.deepEqual(pending.picks[0], {
+      typed: 'kog', chosen: 'tatara_kogasa', position: 1, blind: true,
+      meant: '', others: ['kogal'],
+    });
     assert.deepEqual(
         mtf.sanitizePending({kind: 'upload', at: 1, picks: 'x'}).picks, []);
   });
 
+  test('sanitizePending keeps 20 blind picks and 100 in all', () => {
+    const picks = Array.from({length: 130}, (unused, index) => ({
+      typed: 'a', chosen: `tag_${index}`, others: [],
+      position: index % 4 === 0 ? 1 : 2, blind: index % 4 === 0,
+    }));
+    const kept = mtf.sanitizePending({kind: 'upload', at: 1, picks}).picks;
+    assert.equal(mtf.MAX_PICKS, 100);
+    assert.equal(kept.length, 100);
+    assert.equal(kept.filter(pick => pick.blind).length, 20);
+    // The first 20 blind ones, and the others in their order.
+    assert.equal(kept.filter(pick => pick.blind).at(-1).chosen, 'tag_76');
+    assert.deepEqual(
+        kept.filter(pick => !pick.blind).slice(0, 2).map(pick => pick.chosen),
+        ['tag_1', 'tag_2']);
+  });
+
+  test('trimPicks takes out the oldest, a blind one last', () => {
+    const notes = blinds => new Map(blinds.map((blind, index) => [
+      `tag_${index}`, {chosen: `tag_${index}`, blind},
+    ]));
+    const tags = map => [...map.keys()].map(tag => Number(tag.slice(4)));
+    // 21 blind ones: the oldest goes.
+    const blind = notes(Array(21).fill(true));
+    mtf.trimPicks(blind);
+    assert.deepEqual(tags(blind), Array.from({length: 20}, (u, i) => i + 1));
+    // 101 in all: the oldest that is not blind goes, though a blind
+    // one is older.
+    const mixed = notes([true, ...Array(100).fill(false)]);
+    mtf.trimPicks(mixed);
+    assert.deepEqual(tags(mixed).slice(0, 3), [0, 2, 3]);
+    assert.equal(mixed.size, 100);
+    // Within both caps nothing goes.
+    const small = notes([true, false, true]);
+    mtf.trimPicks(small);
+    assert.deepEqual(tags(small), [0, 1, 2]);
+  });
+
   test('readSettings takes only known values', () => {
     const storage = value => ({getItem: () => value});
-    assert.deepEqual(plain(mtf.readSettings(null)), {questionsShown: 3});
+    const defaults = {questionsShown: 3, pickPositions: 3};
+    assert.deepEqual(plain(mtf.readSettings(null)), defaults);
     assert.deepEqual(
         plain(mtf.readSettings(storage('{"questionsShown":0}'))),
-        {questionsShown: 0});
+        {questionsShown: 0, pickPositions: 3});
+    assert.deepEqual(
+        plain(mtf.readSettings(storage('{"pickPositions":1}'))),
+        {questionsShown: 3, pickPositions: 1});
+    assert.deepEqual(
+        plain(mtf.readSettings(
+            storage('{"questionsShown":1,"pickPositions":5}'))),
+        {questionsShown: 1, pickPositions: 5});
     for (const bad of ['{"questionsShown":4}', '{"questionsShown":"1"}',
+      '{"pickPositions":4}', '{"pickPositions":0}', '{"pickPositions":"2"}',
       '[]', 'not json', null]) {
-      assert.deepEqual(
-          plain(mtf.readSettings(storage(bad))), {questionsShown: 3}, bad);
+      assert.deepEqual(plain(mtf.readSettings(storage(bad))), defaults, bad);
     }
     assert.deepEqual(mtf.QUESTION_LIMITS, [1, 2, 3, 5, 0]);
+    assert.deepEqual(mtf.PICK_POSITIONS, [1, 2, 3, 5]);
   });
 
   test('keepPick and removePick', () => {
@@ -1528,6 +1709,29 @@ describe('autocomplete picks', () => {
           {typed: 'long_', chosen: 'very_long_hair', others: ['long_hair']},
         ]),
         ['kog', 'shirt']);
+    // A pick that is not blind was not put in in place of the text.
+    assert.deepEqual(
+        mtf.typedToCheck([
+          {typed: 'shirt', chosen: 'skirt', position: 2, blind: false,
+            meant: '', others: []},
+        ]),
+        []);
+  });
+
+  test('findPicked asks nothing about a pick that is not blind', () => {
+    const dict = mtf.emptyDict();
+    const added = ['kogal', 'tatara_kogasa'];
+    const notBlind = [
+      mtf.notedPick('kog', KOG_MENU, 2),
+      mtf.notedPick('kog', KOG_MENU, 1, {'kog tatara_kogasa': 1}),
+    ];
+    assert.deepEqual(
+        mtf.findPicked(added, added, notBlind, dict, new Set(['kog'])), []);
+    // The blind pick of the same tag still is asked about.
+    assert.deepEqual(
+        mtf.findPicked(added, added, [...notBlind, KOG_NOTED], dict,
+            new Set()).map(question => question.tag),
+        ['tatara_kogasa']);
   });
 
   test('largeTagsPath asks for the large tags among the names', () => {
@@ -1627,6 +1831,651 @@ describe('autocomplete picks', () => {
         mtf.emptyDict(), new Set());
     assert.equal(questions.length, 1);
     assert.equal(questions[0].typed, 'kog');
+  });
+});
+
+describe('typing habits', () => {
+  const DAY = 20000;
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+  const habits = entries => ({prunedDay: DAY, entries});
+
+  test('the constants are those decided', () => {
+    assert.equal(mtf.MAX_HABITS, 10000);
+    assert.equal(mtf.HABIT_EVICT_MIN, 10);
+    assert.equal(mtf.HABIT_KEEP_MS, 90 * 24 * 60 * 60 * 1000);
+    assert.equal(mtf.HABITS_KEY, 'mtf:habits');
+    assert.equal(mtf.dayOf(90 * 24 * 60 * 60 * 1000 + 5), 90);
+  });
+
+  test('isHabitText: typed text of 3 or more, no pattern', () => {
+    for (const typed of ['hat', 'hatsub', 'long_h', 'k-on', 'a_(b']) {
+      assert.equal(mtf.isHabitText(typed), true, typed);
+    }
+    for (const typed of ['ha', '', 'kog*', '/lh', 'Hats', '한글', 5]) {
+      assert.equal(mtf.isHabitText(typed), false, String(typed));
+    }
+  });
+
+  test('countHabits counts a pair once more, with today and its place',
+      () => {
+        const record = habits({'hatsub x': [2, DAY - 5, 1]});
+        mtf.countHabits(record, [
+          pick('hatsub', 'x', 3),
+          pick('hatsub', 'hatsuboshi_gakuen_school_uniform'),
+          pick('ha', 'hat'),
+          pick('kog*', 'tatara_kogasa'),
+          pick('kog', 'Not A Tag'),
+        ], DAY);
+        assert.deepEqual(record.entries, {
+          'hatsub x': [3, DAY, 3],
+          'hatsub hatsuboshi_gakuen_school_uniform': [1, DAY, 1],
+        });
+        // The entry counted last goes to the end.
+        mtf.countHabits(record, [pick('hatsub', 'x')], DAY);
+        assert.deepEqual(Object.keys(record.entries), [
+          'hatsub hatsuboshi_gakuen_school_uniform', 'hatsub x',
+        ]);
+        assert.deepEqual(record.entries['hatsub x'], [4, DAY, 1]);
+      });
+
+  test('a pair counts in the same save as often as it is in it', () => {
+    const record = habits({});
+    mtf.countHabits(record, [pick('kog', 'kogal'), pick('kog', 'kogal')],
+        DAY);
+    assert.deepEqual(record.entries, {'kog kogal': [2, DAY, 1]});
+  });
+
+  test('pruneHabits forgets what was unused for 90 days, once a day',
+      () => {
+        const entries = () => ({
+          'old tag_a': [50, DAY - 91, 1],
+          'edge tag_b': [1, DAY - 90, 1],
+          'kept tag_c': [1, DAY - 89, 1],
+          'new tag_d': [1, DAY, 1],
+        });
+        const record = {prunedDay: DAY - 1, entries: entries()};
+        mtf.pruneHabits(record, DAY);
+        assert.deepEqual(Object.keys(record.entries),
+            ['kept tag_c', 'new tag_d']);
+        assert.equal(record.prunedDay, DAY);
+        // Pruned today already: nothing more until tomorrow.
+        const again = {prunedDay: DAY, entries: entries()};
+        mtf.pruneHabits(again, DAY);
+        assert.equal(Object.keys(again.entries).length, 4);
+        // What would go is not counted as kept meanwhile.
+        assert.equal(mtf.liveHabits(again, DAY), 2);
+      });
+
+  test('pruneHabits: over the cap, few uses go first, oldest first', () => {
+    const record = habits({
+      'aaa many_old': [10, DAY - 80, 1],
+      'bbb few_new': [9, DAY, 1],
+      'ccc few_old': [1, DAY - 3, 1],
+      'ddd many_new': [40, DAY, 1],
+      'eee few_mid': [3, DAY - 1, 1],
+    });
+    mtf.pruneHabits(record, DAY, 3);
+    assert.deepEqual(Object.keys(record.entries),
+        ['aaa many_old', 'bbb few_new', 'ddd many_new']);
+    // With no entry of few uses left, the oldest of the rest.
+    mtf.pruneHabits(record, DAY, 1);
+    assert.deepEqual(Object.keys(record.entries), ['ddd many_new']);
+  });
+
+  test('pruneHabits: among the same day, the one counted first goes', () => {
+    const record = habits({
+      'aaa x': [1, DAY, 1], 'bbb x': [1, DAY, 1], 'ccc x': [1, DAY, 1],
+    });
+    mtf.pruneHabits(record, DAY, 2);
+    assert.deepEqual(Object.keys(record.entries), ['bbb x', 'ccc x']);
+  });
+
+  test('pruneHabits keeps a full record at its cap', () => {
+    const entries = {};
+    for (let index = 0; index < mtf.MAX_HABITS + 10; index++) {
+      entries[`typed${index} tag_${index}`] =
+          [index % 20 + 1, DAY - (index % 50), 1];
+    }
+    const record = habits({...entries});
+    mtf.pruneHabits(record, DAY);
+    assert.equal(Object.keys(record.entries).length, mtf.MAX_HABITS);
+    // The ten gone had fewer than 10 uses.
+    const gone = Object.keys(entries).filter(
+        key => !Object.hasOwn(record.entries, key));
+    assert.equal(gone.length, 10);
+    assert.ok(gone.every(key => entries[key][0] < 10));
+  });
+
+  test('sanitizeHabits keeps only entries of the right shape', () => {
+    const raw = {
+      v: 1,
+      prunedDay: DAY - 2,
+      entries: {
+        'hatsub hatsuboshi_gakuen_school_uniform': [3, DAY - 1, 2],
+        'future tag_a': [1, DAY + 400, 1],
+        'big tag_b': [1e9, DAY, 1],
+        'ha hat': [1, DAY, 1],
+        'kog* tag_c': [1, DAY, 1],
+        'Bad Key': [1, DAY, 1],
+        'zero tag_d': [0, DAY, 1],
+        'place tag_e': [1, DAY, 4],
+        'float tag_f': [1.5, DAY, 1],
+        'neg tag_g': [1, -1, 1],
+        'obj tag_h': {count: 1},
+        // Unused 90 days: gone, though not pruned yet.
+        'stale tag_i': [50, DAY - 90, 1],
+        'aging tag_j': [1, DAY - 89, 1],
+      },
+    };
+    assert.deepEqual(mtf.sanitizeHabits(raw, DAY), {
+      prunedDay: DAY - 2,
+      entries: {
+        'hatsub hatsuboshi_gakuen_school_uniform': [3, DAY - 1, 2],
+        'future tag_a': [1, DAY, 1],
+        'big tag_b': [1000000, DAY, 1],
+        'place tag_e': [1, DAY, 4],
+        'aging tag_j': [1, DAY - 89, 1],
+      },
+    });
+    for (const bad of [null, 'x', [], {v: 2, entries: {}}, {entries: {}}]) {
+      assert.deepEqual(
+          mtf.sanitizeHabits(bad, DAY), mtf.emptyHabits(), String(bad));
+    }
+    // A pruning day ahead is pulled back.
+    assert.equal(
+        mtf.sanitizeHabits({v: 1, prunedDay: DAY + 9, entries: {}}, DAY)
+            .prunedDay,
+        DAY);
+  });
+
+  test('sanitizeHabits keeps the latest of what is far too much', () => {
+    const entries = {};
+    const total = 4 * mtf.MAX_HABITS + 3;
+    for (let index = 0; index < total; index++) {
+      entries[`typed${index} tag_${index}`] = [1, DAY, 1];
+    }
+    const kept = Object.keys(
+        mtf.sanitizeHabits({v: 1, prunedDay: DAY, entries}, DAY).entries);
+    assert.equal(kept.length, 4 * mtf.MAX_HABITS);
+    assert.equal(kept[0], 'typed3 tag_3');
+    assert.equal(kept.at(-1), `typed${total - 1} tag_${total - 1}`);
+  });
+
+  test('storedHabits round-trips through sanitizeHabits', () => {
+    const record = habits({'hatsub x': [3, DAY, 2]});
+    assert.deepEqual(
+        mtf.sanitizeHabits(
+            JSON.parse(JSON.stringify(mtf.storedHabits(record))), DAY),
+        record);
+  });
+});
+
+describe('slips of a key', () => {
+  const DAY = 20000;
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+  const neighbours = char => [...mtf.keyNeighbours().get(char) ?? []].sort();
+
+  test('the table is symmetric', () => {
+    for (const [char, others] of mtf.keyNeighbours()) {
+      for (const other of others) {
+        assert.ok(mtf.keyNeighbours().get(other)?.has(char),
+            `${char} ${other}`);
+      }
+    }
+  });
+
+  test('the letters are those of the work document', () => {
+    // A computer's rows and a phone's, where the third row sits half a
+    // key further right.
+    const expected = {
+      q: 'aw', w: 'aeqs', e: 'drsw', r: 'detf', t: 'fgry',
+      y: 'ghtu', u: 'hijy', i: 'jkou', o: 'iklp', p: 'lo',
+      a: 'qswz', s: 'adewxz', d: 'cefrsxz', f: 'cdgrtvx',
+      g: 'bcfhtvy', h: 'bgjnuvy', j: 'bhikmnu', k: 'ijlmno',
+      l: 'kmop', z: 'adsx', x: 'cdfsz', c: 'dfgvx', v: 'bcfgh',
+      b: 'ghjnv', n: 'bhjkm', m: 'jkln',
+    };
+    for (const [char, letters] of Object.entries(expected)) {
+      assert.equal(
+          neighbours(char).filter(other => /[a-z]/.test(other)).join(''),
+          [...letters].sort().join(''), char);
+    }
+  });
+
+  test('the number row and the punctuation have neighbours', () => {
+    const expect = (char, chars) =>
+      assert.deepEqual(neighbours(char), [...chars].sort(), char);
+    expect('1', ['!', '2', '`', 'q']);
+    expect('9', ['(', '0', '8', 'i', 'o']);
+    // A letter typed with Shift held reaches the shifted digits.
+    expect('q', ['!', '1', '2', '@', 'a', 'w']);
+    // With Shift: `_` is on the key of `-`, and `-` is a neighbour.
+    expect('_', [')', '+', '-', 'p', '{']);
+    expect('(', ['*', ')', '9', 'i', 'o']);
+    expect(')', ['(', '0', '_', 'o', 'p']);
+    expect('-', ['0', '=', '[', '_', 'p']);
+    expect("'", ['"', ';', '[', ']', '/']);
+    expect('.', [',', '/', ';', '>', 'l']);
+    expect('`', ['1', '~']);
+    // A letter with Shift held is the same letter.
+    assert.ok(!mtf.keyNeighbours().get('a').has('a'));
+  });
+
+  test('isSlip: one key off, no more', () => {
+    // On a phone b is under h; on a computer g is next to it.
+    assert.equal(mtf.isSlip('batsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('gatsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('ratsub', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hatsun', 'hatsub'), true);
+    assert.equal(mtf.isSlip('2gi', '1gi'), true);
+    assert.equal(mtf.isSlip('long-', 'long_'), true);
+    assert.equal(mtf.isSlip('hatsub', 'hatsub'), false);
+    assert.equal(mtf.isSlip('gatsun', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hatsu', 'hatsub'), false);
+    assert.equal(mtf.isSlip('hqtsub', 'hatsub'), true);
+    assert.equal(mtf.isSlip('hptsub', 'hatsub'), false);
+  });
+
+  test('isSlipOf: the habit\'s text, and what follows it', () => {
+    const uniform = 'hatsuboshi_gakuen_school_uniform';
+    assert.equal(mtf.isSlipOf('gatsub', 'hatsub', uniform), true);
+    assert.equal(mtf.isSlipOf('gats', 'hatsub', uniform), true);
+    // A habit typed shorter goes on along the tag.
+    assert.equal(mtf.isSlipOf('gatsubo', 'hatsub', uniform), true);
+    // Another word of the tag is not what the user types for it.
+    assert.equal(mtf.isSlipOf('fakuen', 'hatsub', uniform), false);
+    assert.equal(mtf.isSlipOf('fakuen', 'gakuen', uniform), true);
+    assert.equal(mtf.isSlipOf('fakuen_s', 'gakuen', uniform), true);
+    assert.equal(mtf.isSlipOf('akuen', 'hatsub', uniform), false);
+    // A habit's text in the middle of a word is not followed.
+    assert.equal(mtf.isSlipOf('btsubos', 'atsub', uniform), false);
+    // An alias typed for the tag, and no further.
+    assert.equal(
+        mtf.isSlipOf('sajura', 'sakura', 'cherry_blossoms'), true);
+    assert.equal(
+        mtf.isSlipOf('sajurab', 'sakura', 'cherry_blossoms'), false);
+    assert.equal(mtf.isSlipOf('sakura', 'sakura', 'cherry_blossoms'),
+        false);
+  });
+
+  test('menuMayList: a word of the tag starts with the text', () => {
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'gaku'), true);
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'hats'), true);
+    assert.equal(mtf.menuMayList('hatsuboshi_gakuen', 'akuen'), false);
+    assert.deepEqual(mtf.wordStarts('a_(b)_c'), [0, 2, 3, 5, 6]);
+  });
+
+  test('isTrusted from HABIT_MIN uses', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'kog tatara_kogasa': [3, DAY, 1], 'kogas tatara_kogasa': [2, DAY, 1],
+    }};
+    assert.equal(mtf.HABIT_MIN, 3);
+    assert.equal(mtf.isTrusted(pick('kog', 'tatara_kogasa'), habits), true);
+    assert.equal(
+        mtf.isTrusted(pick('kogas', 'tatara_kogasa'), habits), false);
+    assert.equal(mtf.isTrusted(pick('kog', 'kogal'), habits), false);
+    assert.equal(mtf.isTrusted(pick('kog', 'tatara_kogasa'), null), false);
+  });
+
+  const UNIFORM = 'hatsuboshi_gakuen_school_uniform';
+  const HABITS = {prunedDay: DAY, entries: {
+    [`hatsub ${UNIFORM}`]: [12, DAY, 1],
+    'hatsun hatsune_miku': [40, DAY, 2],
+    'gatsu gatsu_(artist)': [1, DAY, 1],
+    'katsub katsubu_(series)': [5, DAY, 1],
+  }};
+
+  test('slipCandidates: the user\'s cases', () => {
+    const none = new Set();
+    // batsub → batsubyou: b is under h on a phone.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('batsub', 'batsubyou'), HABITS, none, 10),
+        [UNIFORM]);
+    // gatsub → gatsubi: g is next to h; katsub is not a slip (k–g no).
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS, none, 10),
+        [UNIFORM]);
+    // On the post already: both were meant.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), HABITS,
+            new Set([UNIFORM]), 10), []);
+  });
+
+  test('slipCandidates: not for short texts, large tags or usual ones',
+      () => {
+        const none = new Set();
+        const habits = {prunedDay: DAY, entries: {
+          ...HABITS.entries,
+          'bre breasts': [50, DAY, 1],
+          'gatsub gatsubi': [1, DAY, 1],
+        }};
+        assert.equal(mtf.SLIP_TYPED_MIN, 5);
+        assert.equal(mtf.SLIP_SMALL_MAX, 1000);
+        // Four letters one key off reach too many habits.
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gre', 'green_eyes'), habits, none, 10),
+            []);
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gats', 'gatsubi'), habits, none, 10),
+            []);
+        assert.deepEqual(
+            mtf.slipCandidates(pick('gatsu', 'gatsubi'), habits, none, 10),
+            [UNIFORM, 'hatsune_miku']);
+        const slip = pick('gatsub', 'gatsubi');
+        assert.deepEqual(
+            mtf.slipCandidates(slip, habits, none, 1000), [UNIFORM]);
+        // A tag on many posts, or of posts not known.
+        assert.deepEqual(mtf.slipCandidates(slip, habits, none, 1001), []);
+        assert.deepEqual(mtf.slipCandidates(slip, habits, none, null), []);
+        // A tag the user takes by habit, from any text.
+        const usual = {prunedDay: DAY, entries: {
+          ...habits.entries, 'gatsubi_ gatsubi': [3, DAY, 1]}};
+        assert.deepEqual(mtf.slipCandidates(slip, usual, none, 10), []);
+      });
+
+  test('slipCandidates: uses, the ratio and the place decide', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'hatsub tag_a': [3, DAY, 1],
+      'hatsub tag_b': [9, DAY, 2],
+      'hatsub tag_c': [2, DAY, 1],
+      'gatsub gatsubi': [2, DAY, 1],
+    }};
+    // own 2: (2 + 1) × 3 = 9 uses needed.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'gatsubi'), habits, new Set(), 10),
+        ['tag_b']);
+    // With no habit of its own, 3; the same place first.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'other_tag', 1), habits,
+            new Set(), 10),
+        ['tag_a', 'tag_b']);
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsub', 'other_tag', 2), habits,
+            new Set(), 10),
+        ['tag_b', 'tag_a']);
+    // What cannot be a habit's text asks nothing.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('ga', 'other_tag'), habits, new Set(), 10),
+        []);
+  });
+
+  test('slipCandidates leaves out a tag the menu may have listed', () => {
+    const habits = {prunedDay: DAY, entries: {
+      'hatsun gatsun_word': [9, DAY, 1],
+    }};
+    // `gatsun` starts gatsun_word: it was in the menu.
+    assert.deepEqual(
+        mtf.slipCandidates(pick('gatsun', 'x_tag'), habits, new Set(), 10),
+        []);
+  });
+
+  const SMALL = () => ({postCount: 10});
+
+  test('findPicked asks about a slip, and not about a trusted pick', () => {
+    const dict = mtf.emptyDict();
+    const slip = pick('gatsub', 'gatsubi');
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set(),
+            HABITS, SMALL),
+        [{tag: 'gatsubi', typed: 'gatsub', candidates: [UNIFORM]}]);
+    // The tag's posts not known: no slip.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set(),
+            HABITS),
+        []);
+    // Without habits, a pick that is not blind asks nothing.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], dict, new Set()),
+        []);
+    // A trusted pick asks nothing, a blind one neither.
+    const trusted = {...HABITS, entries: {...HABITS.entries,
+      'gatsub gatsubi': [3, DAY, 1]}};
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [{...slip, blind: true, others: ['gatsubu']}], dict, new Set(),
+            trusted, SMALL),
+        []);
+    // A kept pick or an ignored tag asks nothing either.
+    const kept = mtf.emptyDict();
+    mtf.keepPick(kept, 'gatsub', 'gatsubi', 1);
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'], [slip], kept, new Set(),
+            HABITS, SMALL),
+        []);
+  });
+
+  test('findPicked: the kept pick\'s tag, the slips, the menu\'s tags',
+      () => {
+        const blind = {...pick('gatsub', 'gatsubi'), blind: true,
+          meant: 'gatsu_meant', others: ['gatsubu', 'gatsuby']};
+        assert.deepEqual(
+            mtf.findPicked(['gatsubi'], ['gatsubi'], [blind],
+                mtf.emptyDict(), new Set(), HABITS, SMALL)[0].candidates,
+            ['gatsu_meant', UNIFORM, 'gatsubu']);
+      });
+
+  test('findPicked: the lookup\'s tags after the slips', () => {
+    const dict = mtf.emptyDict();
+    const found = new Map([['gatsub gatsubi', ['gatsu_found', UNIFORM]]]);
+    const blind = {...pick('gatsub', 'gatsubi'), blind: true,
+      meant: 'gatsu_meant', others: ['gatsubu', 'gatsuby']};
+    const candidates = (picks, large, habits) => mtf.findPicked(
+        ['gatsubi'], ['gatsubi'], picks, dict, new Set(large), habits,
+        SMALL, found)[0].candidates;
+    assert.deepEqual(candidates([blind], [], HABITS),
+        ['gatsu_meant', UNIFORM, 'gatsu_found']);
+    // Before the typed text that is a large tag and the menu's others.
+    assert.deepEqual(
+        candidates([{...blind, meant: ''}], ['gatsub'], null),
+        ['gatsu_found', UNIFORM, 'gatsub']);
+    // A pick that is not blind is asked about with them alone.
+    assert.deepEqual(
+        candidates([pick('gatsub', 'gatsubi')], ['gatsub'], null),
+        ['gatsu_found', UNIFORM]);
+    // Another text's lookup says nothing of this pick; a tag on the post
+    // is left out; a trusted pick asks nothing.
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [pick('gatsun', 'gatsubi')], dict, new Set(), null, SMALL,
+            found),
+        []);
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi', 'gatsu_found'],
+            [pick('gatsub', 'gatsubi')], dict, new Set(), null, SMALL,
+            found)[0].candidates,
+        [UNIFORM]);
+    const trusted = {...HABITS, entries: {...HABITS.entries,
+      'gatsub gatsubi': [3, DAY, 1]}};
+    assert.deepEqual(
+        mtf.findPicked(['gatsubi'], ['gatsubi'],
+            [pick('gatsub', 'gatsubi')], dict, new Set(), trusted, SMALL,
+            found),
+        []);
+  });
+});
+
+describe('slip lookup', () => {
+  const pick = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
+
+  test('the constants are those decided', () => {
+    assert.equal(mtf.LOOKUP_TYPED_MIN, 4);
+    assert.equal(mtf.SLIP_VERIFY, 3);
+    assert.equal(mtf.SLIP_CONTEXT_RATIO, 10);
+    assert.equal(mtf.SLIP_CONTEXT_MIN, 5);
+    assert.equal(mtf.SLIP_WIDE_RATIO, 100);
+    assert.equal(mtf.SLIP_COUNT_BUDGET, 10);
+    assert.equal(mtf.SLIP_SEARCH_MAX, 5);
+    assert.equal(mtf.SLIP_WAIT_MS, 4000);
+    assert.equal(mtf.SLIP_COUNTS_KEY, 'mtf:slip-counts');
+    assert.equal(mtf.TRIAL_LOG_KEY, 'mtf:slip-log');
+  });
+
+  test('slipRegex: one key off at each place', () => {
+    assert.equal(mtf.slipRegex('batsub'),
+        '^([ghjnv]atsub|b[qswz]tsub|ba([56fgry]|\\%|\\^)sub|' +
+        'bat[adewxz]ub|bats([78hijy]|\\&)b|batsu[ghjnv])');
+    // Punctuation is escaped, outside brackets; `*` and `,` never come.
+    assert.equal(mtf.slipRegex('a.b(c'),
+        '^([qswz]\\.b\\(c|a(l|\\/|\\;|\\>)b\\(c|a\\.[ghjnv]\\(c|' +
+        'a\\.b([9io]|\\))c|a\\.b\\([dfgvx])');
+    assert.ok(!mtf.slipRegex('kamome').includes(','));
+    assert.ok(!mtf.slipRegex('tatara').includes('\\*'));
+    assert.equal(mtf.placeOf(['x']), 'x');
+    assert.equal(mtf.placeOf(['.']), '\\.');
+    assert.equal(mtf.placeOf(['-', 'p', '0']), '([0p]|\\-)');
+    // Only the first 12 characters are varied.
+    const long = mtf.slipRegex('abcdefghijklmnop');
+    assert.ok(long.startsWith('^([qswz]bcdefghijkl|'));
+    assert.ok(long.endsWith('|abcdefghijk([kmop]|\\.|\\:|\\;|\\<|\\>))'));
+    assert.ok(!long.includes('mnop'));
+  });
+
+  test('the requests', () => {
+    const search = new URL(mtf.slipSearchPath('^(x)'), 'https://d.test');
+    assert.equal(search.pathname, '/tags.json');
+    assert.deepEqual(Object.fromEntries(search.searchParams), {
+      'search[name_regex]': '^(x)',
+      'search[hide_empty]': 'true',
+      'search[is_deprecated]': 'false',
+      'search[order]': 'count',
+      'only': 'name,post_count,category',
+      'limit': '20',
+    });
+    assert.equal(mtf.countPath('gakuen_idolmaster', 'batsubyou'),
+        '/counts/posts.json?tags=gakuen_idolmaster+batsubyou');
+    assert.equal(mtf.countIn({counts: {posts: 5348}}), 5348);
+    for (const bad of [{counts: {posts: null}}, {}, null, {counts: 3},
+      {counts: {posts: -1}}, {counts: {posts: '3'}}]) {
+      assert.equal(mtf.countIn(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  test('lookupCandidates: the largest that may have been meant', () => {
+    const rows = [
+      {name: 'small_tag', post_count: 3, category: 0},
+      {name: 'hatsuboshi_gakuen_school_uniform', post_count: 5350,
+        category: 0},
+      {name: 'batsubyou', post_count: 432, category: 4},
+      {name: 'on_post', post_count: 9000, category: 0},
+      {name: 'natsuba002', post_count: 172, category: 1},
+      {name: 'x_batsub_y', post_count: 800, category: 0},
+      {name: 'tatsubon', post_count: 159, category: 1},
+      {name: 'Bad Name', post_count: 9999},
+      'junk',
+    ];
+    assert.deepEqual(
+        mtf.lookupCandidates(rows, pick('batsub', 'batsubyou'),
+            new Set(['on_post'])),
+        [
+          {name: 'hatsuboshi_gakuen_school_uniform', postCount: 5350,
+            category: 0},
+          {name: 'natsuba002', postCount: 172, category: 1},
+          {name: 'tatsubon', postCount: 159, category: 1},
+        ]);
+    assert.deepEqual(
+        mtf.lookupCandidates('error', pick('batsub', 'x'), new Set()), []);
+  });
+
+  test('contextTags: the largest copyright, then character', () => {
+    const tags = new Map([
+      ['original', {category: 3, postCount: 900000}],
+      ['gakuen_idolmaster', {category: 3, postCount: 9000}],
+      ['idolmaster', {category: 3, postCount: 500000}],
+      ['hanami_saki', {category: 4, postCount: 3000}],
+      ['batsubyou', {category: 4, postCount: 432}],
+      ['1girl', {category: 0, postCount: 7000000}],
+    ]);
+    assert.deepEqual(mtf.contextTags(tags, 'batsubyou'),
+        ['idolmaster', 'hanami_saki']);
+    // The picked tag is never its own context.
+    assert.deepEqual(mtf.contextTags(tags, 'hanami_saki'),
+        ['idolmaster', 'batsubyou']);
+    assert.deepEqual(
+        mtf.contextTags(new Map([['1girl', {category: 0, postCount: 1}]]),
+            'x'), []);
+  });
+
+  test('judgeContext: the cases of the design', () => {
+    const judge = (chosen, count) => mtf.judgeContext(chosen, {c: count});
+    assert.deepEqual(judge(0, 108), {decided: true, asks: ['c']});
+    assert.deepEqual(judge(3, 40), {decided: true, asks: ['c']});
+    // Too few to tell: the next context.
+    assert.deepEqual(judge(0, 2), {decided: false, asks: []});
+    assert.deepEqual(judge(0, 0), {decided: false, asks: []});
+    // The picked tag common there: that is the answer.
+    assert.deepEqual(judge(5, 40), {decided: true, asks: []});
+    // Its count not known: nothing asked.
+    assert.deepEqual(judge(null, 900), {decided: true, asks: []});
+    // A candidate's count not known is left out.
+    assert.deepEqual(mtf.judgeContext(0, {a: null, b: 60}),
+        {decided: true, asks: ['b']});
+    assert.deepEqual(mtf.wideAsks(10, [
+      {name: 'a', postCount: 1000}, {name: 'b', postCount: 999},
+    ]), ['a']);
+    assert.deepEqual(mtf.wideAsks(0, [{name: 'a', postCount: 100}]),
+        ['a']);
+  });
+
+  test('lookupPicks: which picks', () => {
+    const DAY = 20000;
+    const info = new Map([
+      ['batsubyou', {category: 4, postCount: 432}],
+      ['tiny_tag', {category: 0, postCount: 4}],
+      ['large_tag', {category: 0, postCount: 1001}],
+      ['trusted_tag', {category: 0, postCount: 10}],
+      ['usual_tag', {category: 0, postCount: 10}],
+      ['watched_tag', {category: 0, postCount: 10}],
+    ]);
+    const record = {prunedDay: DAY, entries: {
+      'truste trusted_tag': [3, DAY, 1],
+      'usual usual_tag': [3, DAY, 1],
+    }};
+    const picks = mtf.lookupPicks([
+      pick('batsub', 'batsubyou'),
+      pick('batsub', 'batsubyou'),
+      pick('tinyt', 'tiny_tag'),
+      pick('tiny', 'tiny_tag'),
+      pick('tin', 'tiny_tag'),
+      pick('ti', 'tiny_tag'),
+      pick('t', 'tiny_tag'),
+      pick('tiny*', 'tiny_tag'),
+      pick('/tt', 'tiny_tag'),
+      pick('large', 'large_tag'),
+      pick('notin', 'unknown_tag'),
+      pick('truste', 'trusted_tag'),
+      pick('usualx', 'usual_tag'),
+      pick('watch', 'watched_tag'),
+      pick('watch', 'watched_tag'),
+      pick('~tiny_t', 'tiny_tag'),
+      pick('artist:tiny', 'tiny_tag'),
+      pick('re:tiny', 'tiny_tag'),
+    ], tag => info.get(tag) ?? null, record, new Set(),
+    new Set(['watched_tag']));
+    // The smallest tag first, the same pick once. Not: texts under 4
+    // letters, a pattern, an abbreviation, a text no tag starts with, a
+    // large or unknown tag, a trusted pick, a habit's tag, a watched tag.
+    assert.deepEqual(picks.map(({typed}) => typed),
+        ['tinyt', 'tiny', 're:tiny', 'batsub']);
+    // Without a record, no habit to go by.
+    assert.deepEqual(
+        mtf.lookupPicks([pick('truste', 'trusted_tag')],
+            tag => info.get(tag) ?? null, null, new Set(), new Set())
+            .length, 1);
+  });
+
+  test('recentCounts: the pairs counted in the last 5 minutes', () => {
+    const now = 10 * 60 * 1000;
+    assert.deepEqual(mtf.recentCounts({
+      'c a': now - 1000,
+      'c old': now - 5 * 60 * 1000,
+      'c later': now + 1,
+      'c odd': 'x',
+    }, now), {'c a': now - 1000});
+    assert.deepEqual(mtf.recentCounts(null, now), {});
+    assert.deepEqual(mtf.recentCounts([1, 2], now), {});
   });
 });
 

@@ -440,16 +440,18 @@ after(async () => {
  *   nearby: (*|undefined),
  *   categories: (!Object<string, number>|undefined),
  *   api: (function(string, !URL, !URLSearchParams): *|undefined),
+ *   context: (!Object|undefined),
  * }=} options `dict` is what localStorage holds (a string is stored as
  *     it is), `pending` the note sessionStorage holds, `html` the page
  *     in place of the one PAGES has for the path, and `similar` the
  *     answer to a tag search (a number is an error status). `nearby`
  *     answers the search by first letters (`name_regex`), none by
- *     default. `categories` gives the categories a lookup of them
- *     answers with, none by default. `api`
+ *     default, after `nearbyDelay` ms when given. `categories` gives
+ *     the categories a lookup of them answers with, none by default. `api`
  *     answers a JSON request (its method, address and form fields) in
  *     place of `similar` when it returns anything: the JSON, a status
- *     number, or 'abort' for no answer.
+ *     number, or 'abort' for no answer. `context` is the browser
+ *     context's options (a phone's).
  * @return {!Promise<{
  *   page: !Object,
  *   posted: !Array<string>,
@@ -471,18 +473,21 @@ after(async () => {
 async function open(path, options = {}) {
   const {dict = DICT, pending = null, html = null, similar = []} = options;
   const api = options.api ?? (() => undefined);
-  const context = await browser.newContext();
+  const context = await browser.newContext(options.context ?? {});
   const posted = [];
   const asked = [];
   const nearby = [];
   const categories = [];
   const problems = [];
-  await context.route(`${ORIGIN}/**`, route => {
+  await context.route(`${ORIGIN}/**`, async route => {
     const request = route.request();
     const url = new URL(request.url());
     const fields = new URLSearchParams(request.postData() ?? '');
     if (url.searchParams.has('search[name_regex]')) {
       nearby.push(decodeURIComponent(url.search));
+      if (options.nearbyDelay) {
+        await new Promise(resolve => setTimeout(resolve, options.nearbyDelay));
+      }
       const answer = options.nearby ?? [];
       return typeof answer === 'number' ?
         route.fulfill({status: answer, body: 'error'}) :
@@ -2138,6 +2143,11 @@ describe('typo list', {skip: SKIP}, () => {
       ['Settings'],
       ['Sync'],
     ]);
+    // The script's name and version, at the foot of the page.
+    assert.equal(await page.locator('.mtf-page-foot').textContent(),
+        'Danbooru Mistyped Tag Fixer v1.1.0');
+    assert.equal(await page.locator('.mtf-page > :last-child')
+        .getAttribute('class'), 'mtf-page-foot mtf-muted');
     // Remove is Danbooru's trash can, a round icon with no border,
     // named for its row (its colours take Danbooru's stylesheet, which
     // this page lacks); a long list scrolls in its section.
@@ -2423,12 +2433,165 @@ describe('typo list', {skip: SKIP}, () => {
         await page.textContent('label[for="mtf-questions-shown"]'),
         'Questions shown at once');
     await select.selectOption({label: 'All'});
+    const saved = () => page.evaluate(
+        key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY);
+    assert.deepEqual(await saved(), {questionsShown: 0, pickPositions: 3});
+    const positions = page.locator('#mtf-pick-positions');
+    assert.equal(await positions.inputValue(), '3');
     assert.deepEqual(
-        await page.evaluate(
-            key => JSON.parse(localStorage.getItem(key)), SETTINGS_KEY),
-        {questionsShown: 0});
+        await positions.locator('option').allTextContents(),
+        ['The first', 'The first 2', 'The first 3', 'The first 5']);
+    assert.equal(
+        await page.textContent('label[for="mtf-pick-positions"]'),
+        'Menu items picked by place');
+    await positions.selectOption({label: 'The first'});
+    assert.deepEqual(await saved(), {questionsShown: 0, pickPositions: 1});
     await visit('/typo_list');
     assert.equal(await select.inputValue(), '0');
+    assert.equal(await positions.inputValue(), '1');
+    await close();
+  });
+
+  test('a setting\'s note is in the tip of its (i)', async () => {
+    const {page, close} = await openList();
+    const helps = page.locator('.mtf-help');
+    assert.deepEqual(
+        await helps.evaluateAll(list => list.map(help => [
+          help.getAttribute('aria-label'),
+          help.getAttribute('aria-expanded'),
+          document.getElementById(help.getAttribute('aria-describedby'))
+              .textContent,
+        ])),
+        [
+          ['About questions shown at once', 'false',
+            'After a save, the rest wait until one is answered.'],
+          ['About menu items picked by place', 'false',
+            'A tap on one of the autocomplete menu\'s first items is ' +
+            'noted. Further down, a tag was read before the tap.'],
+          ['About typing habits', 'false',
+            'What you typed and the tag Tab or a tap put in, with how ' +
+            'often: kept in this browser\'s userscript manager to check ' +
+            'later picks. Never synced or sent anywhere.'],
+        ]);
+    const shown = () => page.locator('.mtf-help-tip').evaluateAll(
+        list => list.map(tip => tip.checkVisibility()));
+    assert.deepEqual(await shown(), [false, false, false]);
+    // A click or a tap opens it, a second one closes it.
+    await helps.nth(0).click();
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'true');
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [true, false, false]);
+    await helps.nth(0).click();
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [false, false, false]);
+    // Another (i) or a tap elsewhere closes it.
+    await helps.nth(0).click();
+    await helps.nth(2).click();
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await shown(), [false, false, true]);
+    await page.mouse.click(1, 1);
+    assert.deepEqual(await shown(), [false, false, false]);
+    // Under the pointer; Escape hides it while the pointer stays.
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(), [false, false, false]);
+    await page.mouse.move(0, 0);
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await helps.nth(1).click();
+    await page.keyboard.press('Escape');
+    assert.equal(await helps.nth(1).getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(await shown(), [false, false, false]);
+    // Another Escape (the filter's) leaves the tips alone.
+    await page.mouse.move(0, 0);
+    await page.fill('input.mtf-filter', 'x');
+    await page.press('input.mtf-filter', 'Escape');
+    assert.equal(await page.inputValue('input.mtf-filter'), '');
+    await helps.nth(1).hover();
+    assert.deepEqual(await shown(), [false, true, false]);
+    await page.mouse.move(0, 0);
+    // Pushed far to the right, the (i) still has its tip under it.
+    await page.evaluate(() => {
+      document.getElementById('mtf-habit-count').style.paddingLeft = '200px';
+    });
+    await helps.nth(2).hover();
+    assert.deepEqual(await shown(), [false, false, true]);
+    const [helpBox, tipBox] = await Promise.all([
+      helps.nth(2).boundingBox(),
+      page.locator('#mtf-help-habits').boundingBox()]);
+    // Past the 28rem a tip has at most, on the row's one line.
+    assert.ok(helpBox.x > tipBox.x + 28 * 16 &&
+        helpBox.y + helpBox.height <= tipBox.y,
+        JSON.stringify([helpBox, tipBox]));
+    assert.ok(tipBox.x + tipBox.width >= helpBox.x + helpBox.width,
+        JSON.stringify([helpBox, tipBox]));
+    await page.mouse.move(helpBox.x + helpBox.width / 2,
+        tipBox.y + tipBox.height / 2, {steps: 5});
+    assert.deepEqual(await shown(), [false, false, true]);
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => {
+      document.getElementById('mtf-habit-count').style.paddingLeft = '';
+    });
+    // From the keyboard: shown on focus, hidden by Escape until the
+    // focus comes back; one opened by Enter closes when Tab goes on.
+    await page.focus('#mtf-questions-shown');
+    await page.keyboard.press('Tab');
+    assert.deepEqual(await shown(), [true, false, false]);
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await shown(), [false, false, false]);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    assert.deepEqual(await shown(), [true, false, false]);
+    await page.keyboard.press('Enter');
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'true');
+    await page.keyboard.press('Tab');
+    assert.equal(await helps.nth(0).getAttribute('aria-expanded'), 'false');
+    assert.deepEqual(await shown(), [false, false, false]);
+    // The tip lies over what follows, inside the page, in the card's
+    // colour (the stand-in has none of Danbooru's).
+    await page.addStyleTag(
+        {content: ':root {--card-background-color: rgb(1, 2, 3);}'});
+    await page.setViewportSize({width: 360, height: 800});
+    await helps.nth(2).click();
+    await page.mouse.move(0, 0);
+    const box = await page.locator('#mtf-help-habits').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 360, JSON.stringify(box));
+    assert.deepEqual(await page.evaluate(() => {
+      const tip = document.getElementById('mtf-help-habits');
+      const {x, y} = tip.getBoundingClientRect();
+      return [document.elementFromPoint(x + 10, y + 10).id,
+        getComputedStyle(tip).backgroundColor];
+    }), ['mtf-help-habits', 'rgb(1, 2, 3)']);
+    // A finger gets 44px: 10px round the icon, 8px on the left, where
+    // the row's gap is, so the select keeps its whole width.
+    assert.deepEqual(await helps.nth(0).evaluate(help => {
+      const {x, y, width, height} = help.getBoundingClientRect();
+      const select = document.getElementById('mtf-questions-shown')
+          .getBoundingClientRect();
+      return [width, height, ...[[-7, -9], [width + 9, height + 9]].map(
+          ([dx, dy]) => document.elementFromPoint(x + dx, y + dy) === help),
+      document.elementFromPoint(select.right - 1, select.y + 5).id];
+    }), [24, 24, true, true, 'mtf-questions-shown']);
+    await close();
+  });
+
+  test('on a phone a tap opens and closes a tip', async () => {
+    const {page, close} = await openList({context: {
+      viewport: {width: 360, height: 800}, hasTouch: true, isMobile: true,
+    }});
+    assert.equal(
+        await page.evaluate(() => matchMedia('(hover: hover)').matches),
+        false);
+    const help = page.locator('.mtf-help').first();
+    const tip = page.locator('#mtf-help-questions');
+    await help.tap();
+    assert.equal(await tip.isVisible(), true);
+    await help.tap();
+    assert.equal(await tip.isVisible(), false);
+    await help.tap();
+    await page.locator('[data-section=settings] h2').tap();
+    assert.equal(await tip.isVisible(), false);
     await close();
   });
 
@@ -2742,7 +2905,7 @@ describe('sync', {skip: SKIP}, () => {
   };
   /** Waits for the sync of this tab to end, and its row to be drawn. */
   const settled = page => page.waitForFunction(() =>
-    !document.querySelector('.mtf-page .mtf-section:last-child')
+    !document.querySelector('.mtf-page .mtf-section:last-of-type')
         ?.textContent.includes('Syncing…') &&
     localStorage.getItem('mtf:sync-lease') === null);
 
@@ -2807,7 +2970,7 @@ describe('sync', {skip: SKIP}, () => {
       timeout: 5000});
     // GitHub is asked again after 5 s; the token comes then.
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-of-type').textContent
         .includes('Sync is on.'), null, {timeout: 15000});
     await settled(page);
     const text = await syncText(page);
@@ -2874,7 +3037,7 @@ describe('sync', {skip: SKIP}, () => {
         const {page, close} = await openList(github, {gm: CONNECTED});
         await settled(page);
         await page.waitForFunction(() => document.querySelector(
-            '.mtf-page .mtf-section:last-child .mtf-error'));
+            '.mtf-page .mtf-section:last-of-type .mtf-error'));
         await syncSection(page).locator('button',
             {hasText: 'Connect again…'}).click();
         assert.equal(await syncText(page),
@@ -2934,7 +3097,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child').textContent
+        '.mtf-page .mtf-section:last-of-type').textContent
         .includes('Sync is on.'));
     assert.equal(github.gists.size, 1);
     await close();
@@ -2952,7 +3115,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Connect$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent
         .startsWith('Sync could not start.'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Sync could not start. GitHub did not accept the token: it was ' +
@@ -3003,7 +3166,7 @@ describe('sync', {skip: SKIP}, () => {
     gist.revision++;
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent
         .startsWith('Synced'));
     assert.equal(await syncSection(page).locator('.mtf-note').textContent(),
         'Synced: the lists here changed.');
@@ -3011,7 +3174,7 @@ describe('sync', {skip: SKIP}, () => {
         .locator('.mtf-list li').allTextContents(), ['rare_tag']);
     await syncSection(page).locator('button', {hasText: 'Sync now'}).click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent ===
         'Synced: nothing new.');
     await close();
   });
@@ -3041,7 +3204,7 @@ describe('sync', {skip: SKIP}, () => {
     const {page, close} = await openList(github, {gm: CONNECTED});
     await settled(page);
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-error'));
+        '.mtf-page .mtf-section:last-of-type .mtf-error'));
     assert.equal(await syncSection(page).locator('.mtf-error').textContent(),
         'GitHub did not accept the token: it was revoked or has expired. ' +
         'Connect again.');
@@ -3073,7 +3236,7 @@ describe('sync', {skip: SKIP}, () => {
     await syncSection(page).locator('button', {hasText: /^Turn off$/})
         .click();
     await page.waitForFunction(() => document.querySelector(
-        '.mtf-page .mtf-section:last-child .mtf-note').textContent ===
+        '.mtf-page .mtf-section:last-of-type .mtf-note').textContent ===
         'Sync is off, and the synced Gist is deleted.');
     assert.equal(github.gists.size, 0);
     assert.deepEqual(await gmValues(page), {});
@@ -3093,12 +3256,22 @@ describe('autocomplete picks', {skip: SKIP}, () => {
   const KOG_PICK = {
     typed: 'kog',
     chosen: 'tatara_kogasa',
+    position: 1,
+    blind: true,
     meant: '',
     others: [
       'kogal', 'koga_mitsuki', 'kogitsunemaru', 'koganei_niko',
       'kogure_ruka', 'koga_koharu', 'kogami_akira', 'kogatarou',
     ],
   };
+  /**
+   * @param {string} typed
+   * @param {string} chosen
+   * @param {number=} position
+   * @return {!Object} A pick by place that is not asked about.
+   */
+  const placed = (typed, chosen, position = 1) =>
+    ({typed, chosen, position, blind: false, meant: '', others: []});
   const NO_LISTS = {version: 1, typos: {}, watches: {}, ignored: {},
     picks: {}, removed: NO_REMOVALS};
 
@@ -3247,17 +3420,76 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('a tap on another item is not noted', async () => {
-    const {page, close} = await open('/posts/123');
+  /**
+   * Opens a post, with a setting of how many first items count, and
+   * taps an item of the menu for `kog`.
+   *
+   * @param {number} position The item's place, from 1.
+   * @param {number=} setting pickPositions, none saved when undefined.
+   * @return {!Promise<!Array>} The picks noted, and the tag box's text.
+   */
+  async function tapAt(position, setting) {
+    const {page, problems, close} = await open('/posts/123');
+    if (setting !== undefined) {
+      await page.evaluate(([key, value]) => {
+        localStorage.setItem(key, JSON.stringify({pickPositions: value}));
+      }, [SETTINGS_KEY, setting]);
+    }
     await addMenu(page, KOG_MENU);
     await page.focus('#post_tag_string');
     await page.keyboard.type('1girl kog');
     await page.evaluate(() => window.showMenu());
-    await page.click('li.ui-menu-item >> nth=2');
-    assert.equal(
-        await page.inputValue('#post_tag_string'),
-        '1girl tsukioka_kogane ');
-    assert.deepEqual(await notedPicks(page), []);
+    await page.click(`li.ui-menu-item >> nth=${position - 1}`);
+    await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+    const text = await page.inputValue('#post_tag_string');
+    const picks = await notedPicks(page);
+    assert.deepEqual(problems, []);
+    await close();
+    return [picks, text];
+  }
+
+  test('a tap on one of the first 3 items is noted', async () => {
+    assert.deepEqual(
+        await tapAt(2), [[placed('kog', 'kogal', 2)], '1girl kogal ']);
+    assert.deepEqual(
+        await tapAt(3),
+        [[placed('kog', 'tsukioka_kogane', 3)], '1girl tsukioka_kogane ']);
+    assert.deepEqual(await tapAt(4), [[], '1girl koga_mitsuki ']);
+  });
+
+  test('the setting says how many first items a tap is noted for',
+      async () => {
+        assert.deepEqual((await tapAt(1, 1))[0], [KOG_PICK]);
+        assert.deepEqual((await tapAt(2, 1))[0], []);
+        assert.deepEqual(
+            (await tapAt(2, 2))[0], [placed('kog', 'kogal', 2)]);
+        assert.deepEqual((await tapAt(3, 2))[0], []);
+        assert.deepEqual(
+            (await tapAt(5, 5))[0], [placed('kog', 'kogitsunemaru', 5)]);
+        assert.deepEqual((await tapAt(6, 5))[0], []);
+        // A value saved that cannot be is the default.
+        assert.deepEqual(
+            (await tapAt(3, 4))[0], [placed('kog', 'tsukioka_kogane', 3)]);
+        assert.deepEqual((await tapAt(4, 4))[0], []);
+      });
+
+  test('a tag completed and then picked blind is noted blind', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    assert.equal(await typeAndTab(page, 'tatara_k'), 'tatara_kogasa ');
+    await page.fill('#post_tag_string', '');
+    assert.equal(await typeAndTab(page, 'kog'), 'tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), [KOG_PICK]);
+    await close();
+  });
+
+  test('a tag picked blind and completed again stays blind', async () => {
+    const {page, close} = await open('/posts/123');
+    await addMenu(page, KOG_MENU);
+    await typeAndTab(page, 'kog');
+    await page.fill('#post_tag_string', '');
+    assert.equal(await typeAndTab(page, 'tatara_k'), 'tatara_kogasa ');
+    assert.deepEqual(await notedPicks(page), [KOG_PICK]);
     await close();
   });
 
@@ -3268,8 +3500,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(
         await notedPicks(page),
         [{
-          typed: 'kogal', chosen: 'tatara_kogasa', meant: '',
-          others: ['kogal'],
+          typed: 'kogal', chosen: 'tatara_kogasa', position: 1, blind: true,
+          meant: '', others: ['kogal'],
         }]);
     await close();
   });
@@ -3284,6 +3516,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(await notedPicks(page), [{
       typed: 'ichin',
       chosen: 'asuna_(blue_archive)',
+      position: 1,
+      blind: true,
       meant: '',
       others: ['ichinose_shiki', 'ichinose_uruha'],
     }]);
@@ -3299,21 +3533,25 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     assert.deepEqual(await notedPicks(page), [{
       typed: 'kotone',
       chosen: 'fujita_kotone',
+      position: 1,
+      blind: true,
       meant: 'shiomi_kotone',
       others: ['shiomi_kotone', 'kotone_a'],
     }]);
     await close();
   });
 
-  test('the kept tag, by a longer text, is not noted', async () => {
-    const {page, close} = await open('/posts/123', {
-      dict: {...NO_LISTS, picks: {'kog tatara_kogasa': 1}},
-    });
-    await addMenu(page, KOG_MENU);
-    assert.equal(await typeAndTab(page, 'kogas'), 'tatara_kogasa ');
-    assert.deepEqual(await notedPicks(page), []);
-    await close();
-  });
+  test('the kept tag, by a longer text, is noted as not blind',
+      async () => {
+        const {page, close} = await open('/posts/123', {
+          dict: {...NO_LISTS, picks: {'kog tatara_kogasa': 1}},
+        });
+        await addMenu(page, KOG_MENU);
+        assert.equal(await typeAndTab(page, 'kogas'), 'tatara_kogasa ');
+        assert.deepEqual(
+            await notedPicks(page), [placed('kogas', 'tatara_kogasa')]);
+        await close();
+      });
 
   test('the word the caret is in is the text', async () => {
     const {page, close} = await open('/posts/123');
@@ -3326,17 +3564,33 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     await close();
   });
 
-  test('what was pointed at or completed is not noted', async () => {
+  test('what was completed by Tab is noted as not blind', async () => {
+    for (const [text, menu, expected] of [
+      // The start of a tag.
+      ['long_h', ['long_hair', 'long_hair_between_eyes'], 'long_hair'],
+      // An alias typed in full.
+      ['sakura', [['cherry_blossoms', 'tag-word', 'sakura'], 'sakura_miko'],
+        'cherry_blossoms'],
+    ]) {
+      const {page, problems, close} = await open('/posts/123');
+      await addMenu(page, menu);
+      assert.equal(await typeAndTab(page, text), `${expected} `, text);
+      assert.deepEqual(
+          await notedPicks(page), [placed(text, expected)], text);
+      assert.deepEqual(problems, [], text);
+      await close();
+    }
+  });
+
+  test('what was pointed at or put in whole is not noted', async () => {
     for (const [text, how, menu, expected] of [
       // The second item, by the arrow keys or the mouse.
       ['kog', {active: 1}, KOG_MENU, 'kogal '],
       // The first item, pointed at.
       ['kog', {active: 0}, KOG_MENU, 'tatara_kogasa '],
-      // The start of a tag.
-      ['long_h', {}, ['long_hair', 'long_hair_between_eyes'], 'long_hair '],
-      // An alias typed in full.
-      ['sakura', {}, [['cherry_blossoms', 'tag-word', 'sakura'],
-        'sakura_miko'], 'cherry_blossoms '],
+      // The tag typed in full.
+      ['long_hair', {}, ['long_hair', 'long_hair_between_eyes'],
+        'long_hair '],
       // A tag to take off, and one with a category.
       ['-kog', {}, KOG_MENU, '-tatara_kogasa '],
       ['char:kog', {}, KOG_MENU, 'char:tatara_kogasa '],
@@ -3451,6 +3705,19 @@ describe('autocomplete picks', {skip: SKIP}, () => {
     }
     await page.waitForTimeout(100);
   }
+
+  test('a pick that is not blind asks nothing and looks nothing up',
+      async () => {
+        const {page, asked, problems, close} = await openPost(
+            {similar: [{name: 'kog', post_count: 5000}]},
+            [placed('kog', 'tatara_kogasa', 2),
+              placed('kogas', 'tatara_kogasa')]);
+        await page.waitForTimeout(300);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        assert.deepEqual(asked, []);
+        assert.deepEqual(problems, []);
+        await close();
+      });
 
   test('a picked tag that was added is asked about', async () => {
     const {page, asked, problems, close} = await openPost();
@@ -3791,6 +4058,8 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await page.keyboard.type('kog');
         await page.evaluate(() => window.showMenu());
         await page.keyboard.press('Tab');
+        // The pick is noted once the menu has put the tag in.
+        await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
         assert.equal(
             await page.inputValue('#tag-script-field'), 'tatara_kogasa ');
         await page.focus('#post_tag_string');
@@ -3801,6 +4070,956 @@ describe('autocomplete picks', {skip: SKIP}, () => {
             /^tatara_kogasa · typed kog · on 2 posts×→kogal/);
         await close();
       });
+
+  test('a pick in the tag script field that is not blind asks nothing',
+      async () => {
+        const server = listServer({tags: {kogal: 5000}});
+        const {page, asked, problems, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+        });
+        await useListMode(page, 'tag-script');
+        await addMenu(page, KOG_MENU, '#tag-script-field');
+        await page.focus('#tag-script-field');
+        await page.keyboard.type('kog');
+        await page.evaluate(() => window.showMenu());
+        await page.click('li.ui-menu-item >> nth=1');
+        // The pick is noted once the menu has put the tag in.
+        await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+        assert.equal(await page.inputValue('#tag-script-field'), 'kogal ');
+        await page.focus('#post_tag_string');
+        await page.evaluate(() => [1, 2].forEach(id => window.useScript(id)));
+        // The edits were read: the tags' counts were asked for.
+        await page.waitForFunction(() => document.querySelector(
+            'article.post-preview[data-id="2"]').dataset.tags
+            .includes('kogal'));
+        const started = Date.now();
+        while (!asked.some(request => request.includes('name,post_count,')) &&
+            Date.now() - started < 5000) {
+          await page.waitForTimeout(50);
+        }
+        await page.waitForTimeout(500);
+        assert.ok(asked.some(request => request.includes('name,post_count,')));
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        assert.deepEqual(
+            asked.filter(request => request.includes('post_count]=>100')),
+            []);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  // --- Typing habits ---
+
+  const HABITS_KEY = 'mtf:habits';
+  // Read where the page counts: the tests run across midnight too.
+  let today = () => Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+  /**
+   * @param {!Object=} gm The manager's storage at first.
+   * @return {!Object} open's options for a page with a manager.
+   */
+  const withManager = (gm = {}) => ({github: new FakeGitHub(), gm});
+  /**
+   * @param {!Object} page
+   * @return {!Promise<?Object>} The habits' entries in the manager's
+   *     storage; null when there is no record.
+   */
+  const storedHabits = async page => {
+    const [entries, day] = await page.evaluate(([key, name]) => [
+      JSON.parse(sessionStorage.getItem(key))[name]?.entries ?? null,
+      Math.floor(Date.now() / (24 * 60 * 60 * 1000)),
+    ], [GM_KEY, HABITS_KEY]);
+    today = () => day;
+    return entries;
+  };
+  /**
+   * @param {!Object} page
+   * @return {!Promise} Once the habits were written.
+   */
+  const habitsWritten = page => page.waitForFunction(([key, name]) =>
+    JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, HABITS_KEY]);
+  const FIXED_API = (method, url) => method === 'PUT' ? {} :
+    url.pathname === '/posts/123.json' ?
+      {id: 123, tag_string: '1girl koga_mitsuki solo'} : undefined;
+
+  test('the picks of tags no card asks about count as habits', async () => {
+    const {page, problems, close} = await openPost(withManager(), [
+      placed('kogas', 'tatara_kogasa'),
+      // Not added by the save.
+      placed('sol', 'solo', 2),
+      // Too short, and a pattern.
+      placed('ta', 'tatara_kogasa'),
+      placed('tat*', 'tatara_kogasa'),
+    ]);
+    await habitsWritten(page);
+    assert.deepEqual(await storedHabits(page),
+        {'kogas tatara_kogasa': [1, today(), 1]});
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a habit counts on, with its last place', async () => {
+    const {page, close} = await openPost(withManager({[HABITS_KEY]: {
+      v: 1, prunedDay: today(),
+      entries: {'kogas tatara_kogasa': [4, today() - 3, 1]},
+    }}), [placed('kogas', 'tatara_kogasa', 3)]);
+    await page.waitForFunction(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name].entries[
+          'kogas tatara_kogasa'][0] === 5, [GM_KEY, HABITS_KEY]);
+    assert.deepEqual(await storedHabits(page),
+        {'kogas tatara_kogasa': [5, today(), 3]});
+    await close();
+  });
+
+  test('an asked tag\'s pick counts once the card is dismissed', async () => {
+    const {page, close} = await openPost(withManager());
+    await page.waitForSelector('.mtf-card');
+    await page.waitForTimeout(100);
+    assert.equal(await storedHabits(page), null);
+    await press(page, 'Dismiss');
+    assert.deepEqual(await storedHabits(page),
+        {'kog tatara_kogasa': [1, today(), 1]});
+    await close();
+  });
+
+  test('Don\'t ask again and the close button count it too', async () => {
+    for (const close of ['Don\'t ask again', '×']) {
+      const opened = await openPost(withManager());
+      await opened.page.waitForSelector('.mtf-card');
+      await opened.page.click(close === '×' ? '.mtf-close' :
+        `.mtf-card button:text-is("${close}")`);
+      assert.deepEqual(await storedHabits(opened.page),
+          {'kog tatara_kogasa': [1, today(), 1]}, close);
+      await opened.close();
+    }
+  });
+
+  test('a pick fixed from its card is no habit', async () => {
+    const {page, close} = await openPost(
+        {...withManager(), api: FIXED_API},
+        [KOG_PICK, placed('sol', 'solo')], TAGS, ['tatara_kogasa', 'solo']);
+    await page.waitForSelector('.mtf-card');
+    await page.click('.mtf-chip:text-is("koga_mitsuki")');
+    await page.waitForFunction(() => document.title === 'post' &&
+        !document.querySelector('.mtf-card'));
+    // The other tag's pick counted when the save was read.
+    await habitsWritten(page);
+    assert.deepEqual(await storedHabits(page),
+        {'sol solo': [1, today(), 1]});
+    await close();
+  });
+
+  test('a failed fix closed with Not now is no habit', async () => {
+    const {page, close} = await openPost({...withManager(), api: method =>
+      method === 'PUT' ? 500 : undefined});
+    await page.waitForSelector('.mtf-card');
+    await page.click('.mtf-chip:text-is("koga_mitsuki")');
+    await press(page, 'Not now');
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  test('a failed lookup counts no habit of the save', async () => {
+    const {page, asked, close} = await openPost(
+        {...withManager(), api: () => 500},
+        [KOG_PICK, placed('sol', 'solo')], TAGS, ['tatara_kogasa', 'solo']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(asked, [LOOKUP]);
+    await press(page, 'Dismiss');
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  test('a page with nothing to count does not read the habits', async () => {
+    const {page, reload, close} = await openPost(withManager(), []);
+    await page.addInitScript(() => {
+      const read = window.GM_getValue;
+      window.__habitReads = 0;
+      window.GM_getValue = (name, fallback) => {
+        if (name === 'mtf:habits') {
+          window.__habitReads++;
+        }
+        return read(name, fallback);
+      };
+    });
+    for (const picks of [[], [placed('sol', 'solo')]]) {
+      await reload({
+        kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+        explicit: [], picks, at: Date.now(),
+      });
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => window.__habitReads), 0);
+    }
+    await close();
+  });
+
+  test('without the manager\'s storage nothing breaks', async () => {
+    const {page, problems, close} = await openPost(
+        {}, [placed('kogas', 'tatara_kogasa')]);
+    await page.waitForTimeout(300);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a tag script\'s pick counts once on the page', async () => {
+    const server = listServer({tags: {kogal: 5000}});
+    const {page, close} = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+      ...withManager(),
+    });
+    await useListMode(page, 'tag-script');
+    await addMenu(page, KOG_MENU, '#tag-script-field');
+    await page.focus('#tag-script-field');
+    await page.keyboard.type('kog');
+    await page.evaluate(() => window.showMenu());
+    await page.click('li.ui-menu-item >> nth=1');
+    // The pick is noted once the menu has put the tag in.
+    await page.evaluate(() => new Promise(done => setTimeout(done, 20)));
+    await page.focus('#post_tag_string');
+    for (const id of [1, 2]) {
+      await page.evaluate(id => window.useScript(id), id);
+      await page.waitForFunction(([key, name]) =>
+        JSON.parse(sessionStorage.getItem(key))[name], [GM_KEY, HABITS_KEY]);
+      // Past the batch the second post would join.
+      await page.waitForTimeout(2000);
+    }
+    assert.deepEqual(await storedHabits(page),
+        {'kog kogal': [1, today(), 2]});
+    await close();
+  });
+
+  test('the typo list shows the habits and forgets them on a real click',
+      async () => {
+        const entries = {
+          'kog kogal': [3, today(), 2],
+          'hatsub hatsuboshi_gakuen_school_uniform': [12, today(), 1],
+        };
+        const {page, problems, close} = await open('/typo_list', {
+          dict: NO_LISTS,
+          ...withManager({[HABITS_KEY]: {v: 1, prunedDay: today(), entries}}),
+        });
+        const count = page.locator('#mtf-habit-count');
+        assert.equal(await count.textContent(), '2 kept');
+        await page.click('button:text-is("Forget typing habits")');
+        assert.match(
+            await page.textContent('[data-section="settings"]'),
+            /Forget all typing habits\? This cannot be undone\./);
+        // Cancel keeps them.
+        await page.click('button:text-is("Cancel")');
+        assert.deepEqual(await storedHabits(page), entries);
+        await page.click('button:text-is("Forget typing habits")');
+        // A script's click does nothing.
+        await page.evaluate(() => [...document.querySelectorAll('button')]
+            .find(button => button.textContent === 'Forget').click());
+        assert.deepEqual(await storedHabits(page), entries);
+        await page.click('button:text-is("Forget")');
+        assert.equal(await storedHabits(page), null);
+        assert.equal(await count.textContent(), 'none yet');
+        assert.equal(
+            await page.isDisabled('button:text-is("Forget typing habits")'),
+            true);
+        assert.match(
+            await page.textContent('[data-section="settings"]'),
+            /Typing habits forgotten\./);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('Close all counts nothing', async () => {
+    // Two questions: one has no Close all.
+    const tags = [...TAGS, ['logn_hair', 0, 1]];
+    const {page, close} = await openPost(withManager(),
+        [KOG_PICK, placed('logn', 'logn_hair')], tags,
+        ['tatara_kogasa', 'logn_hair']);
+    await page.waitForSelector('.mtf-card >> nth=1');
+    await page.click('.mtf-close-all');
+    await page.waitForTimeout(300);
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  test('a typo card closed while a fix is typed counts nothing', async () => {
+    const tags = [['1girl', 0, 7000000], ['logn_hair', 0, 1],
+      ['solo', 0, 5000000]];
+    const {page, close} = await openPost(withManager(),
+        [placed('logn', 'logn_hair')], tags, ['logn_hair']);
+    await page.waitForSelector('.mtf-card[data-step="ask"]');
+    await press(page, 'Fix…');
+    await page.waitForSelector('.mtf-card[data-step="input"]');
+    await page.click('.mtf-close');
+    await page.waitForTimeout(300);
+    assert.equal(await storedHabits(page), null);
+    await close();
+  });
+
+  /**
+   * Sends a quick edit of a post that puts in `tatara_kogasa` by Tab
+   * on `kog`.
+   *
+   * @param {!Object} page
+   * @param {number} id
+   */
+  async function quickPick(page, id) {
+    await page.evaluate(id => window.openEdit(id), id);
+    await typeAndTab(page, 'kog');
+    await page.click('#quick-edit-form input[type=submit]');
+  }
+
+  /**
+   * @return {!Promise<!Object>} A post list in quick edit mode, with the
+   *     manager, and the menu for `kog`.
+   */
+  async function openQuickEdit() {
+    const server = listServer({tags: {tatara_kogasa: 30000}});
+    const opened = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+      ...withManager(),
+    });
+    await useListMode(opened.page, 'edit');
+    await addMenu(opened.page, KOG_MENU);
+    return opened;
+  }
+
+  test('a quick edit\'s pick that joins an open card counts with it',
+      async () => {
+        const {page, problems, close} = await openQuickEdit();
+        await quickPick(page, 1);
+        await page.waitForSelector('.mtf-card');
+        await quickPick(page, 2);
+        await page.waitForFunction(() => document.querySelector('.mtf-card')
+            .textContent.includes('on 2 posts'));
+        await press(page, 'Dismiss');
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [2, today(), 1]});
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('a quick edit\'s pick of a tag answered on the page counts at once',
+      async () => {
+        const {page, close} = await openQuickEdit();
+        await quickPick(page, 1);
+        await page.waitForSelector('.mtf-card');
+        await press(page, 'Dismiss');
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [1, today(), 1]});
+        await quickPick(page, 2);
+        await page.waitForFunction(([key, name]) =>
+          JSON.parse(sessionStorage.getItem(key))[name].entries[
+              'kog tatara_kogasa'][0] === 2, [GM_KEY, HABITS_KEY]);
+        assert.equal(await page.locator('.mtf-card').count(), 0);
+        await close();
+      });
+
+  test('the forget question stays when the settings change elsewhere',
+      async () => {
+        const {page, close} = await open('/typo_list', {
+          dict: NO_LISTS,
+          ...withManager({[HABITS_KEY]: {v: 1, prunedDay: 0, entries: {
+            'kog kogal': [3, today(), 2],
+            // Forgotten at the next save.
+            'old tag_a': [9, today() - 90, 1],
+          }}}),
+        });
+        assert.equal(await page.textContent('#mtf-habit-count'), '1 kept');
+        await page.click('button:text-is("Forget typing habits")');
+        await page.evaluate(key => window.dispatchEvent(
+            new StorageEvent('storage', {key})), SETTINGS_KEY);
+        assert.equal(
+            await page.locator('button:text-is("Forget")').count(), 1);
+        await close();
+      });
+
+  // --- Slips caught by habit ---
+
+  const UNIFORM = 'hatsuboshi_gakuen_school_uniform';
+  const SLIP_TAGS = [
+    ['1girl', 0, 7000000], ['batsubyou', 4, 432], ['solo', 0, 5000000],
+  ];
+  /**
+   * @param {!Object<string, !Array<number>>} entries
+   * @return {!Object} The manager's storage with these habits.
+   */
+  const habitsOf = entries => ({[HABITS_KEY]: {
+    v: 1, prunedDay: today(), entries,
+  }});
+  const HATSUB = {[`hatsub ${UNIFORM}`]: [12, today(), 1]};
+
+  test('a slip of a habit asks with the habit\'s tag, asking Danbooru ' +
+      'nothing', async () => {
+    const {page, asked, problems, close} = await openPost(
+        withManager(habitsOf(HATSUB)), [placed('batsub', 'batsubyou')],
+        SLIP_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [
+      `batsubyou · typed batsub×→${UNIFORM}DismissDon't ask again`,
+    ]);
+    assert.deepEqual(asked, []);
+    await press(page, 'Dismiss');
+    assert.deepEqual(await storedHabits(page), {
+      ...HATSUB, 'batsub batsubyou': [1, today(), 1],
+    });
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a slip card swaps in the habit\'s tag', async () => {
+    const {page, asked, close} = await openPost({
+      ...withManager(habitsOf(HATSUB)),
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: `1girl ${UNIFORM} solo`} : undefined,
+    }, [placed('batsub', 'batsubyou')], SLIP_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    await page.click(`.mtf-chip:text-is("${UNIFORM}")`);
+    await page.waitForFunction(() => document.title === 'post' &&
+        !document.querySelector('.mtf-card'));
+    assert.deepEqual(asked, [
+      'PUT /posts/123.json post%5Bold_tag_string%5D=' +
+          `&post%5Btag_string%5D=-batsubyou+${UNIFORM}`,
+      '/posts/123.json?only=id,tag_string',
+    ]);
+    // A fix counts nothing.
+    assert.deepEqual(await storedHabits(page), HATSUB);
+    await close();
+  });
+
+  test('without the habit nothing is asked', async () => {
+    const {page, asked, close} = await openPost(withManager(),
+        [placed('batsub', 'batsubyou')], SLIP_TAGS, ['batsubyou']);
+    await habitsWritten(page);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('a trusted pick asks nothing and looks nothing up', async () => {
+    const {page, asked, close} = await openPost(withManager(habitsOf({
+      'kog tatara_kogasa': [3, today(), 1],
+    })));
+    await page.waitForFunction(([key, name]) =>
+      JSON.parse(sessionStorage.getItem(key))[name].entries[
+          'kog tatara_kogasa'][0] === 4, [GM_KEY, HABITS_KEY]);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(asked, []);
+    await close();
+  });
+
+  test('a quick edit\'s slip is asked about on the post list', async () => {
+    const server = listServer({tags: {gatsubi: 2}});
+    const {page, problems, close} = await open('/posts', {
+      html: LIST_PAGE,
+      dict: NO_LISTS,
+      api: server.api,
+      ...withManager(habitsOf(HATSUB)),
+    });
+    await useListMode(page, 'edit');
+    await addMenu(page, ['gatsubi', 'gatsuby']);
+    await page.evaluate(() => window.openEdit(1));
+    assert.equal(await typeAndTab(page, 'gatsub'), '1girl solo gatsubi ');
+    await page.click('#quick-edit-form input[type=submit]');
+    await page.waitForSelector('.mtf-card');
+    // The slip's question, not the typo's.
+    assert.match(await page.locator('.mtf-card').textContent(),
+        new RegExp(`^gatsubi · typed gatsub×→${UNIFORM}Dismiss`));
+    assert.equal(await page.locator('.mtf-card').count(), 1);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a slip to a tag of many posts, or of a stale habit, asks nothing',
+      async () => {
+        const many = SLIP_TAGS.map(([name, category, count]) =>
+          [name, category, name === 'batsubyou' ? 1001 : count]);
+        const stale = {[`hatsub ${UNIFORM}`]: [12, today() - 90, 1]};
+        for (const [habits, tags] of [[HATSUB, many], [stale, SLIP_TAGS]]) {
+          const {page, asked, close} = await openPost(
+              withManager(habitsOf(habits)),
+              [placed('batsub', 'batsubyou')], tags, ['batsubyou']);
+          await habitsWritten(page);
+          assert.equal(await page.locator('.mtf-card').count(), 0);
+          assert.deepEqual(asked, []);
+          await close();
+        }
+      });
+
+  test('a post list reads the habits only for a pick of an added tag',
+      async () => {
+        const server = listServer({tags: {gatsubi: 2, abcd_tag: 2}});
+        const {page, asked, close} = await open('/posts', {
+          html: LIST_PAGE,
+          dict: NO_LISTS,
+          api: server.api,
+          ...withManager(habitsOf(HATSUB)),
+        });
+        await page.evaluate(() => {
+          const read = window.GM_getValue;
+          window.__habitReads = 0;
+          window.GM_getValue = (name, fallback) => {
+            if (name === 'mtf:habits') {
+              window.__habitReads++;
+            }
+            return read(name, fallback);
+          };
+        });
+        await useListMode(page, 'edit');
+        await addMenu(page, ['solo']);
+        await page.evaluate(() => window.openEdit(1));
+        // solo is on the post already: its pick adds nothing.
+        await typeAndTab(page, 'sol');
+        await page.keyboard.type('abcd_tag');
+        await page.click('#quick-edit-form input[type=submit]');
+        // The batch is asked about once its tags are looked up.
+        await page.waitForFunction(() => document.querySelector(
+            'article[data-id="1"]').dataset.tags.includes('abcd_tag'));
+        while (!asked.some(request => request.startsWith('/tags.json'))) {
+          await page.waitForTimeout(50);
+        }
+        assert.equal(await page.evaluate(() => window.__habitReads), 0);
+        await addMenu(page, ['gatsubi', 'gatsuby']);
+        await page.evaluate(() => window.openEdit(2));
+        await typeAndTab(page, 'gatsub');
+        await page.click('#quick-edit-form input[type=submit]');
+        await page.waitForFunction(() => window.__habitReads > 0);
+        await close();
+      });
+
+  // --- The slip lookup ---
+
+  const TRIAL_TAGS = [
+    ['1girl', 0, 7000000], ['gakuen_idolmaster', 3, 9000],
+    ['hanami_saki', 4, 3000], ['batsubyou', 4, 432], ['solo', 0, 5000000],
+  ];
+  const TRIAL_ROWS = [
+    {name: UNIFORM, post_count: 5350, category: 0},
+    {name: 'batsubyou', post_count: 432, category: 4},
+    {name: 'natsuba002', post_count: 172, category: 1},
+  ];
+  const COUNTS_KEY = 'mtf:slip-counts';
+  /**
+   * @param {!Object<string, number>} counts A count for each pair of
+   *     tags asked about (`context tag`); 0 for others.
+   * @param {*=} search The search's answer (open's `nearby`, which
+   *     answers every `name_regex` search).
+   * @return {!Object} open's options: the counts and the search.
+   */
+  const trialApi = (counts, search = TRIAL_ROWS) => ({
+    nearby: search,
+    api: (method, url) => url.pathname === '/counts/posts.json' ?
+      {counts: {posts: counts[url.searchParams.get('tags')] ?? 0}} :
+      undefined,
+  });
+  const countsAsked = asked =>
+    asked.filter(path => path.startsWith('/counts/')).sort();
+  /**
+   * A pick no card asks about, counted once the save's answers are in:
+   * the sign that its lookups were done with.
+   */
+  const SOLO = placed('solo', 'solo');
+  const gmValue = (page, name) => page.evaluate(([key, name]) =>
+    JSON.parse(sessionStorage.getItem(key))[name] ?? null, [GM_KEY, name]);
+
+  const SLIP_CARD = `batsubyou · typed batsub×→${UNIFORM}` +
+      'DismissDon\'t ask again';
+
+  test('the lookup asks with a pick card', async () => {
+    const {page, asked, nearby, problems, close} = await openPost({
+      // The test builds' log is deleted.
+      ...withManager({'mtf:slip-log': {v: 1, entries: []}}),
+      // The picked tag's count has this post in it.
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348,
+        'gakuen_idolmaster batsubyou': 1}),
+    }, [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
+    assert.equal(nearby.length, 1);
+    assert.match(nearby[0], /^\?search\[name_regex\]=\^\(\[ghjnv\]atsub\|/);
+    // The picked tag and the 2 others not on the post, with the post's
+    // largest copyright; 5,348 is 10 times (0 + 1).
+    assert.deepEqual(countsAsked(asked), [
+      '/counts/posts.json?tags=gakuen_idolmaster+batsubyou',
+      `/counts/posts.json?tags=gakuen_idolmaster+${UNIFORM}`,
+      '/counts/posts.json?tags=gakuen_idolmaster+natsuba002',
+    ]);
+    assert.deepEqual(Object.keys(await gmValue(page, COUNTS_KEY)),
+        ['gakuen_idolmaster batsubyou']);
+    assert.equal(await gmValue(page, 'mtf:slip-log'), null);
+    // No habit yet: the card is open.
+    assert.equal(await storedHabits(page), null);
+    await page.click('.mtf-card button:text-is("Dismiss")');
+    await habitsWritten(page);
+    assert.deepEqual(await storedHabits(page),
+        {'batsub batsubyou': [1, today(), 1]});
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a pair counted in the last 5 minutes is not taken one lower',
+      async () => {
+        // 9 against 1: the picked tag's 1 is this post, unless Danbooru
+        // answered from before it.
+        const counts = trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 9,
+          'gakuen_idolmaster batsubyou': 1});
+        const first = await openPost({...withManager(), ...counts},
+            [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+        await first.page.waitForSelector('.mtf-card');
+        await first.close();
+        const before = Date.now() - 60 * 1000;
+        const again = await openPost({
+          ...withManager({[COUNTS_KEY]: {
+            'gakuen_idolmaster batsubyou': before,
+            'gakuen_idolmaster old': Date.now() - 6 * 60 * 1000,
+          }}),
+          ...counts,
+        }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+        ['batsubyou', 'solo']);
+        await habitsWritten(again.page);
+        assert.equal(await again.page.locator('.mtf-card').count(), 0);
+        assert.equal(countsAsked(again.asked).length, 3);
+        // The pair keeps its first time (Danbooru's cache answered, and
+        // lasts no longer for it); the old pair is gone.
+        assert.deepEqual(await gmValue(again.page, COUNTS_KEY),
+            {'gakuen_idolmaster batsubyou': before});
+        await again.close();
+      });
+
+  test('a lookup card\'s tag is swapped in, or its pick kept', async () => {
+    const options = {
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+    };
+    const sent = [];
+    const fixed = await openPost({
+      ...options,
+      api: (method, url, fields) => {
+        if (method === 'PUT') {
+          sent.push(fields.get('post[tag_string]'));
+          return {};
+        }
+        return url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: `1girl solo ${UNIFORM}`} :
+          options.api(method, url);
+      },
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
+    await fixed.page.waitForSelector('.mtf-card');
+    await fixed.page.click(`.mtf-chip:text-is("${UNIFORM}")`);
+    await fixed.page.waitForFunction(() => document.title === 'post' &&
+        !document.querySelector('.mtf-card'));
+    assert.deepEqual(sent, [`-batsubyou ${UNIFORM}`]);
+    // The fixed pick is no habit; the other tag's pick is.
+    await habitsWritten(fixed.page);
+    assert.deepEqual(await storedHabits(fixed.page),
+        {'solo solo': [1, today(), 1]});
+    await fixed.close();
+    // Don't ask again: the pick is kept, and not looked up again.
+    const kept = await openPost(options,
+        [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await kept.page.waitForSelector('.mtf-card');
+    await kept.page.click('.mtf-card button:text-is("Don\'t ask again")');
+    const picks = await kept.page.evaluate(
+        key => JSON.parse(localStorage.getItem(key)).picks, STORAGE_KEY);
+    assert.deepEqual(Object.keys(picks), ['batsub batsubyou']);
+    await habitsWritten(kept.page);
+    const searches = kept.nearby.length;
+    await kept.reload({kind: 'edit', postId: 123,
+      oldTags: TRIAL_TAGS.map(tag => tag[0]).filter(
+          tag => tag !== 'batsubyou'),
+      explicit: [], picks: [placed('batsub', 'batsubyou')],
+      at: Date.now()});
+    await kept.page.waitForFunction(([key, name]) => JSON.parse(
+        sessionStorage.getItem(key))[name].entries['batsub batsubyou'][0] ===
+        2, [GM_KEY, 'mtf:habits']);
+    assert.equal(kept.nearby.length, searches);
+    assert.equal(await kept.page.locator('.mtf-card').count(), 0);
+    await kept.close();
+  });
+
+  test('a pick the lookup has no question for counts as a habit; one ' +
+      'with no answer does not', async () => {
+    // No tag one key off: looked up, fine.
+    const none = await openPost({...withManager(), ...trialApi({}, [])},
+        [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await habitsWritten(none.page);
+    assert.deepEqual(await storedHabits(none.page),
+        {'batsub batsubyou': [1, today(), 1]});
+    assert.equal(await none.page.locator('.mtf-card').count(), 0);
+    await none.close();
+    // The search failed: looked up again the next time. Another pick of
+    // the save counts.
+    const failed = await openPost({...withManager(), ...trialApi({}, 500)},
+        [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+        ['batsubyou', 'solo']);
+    await habitsWritten(failed.page);
+    assert.deepEqual(await storedHabits(failed.page),
+        {'solo solo': [1, today(), 1]});
+    assert.equal(failed.nearby.length, 1);
+    await failed.close();
+  });
+
+  test('the cards wait 4 seconds for a slow lookup, no longer, and it ' +
+      'stops there', async () => {
+    const blind = {...placed('natsub', 'natsuberry'), blind: true,
+      others: ['natsubi_aya']};
+    const started = Date.now();
+    const {page, asked, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+      nearbyDelay: 5000,
+    }, [blind, SOLO],
+    [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry', 'solo']);
+    // Nothing is counted either while the answer is awaited.
+    await page.waitForTimeout(1000);
+    assert.equal(await storedHabits(page), null);
+    await page.waitForSelector('.mtf-card', {timeout: 6000});
+    const waited = Date.now() - started;
+    assert.ok(waited > 3900, String(waited));
+    // The menu's own tag only: the lookup's answer was not waited for.
+    assert.deepEqual(await cardTexts(page), [
+      'natsuberry · typed natsub×→natsubi_ayaDismissDon\'t ask again',
+    ]);
+    // A pick with no answer in time is no habit, its card dismissed or
+    // not: it is looked up again.
+    await page.click('.mtf-card button:text-is("Dismiss")');
+    await habitsWritten(page);
+    assert.deepEqual(await storedHabits(page),
+        {'solo solo': [1, today(), 1]});
+    // The search's late answer sends no count.
+    await page.waitForTimeout(Math.max(0, started + 6500 - Date.now()));
+    assert.deepEqual(countsAsked(asked), []);
+    await close();
+  });
+
+  test('left while a lookup is awaited, the picks that wait for none ' +
+      'count, once', async () => {
+    const {page, problems, close} = await openPost({
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+      nearbyDelay: 1500,
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    const counted = {'solo solo': [1, today(), 1]};
+    assert.deepEqual(await storedHabits(page), counted);
+    // The page was not left after all (or came back): the lookup's card
+    // comes, and the pick counted is not counted again.
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
+    await page.click('.mtf-card button:text-is("Dismiss")');
+    await page.waitForFunction(([key, name]) => Object.keys(JSON.parse(
+        sessionStorage.getItem(key))[name].entries).length === 2,
+    [GM_KEY, HABITS_KEY]);
+    assert.deepEqual(await storedHabits(page),
+        {...counted, 'batsub batsubyou': [1, today(), 1]});
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a failed lookup holds back no other card', async () => {
+    const dict = {...NO_LISTS,
+      watches: {solo: {to: 'duo', addedAt: 1, at: 1}}};
+    const {page, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, 500),
+      dict,
+    }, [placed('batsub', 'batsubyou')],
+    [...TRIAL_TAGS, ['sollo', 0, 1]], ['batsubyou', 'solo', 'sollo']);
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 2);
+    const texts = await cardTexts(page);
+    assert.match(texts[0], /^solo/);
+    assert.match(texts[1], /^sollo/);
+    await close();
+  });
+
+  test('a thin context goes to the next, then to the posts', async () => {
+    const {page, asked, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+    ['batsubyou', 'solo']);
+    await habitsWritten(page);
+    // Every count under 5: the copyright, then the character; then
+    // 5,350 is not 100 times 431. No card, and a habit.
+    const counts = countsAsked(asked);
+    assert.equal(counts.length, 6);
+    assert.deepEqual(
+        [...new Set(counts.map(path => path.split(/[=+]/)[1]))],
+        ['gakuen_idolmaster', 'hanami_saki']);
+    assert.equal(await page.locator('.mtf-card').count(), 0);
+    assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+        ['batsub batsubyou', 'solo solo']);
+    await close();
+  });
+
+  test('a failed search asks nothing more', async () => {
+    const {page, asked, nearby, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, 500),
+    }, [placed('batsub', 'batsubyou'), placed('natsub', 'natsuberry'), SOLO],
+    [...TRIAL_TAGS, ['natsuberry', 1, 8]],
+    ['batsubyou', 'natsuberry', 'solo']);
+    await habitsWritten(page);
+    assert.equal(nearby.length, 1);
+    assert.deepEqual(countsAsked(asked), []);
+    // Neither was answered.
+    assert.deepEqual(await storedHabits(page),
+        {'solo solo': [1, today(), 1]});
+    await close();
+  });
+
+  test('the counts stay within the budget, and a later context falls to ' +
+      'the posts', async () => {
+    const tags = [...TRIAL_TAGS, ['batsubyox', 4, 2], ['batsubyoz', 4, 3],
+      ['batsubyoa', 4, 1]];
+    const {page, asked, nearby, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa'].map(
+        chosen => placed('batsub', chosen)),
+    tags, ['batsubyou', 'batsubyox', 'batsubyoz', 'batsubyoa']);
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 2);
+    // Smallest first, 3 counts a context: the first pick its copyright
+    // and character (6 of 10), the next its copyright only (9), both
+    // then by the post counts alone; the rest cannot afford two counts,
+    // and are not searched for.
+    assert.equal(nearby.length, 2);
+    assert.equal(countsAsked(asked).length, 9);
+    assert.deepEqual(await cardTexts(page), [
+      `batsubyox · typed batsub×→${UNIFORM}natsuba002` +
+          'DismissDon\'t ask again',
+      `batsubyoa · typed batsub×→${UNIFORM}natsuba002` +
+          'DismissDon\'t ask again',
+    ]);
+    await close();
+  });
+
+  test('a pick that cannot afford its first context is not looked up',
+      async () => {
+        const tags = [...TRIAL_TAGS, ['batsubyoa', 4, 1],
+          ['batsubyob', 4, 2]];
+        const {page, asked, close} = await openPost({
+          ...withManager(),
+          ...trialApi({}, [...TRIAL_ROWS,
+            {name: 'vatsubx', post_count: 300, category: 0}]),
+        }, [placed('batsub', 'batsubyoa'), placed('batsub', 'batsubyob'),
+          SOLO], tags, ['batsubyoa', 'batsubyob', 'solo']);
+        // The first pick: 4 counts with the copyright, 4 with the
+        // character, then the post counts alone. The second has 2 counts
+        // left of 4: no card, and no habit yet.
+        await page.waitForSelector('.mtf-card');
+        await habitsWritten(page);
+        assert.equal(countsAsked(asked).length, 8);
+        assert.deepEqual((await cardTexts(page)).map(
+            text => text.split(' · ')[0]), ['batsubyoa']);
+        await page.click('.mtf-card button:text-is("Dismiss")');
+        await page.waitForFunction(([key, name]) => Object.keys(JSON.parse(
+            sessionStorage.getItem(key))[name].entries).length === 2,
+        [GM_KEY, HABITS_KEY]);
+        assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+            ['batsub batsubyoa', 'solo solo']);
+        await close();
+      });
+
+  test('at most 5 searches a save', async () => {
+    const chosen = ['batsuba', 'batsubb', 'batsubc', 'batsubd', 'batsube',
+      'batsubf'];
+    const {page, nearby, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}, []),
+    }, chosen.map(tag => placed('batsub', tag)),
+    [...TRIAL_TAGS, ...chosen.map((tag, at) => [tag, 4, at + 1])], chosen);
+    await habitsWritten(page);
+    assert.equal(nearby.length, 5);
+    // The sixth, not looked up, is no habit yet.
+    assert.deepEqual(Object.keys(await storedHabits(page)).sort(),
+        chosen.slice(0, 5).map(tag => `batsub ${tag}`));
+    await close();
+  });
+
+  test('a count Danbooru does not give, or refuses, asks nothing and ' +
+      'counts no habit', async () => {
+    for (const answer of [null, 429]) {
+      const {page, close} = await openPost({
+        ...withManager(),
+        nearby: TRIAL_ROWS,
+        api: (method, url) => url.pathname !== '/counts/posts.json' ?
+          undefined : answer === null ? {counts: {posts: null}} : answer,
+      }, [placed('batsub', 'batsubyou'), SOLO], TRIAL_TAGS,
+      ['batsubyou', 'solo']);
+      await habitsWritten(page);
+      assert.deepEqual(await storedHabits(page),
+          {'solo solo': [1, today(), 1]});
+      assert.equal(await page.locator('.mtf-card').count(), 0);
+      await close();
+    }
+  });
+
+  test('a blind pick\'s card has the lookup\'s tags first', async () => {
+    const blind = {...placed('natsub', 'natsuberry'), blind: true,
+      others: ['natsubi_aya']};
+    const {page, close} = await openPost({
+      ...withManager(),
+      ...trialApi({}),
+    }, [blind], [...TRIAL_TAGS, ['natsuberry', 1, 8]], ['natsuberry']);
+    await page.waitForSelector('.mtf-card');
+    // 8 posts, this one among them: 5,350 is 100 times 7.
+    assert.deepEqual(await cardTexts(page), [
+      `natsuberry · typed natsub×→${UNIFORM}natsubi_aya` +
+          'DismissDon\'t ask again',
+    ]);
+    await close();
+  });
+
+  test('a habit slip is not looked up', async () => {
+    const {page, asked, nearby, close} = await openPost(
+        withManager(habitsOf(HATSUB)),
+        [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+    await page.waitForSelector('.mtf-card');
+    await page.waitForTimeout(300);
+    assert.deepEqual([...asked, ...nearby], []);
+    await close();
+  });
+
+  test('a short text or a trusted pick is not looked up', async () => {
+    const {page, asked, nearby, close} = await openPost(withManager(habitsOf({
+      'batsub batsubyou': [3, today(), 1],
+    })), [placed('bat', 'batsubyou'), placed('batsub', 'batsubyou')],
+    TRIAL_TAGS, ['batsubyou']);
+    await page.waitForFunction(([key, name]) => JSON.parse(
+        sessionStorage.getItem(key))[name].entries['bat batsubyou'],
+    [GM_KEY, HABITS_KEY]);
+    assert.deepEqual([...asked, ...nearby], []);
+    await close();
+  });
+
+  test('without the manager\'s storage the lookup asks all the same',
+      async () => {
+        const {page, nearby, problems, close} = await openPost(
+            trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+            [placed('batsub', 'batsubyou')], TRIAL_TAGS, ['batsubyou']);
+        await page.waitForSelector('.mtf-card');
+        assert.deepEqual(await cardTexts(page), [SLIP_CARD]);
+        assert.equal(nearby.length, 1);
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('the typo list says when habits cannot be kept', async () => {
+    const {page, close} = await open('/typo_list', {dict: NO_LISTS});
+    assert.match(await page.textContent('#mtf-habit-count'),
+        /^not kept: the userscript manager's storage cannot be reached$/);
+    assert.equal(
+        await page.locator('button:text-is("Forget typing habits")').count(),
+        0);
+    await close();
+  });
 });
 
 describe('in the manager\'s sandbox', {skip: SKIP}, () => {
@@ -3997,6 +5216,38 @@ describe('in the manager\'s sandbox', {skip: SKIP}, () => {
     assert.deepEqual(problems, []);
     await close();
   });
+
+  test('a save\'s picks count as habits in the manager\'s storage',
+      async () => {
+        const {page, problems, close} = await open('/posts/123', {
+          html: postPage({tags: TAGS}),
+          dict: DICT,
+          github: new FakeGitHub(),
+          gm: {},
+        });
+        await page.evaluate(([key, value]) => {
+          sessionStorage.setItem(key, JSON.stringify(value));
+          document.querySelectorAll('.mtf-toasts, .mtf-menu-layer')
+              .forEach(node => node.remove());
+        }, [PENDING_KEY, {
+          kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+          explicit: [], at: Date.now(), picks: [{
+            typed: 'tatara', chosen: 'tatara_kogasa', position: 2,
+            blind: false, meant: '', others: [],
+          }],
+        }]);
+        await runSandboxed(page);
+        await page.waitForFunction(key =>
+          JSON.parse(sessionStorage.getItem(key))['mtf:habits'], GM_KEY);
+        const day = Math.floor(Date.now() / (24 * 60 * 60 * 1000));
+        assert.deepEqual(
+            await page.evaluate(key =>
+              JSON.parse(sessionStorage.getItem(key))['mtf:habits'], GM_KEY),
+            {v: 1, prunedDay: day,
+              entries: {'tatara tatara_kogasa': [1, day, 2]}});
+        assert.deepEqual(problems, []);
+        await close();
+      });
 });
 
 describe('post lists', {skip: SKIP}, () => {

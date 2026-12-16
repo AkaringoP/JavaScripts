@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.1
+// @version      1.1.0
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -28,6 +28,15 @@
   'use strict';
 
   // --- CONSTANTS ---
+
+  /**
+   * @const {string} The header's `@name` and `@version`, for the foot of
+   * the Typo list page. Changed with the header (a test compares them).
+   */
+  const SCRIPT_NAME = 'Danbooru Mistyped Tag Fixer';
+
+  /** @const {string} */
+  const SCRIPT_VERSION = '1.1.0';
 
   /**
    * @const {number} A general tag added in this edit is asked about when
@@ -94,8 +103,16 @@
    */
   const QUESTION_LIMITS = [1, 2, 3, 5, 0];
 
+  /**
+   * @const {!Array<number>} How many of the autocomplete menu's first
+   * items may count as picked by their place: a tap of one of them is
+   * noted, an item further down was read before it was tapped.
+   */
+  const PICK_POSITIONS = [1, 2, 3, 5];
+
   /** @const {!Settings} The settings of a browser that changed none. */
-  const DEFAULT_SETTINGS = Object.freeze({questionsShown: 3});
+  const DEFAULT_SETTINGS =
+      Object.freeze({questionsShown: 3, pickPositions: 3});
 
   /**
    * @const {string} sessionStorage key: the box of questions was folded
@@ -157,8 +174,169 @@
    */
   const EXACT_FIRST_POSTS = 100;
 
-  /** @const {number} Most autocomplete picks a submit's note carries. */
-  const MAX_PICKS = 20;
+  /**
+   * @const {number} Most autocomplete picks a submit's note carries:
+   * every tag that Tab or a tap of one of the menu's first items
+   * completed is one.
+   */
+  const MAX_PICKS = 100;
+
+  /**
+   * @const {number} Most blind picks among them (Pick): those that may
+   * be asked about, as many as 1.0.0 kept. A pick that is not blind
+   * never pushes one out.
+   */
+  const MAX_BLIND_PICKS = 20;
+
+  /** @const {string} The typing habits (the manager's storage). */
+  const HABITS_KEY = 'mtf:habits';
+
+  /** @const {number} A day, the unit of a habit's last use. */
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * @const {number} Most typing habits kept. When there are more, the
+   * entries used fewer than HABIT_EVICT_MIN times go first.
+   */
+  const MAX_HABITS = 10000;
+
+  /**
+   * @const {number} Uses from which a habit is kept ahead of the others
+   * when the record is full.
+   */
+  const HABIT_EVICT_MIN = 10;
+
+  /** @const {number} A habit unused this long is forgotten. */
+  const HABIT_KEEP_MS = 90 * DAY_MS;
+
+  /** @const {number} Shortest typed text a habit is kept for. */
+  const HABIT_TYPED_MIN = 3;
+
+  /**
+   * @const {number} Uses from which a habit is trusted (its pick asks
+   * nothing) and offered as the tag a slip was meant for.
+   */
+  const HABIT_MIN = 3;
+
+  /**
+   * @const {number} A habit is offered for a slip when it has this many
+   * times the uses of the pick's own habit, plus one.
+   */
+  const HABIT_RATIO = 3;
+
+  /**
+   * @const {number} Shortest typed text a slip is looked for in: four
+   * letters one key off still reach the start of too many habits (a
+   * small tag picked on purpose was asked about 3 to 6 times in 10 with
+   * 300 to 1,000 habits; five letters, 4 to 11 in 100).
+   */
+  const SLIP_TYPED_MIN = 5;
+
+  /**
+   * @const {number} A slip is looked for only when the picked tag has
+   * at most this many posts: a slip of the finger puts in a tag the
+   * user had no use for, mostly a small one.
+   */
+  const SLIP_SMALL_MAX = 1000;
+
+  // The slip lookup on a post's page (TASK.md 5.4).
+
+  /**
+   * @const {number} Shortest typed text the lookup searches for: three
+   * letters one key off reach only large tags (`bat`: hat, bare_shoulders
+   * first; on the site 2026-12-10). Four, not five: in the test builds'
+   * trial, 140 of the first 186 picks were typed shorter than five
+   * letters; and in a simulation on the site (30 posts, 2026-12-15) a
+   * card came for 48 of 60 slips at four letters, 41 at five, against
+   * 4 and 2 questions about 45 tags picked on purpose.
+   */
+  const LOOKUP_TYPED_MIN = 4;
+
+  /** @const {number} The first letters of the text the search varies. */
+  const LOOKUP_REGEX_CHARS = 12;
+
+  /**
+   * @const {number} The candidates, most posts first, counted with the
+   * post's context.
+   */
+  const SLIP_VERIFY = 3;
+
+  /**
+   * @const {number} A candidate is asked about when, with the context,
+   * (its posts + 1) / (the picked tag's + 1) is this or more.
+   */
+  const SLIP_CONTEXT_RATIO = 10;
+
+  /**
+   * @const {number} With every count under this, a context says nothing
+   * and the next is tried.
+   */
+  const SLIP_CONTEXT_MIN = 5;
+
+  /**
+   * @const {number} With no context to tell: a candidate on this many
+   * times the picked tag's posts is asked about.
+   */
+  const SLIP_WIDE_RATIO = 100;
+
+  /**
+   * @const {number} The most /counts/posts.json requests a save sends
+   * (the endpoint allows 60 a minute, 15 at once:
+   * app/policies/post_query_policy.rb).
+   */
+  const SLIP_COUNT_BUDGET = 10;
+
+  /** @const {number} The most name_regex searches a save sends. */
+  const SLIP_SEARCH_MAX = 5;
+
+  /**
+   * @const {number} How long the cards of a save wait for its lookups.
+   * What is not looked up by then asks nothing.
+   */
+  const SLIP_WAIT_MS = 4000;
+
+  /**
+   * @const {string} The pairs of context and picked tag the lookup
+   * counted in the last 5 minutes, in the manager's storage.
+   */
+  const SLIP_COUNTS_KEY = 'mtf:slip-counts';
+
+  /**
+   * @const {string} The log of the 1.1.0 test builds, deleted from the
+   * manager's storage after a save with a pick (dropTrialLog).
+   */
+  const TRIAL_LOG_KEY = 'mtf:slip-log';
+
+  /**
+   * @const {!Array<!Array<number|string>>} A computer's keyboard: each
+   * row's first key's place (key widths from its left edge), its keys,
+   * and the same keys with Shift.
+   */
+  const KEY_ROWS = [
+    [0, '`1234567890-=', '~!@#$%^&*()_+'],
+    [1.5, 'qwertyuiop[]\\', 'QWERTYUIOP{}|'],
+    [1.75, 'asdfghjkl;\'', 'ASDFGHJKL:"'],
+    [2.25, 'zxcvbnm,./', 'ZXCVBNM<>?'],
+  ];
+
+  /**
+   * @const {!Array<!Array<number|string>>} A phone's letters: the second
+   * row half a key in, the third one and a half (Shift on its left).
+   */
+  const PHONE_KEY_ROWS = [
+    [0, 'qwertyuiop'],
+    [0.5, 'asdfghjkl'],
+    [1.5, 'zxcvbnm'],
+  ];
+
+  /**
+   * @const {number} The habits of a save are written this long after
+   * its cards are drawn.
+   */
+  const HABIT_WRITE_DELAY_MS = 100;
+
+  /** @const {number} A habit's count stops here. */
+  const HABIT_COUNT_MAX = 1000000;
 
   /** @const {number} Most other tags of the menu a pick keeps. */
   const MAX_PICK_OTHERS = 10;
@@ -329,6 +507,12 @@
 
   /** @const {number} Danbooru's category number of general tags. */
   const GENERAL_CATEGORY = 0;
+
+  /** @const {number} Danbooru's category number of copyright tags. */
+  const COPYRIGHT_CATEGORY = 3;
+
+  /** @const {number} Danbooru's category number of character tags. */
+  const CHARACTER_CATEGORY = 4;
 
   /** @const {string} */
   const STYLE_ELEMENT_ID = 'mtf-style';
@@ -709,6 +893,11 @@
   margin: 0 0 0.75rem;
 }
 
+.mtf-page .mtf-page-foot {
+  margin-top: 1.5rem;
+  font-size: var(--text-sm);
+}
+
 /* A filter in Danbooru's square box, with a magnifier in it. */
 .mtf-search {
   position: relative;
@@ -902,6 +1091,80 @@
   align-items: center;
   gap: 0.5rem;
   margin: 0.5rem 0 0.25rem;
+}
+
+/* (i): the setting's note, in a tip under its row. */
+.mtf-setting.mtf-helped {
+  position: relative;
+}
+
+/* As tall as the row, so the pointer reaches the tip under it. */
+.mtf-help-wrap {
+  display: inline-flex;
+  align-self: stretch;
+  align-items: center;
+}
+
+.mtf-page button.mtf-help,
+.mtf-page button.mtf-help:hover,
+.mtf-page button.mtf-help:active {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-width: 0;
+  min-height: 0;
+  border: none;
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: color-mix(in srgb, var(--muted-text-color) 70%, var(--text-color));
+}
+
+.mtf-page button.mtf-help:hover,
+.mtf-page button.mtf-help:focus-visible,
+.mtf-page button.mtf-help[aria-expanded="true"] {
+  color: var(--link-color);
+}
+
+.mtf-page button.mtf-help .mtf-icon {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.mtf-help-tip {
+  display: none;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 10;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(28rem, 100%);
+  border: 1px solid var(--default-border-color);
+  border-radius: 0.375rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--card-background-color);
+  color: var(--text-color);
+  box-shadow: var(--shadow-lg);
+  font-size: var(--text-sm);
+  font-weight: normal;
+}
+
+.mtf-help-wrap > .mtf-help[aria-expanded="true"] + .mtf-help-tip,
+.mtf-help-wrap:not(.mtf-help-hidden)
+    > .mtf-help:focus-visible + .mtf-help-tip {
+  display: block;
+}
+
+/* Under a mouse only: a finger's tap would leave it shown. */
+@media (hover: hover) {
+  .mtf-help-wrap:not(.mtf-help-hidden):hover > .mtf-help-tip {
+    display: block;
+  }
 }
 
 .mtf-section + .mtf-section {
@@ -1118,7 +1381,8 @@
   }
 
   /* Flat buttons, as on the cards; each reaches 6px up and down. */
-  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter, .mtf-remove) {
+  .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter, .mtf-remove,
+      .mtf-help) {
     position: relative;
     min-width: 44px;
     min-height: 2rem;
@@ -1135,13 +1399,26 @@
     inset: -8px;
   }
 
+  /* 24px and 10px round it, over the next row's edge; 8px on the
+     left, the row's gap, so it lies over nothing before it. */
+  .mtf-page button.mtf-help {
+    position: relative;
+    z-index: 1;
+  }
+
+  .mtf-page button.mtf-help::before {
+    content: '';
+    position: absolute;
+    inset: -10px -10px -10px -8px;
+  }
+
   .mtf-page button.mtf-clear-filter {
     min-width: 44px;
     min-height: 44px;
   }
 
   .mtf-page button:not(.mtf-fold-section, .mtf-clear-filter,
-      .mtf-remove)::before {
+      .mtf-remove, .mtf-help)::before {
     content: '';
     position: absolute;
     inset: -6px 0;
@@ -2234,6 +2511,490 @@
       uses === 1 ? 'used once' : `used ${uses} times`;
   }
 
+  // --- HABITS ---
+
+  // The typing habits: how often a typed text put in a tag by Tab or a
+  // tap of one of the menu's first items, and when last. Kept in the
+  // manager's storage, apart from the lists: other scripts on the page
+  // cannot read it, it is not synced, and it is never sent anywhere.
+
+  /**
+   * One habit: `[count, lastDay, position]`, by pickKey(typed, chosen).
+   * `lastDay` counts days from 1970 (DAY_MS); `position` is the place
+   * in the menu the tag was last taken from.
+   *
+   * @typedef {{
+   *   prunedDay: number,
+   *   entries: !Object<string, !Array<number>>,
+   * }}
+   */
+  let Habits;
+
+  /**
+   * @param {number} now
+   * @return {number} The day of a time, as a habit counts days.
+   */
+  function dayOf(now) {
+    return Math.floor(now / DAY_MS);
+  }
+
+  /** @return {!Habits} A record with nothing in it. */
+  function emptyHabits() {
+    return {prunedDay: 0, entries: {}};
+  }
+
+  /**
+   * @param {string} typed
+   * @return {boolean} Whether a habit is kept for the text: one typed
+   *     for a tag, at least HABIT_TYPED_MIN long, no pattern (`*`) and
+   *     no abbreviation (`/`).
+   */
+  function isHabitText(typed) {
+    return isTypedText(typed) && typed.length >= HABIT_TYPED_MIN &&
+        !typed.includes('*') && !typed.startsWith('/');
+  }
+
+  /**
+   * Rebuilds the record from untrusted data. A day after `today` is
+   * pulled back to it; a habit unused HABIT_KEEP_MS is left out, so
+   * that one not pruned yet is neither trusted nor offered.
+   *
+   * @param {*} raw
+   * @param {number} today
+   * @return {!Habits}
+   */
+  function sanitizeHabits(raw, today) {
+    const habits = emptyHabits();
+    if (!isRecord(raw) || raw.v !== 1) {
+      return habits;
+    }
+    const day = value => Math.min(value, today);
+    if (Number.isSafeInteger(raw.prunedDay) && raw.prunedDay >= 0) {
+      habits.prunedDay = day(raw.prunedDay);
+    }
+    const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
+    // Of what cannot have been written (every write prunes), the
+    // entries counted last.
+    const stored = isRecord(raw.entries) ?
+      Object.entries(raw.entries).slice(-4 * MAX_HABITS) : [];
+    for (const [key, entry] of stored) {
+      const pair = readPickKey(key);
+      if (!pair || !isHabitText(pair.typed) || !Array.isArray(entry)) {
+        continue;
+      }
+      const [count, lastDay, position] = entry;
+      if (Number.isInteger(count) && count >= 1 &&
+          Number.isSafeInteger(lastDay) && lastDay >= 0 &&
+          today - lastDay < HABIT_KEEP_MS / DAY_MS &&
+          Number.isInteger(position) && position >= 1 && position <= last) {
+        habits.entries[key] =
+            [Math.min(count, HABIT_COUNT_MAX), day(lastDay), position];
+      }
+    }
+    return habits;
+  }
+
+  /**
+   * Counts picks as used once more today.
+   *
+   * @param {!Habits} habits Changed in place.
+   * @param {!Array<!Pick>} picks
+   * @param {number} today
+   * @return {!Habits}
+   */
+  function countHabits(habits, picks, today) {
+    for (const {typed, chosen, position} of picks) {
+      if (!isHabitText(typed) || !isTagName(chosen)) {
+        continue;
+      }
+      const key = pickKey(typed, chosen);
+      const count = Object.hasOwn(habits.entries, key) ?
+        habits.entries[key][0] : 0;
+      // Last used counts last: the entry moves to the end.
+      delete habits.entries[key];
+      habits.entries[key] =
+          [Math.min(count + 1, HABIT_COUNT_MAX), today, position];
+    }
+    return habits;
+  }
+
+  /**
+   * Forgets habits: once a day those unused for HABIT_KEEP_MS; then,
+   * over `max`, those used fewer than HABIT_EVICT_MIN times, unused
+   * longest first, and only when none of those is left the others,
+   * unused longest first.
+   *
+   * @param {!Habits} habits Changed in place.
+   * @param {number} today
+   * @param {number=} max
+   * @return {!Habits}
+   */
+  function pruneHabits(habits, today, max = MAX_HABITS) {
+    const {entries} = habits;
+    // sanitizeHabits leaves out what this forgets: kept should a record
+    // ever come another way.
+    if (habits.prunedDay < today) {
+      const keepDays = HABIT_KEEP_MS / DAY_MS;
+      for (const [key, [, lastDay]] of Object.entries(entries)) {
+        if (today - lastDay >= keepDays) {
+          delete entries[key];
+        }
+      }
+      habits.prunedDay = today;
+    }
+    const keys = Object.keys(entries);
+    if (keys.length > max) {
+      // Few uses before many, then the oldest last use; the order of
+      // the entries (the latest counted last) breaks a tie.
+      const rank = key => entries[key][0] < HABIT_EVICT_MIN ? 0 : 1;
+      const order = keys.map((key, index) => [key, index]).sort(
+          ([a, i], [b, j]) => rank(a) - rank(b) ||
+              entries[a][1] - entries[b][1] || i - j);
+      for (const [key] of order.slice(0, keys.length - max)) {
+        delete entries[key];
+      }
+    }
+    return habits;
+  }
+
+  /**
+   * @param {!Habits} habits
+   * @return {!Object} What is stored.
+   */
+  function storedHabits(habits) {
+    return {v: 1, prunedDay: habits.prunedDay, entries: habits.entries};
+  }
+
+  /**
+   * @param {number=} now
+   * @return {?Habits} The record, or null where the manager's storage
+   *     cannot be reached.
+   */
+  function readHabits(now = Date.now()) {
+    try {
+      return sanitizeHabits(GM_getValue(HABITS_KEY, null), dayOf(now));
+    } catch (error) {
+      return null;
+    }
+  }
+
+  /**
+   * Counts picks in the record, read again just before: one write.
+   *
+   * @param {!Array<!Pick>} picks
+   * @param {number=} now
+   */
+  function recordHabits(picks, now = Date.now()) {
+    const counted = picks.filter(pick => isHabitText(pick.typed));
+    if (counted.length === 0) {
+      return;
+    }
+    const habits = readHabits(now);
+    if (!habits) {
+      return;
+    }
+    const today = dayOf(now);
+    pruneHabits(countHabits(habits, counted, today), today);
+    try {
+      GM_setValue(HABITS_KEY, storedHabits(habits));
+    } catch (error) {
+      console.warn('[MTF] typing habits not saved:', error);
+    }
+  }
+
+  /** @const {!Array<!Pick>} The picks recordHabitsSoon will count. */
+  const habitsToWrite = [];
+
+  /** @type {number} The timer of flushHabits. */
+  let habitTimer = 0;
+
+  /**
+   * recordHabits once the page has drawn what it shows now, and at the
+   * latest when it is left or reloaded (flushHabits).
+   *
+   * @param {!Array<!Pick>} picks
+   */
+  function recordHabitsSoon(picks) {
+    const counted = picks.filter(pick => isHabitText(pick.typed));
+    if (counted.length === 0) {
+      return;
+    }
+    habitsToWrite.push(...counted);
+    if (habitTimer === 0) {
+      habitTimer = setTimeout(flushHabits, HABIT_WRITE_DELAY_MS);
+      window.addEventListener('pagehide', flushHabits, {once: true});
+    }
+  }
+
+  /** Writes the habits recordHabitsSoon holds, now. */
+  function flushHabits() {
+    clearTimeout(habitTimer);
+    habitTimer = 0;
+    window.removeEventListener('pagehide', flushHabits);
+    if (habitsToWrite.length > 0) {
+      recordHabits(habitsToWrite.splice(0));
+    }
+  }
+
+  /**
+   * @param {!Habits} habits
+   * @param {number} today
+   * @return {number} How many habits are not old enough to forget (all
+   *     of a record sanitizeHabits read; kept as pruneHabits' pass is).
+   */
+  function liveHabits(habits, today) {
+    const keepDays = HABIT_KEEP_MS / DAY_MS;
+    return Object.values(habits.entries)
+        .filter(([, lastDay]) => today - lastDay < keepDays).length;
+  }
+
+  /** @type {?Map<string, !Set<string>>} keyNeighbours's table. */
+  let neighbourTable = null;
+
+  /**
+   * The keys a finger may hit in place of a key: those next to it in its
+   * row and those that overlap it in the rows above and below (on a
+   * phone, also those that touch it), with Shift or without as the key
+   * was typed (a letter in lower case either way); and, for a key that
+   * is no letter, the same key with Shift or without (`-` and `_`).
+   *
+   * @return {!Map<string, !Set<string>>} Each character's neighbours.
+   */
+  function keyNeighbours() {
+    if (neighbourTable) {
+      return neighbourTable;
+    }
+    const table = new Map();
+    const add = (a, b) => {
+      const one = a.toLowerCase();
+      const other = b.toLowerCase();
+      if (one !== other) {
+        for (const [from, to] of [[one, other], [other, one]]) {
+          if (!table.has(from)) {
+            table.set(from, new Set());
+          }
+          table.get(from).add(to);
+        }
+      }
+    };
+    const near = (rows, touch) => {
+      const keys = rows.flatMap(([start, plain, shifted = ''], row) =>
+        [...plain].map((key, index) =>
+          ({row, at: start + index, plain: key, shifted: shifted[index]})));
+      for (const key of keys) {
+        if (key.shifted && !/[a-z]/.test(key.plain)) {
+          add(key.plain, key.shifted);
+        }
+        for (const other of keys) {
+          const across = Math.abs(key.at - other.at);
+          const down = Math.abs(key.row - other.row);
+          if (down === 0 && across === 1 ||
+              down === 1 && (touch ? across <= 1 : across < 1)) {
+            add(key.plain, other.plain);
+            if (key.shifted && other.shifted) {
+              add(key.shifted, other.shifted);
+            }
+          }
+        }
+      }
+    };
+    near(KEY_ROWS, false);
+    near(PHONE_KEY_ROWS, true);
+    neighbourTable = table;
+    return table;
+  }
+
+  /**
+   * @param {string} typed
+   * @param {string} text As long as `typed`.
+   * @return {boolean} Whether `typed` is `text` with one key slipped to
+   *     a neighbouring one.
+   */
+  function isSlip(typed, text) {
+    if (typed.length !== text.length) {
+      return false;
+    }
+    let slipped = -1;
+    for (let index = 0; index < typed.length; index++) {
+      if (typed[index] !== text[index]) {
+        if (slipped >= 0) {
+          return false;
+        }
+        slipped = index;
+      }
+    }
+    return slipped >= 0 &&
+        keyNeighbours().get(typed[slipped])?.has(text[slipped]) === true;
+  }
+
+  /**
+   * @param {string} tag
+   * @return {!Array<number>} Where its words start: at 0, and after
+   *     each word delimiter.
+   */
+  function wordStarts(tag) {
+    const starts = [0];
+    for (let at = 1; at < tag.length; at++) {
+      if (WORD_DELIMITER.test(tag[at - 1])) {
+        starts.push(at);
+      }
+    }
+    return starts;
+  }
+
+  /**
+   * @param {string} typed
+   * @param {string} habitTyped What a habit's text was.
+   * @param {string} tag The habit's tag.
+   * @param {!Array<number>=} starts wordStarts(tag), when known.
+   * @return {boolean} Whether `typed` is a slip of what the user types
+   *     for the tag, one key off: of the start of the habit's text; or,
+   *     typed longer, of the habit's text and what follows it in the
+   *     tag, where the text starts one of the tag's words.
+   */
+  function isSlipOf(typed, habitTyped, tag, starts = wordStarts(tag)) {
+    const size = typed.length;
+    if (size <= habitTyped.length) {
+      return isSlip(typed, habitTyped.slice(0, size));
+    }
+    const at = starts.find(start => tag.startsWith(habitTyped, start));
+    return at !== undefined && at + size <= tag.length &&
+        isSlip(typed, tag.slice(at, at + size));
+  }
+
+  /**
+   * @typedef {{typed: string, chosen: string, count: number,
+   *     place: number, starts: !Array<number>}}
+   */
+  let LiveHabit;
+
+  /**
+   * What slipCandidates reads of a record, once: `offered`, the habits
+   * of HABIT_MIN uses or more; `usual`, their tags; `found`, the
+   * candidates found for a pick (by its key and place), before the tags
+   * on a post are left out.
+   *
+   * @typedef {{offered: !Array<!LiveHabit>, usual: !Set<string>,
+   *     found: !Map<string, !Array<string>>}}
+   */
+  let HabitsRead;
+
+  /**
+   * @const {!WeakMap<!Habits, !HabitsRead>} habitsToOffer's. A record
+   * is read anew for each check and must not be changed after it is
+   * read here (recordHabits reads its own): nothing here goes stale.
+   */
+  const offerCache = new WeakMap();
+
+  /**
+   * @param {!Habits} habits
+   * @return {!HabitsRead}
+   */
+  function habitsToOffer(habits) {
+    let read = offerCache.get(habits);
+    if (!read) {
+      read = {offered: [], usual: new Set(), found: new Map()};
+      for (const [key, [count, , place]] of Object.entries(habits.entries)) {
+        const pair = count >= HABIT_MIN ? readPickKey(key) : null;
+        if (pair) {
+          read.offered.push(
+              {...pair, count, place, starts: wordStarts(pair.chosen)});
+          read.usual.add(pair.chosen);
+        }
+      }
+      offerCache.set(habits, read);
+    }
+    return read;
+  }
+
+  /**
+   * @param {string} tag
+   * @param {string} typed
+   * @param {!Array<number>=} starts wordStarts(tag), when known.
+   * @return {boolean} Whether the autocomplete may have listed the tag
+   *     for the text: one of its words starts with it.
+   */
+  function menuMayList(tag, typed, starts = wordStarts(tag)) {
+    return starts.some(at => tag.startsWith(typed, at));
+  }
+
+  /**
+   * @param {!Pick} pick
+   * @param {?Habits} habits
+   * @return {boolean} Whether the pick is a habit of HABIT_MIN uses or
+   *     more: it asks nothing.
+   */
+  function isTrusted(pick, habits) {
+    const entry = habits?.entries[pickKey(pick.typed, pick.chosen)];
+    return entry !== undefined && entry[0] >= HABIT_MIN;
+  }
+
+  /**
+   * The tags habits say a pick's text was meant for, when it is one key
+   * off. Only for a text of SLIP_TYPED_MIN or more that put in a tag of
+   * SLIP_SMALL_MAX posts or fewer, not one the user takes by habit.
+   * Offered: the habits with HABIT_MIN uses or more, and HABIT_RATIO
+   * times the pick's own (plus one), whose text the typed text is a slip
+   * of (isSlipOf), but not those the menu may have listed for the text
+   * itself, nor the picked tag, nor tags on the post. Those last taken
+   * from the same place in the menu first, then by uses.
+   *
+   * @param {!Pick} pick
+   * @param {!Habits} habits
+   * @param {!Set<string>} onPost
+   * @param {?number} postCount The picked tag's posts; null when not
+   *     known.
+   * @return {!Array<string>} At most MAX_SUGGESTIONS.
+   */
+  function slipCandidates(pick, habits, onPost, postCount) {
+    const {typed, chosen, position} = pick;
+    const read = habitsToOffer(habits);
+    if (!isHabitText(typed) || typed.length < SLIP_TYPED_MIN ||
+        postCount === null || postCount > SLIP_SMALL_MAX ||
+        read.usual.has(chosen)) {
+      return [];
+    }
+    const key = `${pickKey(typed, chosen)} ${position}`;
+    if (!read.found.has(key)) {
+      const ownEntry = habits.entries[pickKey(typed, chosen)];
+      const least = Math.max(
+          HABIT_MIN, HABIT_RATIO * ((ownEntry ? ownEntry[0] : 0) + 1));
+      const found = new Map();
+      for (const habit of read.offered) {
+        const {count, place} = habit;
+        if (count < least || habit.chosen === chosen ||
+            !isSlipOf(typed, habit.typed, habit.chosen, habit.starts) ||
+            menuMayList(habit.chosen, typed, habit.starts)) {
+          continue;
+        }
+        const rank = [place === position ? 1 : 0, count];
+        const known = found.get(habit.chosen);
+        if (!known || rank[0] > known[0] ||
+            rank[0] === known[0] && rank[1] > known[1]) {
+          found.set(habit.chosen, rank);
+        }
+      }
+      read.found.set(key,
+          [...found].sort(([, a], [, b]) => b[0] - a[0] || b[1] - a[1])
+              .map(([tag]) => tag));
+    }
+    return read.found.get(key).filter(tag => !onPost.has(tag))
+        .slice(0, MAX_SUGGESTIONS);
+  }
+
+  /**
+   * Forgets every habit.
+   * @return {boolean} Whether the record is gone.
+   */
+  function forgetHabits() {
+    try {
+      GM_deleteValue(HABITS_KEY);
+      return true;
+    } catch (error) {
+      return false;
+    }
+  }
+
   // --- SUBMIT ---
 
   /**
@@ -2260,19 +3021,26 @@
 
   /**
    * A tag the autocomplete put into the tag box when Tab was pressed
-   * with no item of its menu pointed at, or its first item was tapped
-   * (noteTap), in place of text the tag does not start with, or in
-   * place of the tag a kept pick says the text puts in.
+   * with no item of its menu pointed at, or one of its first items was
+   * tapped (noteTap): a tag picked by its place in the menu, without
+   * the menu being read.
    *   - `typed`: the text it replaced.
-   *   - `chosen`: the tag, the menu's first item.
-   *   - `meant`: the tag a kept pick says the text puts in ('' when
-   *     none does).
-   *   - `others`: the menu's other tags that start with that text or
-   *     have it as a word (menuMatches).
+   *   - `chosen`: the tag.
+   *   - `position`: the tag's place in the menu, from 1.
+   *   - `blind`: whether the pick is one to ask about by itself
+   *     (blindPick): the menu's first item, in place of text the tag
+   *     does not start with, or in place of the tag a kept pick says
+   *     the text puts in.
+   *   - `meant`: of a blind pick, the tag a kept pick says the text
+   *     puts in ('' when none does).
+   *   - `others`: of a blind pick, the menu's other tags that start
+   *     with that text or have it as a word (menuMatches).
    *
    * @typedef {{
    *   typed: string,
    *   chosen: string,
+   *   position: number,
+   *   blind: boolean,
    *   meant: string,
    *   others: !Array<string>,
    * }}
@@ -2361,7 +3129,9 @@
    * @param {string} typed The text at the caret, in lower case.
    * @param {!Array<!MenuItem>} items The menu's items, in its order.
    * @param {!Object<string, number>=} picks The kept picks.
-   * @return {?Pick} Null when the first item is no tag, is the tag a
+   * @return {?{typed: string, chosen: string, meant: string,
+   *     others: !Array<string>}} What a blind pick holds besides its
+   *     place. Null when the first item is no tag, is the tag a
    *     kept pick says the text puts in, or, unless a kept pick is for
    *     exactly this text, starts with the text or was found by exactly
    *     that text (an alias or a misspelling); or with no kept pick when
@@ -2401,24 +3171,75 @@
   }
 
   /**
-   * Rebuilds a list of picks from untrusted data.
+   * What taking an item of the menu by its place is noted as: every
+   * such pick, whether or not it is one to ask about by itself. The
+   * first item's is blind when blindPick says so; an item further down
+   * never is, as blindPick reads the menu from its first item only.
+   *
+   * @param {string} typed The text at the caret, in lower case.
+   * @param {!Array<!MenuItem>} items The menu's items, in its order.
+   * @param {number} position The place of the item taken, from 1.
+   * @param {!Object<string, number>=} picks The kept picks.
+   * @return {?Pick} Null when there is no such item, it is no tag or
+   *     the text cannot be typed text; and, for a pick that is not
+   *     blind, when the text is the tag itself (nothing was
+   *     completed).
+   */
+  function notedPick(typed, items, position, picks = {}) {
+    const item = Number.isInteger(position) ? items[position - 1] : null;
+    if (!item || !isTypedText(typed) || !item.type.startsWith('tag') ||
+        !isTagName(item.value)) {
+      return null;
+    }
+    const blind = position === 1 ? blindPick(typed, items, picks) : null;
+    if (blind) {
+      return {...blind, position, blind: true};
+    }
+    return item.value === typed ? null : {
+      typed,
+      chosen: item.value,
+      position,
+      blind: false,
+      meant: '',
+      others: [],
+    };
+  }
+
+  /**
+   * Rebuilds a list of picks from untrusted data. A pick with no place
+   * was noted before picks had one (1.0.0): the first item's, and a
+   * blind one. A place that cannot be leaves the pick out.
    *
    * @param {*} raw
    * @return {!Array<!Pick>}
    */
   function sanitizePicks(raw) {
+    const last = PICK_POSITIONS[PICK_POSITIONS.length - 1];
     const picks = [];
+    let blindPicks = 0;
     for (const pick of Array.isArray(raw) ? raw : []) {
-      if (picks.length < MAX_PICKS && isRecord(pick) &&
-          isTypedText(pick.typed) && isTagName(pick.chosen) &&
-          Array.isArray(pick.others)) {
-        picks.push({
-          typed: pick.typed,
-          chosen: pick.chosen,
-          meant: isTagName(pick.meant) ? pick.meant : '',
-          others: pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS),
-        });
+      if (picks.length >= MAX_PICKS || !isRecord(pick) ||
+          !isTypedText(pick.typed) || !isTagName(pick.chosen) ||
+          !Array.isArray(pick.others)) {
+        continue;
       }
+      const position = pick.position === undefined ? 1 : pick.position;
+      if (!Number.isInteger(position) || position < 1 || position > last) {
+        continue;
+      }
+      const blind = position === 1 && pick.blind !== false;
+      if (blind && blindPicks++ >= MAX_BLIND_PICKS) {
+        continue;
+      }
+      picks.push({
+        typed: pick.typed,
+        chosen: pick.chosen,
+        position,
+        blind,
+        meant: blind && isTagName(pick.meant) ? pick.meant : '',
+        others: blind ?
+          pick.others.filter(isTagName).slice(0, MAX_PICK_OTHERS) : [],
+      });
     }
     return picks;
   }
@@ -2626,7 +3447,7 @@
       if (!menu || menu.querySelector(MENU_ACTIVE_SELECTOR)) {
         return;
       }
-      notePick(box, menu);
+      notePick(box, menu, 1);
     } catch (error) {
       console.warn('[MTF] autocomplete pick not noted:', error);
     }
@@ -2635,16 +3456,21 @@
   /**
    * An item of an autocomplete menu was clicked or tapped. On a phone
    * there is no Tab, and a tap on the menu's first item is what Tab is
-   * on a computer: it is noted as Tab's pick is. Any other item was
-   * picked by looking. Runs in
-   * the capture phase on `document`, before the menu's own handler puts
-   * the tag in (jQuery UI's menu, Autocomplete's `select`).
+   * on a computer: it is noted as Tab's pick is. So is a tap on one of
+   * the next few, which are tapped by their remembered place just the
+   * same (Settings.pickPositions says how many). An item further down
+   * was picked by looking. Runs in the capture phase on `document`,
+   * before the menu's own handler puts the tag in (jQuery UI's menu,
+   * Autocomplete's `select`).
    *
    * @param {!Element} item
    */
   function noteTap(item) {
     const menu = item.closest(MENU_SELECTOR);
-    if (!menu || menu.querySelector(MENU_ITEM_SELECTOR) !== item) {
+    const position = menu ?
+      [...menu.querySelectorAll(MENU_ITEM_SELECTOR)].indexOf(item) + 1 : 0;
+    if (position < 1 || position >
+        readSettings(storageOf('localStorage')).pickPositions) {
       return;
     }
     // The menu keeps the focus in its field (jQuery UI's menu cancels
@@ -2656,7 +3482,7 @@
       !active?.matches('input, textarea') && boxes.length === 1 ?
         boxes[0] : null;
     if (box) {
-      notePick(box, menu);
+      notePick(box, menu, position);
     }
   }
 
@@ -2672,17 +3498,17 @@
   }
 
   /**
-   * Notes the autocomplete's pick of its first item, when it is one to
-   * ask about (blindPick): a tag box's in `picked`, the tag script's in
-   * `scriptPicked`.
+   * Notes the autocomplete's pick of an item by its place (notedPick):
+   * a tag box's in `picked`, the tag script's in `scriptPicked`.
    *
    * @param {!HTMLTextAreaElement|!HTMLInputElement} box
    * @param {!Element} menu
+   * @param {number} position The item's place in the menu, from 1.
    */
-  function notePick(box, menu) {
+  function notePick(box, menu, position) {
     const notes =
         box.matches(TAG_SCRIPT_SELECTOR) ? scriptPicked : picked;
-    const pick = blindPick(wordAtCaret(box), readMenu(menu),
+    const pick = notedPick(wordAtCaret(box), readMenu(menu), position,
         loadDict(storageOf('localStorage')).picks);
     if (!pick) {
       return;
@@ -2696,13 +3522,43 @@
       const start = before.length - pick.chosen.length - 1;
       if (before.endsWith(`${pick.chosen} `) &&
           (start === 0 || WHITESPACE.test(before[start - 1]))) {
+        // A blind pick of the tag stays the one to ask about, however
+        // the tag was put in again afterwards.
+        if (!pick.blind && notes.get(pick.chosen)?.blind) {
+          return;
+        }
         notes.delete(pick.chosen);
         notes.set(pick.chosen, pick);
-        if (notes.size > MAX_PICKS) {
-          notes.delete(notes.keys().next().value);
-        }
+        trimPicks(notes);
       }
     }, 0);
+  }
+
+  /**
+   * Keeps a list of picks within MAX_BLIND_PICKS blind ones and
+   * MAX_PICKS in all, taking out the oldest first. A pick that is not
+   * blind goes before any blind one.
+   *
+   * @param {!Map<string, !Pick>} notes The picks by tag, oldest first.
+   */
+  function trimPicks(notes) {
+    const dropOldest = blind => {
+      for (const [tag, pick] of notes) {
+        if (pick.blind === blind) {
+          notes.delete(tag);
+          return true;
+        }
+      }
+      return false;
+    };
+    const blindCount = () => [...notes.values()].filter(
+        pick => pick.blind).length;
+    while (blindCount() > MAX_BLIND_PICKS) {
+      dropOldest(true);
+    }
+    while (notes.size > MAX_PICKS && (dropOldest(false) || dropOldest(true))) {
+      // Taken out in the condition.
+    }
   }
 
   /**
@@ -2942,13 +3798,14 @@
 
   /**
    * @param {!Array<!Pick>} picks
-   * @return {!Array<string>} The typed texts to look up: those that can
-   *     be a tag's name and were not in the menu. One that is a tag in
-   *     wide use should have been the menu's first item.
+   * @return {!Array<string>} The typed texts to look up: those of the
+   *     blind picks that can be a tag's name and were not in the menu.
+   *     One that is a tag in wide use should have been the menu's
+   *     first item.
    */
   function typedToCheck(picks) {
     return [...new Set(picks
-        .filter(pick => isTagName(pick.typed) &&
+        .filter(pick => pick.blind !== false && isTagName(pick.typed) &&
             !pick.others.includes(pick.typed))
         .map(pick => pick.typed))];
   }
@@ -2989,11 +3846,14 @@
 
   /**
    * Picks the added tags to ask about because of how the autocomplete
-   * put them in. The tags that may have been meant: the tag a kept pick
-   * says the text puts in, the typed text itself when it is a large
-   * tag, then the menu's other tags that match it. Those on the post
-   * already are left out (both were meant), and with none left there
-   * is nothing to ask.
+   * put them in. The tags that may have been meant: of a blind pick,
+   * the tag a kept pick says the text puts in; then those the habits
+   * say the text was a slip for (slipCandidates), of any pick; then
+   * those the lookup found (lookedUp); then, of a blind pick, the typed
+   * text itself when it is a large tag, then the menu's other tags that
+   * match it. Those on the post already are
+   * left out (both were meant), and with none left there is nothing to
+   * ask. A pick the habits trust (isTrusted) asks nothing.
    *
    * @param {!Array<string>} added
    * @param {!Array<string>} postTags All the post's tags.
@@ -3001,21 +3861,37 @@
    * @param {!Dict} dict
    * @param {!Set<string>} largeTags The typed texts that are large
    *     tags (largeTagsIn).
+   * @param {?Habits=} habits The typing habits; none when null.
+   * @param {function(string): ?{postCount: number}=} infoOf What is
+   *     known of an added tag; a slip is looked for only when its posts
+   *     are.
+   * @param {!Map<string, !Array<string>>=} lookedUp The tags the
+   *     lookup asks about (startSlipLookups), by pickKey.
    * @return {!Array<!PickQuestion>}
    */
-  function findPicked(added, postTags, picks, dict, largeTags) {
+  function findPicked(added, postTags, picks, dict, largeTags,
+      habits = null, infoOf = () => null, lookedUp = new Map()) {
     const isAdded = new Set(added);
     const onPost = new Set(postTags);
     const questions = new Map();
     for (const pick of openPicks(picks, dict)) {
       const {typed, chosen} = pick;
+      if (!isAdded.has(chosen) || isTrusted(pick, habits)) {
+        continue;
+      }
+      const blind = pick.blind !== false;
+      const slips = habits ? slipCandidates(
+          pick, habits, onPost, infoOf(chosen)?.postCount ?? null) : [];
       const candidates = [
-        ...(pick.meant ? [pick.meant] : []),
-        ...(largeTags.has(typed) ? [typed] : []),
-        ...pick.others,
-      ].filter((name, index, all) => name !== chosen && !onPost.has(name) &&
-          all.indexOf(name) === index);
-      if (isAdded.has(chosen) && candidates.length > 0) {
+        ...(blind && pick.meant ? [pick.meant] : []),
+        ...slips,
+        ...(lookedUp.get(pickKey(typed, chosen)) ?? []),
+        ...(blind && largeTags.has(typed) ? [typed] : []),
+        ...(blind ? pick.others : []),
+      ].filter(
+          (name, index, all) => name !== chosen && !onPost.has(name) &&
+              all.indexOf(name) === index);
+      if (candidates.length > 0) {
         questions.set(chosen, {
           tag: chosen,
           typed,
@@ -3312,7 +4188,8 @@
    * On a post's page: asks about the tags the last submit added. The
    * note is taken on every page, so one that is not used here is gone.
    * When the typed text of an autocomplete pick may be a tag itself,
-   * Danbooru is asked first, and the cards come after its answer.
+   * or a pick may be a slip the habits do not know (startSlipLookups),
+   * Danbooru is asked first, and the cards come after its answers.
    */
   function detectOnLoad() {
     const pending = takePending(storageOf('sessionStorage'));
@@ -3333,19 +4210,517 @@
       tagCategories.set(name, category);
     }
     const infoOf = tag => tags.get(tag) ?? null;
-    const picks = openPicks(pending.picks, loadDict(storageOf('localStorage')))
-        .filter(pick => added.includes(pick.chosen));
-    const names = typedToCheck(picks);
-    if (names.length === 0) {
-      askAbout(page.postId, added, page.tags, infoOf, picks);
+    const habits = pending.picks.filter(pick => added.includes(pick.chosen));
+    // Read only for a save with picks to check or count.
+    const record = habits.length > 0 ? readHabits() : null;
+    const dict = loadDict(storageOf('localStorage'));
+    const picks = openPicks(habits, dict);
+    let lookups = null;
+    if (habits.length > 0) {
+      // A lookup that cannot start stops no card.
+      try {
+        lookups = startSlipLookups({
+          tags, picks, record,
+          watched: new Set(findWatched(added, page.tags, dict)
+              .map(watch => watch.tag)),
+        });
+      } catch (error) {
+        console.warn('[MTF] slip lookup failed:', error);
+      }
+    }
+    const names =
+        typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
+    // The picks counted already, the page left before the answers.
+    const early = new Set();
+    // A pick whose lookup gave no answer is no habit yet: it is looked
+    // up again the next time.
+    const ask = (largeTags, counted, slips = NO_SLIPS) => askAbout(
+        page.postId, added, page.tags, infoOf, {
+          picks, largeTags, record, slips: slips.asks,
+          habits: counted.filter(pick => !early.has(pick) &&
+              !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
+        });
+    if (names.length === 0 && !lookups) {
+      ask(new Set(), habits);
       return;
     }
-    // A failed lookup leaves the menu's own tags to ask about.
-    requestJson(largeTagsPath(names)).then(({status, data}) => {
-      askAbout(
-          page.postId, added, page.tags, infoOf, picks,
-          largeTagsIn(status === 200 ? data : [], names));
-    }).catch(error => console.warn('[MTF] detection failed:', error));
+    // Left while the answers are awaited: the picks of the tags that
+    // wait for none, and that no card would ask about, count now.
+    const awaited = new Set([
+      ...(lookups?.tags ?? []),
+      ...picks.filter(pick => names.includes(pick.typed))
+          .map(pick => pick.chosen),
+    ]);
+    const leave = () => {
+      const asked = new Set(
+          questionsAbout(added, page.tags, infoOf, {picks, record})
+              .map(question => question.tag));
+      const counted = habits.filter(pick => !early.has(pick) &&
+          !awaited.has(pick.chosen) && !asked.has(pick.chosen));
+      for (const pick of counted) {
+        early.add(pick);
+      }
+      recordHabitsSoon(counted);
+      flushHabits();
+    };
+    window.addEventListener('pagehide', leave);
+    // A failed lookup of the typed texts leaves the menu's own tags to
+    // ask about, and counts no habit (but those of a page left before).
+    const large = names.length === 0 ? {status: 200, data: []} :
+      requestJson(largeTagsPath(names));
+    Promise.all([large, lookups?.answers ?? NO_SLIPS]).then(
+        ([{status, data}, slips]) => {
+          window.removeEventListener('pagehide', leave);
+          ask(largeTagsIn(status === 200 ? data : [], names),
+              status === 200 ? habits : [], slips);
+        }).catch(error => console.warn('[MTF] detection failed:', error));
+  }
+
+  // --- SLIP LOOKUP ---
+
+  /**
+   * @const {{asks: !Map<string, !Array<string>>,
+   *     unanswered: !Set<string>}} A save with nothing looked up.
+   */
+  const NO_SLIPS = {asks: new Map(), unanswered: new Set()};
+
+  /**
+   * @const {!Set<string>} The verdicts that are an answer: the pick was
+   * looked up, and asks or does not.
+   */
+  const SLIP_ANSWERS = new Set(['ask', 'none', 'ratio']);
+
+  /**
+   * What the lookup found of a pick (TASK.md 5.4): `verdict` is `ask`, or
+   * why not: `none` (no candidate), `ratio` (none common enough),
+   * `unknown` (the picked tag's count not known), `budget` (no requests
+   * left), `failed` (a request failed), `left` (not looked up, or not
+   * yet); `asks` the tags its card asks about.
+   *
+   * @typedef {{verdict: string, asks: !Array<string>}}
+   */
+  let SlipAnswer;
+
+  /** @const {number} How long Danbooru keeps a count (PostQuery). */
+  const COUNT_CACHE_MS = 5 * 60 * 1000;
+
+  /**
+   * @param {*} raw The pairs counted, as stored: `context tag` → when.
+   * @param {number} now
+   * @return {!Object<string, number>} Those counted in the last
+   *     COUNT_CACHE_MS: Danbooru may answer them from its cache, from
+   *     before this post had the tag.
+   */
+  function recentCounts(raw, now) {
+    return Object.fromEntries(Object.entries(isRecord(raw) ? raw : {})
+        .filter(([, at]) => Number.isFinite(at) && at <= now &&
+            now - at < COUNT_CACHE_MS));
+  }
+
+  /**
+   * @return {!Object<string, number>} recentCounts of the manager's
+   *     storage; none without it.
+   */
+  function readRecentCounts() {
+    try {
+      return recentCounts(GM_getValue(SLIP_COUNTS_KEY, null), Date.now());
+    } catch (error) {
+      return {};
+    }
+  }
+
+  /**
+   * @param {string} pair A context and a picked tag, counted now. A pair
+   *     counted already keeps its time: a count Danbooru answered from
+   *     its cache does not keep the cache longer.
+   */
+  function noteCount(pair) {
+    try {
+      GM_setValue(SLIP_COUNTS_KEY,
+          {[pair]: Date.now(), ...readRecentCounts()});
+    } catch (error) {
+      // Not kept: a count of the pair in the next 5 minutes is taken
+      // one lower, as if Danbooru had counted again.
+    }
+  }
+
+  /** Deletes the log of the 1.1.0 test builds, if it is there. */
+  function dropTrialLog() {
+    try {
+      if (GM_getValue(TRIAL_LOG_KEY, null) !== null) {
+        GM_deleteValue(TRIAL_LOG_KEY);
+      }
+    } catch (error) {
+      // No manager's storage, nor a log in it.
+    }
+  }
+
+  /**
+   * @param {string} char
+   * @return {string} The character as itself in a POSIX ERE (Danbooru
+   *     reads `name_regex` as one: Searchable's where_regex, flag `e`;
+   *     5f682e5): a letter, digit or `_` as it is, any other after `\`.
+   */
+  function regexLiteral(char) {
+    return /^[a-z0-9_]$/.test(char) ? char : `\\${char}`;
+  }
+
+  /**
+   * @param {!Array<string>} chars Characters for one place.
+   * @return {string} An ERE matching any one of them: the letters,
+   *     digits and `_` in brackets, any other as an escaped alternative
+   *     (so no `[.`, `[:` or `[=` can start a bracket's special form).
+   */
+  function placeOf(chars) {
+    const plain = chars.filter(char => /^[a-z0-9_]$/.test(char)).sort();
+    const others = chars.filter(char => !/^[a-z0-9_]$/.test(char)).sort()
+        .map(regexLiteral);
+    const bracket = plain.length === 0 ? [] :
+      plain.length === 1 ? plain : [`[${plain.join('')}]`];
+    const parts = [...bracket, ...others];
+    return parts.length === 1 ? parts[0] : `(${parts.join('|')})`;
+  }
+
+  /**
+   * @param {string} typed
+   * @return {?string} The regex for the tags whose names start with the
+   *     text one key off (`batsub`: `^([bghjnv]atsub|b[qswz]tsub|…)`),
+   *     over its first LOOKUP_REGEX_CHARS characters; null when no
+   *     character has a neighbour. Characters a tag cannot have (`*`,
+   *     `,`) are left out.
+   */
+  function slipRegex(typed) {
+    const chars = [...typed.slice(0, LOOKUP_REGEX_CHARS)];
+    const literal = regexLiteral;
+    const branches = [];
+    chars.forEach((char, at) => {
+      const near = [...keyNeighbours().get(char) ?? []]
+          .filter(other => other !== '*' && other !== ',');
+      if (near.length === 0) {
+        return;
+      }
+      const place = placeOf(near);
+      branches.push(chars.slice(0, at).map(literal).join('') + place +
+          chars.slice(at + 1).map(literal).join(''));
+    });
+    return branches.length === 0 ? null : `^(${branches.join('|')})`;
+  }
+
+  /**
+   * @param {string} regex slipRegex's.
+   * @return {string} The request for the tags it matches, most posts
+   *     first (Searchable's `name_regex`; checked on the site
+   *     2026-12-10: 0.23–0.25 s).
+   */
+  function slipSearchPath(regex) {
+    const params = new URLSearchParams({
+      'search[name_regex]': regex,
+      'search[hide_empty]': 'true',
+      'search[is_deprecated]': 'false',
+      'search[order]': 'count',
+      'only': 'name,post_count,category',
+      'limit': '20',
+    });
+    return `/tags.json?${params}`;
+  }
+
+  /**
+   * @param {string} context
+   * @param {string} tag
+   * @return {string} The request for the posts with both tags: an exact
+   *     count, cached 5 minutes by Danbooru, null when it timed out
+   *     (counts_controller.rb, PostQuery#fast_count; 5f682e5).
+   */
+  function countPath(context, tag) {
+    return `/counts/posts.json?${new URLSearchParams(
+        {'tags': `${context} ${tag}`})}`;
+  }
+
+  /**
+   * @param {*} data /counts/posts.json's answer.
+   * @return {?number} The count; null when Danbooru gave none.
+   */
+  function countIn(data) {
+    const count = isRecord(data) && isRecord(data.counts) ?
+      data.counts.posts : null;
+    return Number.isSafeInteger(count) && count >= 0 ? count : null;
+  }
+
+  /**
+   * @param {*} rows The search's answer.
+   * @param {!Pick} pick
+   * @param {!Set<string>} onPost
+   * @return {!Array<{name: string, postCount: number, category: number}>}
+   *     The SLIP_VERIFY tags with the most posts that may have been
+   *     meant: not the picked one, not on the post, on more than
+   *     LOW_COUNT_MAX posts, and not one the menu may have listed for
+   *     the text.
+   */
+  function lookupCandidates(rows, pick, onPost) {
+    return (Array.isArray(rows) ? rows : [])
+        .filter(row => isRecord(row) && isTagName(row.name) &&
+            Number.isSafeInteger(row.post_count) &&
+            row.post_count > LOW_COUNT_MAX && row.name !== pick.chosen &&
+            !onPost.has(row.name) && !menuMayList(row.name, pick.typed))
+        .map(row => ({name: row.name, postCount: row.post_count,
+          category: Number.isInteger(row.category) ? row.category : -1}))
+        .sort((a, b) => b.postCount - a.postCount)
+        .slice(0, SLIP_VERIFY);
+  }
+
+  /**
+   * @param {!Map<string, {category: number, postCount: number}>} tags
+   *     The post's tag list.
+   * @param {string} chosen The picked tag, never its own context.
+   * @return {!Array<string>} The contexts to count with, in turn: the
+   *     copyright tag with the most posts (not `original`), then the
+   *     character tag with the most posts.
+   */
+  function contextTags(tags, chosen) {
+    const top = category => {
+      let best = null;
+      for (const [name, info] of tags) {
+        if (info.category === category && name !== chosen &&
+            name !== 'original' &&
+            (!best || info.postCount > best.postCount)) {
+          best = {name, postCount: info.postCount};
+        }
+      }
+      return best ? [best.name] : [];
+    };
+    return [...top(COPYRIGHT_CATEGORY), ...top(CHARACTER_CATEGORY)];
+  }
+
+  /**
+   * One context's answer: the candidates whose (count + 1) is
+   * SLIP_CONTEXT_RATIO times the picked tag's (count + 1). The context
+   * decides when any count known is SLIP_CONTEXT_MIN or more, or when
+   * the picked tag's count is not known (then nothing is asked).
+   *
+   * @param {?number} chosen The picked tag's count.
+   * @param {!Object<string, ?number>} counts The candidates'.
+   * @return {{decided: boolean, asks: !Array<string>}}
+   */
+  function judgeContext(chosen, counts) {
+    if (chosen === null) {
+      return {decided: true, asks: []};
+    }
+    const known = Object.entries(counts).filter(([, count]) => count !== null);
+    const asks = known
+        .filter(([, count]) => (count + 1) / (chosen + 1) >= SLIP_CONTEXT_RATIO)
+        .map(([name]) => name);
+    const decided = chosen >= SLIP_CONTEXT_MIN ||
+        known.some(([, count]) => count >= SLIP_CONTEXT_MIN);
+    return {decided, asks};
+  }
+
+  /**
+   * @param {number} postCount The picked tag's posts, this post left out.
+   * @param {!Array<{name: string, postCount: number}>} candidates
+   * @return {!Array<string>} Those with no context to tell: on
+   *     SLIP_WIDE_RATIO times the picked tag's posts or more.
+   */
+  function wideAsks(postCount, candidates) {
+    return candidates
+        .filter(({postCount: posts}) =>
+          posts / Math.max(1, postCount) >= SLIP_WIDE_RATIO)
+        .map(({name}) => name);
+  }
+
+  /**
+   * The picks of a save the lookup checks, the smallest tag first: a
+   * text of LOOKUP_TYPED_MIN letters or more that is no pattern (`*`),
+   * abbreviation (`/`) or text no tag's name starts with (`-`, `~`, a
+   * category's `artist:`), that put in a tag on SLIP_SMALL_MAX posts or
+   * fewer, not a trusted pick (isTrusted), nor one of a habit's tag or a
+   * slip the habits found, nor of a tag a watch pair asks about. A kept
+   * pick's or an ignored tag's are not here (openPicks).
+   *
+   * @param {!Array<!Pick>} picks Those of added tags, still open.
+   * @param {function(string): ?{category: number, postCount: number}}
+   *     infoOf
+   * @param {?Habits} record
+   * @param {!Set<string>} onPost
+   * @param {!Set<string>} watched
+   * @return {!Array<!Pick>}
+   */
+  function lookupPicks(picks, infoOf, record, onPost, watched) {
+    const usual = record ? habitsToOffer(record).usual : new Set();
+    const looked = new Map();
+    for (const pick of picks) {
+      const {typed, chosen} = pick;
+      const postCount = infoOf(chosen)?.postCount ?? null;
+      const prefix = /^([a-z]+):/.exec(typed);
+      const typedOk = isTypedText(typed) && !typed.includes('*') &&
+          !typed.startsWith('/') && typed.length >= LOOKUP_TYPED_MIN &&
+          !/^[-~_`%(){}[\]]/.test(typed) &&
+          !(prefix && CATEGORY_PREFIXES.has(prefix[1]));
+      if (typedOk && postCount !== null && postCount <= SLIP_SMALL_MAX &&
+          !isTrusted(pick, record) && !usual.has(chosen) &&
+          !(record && slipCandidates(pick, record, onPost, postCount)
+              .length > 0) &&
+          !watched.has(chosen)) {
+        looked.set(pickKey(typed, chosen), pick);
+      }
+    }
+    const postsOf = pick => infoOf(pick.chosen).postCount;
+    return [...looked.values()].sort((a, b) => postsOf(a) - postsOf(b));
+  }
+
+  /**
+   * Looks up the picks of a save, one after another, and fills in their
+   * answers. The counts are of posts with this post among them, so the
+   * picked tag's is taken one lower, unless the pair was counted in the
+   * last 5 minutes (Danbooru's cache may answer from before). A failed
+   * request ends the save's lookups, and so does `stopped`: no request
+   * is sent once the cards no longer wait.
+   *
+   * @param {!Map<string, {category: number, postCount: number}>} tags
+   * @param {!Array<!Pick>} picks
+   * @param {!Array<!SlipAnswer>} answers Theirs, in the same order, all
+   *     `left`.
+   * @param {{recent: !Set<string>, counted: function(string),
+   *     stopped: function(): boolean}} how `recent`: the pairs of
+   *     context and picked tag counted in the last 5 minutes; `counted`
+   *     is told each pair counted now.
+   * @return {!Promise}
+   */
+  async function lookUpSlips(tags, picks, answers, how) {
+    const {recent, counted, stopped} = how;
+    const onPost = new Set(tags.keys());
+    const fail = from => {
+      for (const answer of answers.slice(from)) {
+        answer.verdict = 'failed';
+      }
+    };
+    let budget = SLIP_COUNT_BUDGET;
+    let searches = 0;
+    for (const [index, pick] of picks.entries()) {
+      const answer = answers[index];
+      if (stopped()) {
+        return;
+      }
+      // A pick with a candidate costs two counts at the least.
+      if (searches >= SLIP_SEARCH_MAX || budget < 2) {
+        answer.verdict = 'budget';
+        continue;
+      }
+      const regex = slipRegex(pick.typed);
+      let rows = [];
+      if (regex !== null) {
+        searches++;
+        const search = await requestJson(slipSearchPath(regex));
+        if (search.status !== 200) {
+          fail(index);
+          return;
+        }
+        rows = search.data;
+      }
+      const candidates = lookupCandidates(rows, pick, onPost);
+      if (candidates.length === 0) {
+        answer.verdict = 'none';
+        continue;
+      }
+      let cut = false;
+      let contexts = 0;
+      for (const context of contextTags(tags, pick.chosen)) {
+        const names = [pick.chosen, ...candidates.map(({name}) => name)];
+        if (budget < names.length) {
+          cut = true;
+          break;
+        }
+        if (stopped()) {
+          return;
+        }
+        budget -= names.length;
+        const replies = await Promise.all(
+            names.map(name => requestJson(countPath(context, name))));
+        if (replies.some(({status}) => status !== 200)) {
+          fail(index);
+          return;
+        }
+        contexts++;
+        const pair = `${context} ${pick.chosen}`;
+        const own = recent.has(pair) ? 0 : 1;
+        counted(pair);
+        const [chosen, ...others] = replies.map(({data}) => countIn(data));
+        const {decided, asks} = judgeContext(
+            chosen === null ? null : Math.max(0, chosen - own),
+            Object.fromEntries(
+                others.map((count, at) => [names[at + 1], count])));
+        if (decided) {
+          answer.asks = asks;
+          answer.verdict = asks.length > 0 ? 'ask' :
+            chosen === null ? 'unknown' : 'ratio';
+          break;
+        }
+      }
+      if (answer.verdict !== 'left') {
+        continue;
+      }
+      if (cut && contexts === 0) {
+        answer.verdict = 'budget';
+      } else {
+        // No context to tell: the post counts alone.
+        answer.asks =
+            wideAsks(tags.get(pick.chosen).postCount - 1, candidates);
+        answer.verdict = answer.asks.length > 0 ? 'ask' : 'ratio';
+      }
+    }
+  }
+
+  /**
+   * On a post's page after a save with picks of added tags: looks up
+   * those the habits say nothing about (lookupPicks, lookUpSlips), for
+   * the cards, for SLIP_WAIT_MS at the longest.
+   *
+   * @param {{tags: !Map<string, {category: number, postCount: number}>,
+   *     picks: !Array<!Pick>, record: ?Habits,
+   *     watched: !Set<string>}} save The picks of added tags still open.
+   * @return {?{tags: !Set<string>,
+   *     answers: !Promise<{asks: !Map<string, !Array<string>>,
+   *         unanswered: !Set<string>}>}} Null with nothing to look up.
+   *     Else `tags`, the picked tags looked up, and `answers`: when the
+   *     lookups end or after SLIP_WAIT_MS, by pickKey, the tags to ask
+   *     about, and the picks with no answer (a request failed or was
+   *     not sent, a count not known, not looked up in time). Never
+   *     rejected.
+   */
+  function startSlipLookups(save) {
+    const {tags, record, watched} = save;
+    dropTrialLog();
+    const picks = lookupPicks(save.picks, tag => tags.get(tag) ?? null,
+        record, new Set(tags.keys()), watched);
+    if (picks.length === 0) {
+      return null;
+    }
+    const answers = picks.map(() => ({verdict: 'left', asks: []}));
+    let stopped = false;
+    let timer = 0;
+    const done = lookUpSlips(tags, picks, answers, {
+      recent: new Set(Object.keys(readRecentCounts())),
+      counted: noteCount,
+      stopped: () => stopped,
+    }).catch(error => console.warn('[MTF] slip lookup failed:', error));
+    const late = new Promise(resolve => {
+      timer = setTimeout(resolve, SLIP_WAIT_MS);
+    });
+    const ready = Promise.race([done, late]).then(() => {
+      stopped = true;
+      clearTimeout(timer);
+      const asks = new Map();
+      const unanswered = new Set();
+      for (const [index, answer] of answers.entries()) {
+        const key = pickKey(picks[index].typed, picks[index].chosen);
+        if (answer.verdict === 'ask') {
+          asks.set(key, answer.asks);
+        } else if (!SLIP_ANSWERS.has(answer.verdict)) {
+          unanswered.add(key);
+        }
+      }
+      return {asks, unanswered};
+    });
+    return {tags: new Set(picks.map(pick => pick.chosen)), answers: ready};
   }
 
   // --- POST LISTS ---
@@ -3588,10 +4963,14 @@
    * A question on a post list: one for each tag, whatever number of
    * posts it went on. `make` is its card's maker while it waits.
    *
+   * `habits` are the picks of its tag that its card counts when it is
+   * answered without a fix: more join with the posts.
+   *
    * @typedef {{
    *   target: !CardTarget,
    *   make: function(): !HTMLElement,
    *   card: ?HTMLElement,
+   *   habits: !Array<!Pick>,
    * }}
    */
   let ListQuestion;
@@ -3706,12 +5085,20 @@
   }
 
   /**
+   * @const {!Set<string>} The tag script's picks (pickKey) counted as
+   * habits on this page, or given to a card to count: once, however
+   * many posts the script goes on.
+   */
+  const scriptHabits = new Set();
+
+  /**
    * @param {!Array<string>} names
+   * @param {function()=} onFail Called when Danbooru gave no answer.
    * @return {!Promise<!Map<string, {category: number, postCount: number}>>}
    *     The category and post count of those of the tags Danbooru
    *     answered for, MAX_CATEGORY_NAMES at a time.
    */
-  async function lookUpTags(names) {
+  async function lookUpTags(names, onFail = () => {}) {
     const info = new Map();
     for (let at = 0; at < names.length; at += MAX_CATEGORY_NAMES) {
       const params = new URLSearchParams({
@@ -3722,6 +5109,7 @@
       });
       const {status, data} = await requestJson(`/tags.json?${params}`);
       if (status !== 200 || !Array.isArray(data)) {
+        onFail();
         continue;
       }
       noteCategories(data);
@@ -3760,17 +5148,27 @@
         tag => !addToQuestion(tag, edit.postId, edit.script))}))
         .filter(edit => edit.added.length > 0);
     if (fresh.length === 0) {
+      placeHabits(batchHabits(edits), new Map());
       return;
     }
     const dict = loadDict(storageOf('localStorage'));
-    const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks),
-        dict));
+    const record = fresh.some(edit => edit.picks.some(
+        pick => edit.added.includes(pick.chosen))) ? readHabits() : null;
+    const typed = typedToCheck(openPicks(fresh.flatMap(edit => edit.picks
+        .filter(pick => edit.added.includes(pick.chosen))), dict)
+        .filter(pick => !isTrusted(pick, record)));
+    // A failed lookup counts no habit of the batch.
+    let failed = false;
     const [info, largeTags] = await Promise.all([
       lookUpTags([...new Set(fresh.flatMap(edit => edit.added))]
-          .filter(tag => !settledTags.has(tag))),
+          .filter(tag => !settledTags.has(tag)), () => {
+        failed = true;
+      }),
       typed.length === 0 ? new Set() :
-        requestJson(largeTagsPath(typed)).then(({status, data}) =>
-          largeTagsIn(status === 200 ? data : [], typed)),
+        requestJson(largeTagsPath(typed)).then(({status, data}) => {
+          failed ||= status !== 200;
+          return largeTagsIn(status === 200 ? data : [], typed);
+        }),
     ]);
     const spread = new Map();
     for (const tag of fresh.flatMap(edit => edit.added)) {
@@ -3804,8 +5202,8 @@
         add(watch.tag, 0, target => makeWatchCard(watch, target));
       }
       const asked = new Set(watched.map(watch => watch.tag));
-      for (const question of findPicked(
-          edit.added, edit.tags, edit.picks, dict, largeTags)) {
+      for (const question of findPicked(edit.added, edit.tags,
+          edit.picks, dict, largeTags, record, infoOf)) {
         if (!asked.has(question.tag)) {
           add(question.tag, 1, target => makePickCard(question, target));
           asked.add(question.tag);
@@ -3817,6 +5215,8 @@
       }
     }
     const ordered = [...groups].sort((a, b) => a[1].kind - b[1].kind);
+    /** @type {!Map<string, !ListQuestion>} */
+    const made = new Map();
     for (const [tag, group] of ordered) {
       // Another batch may have asked about it while Danbooru answered.
       const asked = group.posts.filter(
@@ -3828,15 +5228,68 @@
         target: makeTarget(group.posts, true, group.script),
         make: () => null,
         card: null,
+        habits: [],
       };
+      const make = withHabits(
+          () => group.make(question.target), question.habits);
       question.make = () => {
-        question.card = group.make(question.target);
+        question.card = make();
         return question.card;
       };
       listQuestions.set(tag, question);
+      made.set(tag, question);
       waiting.push(question.make);
     }
     showWaiting();
+    if (!failed) {
+      placeHabits(batchHabits(edits), made);
+    }
+  }
+
+  /**
+   * Gives a batch's picks to the questions of their tags on this page,
+   * those made by the batch or before it while they are open; the rest
+   * are counted soon, as no card asks about them.
+   *
+   * @param {!Array<!Pick>} picks
+   * @param {!Map<string, !ListQuestion>} made The batch's questions.
+   */
+  function placeHabits(picks, made) {
+    const unasked = [];
+    for (const pick of picks) {
+      const question = made.get(pick.chosen) ??
+          listQuestions.get(pick.chosen);
+      if (question && (made.has(pick.chosen) || !isAnswered(question))) {
+        question.habits.push(pick);
+      } else {
+        unasked.push(pick);
+      }
+    }
+    recordHabitsSoon(unasked);
+  }
+
+  /**
+   * @param {!Array<{added: !Array<string>, picks: !Array<!Pick>,
+   *     script: boolean}>} edits A batch of a post list's edits.
+   * @return {!Array<!Pick>} The picks to count as habits: those whose
+   *     tags the edits added, a tag script's once on the page, a quick
+   *     edit's with its edit.
+   */
+  function batchHabits(edits) {
+    const habits = [];
+    for (const {added, picks, script} of edits) {
+      for (const pick of picks) {
+        const key = pickKey(pick.typed, pick.chosen);
+        if (!added.includes(pick.chosen) || script && scriptHabits.has(key)) {
+          continue;
+        }
+        if (script) {
+          scriptHabits.add(key);
+        }
+        habits.push(pick);
+      }
+    }
+    return habits;
   }
 
   /**
@@ -4108,6 +5561,44 @@
   const waiting = [];
 
   /**
+   * @const {!Map<!HTMLElement, !Array<!Pick>>} The picks a card counts
+   * as habits when it is closed at its first step (closeCard).
+   */
+  const cardHabits = new Map();
+
+  /** @const {!WeakSet<!HTMLElement>} The cards a fix was started on. */
+  const correctedCards = new WeakSet();
+
+  /**
+   * @param {function(): !HTMLElement} make A card's maker.
+   * @param {!Array<!Pick>} picks The picks of the card's tag. More may
+   *     join the same array while the card is open (a post list's).
+   * @return {function(): !HTMLElement} The maker, with the card counting
+   *     the picks once it is answered without a fix.
+   */
+  function withHabits(make, picks) {
+    return () => {
+      const card = make();
+      cardHabits.set(card, picks);
+      return card;
+    };
+  }
+
+  /**
+   * Counts as habits, soon, the picks of the tags no card asks about,
+   * and gives each card its tag's picks.
+   *
+   * @param {!Array<!Pick>} picks Those whose tags the edit added.
+   * @param {!Set<string>} asked The tags a card asks about.
+   * @return {function(string): !Array<!Pick>} A tag's picks, for its
+   *     card.
+   */
+  function countUnasked(picks, asked) {
+    recordHabitsSoon(picks.filter(pick => !asked.has(pick.chosen)));
+    return tag => picks.filter(pick => pick.chosen === tag);
+  }
+
+  /**
    * Asks about the tags a submit added: a card for each watched tag,
    * then one for each tag the autocomplete may have put in by mistake,
    * then one for each tag that may be a typo. The one way in for
@@ -4118,32 +5609,71 @@
    * @param {!Array<string>} postTags All the post's tags.
    * @param {function(string): ?{category: number, postCount: number}}
    *     infoOf
-   * @param {!Array<!Pick>=} picks The submit's autocomplete picks.
-   * @param {!Set<string>=} largeTags Their typed texts that are large
-   *     tags.
+   * @param {{picks: (!Array<!Pick>|undefined),
+   *     largeTags: (!Set<string>|undefined),
+   *     habits: (!Array<!Pick>|undefined),
+   *     record: (?Habits|undefined),
+   *     slips: (!Map<string, !Array<string>>|undefined)}=} how
+   *     - `picks`: the submit's autocomplete picks to ask about;
+   *     - `largeTags`: their typed texts that are large tags;
+   *     - `slips`: the tags the lookup asks about, by pickKey;
+   *     - `habits`: the picks to count as habits, those whose tags were
+   *       added; those of a tag a card asks about count when the card
+   *       is answered without a fix;
+   *     - `record`: the typing habits, for the slips and the picks they
+   *       trust.
    */
-  function askAbout(
-      postId, added, postTags, infoOf, picks = [], largeTags = new Set()) {
-    const dict = loadDict(storageOf('localStorage'));
-    const target = () => makeTarget([postId]);
-    const watched = findWatched(added, postTags, dict);
-    for (const watch of watched) {
-      waiting.push(() => makeWatchCard(watch, target()));
+  function askAbout(postId, added, postTags, infoOf, how = {}) {
+    const questions = questionsAbout(added, postTags, infoOf, how);
+    const picksOf = countUnasked(how.habits ?? [],
+        new Set(questions.map(question => question.tag)));
+    for (const {tag, make} of questions) {
+      waiting.push(
+          withHabits(() => make(makeTarget([postId])), picksOf(tag)));
     }
+    showWaiting();
+  }
+
+  /**
+   * @param {!Array<string>} added
+   * @param {!Array<string>} postTags All the post's tags.
+   * @param {function(string): ?{category: number, postCount: number}}
+   *     infoOf
+   * @param {{picks: (!Array<!Pick>|undefined),
+   *     largeTags: (!Set<string>|undefined),
+   *     record: (?Habits|undefined),
+   *     slips: (!Map<string, !Array<string>>|undefined)}=} how As
+   *     askAbout's.
+   * @return {!Array<{tag: string,
+   *     make: function(!CardTarget): !HTMLElement}>} The questions about
+   *     the added tags, in the order of their cards, each with its
+   *     card's maker. Nothing is drawn or sent.
+   */
+  function questionsAbout(added, postTags, infoOf, how = {}) {
+    const {picks = [], largeTags = new Set(), record = null,
+      slips = new Map()} = how;
+    const dict = loadDict(storageOf('localStorage'));
+    const questions = [];
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
-    const asked = new Set(watched.map(watch => watch.tag));
-    const questions = findPicked(added, postTags, picks, dict, largeTags)
-        .filter(question => !asked.has(question.tag));
-    for (const question of questions) {
-      waiting.push(() => makePickCard(question, target()));
-      asked.add(question.tag);
+    const asked = new Set();
+    const add = (tag, make) => {
+      questions.push({tag, make});
+      asked.add(tag);
+    };
+    for (const watch of findWatched(added, postTags, dict)) {
+      add(watch.tag, target => makeWatchCard(watch, target));
+    }
+    const picked = findPicked(
+        added, postTags, picks, dict, largeTags, record, infoOf, slips);
+    for (const question of picked.filter(({tag}) => !asked.has(tag))) {
+      add(question.tag, target => makePickCard(question, target));
     }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
-      waiting.push(() => makeTypoCard(suspect, target()));
+      add(suspect.tag, target => makeTypoCard(suspect, target));
     }
-    showWaiting();
+    return questions;
   }
 
   /**
@@ -4151,8 +5681,10 @@
    * as a phone may want fewer questions on the screen than a computer.
    *   - `questionsShown`: how many questions the box shows at once, one
    *     of QUESTION_LIMITS (0: all).
+   *   - `pickPositions`: how many of the autocomplete menu's first
+   *     items a tap is noted for, one of PICK_POSITIONS.
    *
-   * @typedef {{questionsShown: number}}
+   * @typedef {{questionsShown: number, pickPositions: number}}
    */
   let Settings;
 
@@ -4169,9 +5701,12 @@
       // Not JSON: the defaults.
     }
     const shown = isRecord(raw) ? raw.questionsShown : undefined;
+    const positions = isRecord(raw) ? raw.pickPositions : undefined;
     return {
       questionsShown: QUESTION_LIMITS.includes(shown) ?
         shown : DEFAULT_SETTINGS.questionsShown,
+      pickPositions: PICK_POSITIONS.includes(positions) ?
+        positions : DEFAULT_SETTINGS.pickPositions,
     };
   }
 
@@ -4383,6 +5918,8 @@
 
   /** Closes every question, shown or waiting: nothing is remembered. */
   function closeAllCards() {
+    // Unread: their picks are not counted.
+    cardHabits.clear();
     waiting.length = 0;
     if (toasts) {
       removeToasts();
@@ -4401,6 +5938,13 @@
     const hadFocus = card.contains(document.activeElement);
     detachAutocomplete(card);
     card.remove();
+    // Now, not later: the page may reload below.
+    const habits = cardHabits.get(card);
+    cardHabits.delete(card);
+    if (habits && card.dataset.step === 'ask' && !correctedCards.has(card)) {
+      recordHabitsSoon(habits);
+      flushHabits();
+    }
     fixedViews.delete(card);
     showWaiting();
     if (toasts && toasts.list.childElementCount === 0) {
@@ -4504,6 +6048,7 @@
       return false;
     }
     fixedHere = false;
+    flushHabits();
     location.reload();
     return true;
   }
@@ -5133,6 +6678,7 @@
    * @param {string} right The tag to put on.
    */
   async function runFix(frame, target, wrong, right) {
+    correctedCards.add(frame.card);
     frame.setBusy(true);
     if (!target.onList) {
       const postId = target.posts[0];
@@ -6322,7 +7868,11 @@
     const syncSection = makeSyncSection(render, toast);
     page.append(
         typoSection.section, watchSection.section, ignoredSection.section,
-        pickSection.section, settings.section, syncSection);
+        pickSection.section, settings.section, syncSection,
+        makeElement('div', {
+          'class': 'mtf-page-foot mtf-muted',
+          'text': `${SCRIPT_NAME} v${SCRIPT_VERSION}`,
+        }));
     render();
 
     filter.addEventListener('input', render);
@@ -6371,6 +7921,12 @@
           'value': String(limit),
           'text': limit === 0 ? 'All' : String(limit),
         })));
+    const positions = makeElement(
+        'select', {'id': 'mtf-pick-positions', 'class': 'mtf-select'},
+        PICK_POSITIONS.map(count => makeElement('option', {
+          'value': String(count),
+          'text': count === 1 ? 'The first' : `The first ${count}`,
+        })));
     const section = makeElement(
         'section', {'class': 'mtf-section', 'data-section': 'settings'}, [
           makeElement('h2', {'class': 'mtf-section-title', 'text': 'Settings'}),
@@ -6379,33 +7935,205 @@
             'text': 'Kept in this browser only: they are not synced.',
           }),
           note,
-          makeElement('div', {'class': 'mtf-setting'}, [
+          makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
             makeElement('label', {
               'for': shown.id,
               'text': 'Questions shown at once',
             }),
             shown,
+            makeHelp('mtf-help-questions', 'About questions shown at once',
+                'After a save, the rest wait until one is answered.'),
           ]),
-          makeElement('div', {
-            'class': 'mtf-muted',
-            'text': 'After a save, the rest wait until one is answered.',
-          }),
+          makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
+            makeElement('label', {
+              'for': positions.id,
+              'text': 'Menu items picked by place',
+            }),
+            positions,
+            makeHelp('mtf-help-positions', 'About menu items picked by place',
+                'A tap on one of the autocomplete menu\'s first items ' +
+                'is noted. Further down, a tag was read before the tap.'),
+          ]),
         ]);
+    const habits = makeHabitsSetting();
+    section.append(...habits.parts);
     const draw = () => {
-      shown.value = String(readSettings(storage()).questionsShown);
+      const settings = readSettings(storage());
+      shown.value = String(settings.questionsShown);
+      positions.value = String(settings.pickPositions);
+      habits.draw();
     };
-    shown.addEventListener('change', () => {
-      const saved = saveSettings(storage(), {
-        ...readSettings(storage()),
-        questionsShown: Number(shown.value),
+    const saveOnChange = (select, name) => {
+      select.addEventListener('change', () => {
+        const saved = saveSettings(storage(), {
+          ...readSettings(storage()),
+          [name]: Number(select.value),
+        });
+        note.textContent = saved ? '' : 'Could not save this.';
+        if (!saved) {
+          draw();
+        }
       });
-      note.textContent = saved ? '' : 'Could not save this.';
-      if (!saved) {
+    };
+    saveOnChange(shown, 'questionsShown');
+    saveOnChange(positions, 'pickPositions');
+    draw();
+    return {section, draw};
+  }
+
+  /**
+   * @param {string} id The tip's id.
+   * @param {string} label The button's name for a screen reader.
+   * @param {string} text What the tip says.
+   * @return {!HTMLElement} An (i) button and its tip, under the row it
+   *     ends. The tip shows under the pointer, on focus from the keyboard
+   *     and after a tap or a click; a second tap, a tap elsewhere or
+   *     Escape hides it.
+   */
+  function makeHelp(id, label, text) {
+    const tip = makeElement('span', {
+      'id': id,
+      'class': 'mtf-help-tip',
+      'role': 'tooltip',
+      'text': text,
+    });
+    const button = makeElement('button', {
+      'type': 'button',
+      'class': 'mtf-help',
+      'aria-label': label,
+      'aria-describedby': id,
+      'aria-controls': id,
+      'aria-expanded': 'false',
+    }, [makeIcon('info')]);
+    const wrap = makeElement('span', {'class': 'mtf-help-wrap'}, [
+      button, tip]);
+    const open = value => {
+      button.setAttribute('aria-expanded', String(value));
+    };
+    // The tip starts at the row's left: it reaches under the (i) too,
+    // wherever the row's text has pushed it, so the pointer gets to it.
+    const reach = () => {
+      const row = wrap.closest('.mtf-helped');
+      if (!row) return;
+      const rowBox = row.getBoundingClientRect();
+      const right = button.getBoundingClientRect().right - rowBox.left;
+      tip.style.minWidth = `${Math.min(right, rowBox.width)}px`;
+    };
+    for (const type of ['pointerenter', 'focusin', 'click']) {
+      wrap.addEventListener(type, reach);
+    }
+    button.addEventListener('click', () => {
+      wrap.classList.remove('mtf-help-hidden');
+      open(button.getAttribute('aria-expanded') !== 'true');
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!wrap.contains(/** @type {?Node} */ (event.target))) {
+        open(false);
+      }
+    });
+    // In the capture phase: the Typo list page keeps its keys from
+    // document.
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return;
+      open(false);
+      // Hidden even while the pointer or the focus stays on it; another
+      // Escape (the filter's, a menu's) leaves it alone.
+      if (wrap.matches(':hover') ||
+          wrap.contains(document.activeElement)) {
+        wrap.classList.add('mtf-help-hidden');
+      }
+    }, true);
+    wrap.addEventListener('pointerleave', () => {
+      wrap.classList.remove('mtf-help-hidden');
+    });
+    wrap.addEventListener('focusout', event => {
+      wrap.classList.remove('mtf-help-hidden');
+      // Tab goes on: the tip would lie over the next control. A tap
+      // elsewhere, with no element to take the focus, is pointerdown's.
+      const next = /** @type {?Node} */ (event.relatedTarget);
+      if (next && !wrap.contains(next)) {
+        open(false);
+      }
+    });
+    return wrap;
+  }
+
+  /**
+   * @param {number} count
+   * @return {string} How many typing habits there are, in words.
+   */
+  function habitsText(count) {
+    return count === 0 ? 'none yet' :
+      count === 1 ? '1 kept' : `${count.toLocaleString('en-US')} kept`;
+  }
+
+  /**
+   * @return {{parts: !Array<!HTMLElement>, draw: function()}} The
+   *     typing habits in the Settings section: how many there are, and
+   *     Forget, asked again before anything is forgotten. `draw` shows
+   *     the record as stored, and leaves an open question alone; so
+   *     does the tab coming back into view.
+   */
+  function makeHabitsSetting() {
+    const count = makeElement('span', {'id': 'mtf-habit-count'});
+    const actions = makeElement('span', {'class': 'mtf-setting'});
+    const note = makeElement('div', {'class': 'mtf-note', 'role': 'status'});
+    const row = makeElement('div', {'class': 'mtf-setting mtf-helped'}, [
+      makeElement('span', {'text': 'Typing habits:'}),
+      count,
+      actions,
+      makeHelp('mtf-help-habits', 'About typing habits',
+          'What you typed and the tag Tab or a tap put in, with how ' +
+          'often: kept in this browser\'s userscript manager to check ' +
+          'later picks. Never synced or sent anywhere.'),
+    ]);
+    let asking = false;
+    const show = () => {
+      asking = false;
+      const now = Date.now();
+      const habits = readHabits(now);
+      const total = habits ? liveHabits(habits, dayOf(now)) : 0;
+      count.textContent = habits ? habitsText(total) :
+        'not kept: the userscript manager\'s storage cannot be reached';
+      const forget = makeButton('Forget typing habits', () => {
+        note.textContent = '';
+        confirm();
+      });
+      forget.disabled = total === 0;
+      actions.replaceChildren(...habits ? [forget] : []);
+    };
+    const draw = () => {
+      if (!asking) {
+        show();
+      }
+    };
+    // Another tab's saves change the record without a storage event.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
         draw();
       }
     });
-    draw();
-    return {section, draw};
+    const confirm = () => {
+      asking = true;
+      const yes = makeElement('button', {'type': 'button',
+        'class': 'button-danger button-sm', 'text': 'Forget'});
+      yes.addEventListener('click', event => {
+        // Only a real press: nothing a page script clicks.
+        if (!event.isTrusted) return;
+        note.textContent = forgetHabits() ?
+          'Typing habits forgotten.' : 'Could not forget them.';
+        show();
+      });
+      const no = makeButton('Cancel', show);
+      actions.replaceChildren(
+          makeElement('span', {
+            'text': 'Forget all typing habits? This cannot be undone.',
+          }),
+          yes, no);
+      no.focus();
+    };
+    show();
+    return {parts: [row, note], draw};
   }
 
   /**
@@ -6417,6 +8145,14 @@
    * 3315bd4).
    */
   const ICONS = {
+    info: {
+      viewBox: '0 0 24 24',
+      filled: false,
+      shapes: [
+        ['circle', {cx: '12', cy: '12', r: '9'}],
+        ['path', {d: 'M12 11v5.5M12 7.5v.01'}],
+      ],
+    },
     search: {
       viewBox: '0 0 24 24',
       filled: false,
@@ -7806,12 +9542,35 @@
       GitHubError,
       EDIT_WINDOW_MS,
       LOW_COUNT_MAX,
+      SCRIPT_NAME,
+      SCRIPT_VERSION,
+      HABITS_KEY,
+      HABIT_EVICT_MIN,
+      HABIT_KEEP_MS,
+      HABIT_MIN,
+      HABIT_RATIO,
+      LOOKUP_TYPED_MIN,
+      SLIP_CONTEXT_MIN,
+      SLIP_CONTEXT_RATIO,
+      SLIP_COUNT_BUDGET,
+      SLIP_COUNTS_KEY,
+      TRIAL_LOG_KEY,
+      SLIP_SEARCH_MAX,
+      SLIP_SMALL_MAX,
+      SLIP_WAIT_MS,
+      SLIP_TYPED_MIN,
+      SLIP_VERIFY,
+      SLIP_WIDE_RATIO,
+      MAX_BLIND_PICKS,
       MAX_ENTRIES,
+      MAX_HABITS,
+      MAX_PICKS,
       MAX_REMOVED,
       MAX_SYNC_CHARS,
       REMOVED_KEEP_MS,
       MAX_TAG_LENGTH,
       PENDING_KEY,
+      PICK_POSITIONS,
       QUESTION_LIMITS,
       SETTINGS_KEY,
       STORAGE_KEY,
@@ -7839,6 +9598,32 @@
       createSyncGist,
       claimSync,
       clampTimes,
+      countHabits,
+      dayOf,
+      emptyHabits,
+      isHabitText,
+      isSlip,
+      isSlipOf,
+      placeOf,
+      contextTags,
+      countIn,
+      countPath,
+      judgeContext,
+      lookupCandidates,
+      lookupPicks,
+      recentCounts,
+      slipRegex,
+      slipSearchPath,
+      wideAsks,
+      isTrusted,
+      keyNeighbours,
+      liveHabits,
+      menuMayList,
+      slipCandidates,
+      wordStarts,
+      pruneHabits,
+      sanitizeHabits,
+      storedHabits,
       connectSync,
       deleteGist,
       editDistance,
@@ -7870,6 +9655,8 @@
       nearbyPath,
       normalizeTagName,
       noteUses,
+      notedPick,
+      trimPicks,
       openPicks,
       pickKey,
       pickSuggestions,

@@ -43,7 +43,7 @@ kinds of card, and a tag gets one only, in this order:
 | Card | Asked when you added | The card shows | Buttons |
 | :--- | :--- | :--- | :--- |
 | **Watch pair** | the first tag of one of your [watch pairs](#watch-pairs) | `tatara_kogasa · watch pair`, then → `kogal` | the other tag (swaps the two), **Keep**, **Stop watching** |
-| **Pick** | a tag the autocomplete put in for text it does not start with | `tatara_kogasa · typed kog`, then → the tags that may have been meant | those tags (each swaps), **Dismiss**, **Don't ask again** |
+| **Pick** | a tag the autocomplete put in for text it does not start with, or for text one key off from what you usually type for another tag | `tatara_kogasa · typed kog`, then → the tags that may have been meant | those tags (each swaps), **Dismiss**, **Don't ask again** |
 | **Typo** | a general tag on 3 posts or fewer | `logn_hair · new tag, 1 post`, then → similar tags | those tags (each saves the pair), **Fix to another tag…**, **Don't ask again** |
 
 The box shows three cards at a time (a setting), the rest wait. **–** folds
@@ -151,6 +151,64 @@ other tags the menu had.
   this tag. It is not asked about again; the same text putting in another
   tag is (the menu's order changes with the tags' post counts).
 
+A tap on the second or third item is taken by its place just as often, so
+it is noted too (**Menu items picked by place** in the settings: the first
+1, 2, 3 or 5 items, 3 at first). A pick from any of these places is asked
+about when it looks like a slip of the finger (below); a pick card for the
+reason above still comes for the first item only.
+
+**Typing habits.** Every such pick whose tag is on the post after the save
+is counted: what you typed, the tag it put in, how often and when last.
+
+- **A slip of the finger is asked about.** You usually type `hatsub` and
+  take `hatsuboshi_gakuen_school_uniform`; this time you typed `batsub`
+  (on a phone `b` is under `h`) and the menu put in `batsubyou`. The pick
+  card asks, with `hatsuboshi_gakuen_school_uniform` to swap in. A text
+  counts as a slip when one key of it is a neighbouring key of what you
+  type for the other tag (or, typed longer, of that and what follows it
+  in the tag): the letters of a computer's and a phone's keyboard, and on
+  a computer the number row and the punctuation keys too, with Shift or
+  without (`-` and `_` are one key). That other tag must have been taken
+  at least 3 times, and 3 times as often as this pick (plus one); tags
+  from the same place in the menu come first. Only a text of 5 letters
+  or more is looked at (shorter ones are one key off from too much), and
+  only when the tag it put in is on 1,000 posts or fewer and is not one
+  you take by habit yourself. Nothing is asked of Danbooru for this.
+- **A slip your habits do not know is looked up.** On a post's page,
+  after the save, a pick of 4 letters or more that put in a tag on 1,000
+  posts or fewer, and that your habits say nothing about, is looked up on
+  Danbooru: the tags whose names start with your text one key off, then,
+  for the 3 with the most posts, how often each goes with the post's
+  largest copyright tag (then its largest character tag) against the tag
+  you picked. A tag at least 10 times as common there gets the pick card,
+  with that tag to swap in; when those tags say nothing, one with 100
+  times the posts on the whole site does. The counts have the post you
+  just saved in them, so the picked tag's is taken one lower (not when
+  the same pair was counted in the last 5 minutes: Danbooru may then
+  answer from its cache, from before). At most 5 searches and 10 counts
+  a save. The cards of the save wait for this, 4 seconds at the longest;
+  what is not looked up by then asks nothing, and no more is sent. Not
+  on post lists.
+- **A habit asks nothing.** A text you took the same tag for 3 times or
+  more is trusted: its pick is not asked about any more, the pick card
+  for the first item included, and it is not looked up.
+
+A pick counts when no card asks about its tag, or when
+the card is closed at its question with **Dismiss**, **Don't ask again**
+or **×**. It does not count when you start a fix from the card (a typo
+card closed while you type the correct tag included), when **Close all**
+closes the card, or when a lookup for it gave no answer (a request
+failed, a count was not known, the requests of the save ran out, or it
+was not done in time): it is looked up again the next time. When you
+leave the page while Danbooru's answers are awaited, the picks that wait
+for none, and that no card would ask about, count at once. A tag
+script's pick
+counts once, however many posts it goes on. Texts shorter
+than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
+The record keeps 10,000 pairs: when it is full, those used fewer than 10
+times go first, the one unused longest first. A pair unused for 90 days is
+forgotten, and no longer counted on the Typo list page. See [Privacy and storage](#privacy-and-storage).
+
 ### Post lists: quick edit and the tag script
 
 On `/posts`, quick edit and the tag script change posts without loading a
@@ -171,6 +229,10 @@ page, so the cards come on the list itself.
 
 - The tag is not general, or is on more than 3 posts.
 - The tag is in **Ignored tags**, or was written with a category prefix.
+- For a pick card: you took that tag for the same text 3 times or more
+  (a habit), or it is a **kept pick**. A typo card may still come for the
+  tag. A slip is looked for only in a text of 5 letters or more, for a
+  tag on 1,000 posts or fewer that you do not take by habit.
 - The tag was on the post before your edit.
 - An upload that ended on another post ("Duplicate of post #…").
 - The question was shown once already: it belongs to the page right after
@@ -188,12 +250,14 @@ section.
 | **Watch pairs** | tag → the tag you may have meant | **Add** here |
 | **Ignored tags** | tags never asked about | a typo card's **Don't ask again** |
 | **Kept picks** | typed text → the tag it is meant to put in | a pick card's **Don't ask again** |
-| **Settings** | Questions shown at once (1, 2, 3, 5, All) | |
+| **Settings** | Questions shown at once (1, 2, 3, 5, All); Menu items picked by place (The first, The first 2, The first 3, The first 5); Typing habits: how many are kept, and **Forget typing habits** (asks "Forget all typing habits? This cannot be undone." first). Each setting's note is behind the ⓘ at the end of its row: under the pointer, or after a tap or a click (a second tap, a tap elsewhere or Esc hides it) | |
 | **Sync** | sync through GitHub | |
 
 The lists are folded at first. **Filter by tag** searches all four; the
 bin by an entry removes it, and removing an ignored tag or a kept pick
-makes the script ask again. A list holds 2,000 entries at most.
+makes the script ask again. A list holds 2,000 entries at most. The foot
+of the page names the script and the version installed ("Danbooru
+Mistyped Tag Fixer v" and the number).
 
 ## Sync through GitHub
 
@@ -275,14 +339,26 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   (`localStorage`), for the browser and not for a Danbooru account.
 - Without sync the script talks to Danbooru only: tag lookups when a card
   comes or a pair is added, and the edit when you press a fix. Opening a
-  post page asks nothing.
+  post page asks nothing. The one exception is the slip lookup: its
+  search and counts go out after a save with a pick to look up, whether
+  a card comes of them or not (see above).
 - With sync on, the lists go to one secret Gist in your own GitHub account
   and nowhere else (see above).
-- The permissions in the header are for sync: `GM_xmlhttpRequest` to reach
-  GitHub (`github.com`, `api.github.com`, `gist.githubusercontent.com`),
-  and `GM_getValue` / `GM_setValue` / `GM_deleteValue` to keep the GitHub
-  token in the userscript manager's storage. Your manager may ask about
-  them when the script is installed or updated.
+- The typing habits (pairs of typed text and tag, with a count and the day
+  last used; no posts) are kept in the userscript manager's storage, which
+  Danbooru's pages and other scripts cannot read. They are never synced and
+  never sent anywhere. The Typo list page shows how many there are, and
+  **Forget typing habits** deletes them all.
+- The pairs of tags the slip lookup counted in the last 5 minutes (a
+  copyright or character tag and the tag you picked, with the time) are
+  kept in the same storage and never sent.
+- The permissions in the header are for sync, the typing habits and the
+  slip lookup: `GM_xmlhttpRequest` to reach GitHub (`github.com`,
+  `api.github.com`, `gist.githubusercontent.com`), and `GM_getValue` /
+  `GM_setValue` / `GM_deleteValue` to keep the GitHub token, the typing
+  habits and the slip lookup's recent counts in the userscript manager's
+  storage. Your manager may ask about them when the script is installed or
+  updated.
 - There is no way to share lists with other people, on purpose: everyone
   tends their own, and a pair from someone else would change your tags
   without asking.
