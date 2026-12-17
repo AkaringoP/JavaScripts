@@ -77,7 +77,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Live: 2026-11-15 (Danbooru-Insights), login state not recorded
 
 ## Conflicts
-- Danbooru-Insights `CLAUDE.md` ("Rate Limiting") and `src/core/rate-lane.ts` say every response of a limited action carries `X-Rate-Limit`. The source drops it from publicly cached responses, which includes most `/related_tag.json` answers (4 h, search not user-dependent). The source holds; a lane must not expect the header on every 200 there.
+- Danbooru-Insights `CLAUDE.md` ("Rate Limiting") and `src/core/rate-lane.ts` say every response of a limited action carries `X-Rate-Limit`. The source drops it from publicly cached responses, which includes most `/related_tag.json` answers (4 h, search not user-dependent). The source holds; a lane must not expect the header on every 200 there. The lanes already kept their own estimate on a reply without it; the notes were corrected and a test added on 2026-12-17.
 - XSearchAndUpload `README.md`: "Danbooru itself sets no rate limit on reading (only on writing)". True for its `/posts.json` reads, but several reads are limited (counts, reports, related tags, artists, autocomplete, sources, IQDB, Atom). The source holds.
 - Danbooru-Insights' notes write the reports limit as `/reports/*`. Only `reports#show` (`/reports/posts.json`) is limited, and it refuses anonymous users (403) before the limit, while the same notes described logged-out report requests timing out (T-310, 2026-11-14; Insights sends a logged-out viewer no report since 2026-12-17). The source at `75a7dcc` holds; when the login rule came in is not visible in the shallow fork.
 

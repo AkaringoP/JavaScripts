@@ -42,12 +42,12 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 | 2026-12-17 | Reports and their dates are in UTC | The viewer's account time zone (`Report#dataframe`, `user.time_zone`) | Danbooru-Insights (monthly history, rankings; fixed 2026-12-17), Danbooru-Personal-Favorite-Pages `config.ts` (said US Eastern) |
 | 2026-12-17 | Logged-out reports time out at 3 s | They get 403 since 2026-11-15; the 2026-11-14 checks came the day before | Danbooru-Insights (T-310, ranking message; fixed 2026-12-17) |
 | 2026-12-17 | The 3 s statement timeout is the logged-out limit | It is every level below Gold, Members included; Gold and above get 9 s | Danbooru-Insights |
-| 2026-12-17 | Every rate-limited response carries `X-Rate-Limit` | Publicly cached responses (related tags, autocomplete) drop it | Danbooru-Insights (`rate-lane.ts`) |
+| 2026-12-17 | Every rate-limited response carries `X-Rate-Limit` | Publicly cached responses (related tags, autocomplete) drop it | Danbooru-Insights (`rate-lane.ts`; notes fixed 2026-12-17, the code already coped) |
 | 2026-12-17 | Danbooru sets no limit on reads | Counts, reports, related tags, artists, autocomplete, sources, IQDB and others are limited; `/posts.json` is not | XSearchAndUpload `README.md` |
 | 2026-12-17 | `/posts.json` takes 1,000 rows a page for Gold | 200 for every level | LocateInGallery `CLAUDE.md` (the script uses 200) |
 | 2026-12-17 | A second post of the same file is refused | It is merged: the tags are added to the existing post, which the user is sent to | PixivSearchAndUpload and XSearchAndUpload `README.md` |
 | 2026-12-17 | The upload pages use Turbo | Danbooru has no Turbo; every page is a full load | UploadBountyHelper `CLAUDE.md` |
-| 2026-12-17 | The `?` shortcuts dialog is a jQuery UI modal (`.ui-widget-overlay`) | A non-modal `<dialog>` since 2026-12-15 | Danbooru-Personal-Favorite-Pages `CLAUDE.md` (hotkeys, R31) |
+| 2026-12-17 | The `?` shortcuts dialog is a jQuery UI modal (`.ui-widget-overlay`) | A non-modal `<dialog>` since 2026-12-15 | Danbooru-Personal-Favorite-Pages `CLAUDE.md` (hotkeys, R31; fixed in 2.7.2, 2026-12-17) |
 | 2026-12-17 | Native note boxes compete with page layers at z-index 100–250 | On a post with embedded notes they sit in `div.embedded-notes`, one stacking context at 100 | Danbooru-Mobile-Note-Assist `CLAUDE.md` |
 | 2026-12-17 | A topic above the account's level is hidden only below Moderator | Hidden at every level (`ForumTopicPolicy#visible`) | Danbooru-Personal-Favorite-Pages |
 | 2026-11-12 | `user:`, `order:`, `has:`, `fav:`, `ordfav:`, `source:` and `gentags:`-style counts are free (forum #33823) | Only `UNLIMITED_METATAGS` are free | Danbooru-Insights v8.0.3 |
