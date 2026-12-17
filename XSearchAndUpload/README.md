@@ -203,7 +203,7 @@ It needs Playwright with Chromium (`npm i -g playwright && npx playwright instal
 | `run_viewer.js` | The photo viewer button |
 | `run_desktop.js` | Desktop pages: mouse clicks and modifiers, hover and focus, returns by focus and mouse, hidden tabs, long sessions, the photo grid and its lookups, the `L` key, the toast's place. A grid scenario that expects an author lookup must set the page path to that author's profile |
 | `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, and what the script stays out of there |
-| `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, the upload button, the Like button and the `L` key |
+| `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, the upload button, the Like button and the `L` key, and the photo grid under the app's Tailwind base styles |
 | `x-dom-probe.user.js` | Not a test: a userscript for the real site. Its "probe" button records the selectors and an outline of the tweets on the page, to copy or save. Use it when X changes its markup |
 | `compare.js`, `compare_dom.js` | Run two versions on the same page and diff requests and DOM; for changes that must not alter behaviour |
 | `perf.js` | Cost of one scan on a page with 25 media tweets; `--viewport` picks the page size, `--churn` adds unrelated DOM changes |
@@ -251,7 +251,7 @@ All of the above was released together as **2.0.0**.
 
 **2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
 
-**2.2.2** follows X's new web app of December 2026, which dropped every `data-testid`: without them no tweet was found on the timeline or a tweet's page, so neither bars nor upload buttons appeared there (the photo grid and the viewer button kept working). The new markup was read from x.com's server-rendered pages (logged out, mobile); `run_markup2026.js` rebuilds it.
+**2.2.2** follows X's new web app of December 2026, which dropped every `data-testid`: without them no tweet was found on the timeline or a tweet's page, so neither bars nor upload buttons appeared there (the photo grid and the viewer button kept working). The app is also styled with Tailwind, whose base styles make every element `border-box`; that squashed the state inside a photo-grid tile's bar to 0px, so the grid's bars all looked the same. The grid bar now keeps `content-box`. The new markup was read from x.com's server-rendered pages (logged out, mobile); `run_markup2026.js` rebuilds it.
 
 **2.2.1**: buttons, toasts and the notice act on the user's own tap only, and open the address the script holds. Before, a script in the page could write its own address on the viewer button or a toast and click it, and the script opened that address in a new tab. The scenarios that clicked from a page script now ask the harness for a real click (`userClick` in `test/h.js`).
 

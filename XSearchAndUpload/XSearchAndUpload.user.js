@@ -724,6 +724,9 @@
       display: flex;
       height: 6px;
       padding: 3px;
+      /* X's current app makes every element border-box (Tailwind), which
+         would leave the state 0px high inside the padding. */
+      box-sizing: content-box;
       border-radius: 6px;
       background: rgba(0,0,0,0.6);
       box-shadow: 0 0 0 1px rgba(255,255,255,0.35);

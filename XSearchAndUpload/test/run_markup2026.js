@@ -100,7 +100,64 @@ async function finish(page, errors, pass, detail) {
       (errs.length ? ` | errors=${JSON.stringify(errs)}` : '')};
 }
 
+// The current app is styled with Tailwind, whose base layer makes every
+// element border-box and zeroes margins and paddings. Rules the script adds
+// are unlayered, so they win where they say something.
+const PREFLIGHT = '@layer base { *, ::before, ::after { box-sizing: border-box; ' +
+  'margin: 0; padding: 0; border: 0 solid; } img { display: block; max-width: 100%; ' +
+  'height: auto; } }';
+
+// A profile's photo grid as the phone shows it (from the probe of 2026-12-17):
+// div[role=list] > div[role=listitem] > div[role=link] > a[aria-hidden] (the
+// tweet) + a (the photo) > span "View media" + img.
+async function addGrid(page, ids) {
+  await page.evaluate(({ids, css}) => {
+    const st = document.createElement('style');
+    st.textContent = css;
+    document.head.appendChild(st);
+    const list = document.createElement('div');
+    list.setAttribute('role', 'list');
+    list.style.cssText = 'display:grid;grid-template-columns:repeat(3,115px);gap:4px';
+    list.innerHTML = ids.map((id, i) =>
+      `<div role="listitem" style="width:115px;height:115px">` +
+      `<div role="link" tabindex="0" style="position:relative;width:100%;height:100%">` +
+      `<a tabindex="-1" aria-hidden="true" href="/u/status/${id}" ` +
+      `style="position:absolute;inset:0"></a>` +
+      `<a href="/u/status/${id}/photo/1" style="position:relative;display:block;width:100%;height:100%">` +
+      `<span style="position:absolute;width:1px;height:1px;overflow:hidden">View media</span>` +
+      `<div><img src="https://pbs.twimg.com/media/G${i}X?format=jpg&name=medium" ` +
+      `style="width:115px;height:115px"></div></a></div></div>`).join('');
+    document.getElementById('root').appendChild(list);
+  }, {ids, css: PREFLIGHT});
+}
+
 const S = {
+  // Photo grid on the current app: every tile resolves, and the state inside
+  // each tile's bar is visible (Tailwind's border-box must not squash it).
+  async n_grid(browser, v) {
+    const {page, errors} = await newPage(browser, {urlPath: '/u/media'});
+    await page.evaluate(() => {
+      window.__responder = (u) => (u.includes('/u/status/*') ?
+        {body: JSON.stringify([{id: 77, source: 'https://x.com/u/status/6005'}])} :
+        {body: '[]'});
+    });
+    const ids = Array.from({length: 18}, (_, i) => String(6000 + i));
+    await addGrid(page, ids);
+    await inject(page, v);
+    await sleep(6000);
+    const r = await page.evaluate(() => [...document.querySelectorAll('.xdsu-grid-bar .xdsu-bar-seg')]
+        .map((s) => ({state: s.dataset.state, h: Math.round(s.getBoundingClientRect().height),
+          y: Math.round(s.getBoundingClientRect().top)})));
+    const onScreen = r.filter((x) => x.y < 800);
+    const found = r.filter((x) => x.state === 'found').length;
+    const pass = r.length === 18 && found === 1 &&
+      onScreen.every((x) => x.state === 'found' || x.state === 'missing') &&
+      r.every((x) => x.h >= 4);
+    const sum = {};
+    r.forEach((x) => (sum[`${x.state}/h${x.h}`] = (sum[`${x.state}/h${x.h}`] || 0) + 1));
+    return finish(page, errors, pass, JSON.stringify(sum));
+  },
+
   // Timeline: found, missing, a partly posted 4-image tweet, and a tweet that
   // quotes another tweet with an image (the quote's image is not this tweet's).
   async n_timeline(browser, v) {
