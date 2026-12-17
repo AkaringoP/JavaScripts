@@ -579,7 +579,7 @@ From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, 
 | 2.0.4 | `9b218bb` | Desktop lines say less, to fit a thumbnail: a work partly posted says how many of its pages are (`post #N · 2/5`, from the judgement's new `pages`), not "some pages"; an older version says `· older`. Both were cut off on 184px thumbnails. `(no sources)` is plain red (`#ff0000`) |
 | 2.0.5 | `778c06e` | Red is plain red (`#ff0000`) on a phone too: the bars, the upload buttons' rings, the round button, the desktop line. The band under a bar and a line is black at 80% (was 75%), so that red still stands out from it by 3:1 over a white picture. First release of the desktop pages on `main` |
 | 2.0.6 | `9743842` | Desktop tag pages: the tag's picture in the header is no thumbnail any more. It had a line across the page under the header (seen on a real desktop), and an upload button |
-| 2.0.7 | | Asked for after the desktop check: the tip of a line shows only once the pointer has rested on the line for half a second, so a pointer passing over the list opens none. What it says is read when it shows |
+| 2.0.7 | `a3d744d` | Asked for after the desktop check: the tip of a line shows only once the pointer has rested on the line for half a second, so a pointer passing over the list opens none. What it says is read when it shows |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
