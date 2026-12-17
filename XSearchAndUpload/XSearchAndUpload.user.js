@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.2.1
+// @version      2.3.0
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.2.1';
+  const VERSION = '2.3.0';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -386,9 +386,19 @@
   // Delays before a failed network/server lookup is tried again, by number of
   // failures.
   const ERROR_BACKOFF_MS = [30000, 120000, 600000];
-  const ARTICLE_SELECTOR =
-      'article[data-testid="tweet"], article[tabindex="-1"]';
-  const LIKE_SELECTOR = '[data-testid="like"], [data-testid="unlike"]';
+  // Until December 2026 X marked tweets and their parts with data-testid; its
+  // current web app has none and marks the action row and the media links with
+  // data-engagement-action instead. Both are matched, since X rolls changes out
+  // gradually. A tweet is an <article>; one nested in another tweet or in a
+  // quote frame belongs to that tweet (see isTweetArticle).
+  const ARTICLE_SELECTOR = 'article';
+  const QUOTE_SELECTOR = 'div[role="link"]';
+  const PHOTO_SELECTOR =
+      '[data-testid="tweetPhoto"], [data-engagement-action="media"]';
+  const LIKE_SELECTOR = '[data-testid="like"], [data-testid="unlike"], ' +
+      '[data-engagement-action="like"], [data-engagement-action="unlike"]';
+  const REPLY_SELECTOR = '[data-testid="reply"], [data-testid="retweet"], ' +
+      '[data-engagement-action="reply"], [data-engagement-action="retweet"]';
   const TWEET_PATH_RE = /^\/(?:i\/web|([^/]+))\/status(?:es)?\/(\d+)/;
   // A per-image upload needs a ref that names the user; otherwise Danbooru may
   // not find the tweet.
@@ -469,20 +479,36 @@
 
   // -------------- styles --------------
 
-  // One palette for every X theme: each colour is at least 3:1 against white,
-  // #15202b and black. Each state also has its own shape, so the bar reads
-  // without colour.
+  // The look follows X's web app of December 2026: round, blurred, translucent
+  // controls like its own media buttons, and its timings. A tweet's bar sits on
+  // the page background and takes X's theme colours (--x-*), each at least 3:1
+  // against that theme's background. Where X defines none, the fallbacks are at
+  // least 3:1 against white, #15202b and black. What sits on a photo (the
+  // upload button, the viewer button, the photo grid's bar) cannot know its
+  // background: it brings a dark backing and bright colours, at least 3:1
+  // against that backing over a white photo. Each state also has its own
+  // shape, so the bar reads without colour.
   GM_addStyle(`
     :root {
-      --xdsu-found: #1a8c1a;
-      --xdsu-missing: #e53935;
-      --xdsu-error: #5b6cff;
-      --xdsu-searching: #767676;
+      --xdsu-found: var(--x-green-600, #1a8c1a);
+      --xdsu-missing: var(--x-red-500, #e53935);
+      --xdsu-error: var(--x-blue-600, #5b6cff);
+      --xdsu-searching: var(--x-fg-secondary, #767676);
       --xdsu-focus: #5b6cff;
+      --xdsu-ease: cubic-bezier(0.4, 0, 0.2, 1);
+      --xdsu-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .xdsu-upload-btn,
+    .xdsu-pill,
+    .xdsu-grid-bar {
+      --xdsu-found: #31c88e;
+      --xdsu-missing: #f4212e;
+      --xdsu-error: #43b3f6;
+      --xdsu-searching: #999;
     }
     .xdsu-bar {
       display: flex;
-      gap: 3px;
+      gap: 4px;
       width: 100%;
       height: 6px;
       margin: 6px 0 4px 0;
@@ -496,7 +522,7 @@
       min-width: 0;
       height: 100%;
       box-sizing: border-box;
-      border-radius: 3px;
+      border-radius: 9999px;
       pointer-events: auto;
       cursor: default;
     }
@@ -507,8 +533,8 @@
       position: absolute;
       top: -6px;
       bottom: -4px;
-      left: -1.5px;
-      right: -1.5px;
+      left: -2px;
+      right: -2px;
     }
     .xdsu-bar-seg[data-state="found"] {
       background: var(--xdsu-found);
@@ -538,6 +564,10 @@
       to { opacity: 0.35; }
     }
     @media (prefers-reduced-motion: reduce) {
+      .xdsu-upload-btn,
+      .xdsu-pill {
+        transition: none;
+      }
       .xdsu-bar-seg[data-state="searching"],
       .xdsu-bar-seg.xdsu-rechecking {
         animation: none;
@@ -546,17 +576,18 @@
         opacity: 0.6;
       }
     }
-    /* Touch screens: a thicker line in a taller strip. Padding, not margin: a
-       margin can collapse into the action row's. */
+    /* Touch screens: the same line in a taller strip, which keeps a tap on the
+       bar clear of the photo above it. Padding, not margin: a margin can
+       collapse into the action row's. */
     @media (pointer: coarse) {
       .xdsu-bar {
         height: 24px;
         margin: 0;
-        padding: 9px 0 7px;
+        padding: 9px 0;
       }
       .xdsu-bar-seg::after {
         top: -9px;
-        bottom: -7px;
+        bottom: -9px;
       }
     }
     .xdsu-upload-btn {
@@ -568,28 +599,48 @@
       box-sizing: border-box;
       font-size: 18px;
       position: absolute;
-      top: 6px;
-      left: 6px;
+      /* A round button 8px in sits evenly inside the round corner of X's
+         media. */
+      top: 8px;
+      left: 8px;
       z-index: 5;
-      background: rgba(0,0,0,0.55);
-      border-radius: 4px;
-      box-shadow: 0 0 0 1px rgba(255,255,255,0.35);
+      background: rgba(0,0,0,0.4);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      border-radius: 9999px;
+      /* The hairline keeps the button's shape on a dark photo. */
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.22);
       cursor: pointer;
       touch-action: manipulation;
       text-decoration: none !important;
       color: white !important;
       line-height: 1;
+      /* Back from a press: the colour eases, the size springs. */
+      transition: background-color 0.15s var(--xdsu-ease),
+        transform 0.25s var(--xdsu-spring);
     }
     .xdsu-upload-btn::after {
       content: '';
       position: absolute;
       inset: -4px;
     }
-    .xdsu-upload-btn:active { transform: scale(0.92); }
-    .xdsu-upload-btn.xdsu-sent { opacity: 0.6; }
-    .xdsu-upload-btn.xdsu-found { box-shadow: 0 0 0 2px var(--xdsu-found); }
     @media (hover: hover) {
-      .xdsu-upload-btn:hover { background: rgba(0,0,0,0.78); }
+      .xdsu-upload-btn:hover { background: rgba(0,0,0,0.5); }
+    }
+    /* A press shows at once: the tap opens a tab right away. */
+    .xdsu-upload-btn:active {
+      background: rgba(0,0,0,0.6);
+      transform: scale(0.9);
+      transition-duration: 0s;
+    }
+    /* Tapped: only the icon dims, the button keeps its place on the photo. */
+    .xdsu-upload-btn.xdsu-sent { color: rgba(255,255,255,0.45) !important; }
+    .xdsu-upload-btn.xdsu-sent img { opacity: 0.45; }
+    /* A darker disc inside the ring and a dark line outside it, so the ring
+       reads on a bright photo too. */
+    .xdsu-upload-btn.xdsu-found {
+      background: rgba(0,0,0,0.75);
+      box-shadow: 0 0 0 2px var(--xdsu-found), 0 0 0 3px rgba(0,0,0,0.5);
     }
     @media (pointer: coarse) {
       .xdsu-upload-btn:not(.xdsu-small) {
@@ -618,7 +669,9 @@
       background: rgba(15, 20, 25, 0.92);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
       color: white !important;
-      font: 14px/1.35 system-ui, sans-serif;
+      /* The page's own font: X's on x.com. */
+      font: 400 14px/1.35 system-ui, sans-serif;
+      font-family: inherit;
       text-decoration: none !important;
       z-index: 2147483000;
       pointer-events: none;
@@ -655,16 +708,18 @@
       background: rgba(15, 20, 25, 0.92);
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
       color: white;
-      font: 13px/1.35 system-ui, sans-serif;
+      font: 400 13px/1.35 system-ui, sans-serif;
+      font-family: inherit;
       z-index: 2147483000;
       pointer-events: none;
     }
     .xdsu-tip.xdsu-show { display: block; }
-    /* Photo viewer: an icon button like the tile's. Border style and colour
-       follow the bar (solid found, dashed partly posted, red missing, blue
-       dashes failed, grey dots checking); title and aria-label name the state.
-       The background stops inside the border, so the gaps of a dashed or dotted
-       border show the photo; the light ring separates it from dark photos. */
+    /* Photo viewer: a round icon button like the tile's. Border style and
+       colour follow the bar (solid found, dashed partly posted, red missing,
+       blue dashes failed, grey dots checking); title and aria-label name the
+       state. The dark disc stops inside the border, so the gaps of a dashed or
+       dotted border show the photo; the dark line outside it holds the shape on
+       a bright photo. */
     .xdsu-pill {
       position: fixed;
       left: ${PILL_POS.left};
@@ -676,10 +731,12 @@
       padding: 0;
       box-sizing: border-box;
       border: 2px dotted var(--xdsu-searching);
-      border-radius: 4px;
-      background: rgba(0,0,0,0.55);
+      border-radius: 9999px;
+      background: rgba(0,0,0,0.75);
       background-clip: padding-box;
-      box-shadow: 0 0 0 1px rgba(255,255,255,0.35);
+      -webkit-backdrop-filter: blur(16px);
+      backdrop-filter: blur(16px);
+      box-shadow: 0 0 0 1px rgba(0,0,0,0.5);
       color: white !important;
       font-size: 22px;
       line-height: 1;
@@ -688,6 +745,8 @@
       cursor: pointer;
       touch-action: manipulation;
       user-select: none;
+      transition: background-color 0.15s var(--xdsu-ease),
+        transform 0.25s var(--xdsu-spring);
     }
     .xdsu-pill img {
       width: 24px;
@@ -695,7 +754,10 @@
       display: block;
       border: none;
     }
-    .xdsu-pill:active { transform: scale(0.92); }
+    .xdsu-pill:active {
+      transform: scale(0.9);
+      transition-duration: 0s;
+    }
     .xdsu-pill[data-state="found"] { border: 2px solid var(--xdsu-found); }
     .xdsu-pill[data-state="foundWeak"] { border: 2px dashed var(--xdsu-found); }
     .xdsu-pill[data-state="missing"] { border: 2px solid var(--xdsu-missing); }
@@ -703,8 +765,9 @@
     .xdsu-pill[data-state="searching"] { cursor: default; }
     .xdsu-pill.xdsu-rechecking { opacity: 0.7; }
     /* Photo grid (a profile's media tab): one segment over the bottom edge of
-       each tile, on a dark backing so that it reads over any photo. It only
-       shows the state; a click on it goes through to the tile (the viewer). */
+       each tile, on a backing dark enough for the bright colours over any
+       photo. It only shows the state; a click on it goes through to the tile
+       (the viewer). */
     .xdsu-grid-bar {
       position: absolute;
       left: 6px;
@@ -714,15 +777,18 @@
       display: flex;
       height: 6px;
       padding: 3px;
-      border-radius: 6px;
-      background: rgba(0,0,0,0.6);
-      box-shadow: 0 0 0 1px rgba(255,255,255,0.35);
+      /* X's current app makes every element border-box (Tailwind), which
+         would leave the state 0px high inside the padding. */
+      box-sizing: content-box;
+      border-radius: 9999px;
+      background: rgba(0,0,0,0.8);
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.25);
       pointer-events: none;
     }
     .xdsu-grid-bar .xdsu-bar-seg::after { content: none; }
     /* Mouse: the viewer button darkens under the pointer like the tile's. */
     @media (hover: hover) and (pointer: fine) {
-      .xdsu-pill:hover { background-color: rgba(0,0,0,0.78); }
+      .xdsu-pill:hover { background-color: rgba(0,0,0,0.9); }
     }
     /* Keyboard: a focus ring on the controls that take the focus (the upload
        buttons, the viewer button). */
@@ -858,22 +924,68 @@
   }
 
   /**
+   * @param {!Element} article
+   * @return {boolean} Whether the article is a tweet of its own, not the
+   *     quoted tweet inside another one.
+   */
+  function isTweetArticle(article) {
+    const outer = article.parentElement;
+    return !outer || !outer.closest(`article, ${QUOTE_SELECTOR}`);
+  }
+
+  /**
+   * @param {!Element} article
+   * @return {boolean} Whether the article is the focal tweet of a tweet's own
+   *     page: tabindex -1 on the article, or in the current markup on the
+   *     element around it.
+   */
+  function isFocalArticle(article) {
+    const outer = article.parentElement;
+    return article.matches('[tabindex="-1"]') ||
+        !!(outer && outer.matches('[tabindex="-1"]'));
+  }
+
+  /**
+   * @param {?Element} el The element that has the keyboard focus.
+   * @return {?Element} The tweet article it belongs to. In the current markup
+   *     the focus sits on the element around the article.
+   */
+  function articleOf(el) {
+    if (!el) {
+      return null;
+    }
+    let inside = el.closest('article');
+    // From a quoted tweet out to the tweet around it.
+    while (inside && !isTweetArticle(inside)) {
+      inside = inside.parentElement.closest('article');
+    }
+    if (inside) {
+      return inside;
+    }
+    const child = el.querySelector(':scope > article');
+    return child && isTweetArticle(child) ? child : null;
+  }
+
+  /**
    * Reads the tweet's own permalink, never the one of a quoted tweet
-   * (div[role="link"]). Only the focal tweet of a detail page
-   * (article[tabindex="-1"]) falls back to the page URL.
+   * (div[role="link"]). The permalink is the link around the time (a <time>
+   * element before December 2026, a link with an id ending in "-time" now),
+   * else the first status link. Only the focal tweet of a detail page falls
+   * back to the page URL.
    * @param {!Element} article
    * @return {?TweetInfo}
    */
   function extractTweetInfo(article) {
-    const outsideQuote = (el) => !el.closest('div[role="link"]');
-    const time = [...article.querySelectorAll('time')].find(outsideQuote);
+    const outsideQuote = (el) => !el.closest(QUOTE_SELECTOR);
+    const time = [...article.querySelectorAll('time, a[id$="-time"]')]
+        .find(outsideQuote);
     const links = [...article.querySelectorAll('a[href*="/status/"]')];
     const link = (time && time.closest('a[href*="/status/"]')) ||
         links.find(outsideQuote);
     if (link) {
       return parseStatusPath(link.pathname);
     }
-    if (article.matches('article[tabindex="-1"]')) {
+    if (isFocalArticle(article)) {
       return parseStatusPath(location.pathname);
     }
     return null;
@@ -927,14 +1039,23 @@
 
   /**
    * @param {!Element} article
-   * @return {!Array<!Element>} The tweet's own media tiles, without those of a
-   *     quoted tweet or behind an interstitial.
+   * @return {!Array<!Element>} The tweet's own media tiles in page order,
+   *     without those of a quoted tweet or behind an interstitial. In the
+   *     current markup a video or GIF has no link: its tile is the element two
+   *     levels above the <video>, outside the layer that holds X's controls.
    */
   function findPhotos(article) {
-    const all = article.querySelectorAll('[data-testid="tweetPhoto"]');
+    const videoTiles = [...article.querySelectorAll('video')]
+        .filter((v) => !v.closest(PHOTO_SELECTOR))
+        .map((v) => v.parentElement && v.parentElement.parentElement)
+        .filter((el) => el && el !== article && article.contains(el) &&
+            !el.querySelector(PHOTO_SELECTOR));
+    const all = [...article.querySelectorAll(PHOTO_SELECTOR),
+      ...new Set(videoTiles)];
     const out = [];
     for (const el of all) {
-      if (el.closest('div[role="link"]')) {
+      if (el.closest(QUOTE_SELECTOR) ||
+          (el.parentElement && el.parentElement.closest(PHOTO_SELECTOR))) {
         continue;
       }
       if (el.closest('[data-testid="previewInterstitial"]')) {
@@ -942,7 +1063,8 @@
       }
       out.push(el);
     }
-    return out;
+    return out.sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   }
 
   /**
@@ -1186,7 +1308,8 @@
    * of removed segments.
    */
   function scanTweets() {
-    const articles = document.querySelectorAll(ARTICLE_SELECTOR);
+    const articles = [...document.querySelectorAll(ARTICLE_SELECTOR)]
+        .filter(isTweetArticle);
     for (const article of articles) {
       try {
         processArticle(article);
@@ -1380,7 +1503,9 @@
     // contains Like. On the tweet detail page there are two groups
     // (engagement stats + action bar) and only the action bar contains
     // Like, so this picks the right one in both layouts.
-    const groups = article.querySelectorAll('[role="group"]');
+    // A video's tile is a group too; it never holds the action row.
+    const groups = [...article.querySelectorAll('[role="group"]')]
+        .filter((g) => !g.querySelector('video'));
     for (const g of groups) {
       if (g.querySelector(LIKE_SELECTOR)) {
         actionGroup = g;
@@ -1400,8 +1525,7 @@
       if (likeBtn) {
         let walk = likeBtn.parentElement;
         for (let i = 0; i < 6 && walk && walk !== article; i++) {
-          const others = '[data-testid="reply"], [data-testid="retweet"]';
-          if (walk.querySelector(others)) {
+          if (walk.querySelector(REPLY_SELECTOR)) {
             actionGroup = walk;
             break;
           }
@@ -3382,7 +3506,7 @@
         el.matches('input, textarea, select')) {
       return;
     }
-    recheckArticle(el.closest('article'));
+    recheckArticle(articleOf(el));
   }
 
   document.addEventListener('keydown', handleLikeKey, true);

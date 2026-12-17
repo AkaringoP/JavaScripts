@@ -1264,9 +1264,12 @@ const S = {
     const hover = async (sel) => {
       await r.page.mouse.move(5, 5);
       const p = await centre(r.page, sel);
+      // The buttons ease into and out of the hover colour (0.15 s).
       await r.page.mouse.move(p.x, p.y);
+      await sleep(250);
       const on = await look(sel);
       await r.page.mouse.move(5, 5);
+      await sleep(250);
       const off = await look(sel);
       return {on, off};
     };
@@ -1304,7 +1307,7 @@ const S = {
     const pillReady = await waitUntil(r.page, () => !!document.querySelector('.xdsu-pill[data-action="upload"]'), null, 3000);
     const pill = pillReady ? await hover('.xdsu-pill') : null;
     const pillRing = pillReady ? await ring('.xdsu-pill') : 'no viewer button';
-    const pillOk = !!pill && pill.on.bg === 'rgba(0, 0, 0, 0.78)' && pill.off.bg === 'rgba(0, 0, 0, 0.55)';
+    const pillOk = !!pill && pill.on.bg === 'rgba(0, 0, 0, 0.9)' && pill.off.bg === 'rgba(0, 0, 0, 0.75)';
     const ringsOk = segRing === 'never focused' && [btnRing, pillRing].every((x) => x === RING);
     const res = await fin(r, {pass: true, detail: ''});
     // A phone: the same posted segment, touched and hovered, does not light up.

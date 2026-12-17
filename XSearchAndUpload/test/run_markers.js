@@ -4,7 +4,10 @@ const {chromium, newPage, inject, sleep, withTimeout} = require('./h.js');
 
 const variants = (process.argv[2] || 'current').split(',');
 const only = process.argv[3] ? process.argv[3].split(',') : null;
-const ARTICLE_SELECTOR = 'article[data-testid="tweet"], article[tabindex="-1"]';
+// Each scan queries the photo-grid tiles once (scanTweets), and nothing else
+// asks for that selector, so its calls count the scans. (The article selector,
+// now plain 'article', is also used by the harness's own helpers.)
+const ARTICLE_SELECTOR = 'a[href*="/status/"][href*="/photo/"]';
 
 // Fake post table, tile builder, scan counter, menu capture. Optionally stops the 2 s poll (kept in
 // window.__poll so a scenario can fire it by hand).
@@ -34,7 +37,7 @@ async function setup(browser, {noPoll = false, profile = null} = {}) {
       }
       return orig(d);
     };
-    // A scan starts with document.querySelectorAll(ARTICLE_SELECTOR).
+    // A scan calls document.querySelectorAll(GRID_TILE_SELECTOR) once.
     window.__scans = 0;
     const qsa = document.querySelectorAll.bind(document);
     document.querySelectorAll = (s) => {
