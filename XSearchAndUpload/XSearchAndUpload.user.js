@@ -982,11 +982,19 @@
 
   /**
    * @param {!Element} article
-   * @return {!Array<!Element>} The tweet's own media tiles, without those of a
-   *     quoted tweet or behind an interstitial.
+   * @return {!Array<!Element>} The tweet's own media tiles in page order,
+   *     without those of a quoted tweet or behind an interstitial. In the
+   *     current markup a video or GIF has no link: its tile is the element two
+   *     levels above the <video>, outside the layer that holds X's controls.
    */
   function findPhotos(article) {
-    const all = article.querySelectorAll(PHOTO_SELECTOR);
+    const videoTiles = [...article.querySelectorAll('video')]
+        .filter((v) => !v.closest(PHOTO_SELECTOR))
+        .map((v) => v.parentElement && v.parentElement.parentElement)
+        .filter((el) => el && el !== article && article.contains(el) &&
+            !el.querySelector(PHOTO_SELECTOR));
+    const all = [...article.querySelectorAll(PHOTO_SELECTOR),
+      ...new Set(videoTiles)];
     const out = [];
     for (const el of all) {
       if (el.closest(QUOTE_SELECTOR) ||
@@ -998,7 +1006,8 @@
       }
       out.push(el);
     }
-    return out;
+    return out.sort((a, b) =>
+      a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   }
 
   /**
@@ -1437,7 +1446,9 @@
     // contains Like. On the tweet detail page there are two groups
     // (engagement stats + action bar) and only the action bar contains
     // Like, so this picks the right one in both layouts.
-    const groups = article.querySelectorAll('[role="group"]');
+    // A video's tile is a group too; it never holds the action row.
+    const groups = [...article.querySelectorAll('[role="group"]')]
+        .filter((g) => !g.querySelector('video'));
     for (const g of groups) {
       if (g.querySelector(LIKE_SELECTOR)) {
         actionGroup = g;

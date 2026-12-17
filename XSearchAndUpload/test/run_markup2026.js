@@ -21,8 +21,28 @@ async function setup(page) {
       `href="/${user}/status/${id}/photo/${i + 1}" style="display:block;width:100%;height:100%">` +
       `<img alt="Image" src="https://pbs.twimg.com/media/${h}?format=jpg&name=small" ` +
       `style="width:100%;height:100%"></a></div></div>`).join('');
-    window.mkNew = ({id, hashes = [], quote = null, focal = false, timeLink = true,
-      user = 'u'}) => {
+    // A video, or with gif a GIF: no link, the <video> two levels down. A
+    // video's tile is div[role=group][aria-label=Video], a GIF's a plain div.
+    // The overlay with the play button sits above the video, inside an
+    // isolated z-0 layer.
+    const videoTile = (kind) => {
+      const thumb = kind === 'gif' ?
+        'https://pbs.twimg.com/tweet_video_thumb/GV1?format=jpg&name=small' :
+        'https://pbs.twimg.com/amplify_video_thumb/77/img/V1?format=jpg&name=small';
+      const role = kind === 'gif' ? '' : ' role="group" aria-label="Video"';
+      return `<div class="relative overflow-hidden"><div${role} class="w-full">` +
+        `<div class="relative isolate z-0 flex aspect-video" ` +
+        `style="position:relative;isolation:isolate;z-index:0;width:300px;height:170px">` +
+        `<video poster="${thumb}" muted playsinline style="width:100%;height:100%"></video>` +
+        `<div data-slot="xds-context-menu-trigger" style="position:absolute;inset:0">` +
+        `<div style="display:contents"><button tabindex="-1" aria-label="Play" aria-hidden="true" ` +
+        `class="xplay" style="position:absolute;inset:0;z-index:0"></button></div>` +
+        `<div style="pointer-events:none;position:absolute;inset:0;z-index:10">` +
+        `<img alt="Video thumbnail" src="${thumb}" style="position:absolute;inset:0;` +
+        `width:100%;height:100%"></div></div></div></div></div>`;
+    };
+    window.mkNew = ({id, hashes = [], video = null, quote = null, focal = false,
+      timeLink = true, user = 'u'}) => {
       const rid = 'r' + id;
       const time = timeLink ?
         `<a id="${rid}-time" href="/${user}/status/${id}" data-base-ui-tooltip-trigger="">6h</a>` :
@@ -30,13 +50,15 @@ async function setup(page) {
       const quoted = quote ?
         `<div data-slot="embedded-tweet-frame" role="link" tabindex="0">` +
         `<article><div><a id="q${quote.id}-time" href="/q/status/${quote.id}">1d</a>` +
-        `<div>${media('q', quote.id, quote.hashes)}</div></div></article></div>` : '';
+        `<div>${media('q', quote.id, quote.hashes || [])}` +
+        `${quote.video ? videoTile(quote.video) : ''}</div></div></article></div>` : '';
       const body =
         `<div class="flex gap-2"><div data-post-avatar="true"></div>` +
         `<div class="flex min-w-0 flex-1 flex-col gap-3">` +
         `<div><a href="/${user}"><div dir="auto">Name</div></a> ${time}</div>` +
         `<div dir="auto"><span>text</span></div>` +
-        `<div id="${rid}-attachments"><div>${media(user, id, hashes)}</div>${quoted}</div>` +
+        `<div id="${rid}-attachments"><div>${media(user, id, hashes)}</div>` +
+        `${video ? videoTile(video) : ''}${quoted}</div>` +
         `<div class="@container"><div role="group" aria-label="counts" id="${rid}-counts" ` +
         `style="display:flex;justify-content:space-between">` +
         `<div data-engagement-action="reply"><a aria-label="Reply" href="/${user}/status/${id}">r</a></div>` +
@@ -84,6 +106,9 @@ const posts = (u) => {
   }
   if (u.includes('status/2003')) {
     return {body: JSON.stringify([{id: 13, source: 'https://x.com/u/status/2003'}])};
+  }
+  if (u.includes('status/2005')) {
+    return {body: JSON.stringify([{id: 15, source: 'https://x.com/u/status/2005'}])};
   }
   if (u.includes('status/3001')) {
     return {body: JSON.stringify([{id: 31, source: 'https://x.com/u/status/3001'}])};
@@ -240,6 +265,53 @@ const S = {
     const pass = r.opened.length === 1 && url.includes('pbs.twimg.com/media/NC3?format=jpg&name=orig') &&
       url.includes('ref=https://x.com/u/status/2003') && r.media === 0;
     return finish(page, errors, pass, JSON.stringify(r));
+  },
+
+  // Videos and GIFs have no link: the tile is the element two levels above the
+  // <video>. Each gets a segment and a button, a photo and a video in one
+  // tweet get one each, and a quoted tweet's video gets none. The button sits
+  // above the video's overlay, uploads the whole tweet, and its tap does not
+  // reach the play button.
+  async n_video(browser, v) {
+    const {page, errors} = await newPage(browser);
+    await setup(page);
+    await page.evaluate((src) => {
+      window.__responder = new Function('u', `return (${src})(u);`);
+      window.mkNew({id: '2005', video: 'video'});
+      window.mkNew({id: '2006', video: 'gif'});
+      window.mkNew({id: '2007', hashes: ['NM1'], video: 'video'});
+      window.mkNew({id: '2008', hashes: ['NX1'], quote: {id: '9998', video: 'video'}});
+      window.__plays = 0;
+      document.querySelectorAll('.xplay').forEach((b) =>
+        b.addEventListener('click', () => window.__plays++));
+    }, posts.toString());
+    await inject(page, v);
+    await sleep(3000);
+    const r = await page.evaluate(() => ['2005', '2006', '2007', '2008'].map(window.view));
+    const onTop = await page.evaluate(() => {
+      const b = document.querySelector('#t2005 .xdsu-upload-btn');
+      if (!b) {
+        return false;
+      }
+      const box = b.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return !!hit && b.contains(hit);
+    });
+    if (r[0] && r[0].btns) {
+      await page.locator('#t2005 .xdsu-upload-btn').tap();
+      await sleep(400);
+    }
+    const tap = await page.evaluate(() => ({opened: window.__opened, plays: window.__plays}));
+    const url = decodeURIComponent(tap.opened[0] || '');
+    const reqs = await page.evaluate(() => window.__reqs.join(' '));
+    const pass = r.every((x) => x && x.barBeforeGroup) &&
+      r[0].states.join() === 'found' && r[0].btns === 1 &&
+      r[1].states.join() === 'missing' && r[1].btns === 1 &&
+      r[2].states.length === 2 && r[2].btns === 2 &&
+      r[3].states.length === 1 && r[3].btns === 1 && !reqs.includes('9998') &&
+      onTop && tap.opened.length === 1 && url.includes('url=https://x.com/u/status/2005') &&
+      !url.includes('pbs.twimg.com') && tap.plays === 0;
+    return finish(page, errors, pass, JSON.stringify({r, onTop, tap}));
   },
 
   // Like (a button inside div[data-engagement-action=like]) re-checks the tweet.
