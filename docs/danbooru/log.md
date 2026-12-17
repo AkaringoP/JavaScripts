@@ -39,8 +39,8 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Found | Belief | What holds | Where it was believed |
 |---|---|---|---|
-| 2026-12-17 | Reports and their dates are in UTC | The viewer's account time zone (`Report#dataframe`, `user.time_zone`) | Danbooru-Insights (monthly history, rankings), Danbooru-Personal-Favorite-Pages `config.ts` (said US Eastern) |
-| 2026-12-17 | Logged-out reports time out at 3 s | They get 403 since 2026-11-15; the 2026-11-14 checks came the day before | Danbooru-Insights (T-310, ranking message) |
+| 2026-12-17 | Reports and their dates are in UTC | The viewer's account time zone (`Report#dataframe`, `user.time_zone`) | Danbooru-Insights (monthly history, rankings; fixed 2026-12-17), Danbooru-Personal-Favorite-Pages `config.ts` (said US Eastern) |
+| 2026-12-17 | Logged-out reports time out at 3 s | They get 403 since 2026-11-15; the 2026-11-14 checks came the day before | Danbooru-Insights (T-310, ranking message; fixed 2026-12-17) |
 | 2026-12-17 | The 3 s statement timeout is the logged-out limit | It is every level below Gold, Members included; Gold and above get 9 s | Danbooru-Insights |
 | 2026-12-17 | Every rate-limited response carries `X-Rate-Limit` | Publicly cached responses (related tags, autocomplete) drop it | Danbooru-Insights (`rate-lane.ts`) |
 | 2026-12-17 | Danbooru sets no limit on reads | Counts, reports, related tags, artists, autocomplete, sources, IQDB and others are limited; `/posts.json` is not | XSearchAndUpload `README.md` |
