@@ -349,6 +349,76 @@ const S = {
     const after = await page.evaluate(() => window.__reqs.filter((q) => q.includes('2002')).length);
     return finish(page, errors, before === 1 && after === 2, `tweet lookups ${before} -> ${after}`);
   },
+
+  // L while the focus is inside a quoted tweet re-checks the tweet around it.
+  async n_like_key_quote(browser, v) {
+    const {page, errors} = await newPage(browser);
+    await setup(page);
+    await page.evaluate(() => {
+      window.__responder = () => ({body: '[]'});
+      window.mkNew({id: '2004', hashes: ['ND1'], quote: {id: '9999', hashes: ['NQ1']}});
+    });
+    await inject(page, v);
+    await sleep(2500);
+    const before = await page.evaluate(() => window.__reqs.filter((q) => q.includes('2004')).length);
+    await page.evaluate(() => document.getElementById('q9999-time').focus());
+    await page.keyboard.press('l');
+    await sleep(1500);
+    const r = await page.evaluate(() => ({
+      after: window.__reqs.filter((q) => q.includes('2004')).length,
+      quoted: window.__reqs.filter((q) => q.includes('9999')).length}));
+    return finish(page, errors, before === 1 && r.after === 2 && r.quoted === 0,
+        `tweet lookups ${before} -> ${r.after}, quoted ${r.quoted}`);
+  },
+
+  // The look of 2.3.0 under X's base styles. The tweet's bar takes X's theme
+  // colours where the page defines them; what sits on a photo (the button's
+  // ring, the grid bar) keeps its own bright colours on its own dark backing.
+  async n_design(browser, v) {
+    const {page, errors} = await newPage(browser, {urlPath: '/u/media'});
+    await setup(page);
+    await page.evaluate(({src, css}) => {
+      const st = document.createElement('style');
+      st.textContent = css + ' :root { --x-green-600: #31c88e; --x-red-500: #f4212e; }';
+      document.head.appendChild(st);
+      window.__responder = new Function('u', `return (${src})(u);`);
+      window.mkNew({id: '2001', hashes: ['NA1']});
+      window.mkNew({id: '2002', hashes: ['NB1']});
+    }, {src: posts.toString(), css: PREFLIGHT});
+    await addGrid(page, ['6000']);
+    await inject(page, v);
+    await sleep(3500);
+    const r = await page.evaluate(() => {
+      const cs = (sel) => {
+        const el = document.querySelector(sel);
+        return el ? getComputedStyle(el) : null;
+      };
+      const box = (sel) => {
+        const b = document.querySelector(sel).getBoundingClientRect();
+        return [Math.round(b.width), Math.round(b.height)];
+      };
+      const btn = cs('#t2002 .xdsu-upload-btn');
+      const foundBtn = cs('#t2001 .xdsu-upload-btn');
+      return {
+        btn: box('#t2002 .xdsu-upload-btn'), radius: parseFloat(btn.borderTopLeftRadius),
+        blur: btn.backdropFilter || btn.webkitBackdropFilter,
+        seg: box('#t2001 .xdsu-bar-seg'), segRadius: parseFloat(cs('#t2001 .xdsu-bar-seg').borderTopLeftRadius),
+        found: cs('#t2001 .xdsu-bar-seg').backgroundColor,
+        missing: cs('#t2002 .xdsu-bar-seg').boxShadow,
+        ring: foundBtn.boxShadow,
+        gridSeg: box('.xdsu-grid-bar .xdsu-bar-seg'),
+        gridBack: cs('.xdsu-grid-bar').backgroundColor,
+        gridMissing: cs('.xdsu-grid-bar .xdsu-bar-seg').boxShadow,
+      };
+    });
+    const pass = r.btn[0] === r.btn[1] && r.radius >= r.btn[0] / 2 && /blur/.test(r.blur) &&
+      r.seg[1] === 6 && r.segRadius >= 3 &&
+      r.found === 'rgb(49, 200, 142)' && r.missing.includes('rgb(244, 33, 46)') &&
+      r.ring.includes('rgb(49, 200, 142)') &&
+      r.gridSeg[1] === 6 && r.gridBack === 'rgba(0, 0, 0, 0.8)' &&
+      r.gridMissing.includes('rgb(244, 33, 46)');
+    return finish(page, errors, pass, JSON.stringify(r));
+  },
 };
 
 (async () => {

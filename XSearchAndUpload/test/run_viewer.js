@@ -135,8 +135,9 @@ const S2 = (u) => decodeURIComponent(u || '').replace('https://danbooru.donmai.u
 // Per-state label and border; look() lists what differs from them (empty when all is right).
 const LABEL = {found: 'On Danbooru', missing: 'Upload to Danbooru', searching: 'Checking',
   error: 'Lookup failed – tap to retry'};
-const BORDER = {found: '2px solid rgb(26, 140, 26)', foundWeak: '2px dashed rgb(26, 140, 26)',
-  missing: '2px solid rgb(229, 57, 53)', error: '2px dashed rgb(91, 108, 255)', searching: '2px dotted rgb(118, 118, 118)'};
+// The button sits on a photo: bright colours on its own dark disc, whatever X's theme.
+const BORDER = {found: '2px solid rgb(49, 200, 142)', foundWeak: '2px dashed rgb(49, 200, 142)',
+  missing: '2px solid rgb(244, 33, 46)', error: '2px dashed rgb(67, 179, 246)', searching: '2px dotted rgb(153, 153, 153)'};
 function look(p, state, label = LABEL[state]) {
   if (!p) {
     return ['no pill'];

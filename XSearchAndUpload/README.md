@@ -2,17 +2,17 @@
 
 A userscript for x.com that tells you, for every image in a tweet, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload of that image with one tap or click, and tells you on Danbooru's upload page when someone else posts the image first. It works on the mobile web version of X (Firefox for Android + Tampermonkey), where it is built for one-handed use, and on a desktop (Chrome or Firefox + Tampermonkey).
 
-[**Click here to install (v2.2.2)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v2.3.0)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## Quick start
 
 1. Install the script and open x.com.
 2. Log in to Danbooru in the same browser. The script works logged out, but more slowly (see [Accounts and limits](#accounts-and-limits)).
-3. Scroll. Under each tweet's images a thin bar appears, one segment per image, and each image gets a small Danbooru button in its top-left corner.
+3. Scroll. Under each tweet's images a thin bar appears, one segment per image, and each image gets a small round Danbooru button in its top-left corner.
 
 ## The status bar
 
-The bar sits between the images and the reply / repost / like row. Each state has its own shape as well as its own colour, so it reads in bright light and without colour vision.
+The bar sits between the images and the reply / repost / like row. Each state has its own shape as well as its own colour, so it reads in bright light and without colour vision. The colours are X's own for the theme you use (a brighter green on a dark theme, a deeper one on a light theme).
 
 | Segment | Meaning |
 | :--- | :--- |
@@ -40,6 +40,7 @@ Each photo in the grid gets one bar along its bottom edge. It is green as soon a
 Tapping or clicking the button on an image opens Danbooru's upload page for **that image only**, with the tweet set as its source. The whole tweet is opened instead when the image cannot be named exactly: videos and GIFs, images served as `webp`, and tweets whose author name is not in the link.
 
 - The button gets a green ring once its image is known to be on Danbooru.
+- The button darkens and shrinks while pressed. After a tap its icon stays dimmed, so you can see which images you have already opened.
 - A second tap within 1.5 seconds is ignored, so a double tap does not open two tabs.
 - On a phone, a long press offers the browser's link menu; that link always uploads the whole tweet.
 - With a mouse, `Ctrl`+click, `⌘`+click and a middle click open the upload page in a background tab. The link in the right-click menu uploads the whole tweet.
@@ -203,7 +204,7 @@ It needs Playwright with Chromium (`npm i -g playwright && npx playwright instal
 | `run_viewer.js` | The photo viewer button |
 | `run_desktop.js` | Desktop pages: mouse clicks and modifiers, hover and focus, returns by focus and mouse, hidden tabs, long sessions, the photo grid and its lookups, the `L` key, the toast's place. A grid scenario that expects an author lookup must set the page path to that author's profile |
 | `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, and what the script stays out of there |
-| `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, videos and GIFs, the upload button, the Like button and the `L` key, and the photo grid under the app's Tailwind base styles |
+| `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, videos and GIFs, the upload button, the Like button and the `L` key, the photo grid under the app's Tailwind base styles, and the look of 2.3.0 under X's theme colours |
 | `x-dom-probe.user.js` | Not a test: a userscript for the real site. Its "probe" button records the selectors and an outline of the tweets on the page, to copy or save. Use it when X changes its markup |
 | `compare.js`, `compare_dom.js` | Run two versions on the same page and diff requests and DOM; for changes that must not alter behaviour |
 | `perf.js` | Cost of one scan on a page with 25 media tweets; `--viewport` picks the page size, `--churn` adds unrelated DOM changes |
@@ -251,7 +252,9 @@ All of the above was released together as **2.0.0**.
 
 **2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
 
-**2.2.2** follows X's new web app of December 2026, which dropped every `data-testid`: without them no tweet was found on the timeline or a tweet's page, so neither bars nor upload buttons appeared there (the photo grid and the viewer button kept working). The app is also styled with Tailwind, whose base styles make every element `border-box`; that squashed the state inside a photo-grid tile's bar to 0px, so the grid's bars all looked the same. The grid bar now keeps `content-box`. Videos and GIFs have no link in the new markup, so they had lost their segment and button; their tile is now the element two levels above the `<video>`. The new markup was read from x.com's server-rendered pages (logged out, mobile); `run_markup2026.js` rebuilds it.
+**2.3.0** restyles the controls after that app. The upload button and the viewer button are round, translucent and blurred like X's own media buttons, and answer a press at once (darker and smaller, springing back with X's timing); the upload button sits 8px inside the media's round corner. A tapped button dims only its icon. The bar's segments have round ends and are 6px thick on touch screens too (8px before, in the same 24px strip); the bar takes X's theme colours (`--x-green-600`, `--x-red-500`, `--x-blue-600`, `--x-fg-secondary`), with the former palette as the fallback. What sits on a photo cannot know its background, so the button's ring, the viewer button and the photo grid's bar bring a dark backing and bright colours of their own (the grid bar's green was about 1.3:1 against its backing over a white photo, and is about 6:1 now). Toasts and the tap tooltip use the page's font. The `L` key now also re-checks a tweet when the focus is inside the tweet it quotes. The look was checked on x.com's server-rendered pages with X's stylesheet.
+
+**2.2.2** (released together with 2.3.0) follows X's new web app of December 2026, which dropped every `data-testid`: without them no tweet was found on the timeline or a tweet's page, so neither bars nor upload buttons appeared there (the photo grid and the viewer button kept working). The app is also styled with Tailwind, whose base styles make every element `border-box`; that squashed the state inside a photo-grid tile's bar to 0px, so the grid's bars all looked the same. The grid bar now keeps `content-box`. Videos and GIFs have no link in the new markup, so they had lost their segment and button; their tile is now the element two levels above the `<video>`. The new markup was read from x.com's server-rendered pages (logged out, mobile); `run_markup2026.js` rebuilds it.
 
 **2.2.1**: buttons, toasts and the notice act on the user's own tap only, and open the address the script holds. Before, a script in the page could write its own address on the viewer button or a toast and click it, and the script opened that address in a new tab. The scenarios that clicked from a page script now ask the harness for a real click (`userClick` in `test/h.js`).
 

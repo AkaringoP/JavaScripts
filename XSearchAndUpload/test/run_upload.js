@@ -490,9 +490,12 @@ const S = {
     await sleep(300);
     const after = await r.page.evaluate(() => {
       const b = document.querySelector('#t1302 .xdsu-upload-btn');
-      return {sent: b.classList.contains('xdsu-sent'), opacity: getComputedStyle(b).opacity, opened: window.__opened.length};
+      return {sent: b.classList.contains('xdsu-sent'), opacity: getComputedStyle(b).opacity,
+        icon: getComputedStyle(b.querySelector('img')).opacity, opened: window.__opened.length};
     });
-    const pass = /matrix\(0\.92/.test(down.transform) && after.sent && after.opened === 1;
+    // The press shows at once (no transition on the way down); afterwards only the icon dims.
+    const pass = /matrix\(0\.9,/.test(down.transform) && after.sent && after.opacity === '1' &&
+      after.icon === '0.45' && after.opened === 1;
     return fin(r, pass, `while down: ${JSON.stringify(down)} after: ${JSON.stringify(after)}`);
   },
   async t19_a11y(browser, v) {
@@ -517,7 +520,7 @@ const S = {
       const b = document.querySelector('#t1304 .xdsu-upload-btn').getBoundingClientRect();
       return {top: b.top - t.top, left: b.left - t.left};
     });
-    return fin(r, d.top === 6 && d.left === 6, JSON.stringify(d));
+    return fin(r, d.top === 8 && d.left === 8, JSON.stringify(d));
   },
   // Under a coarse pointer: 40 px box (52 px tap area) on a tile >= 120 px high, 32 px (40 px) on a lower one.
   async t19_size(browser, v) {
