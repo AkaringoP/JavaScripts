@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.0.6
+// @version      2.0.7
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -1354,6 +1354,7 @@
 		}
 	};
 	var GAP_PX$1 = 4;
+	var SHOW_MS = 500;
 	var LEAVE_MS = 250;
 	function linkTo(text, url) {
 		const link = document.createElement("a");
@@ -1368,10 +1369,32 @@
 		element = null;
 		at = null;
 		timer = null;
+		waiting = null;
 		constructor(prepare) {
 			this.prepare = prepare;
 		}
 		show(at, content) {
+			this.wait();
+			if (this.at === at) {
+				this.paint(at, content());
+				return;
+			}
+			this.waiting = setTimeout(() => {
+				this.waiting = null;
+				if (at.isConnected) this.paint(at, content());
+			}, SHOW_MS);
+		}
+		leave() {
+			this.wait();
+			this.stay();
+			this.timer = setTimeout(() => {
+				this.hide();
+			}, LEAVE_MS);
+		}
+		settle() {
+			if (this.at?.isConnected === false) this.hide();
+		}
+		paint(at, content) {
 			this.prepare();
 			this.stay();
 			this.at = at;
@@ -1399,15 +1422,6 @@
 			element.style.left = `${String(Math.max(GAP_PX$1, Math.min(box.left, room)))}px`;
 			element.style.top = `${String(fits ? below : Math.max(GAP_PX$1, box.top - tip.height - GAP_PX$1))}px`;
 		}
-		leave() {
-			this.stay();
-			this.timer = setTimeout(() => {
-				this.hide();
-			}, LEAVE_MS);
-		}
-		settle() {
-			if (this.at?.isConnected === false) this.hide();
-		}
 		hide() {
 			this.stay();
 			this.at = null;
@@ -1417,6 +1431,12 @@
 			if (this.timer !== null) {
 				clearTimeout(this.timer);
 				this.timer = null;
+			}
+		}
+		wait() {
+			if (this.waiting !== null) {
+				clearTimeout(this.waiting);
+				this.waiting = null;
 			}
 		}
 		create() {
@@ -2972,12 +2992,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.0.6 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.0.7 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.0.6";
-		console.info(`[PDSU] v2.0.6 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.0.7";
+		console.info(`[PDSU] v2.0.7 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -3036,10 +3056,10 @@
 				lookup?.retry(tile.artworkId);
 			},
 			hover: (tile, line) => {
-				hoverTip.show(line, {
+				hoverTip.show(line, () => ({
 					lines: tipLines(base, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
 					links: searchLinks(base, pictureOf(tile))
-				});
+				}));
 			},
 			leave: () => {
 				hoverTip.leave();

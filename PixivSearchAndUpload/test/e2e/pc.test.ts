@@ -866,7 +866,7 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
   it('shows a tip on hover: the state, the posts, and IQDB and SauceNAO for the picture', async () => {
     const {session} = await feed([0]);
     await firstLine(session).hover();
-    await session.page.waitForTimeout(200);
+    await session.page.waitForTimeout(700);
     const tip = await session.page.evaluate(() => {
       const element = document.querySelector('.pdsu-hover[data-shown]');
       return element === null
@@ -928,10 +928,33 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     await session.close();
   });
 
+  it('shows its tip only after the pointer rests on a line', async () => {
+    const {session} = await feed([0, 1]);
+    const shown = async (): Promise<number> =>
+      session.page.locator('.pdsu-hover[data-shown]').count();
+    // A pointer passing over a line shows nothing.
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(250);
+    expect(await shown()).toBe(0);
+    await session.page.mouse.move(5, 5);
+    await session.page.waitForTimeout(700);
+    expect(await shown()).toBe(0);
+    // One that rests there does.
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(700);
+    expect(await shown()).toBe(1);
+    // Coming back from the tip to its line keeps it, with no wait.
+    await session.page.locator('.pdsu-hover a').first().hover();
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(350);
+    expect(await shown()).toBe(1);
+    await session.close();
+  });
+
   it('opens a post of the tip when its "post #" is clicked', async () => {
     const {session} = await feed([0, 1]);
     await firstLine(session).hover();
-    await session.page.waitForTimeout(200);
+    await session.page.waitForTimeout(700);
     const link = session.page.locator('.pdsu-hover a', {hasText: 'post #3001'});
     const [tab] = await Promise.all([
       session.page.context().waitForEvent('page'),
@@ -944,7 +967,7 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
   it('takes its tip away when pixiv takes the thumbnail away under the pointer', async () => {
     const {session} = await feed([0]);
     await firstLine(session).hover();
-    await session.page.waitForTimeout(200);
+    await session.page.waitForTimeout(700);
     expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
       1,
     );

@@ -304,14 +304,14 @@ function main(): void {
       lookup?.retry(tile.artworkId);
     },
     hover: (tile, line) => {
-      hoverTip.show(line, {
+      hoverTip.show(line, () => ({
         lines: tipLines(
           base,
           judge(lookup?.get(tile.artworkId), subjectOf(tile)),
           postsOf(tile),
         ),
         links: searchLinks(base, pictureOf(tile)),
-      });
+      }));
     },
     leave: () => {
       hoverTip.leave();
