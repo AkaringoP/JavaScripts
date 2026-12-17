@@ -36,3 +36,4 @@ checklist.md
 XSearchAndUpload/test/out/
 XSearchAndUpload/test/*.user.js
 
+!XSearchAndUpload/test/x-dom-probe.user.js
