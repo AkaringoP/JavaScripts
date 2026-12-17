@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.2.1
+// @version      2.2.2
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.2.1';
+  const VERSION = '2.2.2';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -386,9 +386,19 @@
   // Delays before a failed network/server lookup is tried again, by number of
   // failures.
   const ERROR_BACKOFF_MS = [30000, 120000, 600000];
-  const ARTICLE_SELECTOR =
-      'article[data-testid="tweet"], article[tabindex="-1"]';
-  const LIKE_SELECTOR = '[data-testid="like"], [data-testid="unlike"]';
+  // Until December 2026 X marked tweets and their parts with data-testid; its
+  // current web app has none and marks the action row and the media links with
+  // data-engagement-action instead. Both are matched, since X rolls changes out
+  // gradually. A tweet is an <article>; one nested in another tweet or in a
+  // quote frame belongs to that tweet (see isTweetArticle).
+  const ARTICLE_SELECTOR = 'article';
+  const QUOTE_SELECTOR = 'div[role="link"]';
+  const PHOTO_SELECTOR =
+      '[data-testid="tweetPhoto"], [data-engagement-action="media"]';
+  const LIKE_SELECTOR = '[data-testid="like"], [data-testid="unlike"], ' +
+      '[data-engagement-action="like"], [data-engagement-action="unlike"]';
+  const REPLY_SELECTOR = '[data-testid="reply"], [data-testid="retweet"], ' +
+      '[data-engagement-action="reply"], [data-engagement-action="retweet"]';
   const TWEET_PATH_RE = /^\/(?:i\/web|([^/]+))\/status(?:es)?\/(\d+)/;
   // A per-image upload needs a ref that names the user; otherwise Danbooru may
   // not find the tweet.
@@ -858,22 +868,64 @@
   }
 
   /**
+   * @param {!Element} article
+   * @return {boolean} Whether the article is a tweet of its own, not the
+   *     quoted tweet inside another one.
+   */
+  function isTweetArticle(article) {
+    const outer = article.parentElement;
+    return !outer || !outer.closest(`article, ${QUOTE_SELECTOR}`);
+  }
+
+  /**
+   * @param {!Element} article
+   * @return {boolean} Whether the article is the focal tweet of a tweet's own
+   *     page: tabindex -1 on the article, or in the current markup on the
+   *     element around it.
+   */
+  function isFocalArticle(article) {
+    const outer = article.parentElement;
+    return article.matches('[tabindex="-1"]') ||
+        !!(outer && outer.matches('[tabindex="-1"]'));
+  }
+
+  /**
+   * @param {?Element} el The element that has the keyboard focus.
+   * @return {?Element} The tweet article it belongs to. In the current markup
+   *     the focus sits on the element around the article.
+   */
+  function articleOf(el) {
+    if (!el) {
+      return null;
+    }
+    const inside = el.closest('article');
+    if (inside) {
+      return inside;
+    }
+    const child = el.querySelector(':scope > article');
+    return child && isTweetArticle(child) ? child : null;
+  }
+
+  /**
    * Reads the tweet's own permalink, never the one of a quoted tweet
-   * (div[role="link"]). Only the focal tweet of a detail page
-   * (article[tabindex="-1"]) falls back to the page URL.
+   * (div[role="link"]). The permalink is the link around the time (a <time>
+   * element before December 2026, a link with an id ending in "-time" now),
+   * else the first status link. Only the focal tweet of a detail page falls
+   * back to the page URL.
    * @param {!Element} article
    * @return {?TweetInfo}
    */
   function extractTweetInfo(article) {
-    const outsideQuote = (el) => !el.closest('div[role="link"]');
-    const time = [...article.querySelectorAll('time')].find(outsideQuote);
+    const outsideQuote = (el) => !el.closest(QUOTE_SELECTOR);
+    const time = [...article.querySelectorAll('time, a[id$="-time"]')]
+        .find(outsideQuote);
     const links = [...article.querySelectorAll('a[href*="/status/"]')];
     const link = (time && time.closest('a[href*="/status/"]')) ||
         links.find(outsideQuote);
     if (link) {
       return parseStatusPath(link.pathname);
     }
-    if (article.matches('article[tabindex="-1"]')) {
+    if (isFocalArticle(article)) {
       return parseStatusPath(location.pathname);
     }
     return null;
@@ -931,10 +983,11 @@
    *     quoted tweet or behind an interstitial.
    */
   function findPhotos(article) {
-    const all = article.querySelectorAll('[data-testid="tweetPhoto"]');
+    const all = article.querySelectorAll(PHOTO_SELECTOR);
     const out = [];
     for (const el of all) {
-      if (el.closest('div[role="link"]')) {
+      if (el.closest(QUOTE_SELECTOR) ||
+          (el.parentElement && el.parentElement.closest(PHOTO_SELECTOR))) {
         continue;
       }
       if (el.closest('[data-testid="previewInterstitial"]')) {
@@ -1186,7 +1239,8 @@
    * of removed segments.
    */
   function scanTweets() {
-    const articles = document.querySelectorAll(ARTICLE_SELECTOR);
+    const articles = [...document.querySelectorAll(ARTICLE_SELECTOR)]
+        .filter(isTweetArticle);
     for (const article of articles) {
       try {
         processArticle(article);
@@ -1400,8 +1454,7 @@
       if (likeBtn) {
         let walk = likeBtn.parentElement;
         for (let i = 0; i < 6 && walk && walk !== article; i++) {
-          const others = '[data-testid="reply"], [data-testid="retweet"]';
-          if (walk.querySelector(others)) {
+          if (walk.querySelector(REPLY_SELECTOR)) {
             actionGroup = walk;
             break;
           }
@@ -3382,7 +3435,7 @@
         el.matches('input, textarea, select')) {
       return;
     }
-    recheckArticle(el.closest('article'));
+    recheckArticle(articleOf(el));
   }
 
   document.addEventListener('keydown', handleLikeKey, true);

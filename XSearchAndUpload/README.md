@@ -2,7 +2,7 @@
 
 A userscript for x.com that tells you, for every image in a tweet, whether it is already on [Danbooru](https://danbooru.donmai.us), lets you start an upload of that image with one tap or click, and tells you on Danbooru's upload page when someone else posts the image first. It works on the mobile web version of X (Firefox for Android + Tampermonkey), where it is built for one-handed use, and on a desktop (Chrome or Firefox + Tampermonkey).
 
-[**Click here to install (v2.2.1)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
+[**Click here to install (v2.2.2)**](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/XSearchAndUpload/XSearchAndUpload.user.js) — requires [Tampermonkey](https://www.tampermonkey.net/) or [Violentmonkey](https://violentmonkey.github.io/).
 
 ## Quick start
 
@@ -105,7 +105,7 @@ Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file
 
 ### How a lookup works
 
-1. A scan walks `article` elements, identifies the tweet from its own permalink, and creates one bar segment and one **ref** per media tile. A ref is `{tweetId, imageHash, photoIndex, bar, btn, …}` and lives in `imageRefs`. A scan runs when an element is added inside a tweet, or one that is or holds a tweet or a media image; on a 2 s poll, which catches every other change; and on return to the tab.
+1. A scan walks the `article` elements that are tweets of their own (not the article of a quoted tweet, which sits inside another tweet or a `div[role="link"]` quote frame), identifies the tweet from its own permalink, and creates one bar segment and one **ref** per media tile. A ref is `{tweetId, imageHash, photoIndex, bar, btn, …}` and lives in `imageRefs`. A scan runs when an element is added inside a tweet, or one that is or holds a tweet or a media image; on a 2 s poll, which catches every other change; and on return to the tab.
 2. Each tweet id is queued. A batch is `GET /posts.json?limit=100&only=id,source,is_deleted,is_banned&tags=status:any ~source:*status/<id>* …`. Results are sorted back to tweets by parsing each post's source exactly, so the wildcard cannot mis-assign a post.
 3. A tweet with no post gets a second lookup per image by media hash (`~source:*media/<hash>*`), which finds older posts whose source is the raw image URL. The segment is shown red in the meantime and turns green if this finds something.
 4. A photo-grid tile (a link to `/status/<id>/photo/<n>` outside every `article`) is a ref with `grid: true`. On that author's own profile (the first path segment of the page names them) it also carries the author's name, and the author is looked up first: `status:any source:*/<user>/status/*`, 200 posts a page, up to 5 pages, filed by tweet id in `authorCache`; no further page is read once the author's tiles have left the page. A post found there makes the tile green; a tile it leaves open waits for that lookup to end and then goes through steps 2 and 3. On any other grid (search results, where every tile may have another author) there is no author lookup and the tiles go straight to steps 2 and 3. The author lookup only ever proves "posted" (the author may have changed their name, and a post's source may be the raw image URL), and only grid tiles read it: the viewer button looks its tweet up itself.
@@ -129,6 +129,7 @@ The header also matches `*://*.donmai.us/uploads/*`. On such a page the script r
 - **Segments are `<span role="img">` elements from creation** and are never replaced; only their state, label and `data-match-url` change. Refs point at the element, so swapping it would orphan the ref. A segment swallows clicks and taps (they would otherwise land on the photo or the Like button); a tap shows its label as a tip (`showTip()`), a mouse click does nothing. A photo-grid bar takes no clicks at all: they go to the tile.
 - **Markers are not trusted blindly.** An article is skipped as done only while its bar is in place before the Like row, has one segment per tile, and every tile still has its button.
 - **A tweet is identified by its own permalink**, never a quoted tweet's (`div[role="link"]`), and the page URL is a fallback only for the focal tweet of a detail page.
+- **Both of X's markups are matched.** Until December 2026 X marked tweets and their parts with `data-testid` (`tweet`, `tweetPhoto`, `like`, …) and the time with `<time>`. Its current web app has no `data-testid` at all: a timeline tweet is `div[role="article"] > article[role="none"]`, the focal tweet of a tweet's page `div[tabindex="-1"] > article`, a photo is `a[data-engagement-action="media"]`, the action row's buttons sit in `[data-engagement-action="reply|retweet|like|…"]` inside `[role="group"]`, the time is a link whose id ends in `-time`, and a quoted tweet is an `article` inside `div[data-slot="embedded-tweet-frame"][role="link"]`. The selectors are the constants next to `ARTICLE_SELECTOR`; the keyboard focus now sits on the element around the article (`articleOf()`). X rolls such changes out gradually, so keep the old selectors until they are gone everywhere.
 - **The per-image upload URL is built only from known facts**: the media hash, a `jpg`/`png` format read from the image URL, and a tweet URL that names the user. Danbooru downloads exactly the format it is given, so guessing uploads a converted file.
 - **Response handling** (`classifyResponse()`): a tag-limit 422 splits the batch and lowers the batch size; 401/403 and 429 pause the queue for 60 s; other 4xx fail without retry; 5xx, timeouts and network errors retry once, then back off 30 s / 2 min / 10 min. A return to the tab lifts a pause and retries at once; a window focus does so at most once per `RETURN_GAP_MS`.
 - **Returns are counted against returns.** A return noticed while the tab stayed visible (focus, the mouse coming back) re-checks only if no return did so in the last `RETURN_GAP_MS`. The timed re-checks that follow a return to the tab do not count: the post may have been made since.
@@ -202,6 +203,8 @@ It needs Playwright with Chromium (`npm i -g playwright && npx playwright instal
 | `run_viewer.js` | The photo viewer button |
 | `run_desktop.js` | Desktop pages: mouse clicks and modifiers, hover and focus, returns by focus and mouse, hidden tabs, long sessions, the photo grid and its lookups, the `L` key, the toast's place. A grid scenario that expects an author lookup must set the page path to that author's profile |
 | `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, and what the script stays out of there |
+| `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, the upload button, the Like button and the `L` key |
+| `x-dom-probe.user.js` | Not a test: a userscript for the real site. Its "probe" button records the selectors and an outline of the tweets on the page, to copy or save. Use it when X changes its markup |
 | `compare.js`, `compare_dom.js` | Run two versions on the same page and diff requests and DOM; for changes that must not alter behaviour |
 | `perf.js` | Cost of one scan on a page with 25 media tweets; `--viewport` picks the page size, `--churn` adds unrelated DOM changes |
 
@@ -248,12 +251,15 @@ All of the above was released together as **2.0.0**.
 
 **2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
 
+**2.2.2** follows X's new web app of December 2026, which dropped every `data-testid`: without them no tweet was found on the timeline or a tweet's page, so neither bars nor upload buttons appeared there (the photo grid and the viewer button kept working). The new markup was read from x.com's server-rendered pages (logged out, mobile); `run_markup2026.js` rebuilds it.
+
 **2.2.1**: buttons, toasts and the notice act on the user's own tap only, and open the address the script holds. Before, a script in the page could write its own address on the viewer button or a toast and click it, and the script opened that address in a new tab. The scenarios that clicked from a page script now ask the harness for a real click (`userClick` in `test/h.js`).
 
 `@version` in the header and the `VERSION` constant must be changed together.
 
 ### Open items
 
+- The markup of December 2026 was read from pages x.com renders for a logged-out visitor. Where the logged-in app differs (links, the Like button once liked, video tiles, sensitive media), run `test/x-dom-probe.user.js` on the real site and compare.
 - In the photo viewer, *on Danbooru* and *not on Danbooru* differ only by border colour, as do *partly posted* and *lookup failed*. The bar does not have this problem.
 - When the tweet is not mounted underneath the viewer, the image for a per-image upload is taken from what is on screen, and the whole tweet is opened when that is uncertain. This was checked against the desktop viewer's markup in Chrome; the phone's was not captured.
 - On a desktop the script was tried by hand in Chrome only. The desktop scenarios also pass in Playwright's Firefox (`XDSU_BROWSER=firefox node run_desktop.js`) except `d16_hover_focus`: on the synthetic page the Tab key does not move on from the upload button there, with 2.0.0 as well. Whether that happens on the real site in Firefox was not checked.
