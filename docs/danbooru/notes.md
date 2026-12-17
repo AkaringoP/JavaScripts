@@ -1,0 +1,104 @@
+# Notes
+
+Checked against danbooru `75a7dcc` (2026-12-16).
+
+## Facts
+
+### The note
+- `x`, `y`, `width`, `height` are integers in the original image's pixels. The note must lie inside the image (`x, y ≥ 0`, `x + width ≤ image_width`, `y + height ≤ image_height`), else "Note must be inside the image".
+  Source: `db/structure.sql` (`notes`), `app/models/note.rb` (`Note#validate_note_within_image`)
+- At least 10 × 10 px (or the whole image when it is smaller), checked on create and when the size changes.
+  Source: `app/models/note.rb` (`MIN_NOTE_SIZE`, `validate_note_size`)
+- At most 1200 active notes per post. Only image posts (jpg, gif, png, webp, avif) take notes.
+  Source: `app/models/note.rb` (`MAX_NOTES_PER_POST`, `validate_notes_per_post`, `validate_post_can_have_notes`), `app/models/post.rb` (`can_have_notes?`, `is_image?`)
+- The body is normalized when assigned: NFC; U+180E, U+200B, U+200C, U+2060, U+FEFF removed (U+200D kept); every `\p{Zs}` and tab made a space; every line break (`\r\n`, `\r`, `\n`, `\v`, `\f`, U+0085, U+2028, U+2029) made CRLF; then stripped.
+  Source: `app/models/note.rb` (`normalizes :body`), `config/initializers/core_extensions.rb` (`normalize_whitespace`, `strip_zwsp`, `normalize_spaces`, `normalize_eol`)
+- The normalized body must not be blank or invisible and is at most 5000 characters (Ruby `length`: code points, so a line break counts 2), checked on create and when the body changes. A longer note is refused whole (422), never cut.
+  Source: `app/models/note.rb` (`validates :body`), `app/logical/visible_string_validator.rb`
+- Deleting is soft: `DELETE /notes/<id>.json` sets `is_active: false`; a PUT with `is_active: true` brings the note back.
+  Source: `app/controllers/notes_controller.rb` (`destroy`), `app/policies/note_policy.rb` (`permitted_attributes_for_update`)
+- Every saved change to position, size, `is_active` or body makes a note version, but a change by the user who made the note's last version within the hour rewrites that version (its `created_at` stays, `updated_at` moves).
+  Source: `app/models/note.rb` (`create_version`, `merge_version?`, `merge_version`)
+
+### Requests
+- `/notes.json` is one global list: filter by `search[post_id]`, and `search[is_active]=true` to leave out deleted notes. There is no `/posts/<id>/notes.json`.
+  Source: `app/policies/note_policy.rb` (`searchable_attributes`), `config/routes.rb` (`resources :notes`, `resources :posts`)
+- Sorted by id, newest first; at most 1000 a page in JSON (200 in HTML). A post with more than 1000 notes needs a second page, `page=b<lowest id>` (see [pagination.md](pagination.md)).
+  Source: `app/controllers/notes_controller.rb` (`index`, `max_limit`), `app/logical/concerns/searchable.rb` (`default_order`)
+- `POST /notes.json` takes `note[x, y, width, height, body, post_id]` and answers the note; `PUT /notes/<id>.json` takes `note[x, y, width, height, body, is_active]`. A refusal is 422 `{"success": false, "reasons": [...]}`.
+  Source: `app/controllers/notes_controller.rb` (`create`, `update`), `app/policies/note_policy.rb` (`permitted_attributes_for_create`, `permitted_attributes_for_update`)
+- Writing and previewing need an unbanned, unrestricted member, and a post not ban-blocked for the user.
+  Source: `app/policies/note_policy.rb` (`create?`, `preview?`), `app/policies/application_policy.rb` (`unbanned?`)
+- notes#preview (`GET` or `POST /notes/preview.json`) builds a new note from `note[x, y, width, height, body, post_id]` and validates it as a create, so a body alone is a 422 (position and size missing). Valid, it answers the note with `sanitized_body`. Danbooru's own editor sends the whole note.
+  Source: `app/controllers/notes_controller.rb` (`preview`), `app/models/note.rb` (`sanitized_body`), `app/javascript/src/javascripts/notes.js` (`Body#preview_text`)
+- Preview is limited to 2 a second (burst 60); writes have their own buckets by the user's note history (see [rate-limits.md](rate-limits.md)).
+  Source: `app/policies/note_policy.rb` (`rate_limit_for_preview`, `rate_limit_for_write`)
+- `/note_versions.json` (1000 a page, newest id first) searches `updater_id`, `post_id`, `note_id`, `created_at`, `body`, `version` and the geometry. A version holds the whole note as it was.
+  Source: `app/controllers/note_versions_controller.rb` (`index`), `app/policies/note_version_policy.rb`, `db/structure.sql` (`note_versions`)
+
+### NoteSanitizer
+- Elements: `code center tn h1–h6 a span div blockquote br p ul li ol em strong small big b i font u s pre ruby rb rt rp rtc sub sup hr wbr`. No `style`, `link`, `img` or `script`.
+  Source: `app/logical/note_sanitizer.rb` (`ALLOWED_ELEMENTS`)
+- Attributes: `style` and `title` on all; `href` on `a`; `class` on `span`, `div`, `p`; `align` on `div`, `p`; `color` and `size` on `font` (no `face`).
+  Source: `app/logical/note_sanitizer.rb` (`ALLOWED_ATTRIBUTES`)
+- Classes kept: `note-box-attributes`, `level-1`…`level-5`, `tn`, `tag-type-0/1/3/4/5`; any other class is dropped.
+  Source: `app/logical/note_sanitizer.rb` (`ALLOWED_CLASSES`, `sanitize_classes!`)
+- `href`: `http`, `https` and relative only; every `a` gets `rel="external noreferrer nofollow"`.
+  Source: `app/logical/note_sanitizer.rb` (`sanitize!`: `protocols`, `add_attributes`)
+- CSS: a declaration stays only when its property is listed and every value token has an allowed type; otherwise it is dropped whole. Listed among others: `position` (`absolute`, `relative` only), `inset`, `z-index`, `transform` (transform functions), `filter`, `text-shadow`, `-webkit-text-stroke`, `background(-color)`, `border-radius`, `justify-content`, `align-items`, `font-family`, `white-space`. No `url()`, no comments, no at-rules; `var(--x)` only in `color`, `background-color`, `font-family`.
+  Source: `app/logical/note_sanitizer.rb` (`ALLOWED_PROPERTIES`, `ALLOWED_FUNCTIONS`, `allowed_css_value?`)
+- HTML nested deeper than 40 or CSS functions deeper than 5: the whole sanitized body is empty.
+  Source: `app/logical/note_sanitizer.rb` (`sanitize`, `sanitize!`)
+- On the post page each active note is a `#notes article` (section hidden) with `data-id`, `data-x`, `data-y`, `data-width`, `data-height`, `data-body` (the raw body; an HTML parser reads its CRLF as LF) and the sanitized body as content.
+  Source: `app/views/posts/show.html.erb`
+
+### Embedded notes
+- A post's `has_embedded_notes` is bit 0 of `bit_flags`: JSON shows `bit_flags`, not the name. It is set by `PUT /posts/<id>.json` with `post[has_embedded_notes]` (the edit form's "Embed notes"), searched with `embedded:`, and makes no post version.
+  Source: `app/models/post.rb` (`has_bit_flags`, `embedded_matches`, `saved_change_to_watched_attributes?`), `app/policies/post_policy.rb` (`permitted_attributes_for_update`), `app/views/posts/partials/show/_edit.html.erb`
+- The post page has `<meta name="post-has-embedded-notes" content="true|false">`; an embedded post also has `div.embedded-notes` in `section.note-container`. notes.js reads the meta tag.
+  Source: `app/views/posts/show.html.erb`, `notes.js` (`Note` constructor)
+- Embedded boxes go into `div.embedded-notes` (absolute, `inset: 0`, `overflow: hidden`, `contain: paint`, `z-index: 100`), so they are clipped to the image. A box gets `.embedded` and a `div.note-box-inner-border` holding the sanitized body, `\n` made `<br>`.
+  Source: `app/javascript/src/styles/specific/notes.scss`, `notes.js` (`Box` constructor, `Body#set_text`)
+- Text scales with the image: `--note-font-size` on `.note-container` is its width over `data-large-width`, in %. Before reading the box settings, `normalize_sizes` rewrites every element's font size in % and its margins, paddings, `letter-spacing` and `line-height` in em through `element.style`, so the browser re-serializes each `style` attribute first.
+  Source: `notes.js` (`Box.scale_all`, `Body#display_text`, `Note#normalize_sizes`)
+- Box settings: from the first `.note-box-attributes` element, five properties are copied onto the box: `background-color`, `border-radius`, `transform`, `justify-content`, `align-items`. Each is the first `;`-separated declaration matching `(^| )<name>:` (case-sensitive; a `background` or `place-*` shorthand does not count). A background whose computed color is `rgba(…)` (translucent) is dropped; of `transform` only the first `rotate(…)` is kept. The element's first `level-1`…`level-5` class goes onto the box.
+  Source: `notes.js` (`COPY_ATTRIBUTES`, `Box#copy_style_attributes`, `Box#permitted_style_values`)
+- Stacking inside the layer: an unhovered box with `level-N` has `z-index: 100 + N`, plain ones 100, a hovered one 200. Boxes are added in the order of the `#notes` articles (`post.notes.active`, no explicit order).
+  Source: `notes.scss` (`&.embedded`), `notes.js` (`Note.load_all`), `app/views/posts/show.html.erb`
+- A box with a copied `rotate()` (0° too) is kept inside the image: its turned corners must fit, and stop 2 displayed px short of the right and bottom edges; the image size is read with `parseInt` (rounded down). A box found elsewhere is moved there and gets `out-of-bounds` (the unsaved border colour). A turned box larger than the image: "Box too large to be rotated!" and the box is shown unturned.
+  Source: `notes.js` (`Box#copy_style_attributes`, `get_min_max_position`, `get_bounding_box`)
+- On an embedded post a rotated note that is dragged or resized is saved at that clamped place; arrow-key nudges are not clamped.
+  Source: `notes.js` (`Box#place_note`, `key_nudge`)
+
+### Boxes and stacking
+- `div.note-box` is `content-box` with a 1 px border outside the note's rectangle; `left`, `top`, `width`, `height` are % of the image.
+  Source: `notes.scss` (`div.note-box`), `notes.js` (`Box#place_note`)
+- `div.note-box` z-index 100, hovered 200; `div.note-body` 150; `div#note-preview` (the box drawn while creating) 250.
+  Source: `app/javascript/src/styles/specific/notes.scss`
+- On a touch screen a box drags only in translation mode and a tap toggles its text (`.viewing`); a mouse drags at any time. A click on `#image` toggles `.hide-notes` on `.note-container`.
+  Source: `notes.js` (`Box` constructor, `Box#on_click`, `Note.initialize_all`)
+
+### Danbooru's note editor
+- Translation mode is `body.mode-translation`. The "Add note" link `#translate` (`data-shortcut="n"`, only on posts that can have notes) toggles it; shortcuts.js clicks it on a bare `n`. In it a drag on `#image` draws a new note.
+  Source: `notes.js` (`TranslationMode`, `Note.initialize_all`), `app/views/posts/show.html.erb`, `app/javascript/src/javascripts/shortcuts.js` (`initialize_data_shortcuts`)
+- The edit window is a jQuery UI dialog with `classes: {"ui-dialog": "note-edit-dialog"}`, buttons Save, Preview, Cancel, Delete, History (`/note_versions?search[note_id]=<id>`); Ctrl/Cmd+Enter saves; every `.note-box` on the page gets `.editing` while it is open. At 75a7dcc only notes.js and posts.js still use jQuery UI dialogs.
+  Source: `notes.js` (`Note.Edit`)
+- A selected box (`.movable`) moves 1 original-image px per arrow key and resizes with Shift+arrows.
+  Source: `notes.js` (`Note#select`, `key_nudge`, `key_resize`)
+
+### Fonts
+- `fonts.css`, in the site's stylesheet on every page, serves Comic, Mono, Slab Serif, Slab Sans, Narrow, Formal Serif, Print, Hand, Formal Cursive, Blackletter, Scary and Childlike, and the same faces as Comic Sans MS (Comic), Rockwell (Slab Serif), Impact (Slab Sans) and Arial Narrow (Narrow).
+  Source: `app/javascript/src/styles/common/fonts.css`, `app/javascript/packs/application.js`
+- A note cannot load any other font: no `style` or `link` element, no at-rules, no `url()`.
+  Source: `app/logical/note_sanitizer.rb`
+
+## Conflicts
+- Danbooru-Mobile-Note-Assist `CLAUDE.md` ("On-image layers stack like Danbooru's notes") gives Danbooru's notes as `div.note-box` 100, hovered 200, `#note-preview` 250. That holds for a post without embedded notes. On an embedded post the native boxes sit inside `div.embedded-notes`, its own stacking context at z-index 100, so their 101–105 and 200 order them only among themselves (`notes.scss`). The script's layers outside it compare against 100.
+
+## Superseded
+- Until 2026-12-15 Danbooru's editor read `data-body` with jQuery `.data()`, which parsed a body that looked like JSON (`{"a": 1}`, `[ ]`, `null`), so saving it overwrote the body; it now reads `attr("data-body")` (`b8ccdd722`).
+- Until 2026-12-15 a `#note-<id>` address naming a note not on the post threw in notes.js and stopped the rest of it (a click on the image no longer toggled notes) (`07e73dc6f`).
+
+## Used by
+- Danbooru-Mobile-Note-Assist: `api/notes` (`fetchServerNotes` paging, POST / PUT / DELETE), `utils/note-body.serverNoteBodyLength`, `api/notes.apiPreviewNote` and `state/sanitized-html`, `ui/link-popover.normalizeUrl`, `utils/note-box-attrs`, `utils/embed-geometry.rotatedPositionRange`, `ui/embed-layer`, `ui/embed-preview`, `ui/embed-order` (paint order), `utils/note-fonts`, `api/posts` and `state/post-embed` (`bit_flags`, `has_embedded_notes`), `state/native-conflict`, `interactions/native-block`, the z-index constants in `config.ts`, `e2e/native-notes.js`.
+- Danbooru-Insights: the Grass notes metric (`core/data-manager`, `/note_versions.json` by `updater_id`) and the activity feed's `note` type (`core/analytics-data-manager`).
