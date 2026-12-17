@@ -1,14 +1,14 @@
 # Uploads
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
 ### Starting an upload
 - `/uploads/new?url=<address>&ref=<referrer>` fills the "Paste URL" field (`upload[source]`) and the hidden `upload[referer_url]`. When the field starts with `http://` or `https://`, the page submits it at once (`POST /uploads.json`).
   Source: `app/controllers/uploads_controller.rb` (`new`), `app/components/file_upload_component/file_upload_component.html.erb`, `file_upload_component.js` (constructor)
-- After submitting, the page asks `/uploads/<id>.json` every 250 ms until the upload is done or has several files, then opens `/uploads/<id>` with the page's other query parameters (`url` and `ref` dropped), replacing the history entry when `url` was given.
-  Source: `file_upload_component.js` (`pollStatus`, `POLL_DELAY`)
+- After submitting, the page asks `/uploads/<id>.json` every 250 ms until the upload is done or has several files, then opens `/uploads/<id>` with the page's other query parameters (`url` and `ref` dropped), replacing the history entry when `url` was given. A failed request is tried again after twice the wait, five tries in all (250 ms to 4 s); then the page stops with the notice "Couldn't check if the upload finished. Go to upload #N to see it." `/uploads/<id>/assets` checks `/upload_media_assets.js` with the same retries.
+  Source: `app/javascript/src/javascripts/utility.js` (`Utility.upload_poll_delay`, `poll`, `pollUpload`), `file_upload_component.js` (`pollStatus`), `upload_media_assets.js` (`loadAssets`)
 - `/uploads/batch` redirects to `/uploads/new`; a Rails `redirect(path:)` keeps the query.
   Source: `config/routes.rb` (`resources :uploads`, `get :batch`)
 - Upload pages need an unbanned, unrestricted member; anyone else gets 403 "Access denied".
@@ -37,7 +37,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 ### Duplicates and similar images
 - "Pixel-Perfect Duplicate" is drawn with the page: posts whose file has the same `pixel_hash`.
   Source: `app/components/upload_post_component.rb` (`duplicates`)
-- After load the page asks `/iqdb_queries.js?limit=5&search[media_asset_id]=…&search[similarity]=25&search[high_similarity]=50`; the answer fills the Similar tab and un-hides `.upload-duplicate-warning` when a match scores 85 or more.
+- After load the page asks `/iqdb_queries.js?limit=5&search[media_asset_id]=…&search[similarity]=25&search[high_similarity]=50`; the answer fills the Similar tab and un-hides `.upload-duplicate-warning` when a match scores 85 or more. A failed request shows an error notice.
   Source: `upload_post_component.js` (`initializeSimilar`), `app/views/iqdb_queries/show.js.erb`, `app/components/similar_images_component.rb` (`DUPLICATE_THRESHOLD`)
 - `/iqdb_queries` (also `.json`, and `/posts/<id>/similar`) takes `url`, `image_url`, `file_url`, `post_id`, `media_asset_id`, `hash`, `limit`, `similarity`, bare or under `search[…]`. It needs an account; 1 search a second, burst 20.
   Source: `app/controllers/iqdb_queries_controller.rb` (`show`), `app/policies/iqdb_client_policy.rb`, `config/routes.rb`
@@ -68,8 +68,10 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/models/post.rb` (`validates :source`, `normalize_source`)
 - `Post#normalized_source` is the parsed source's page address. On the post page `#post-info-source` links it first (text without subdomain) and the raw source as `»`.
   Source: `app/models/post.rb` (`normalized_source`), `app/helpers/posts_helper.rb` (`post_source_tag`), `app/views/posts/show.html.erb`
-- `/source.json?url=<address>&ref=<referrer>` gives the extractor's data, `published_at` among it. It needs an account; 20 a minute, burst 50.
+- `/source.json?url=<address>&ref=<referrer>` gives the extractor's data, `published_at` among it. It needs an account (checked before the URL is read); 20 a minute, burst 50.
   Source: `app/controllers/sources_controller.rb`, `app/policies/source_policy.rb`, `app/logical/source/extractor.rb`
+- `/source.json` sends no request to a site Danbooru does not know (a page `Source::Extractor::Null` handles: a Tumblr, Misskey or Carrd on its own domain…), so such a site gives no names, tags, commentary or `published_at`. It does when `upload_media_asset_id` names an upload the user can see whose `canonical_url` is `url`, or `post_id` a visible post whose `source` is `url` letter for letter, and no `ref` is given. Redirects are followed only to the same host or to a site Danbooru has an extractor and a listed domain for.
+  Source: `app/controllers/sources_controller.rb` (`#show`, `#known_source?`), `app/logical/source/extractor.rb` (`#fetch_unknown_sites?`, `#can_fetch?`, `#http`), `app/logical/source/extractor/null.rb` (`#sub_extractor`)
 
 ### Post versions
 - `/post_versions.json?search[is_new]=true` is version 1 of each post (the upload), `false` every later one. Searchable: `updater_id`, `post_id`, `version`, `added_tags`, `removed_tags`, `rating`, `source`, `parent_id`, also `changed_tags` / `any_changed_tags` (at most 100 tags).
@@ -82,6 +84,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 ### Other forms filled from the query
 - `/dmails/new?dmail[to_name]=…&dmail[to_id]=…&dmail[title]=…&dmail[body]=…` fills the message form; `respond_to_id` (with `forward`) starts a reply instead.
   Source: `app/controllers/dmails_controller.rb` (`new`), `app/policies/dmail_policy.rb` (`permitted_attributes_for_create`)
+- `/artists/new` takes `artist[name]`, `artist[other_names_string]`, `artist[url_string]` (and `group_name`), not `artist[source]`. Given a name and no URLs, it fills the rest from the source of the newest post with that tag and an http source. The "Create new artist" link of a source's data passes the name, other names and URLs itself. The post page's warning for a missing artist tag no longer links there ("Artist tag is required. Edit the post to add one. Ask on the forum if you need naming help").
+  Source: `app/models/artist.rb` (`.new_with_defaults`), `app/policies/artist_policy.rb` (`#permitted_attributes`), `app/components/source_data_component.rb` (`#new_artist_params`), `app/models/post.rb` (artist tag warning)
 
 ## Conflicts
 - PixivSearchAndUpload `README.md` and XSearchAndUpload `README.md` ("Danbooru behaviour the script relies on") say a second post of the same file "is refused". It is not made, but when the user may edit the existing post the submitted tags are merged into it, with the rating and parent when given, and the user is sent there (`PostsController#create`). A sniped user who submits anyway edits the other post.
@@ -90,6 +94,9 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 
 ## Superseded
 - Until 2026-12-15 `/post_versions?search[post_id]=N` without `order` was sorted by id, which put some old versions out of order; now by version (`842808605`, merged in `34de3590f`).
+
+- Until 2026-12-15 the upload page asked `/uploads/<id>.json` every `FileUploadComponent.POLL_DELAY` (250 ms) with no retry: one failed request left it stuck or checking for ever (`f96ec32`, `683b689`).
+- Until 2026-12-16 `/source.json` fetched pages on any site, following any redirect (`4e69f7a`, `63dbeda`), and `/artists/new` took `artist[source]` and fetched it (`ecbd61c`).
 
 ## Used by
 - PixivSearchAndUpload: `src/upload.ts` (upload addresses), `src/pixiv-url.ts` (page and revision from a source), `src/lookup/` (`pixiv:` lookups), `src/snipe.ts` and `src/upload-page.ts` (the sniped notice: `.upload-container[data-media-asset-id]`, `#post_source`, `/media_assets/<id>.json`, `submit` on `.upload-form`), the desktop tip's IQDB link.

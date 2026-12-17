@@ -1,11 +1,11 @@
 # Session, CSRF and the Content Security Policy
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
 ### Content Security Policy
-- Every page carries a CSP. `script-src` is `'self'`, `'wasm-unsafe-eval'`, challenges.cloudflare.com and static.cloudflareinsights.com, with a per-request nonce: an inline `<script>` runs only with that nonce.
+- Every page drawn in the layout carries a CSP (the error page for a malformed request has a stricter one, below). `script-src` is `'self'`, `'wasm-unsafe-eval'`, challenges.cloudflare.com and static.cloudflareinsights.com, with a per-request nonce: an inline `<script>` runs only with that nonce.
   Source: `config/initializers/content_security_policy.rb` (`policy.script_src`, `content_security_policy_nonce_directives`)
 - So there is no `'unsafe-inline'` for scripts: inline event handlers (`on*="…"` in HTML strings, `setAttribute('onclick', …)`, d3 `.attr('onclick', …)`) and `javascript:` URLs do nothing. Attach listeners with `addEventListener` instead.
   Source: `config/initializers/content_security_policy.rb` (comment on `content_security_policy_nonce_directives`)
@@ -27,7 +27,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `package.json` (`@alpinejs/csp`), `app/javascript/packs/application.js`
 
 ### CSRF
-- Every HTML page has `<meta name="csrf-param">` and `<meta name="csrf-token">` in its head.
+- Every HTML page drawn in the layout has `<meta name="csrf-param">` and `<meta name="csrf-token">` in its head.
   Source: `app/views/layouts/default.html.erb` (`csrf_meta_tag`)
 - A write from the browser (POST, PUT, PATCH, DELETE) needs the session cookie and the token, as the `authenticity_token` parameter or an `X-CSRF-Token` header. Danbooru's own scripts read the token from `meta[name='csrf-token']` and send the header.
   Source: Rails `protect_from_forgery`; `app/javascript/src/javascripts/utility.js`, `file_upload_component.js` (`X-CSRF-Token`)
@@ -67,6 +67,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/controllers/static_controller.rb` (`page_not_found_pool_id`)
 - `/.well-known/change-password` redirects (302) to `/password/edit`; `/maintenance/user/deletion` redirects (301) to `/users/deactivate`.
   Source: `config/routes.rb`
+- A request rejected outside a controller (malformed parameters, a cut-off multipart form, an unsupported HTTP method, Client-IP / Forwarded / X-Forwarded-For headers that disagree…) gets its own status, mostly 400, no longer 500. The format comes from the path's extension, not the Accept header: `.json` gives `{"success": false, "error", "message", "backtrace"}`, `.xml` the same, anything else a bare HTML page with no layout (no `<body>` data attributes, no CSRF meta tags, no `#a-not-found`). It is sent with `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+  Source: `app/logical/exceptions_app.rb` (`ExceptionsApp.call`), `config/initializers/exceptions.rb`, `config/initializers/multipart_errors.rb`, `config/puma.rb` (`lowlevel_error_handler`)
 
 ### DMail to yourself
 - Sending a DMail creates the recipient's copy and the sender's copy; when sender and recipient are the same user only the sender's copy is saved, already marked read. It is still emailed when the user has DMail emails turned on.
@@ -82,6 +84,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 - **"Danbooru's CSP allows only same-origin requests".** Danbooru-Personal-Favorite-Pages (`CLAUDE.md`, `src/features/sync/github.ts`) says so. `connect-src` also allows the image server, reportbooru and cloudflareinsights.com; for GitHub the conclusion (use `GM_xmlhttpRequest`) holds.
 
 ## Superseded
+- Until 2026-12-16 a malformed request rejected outside a controller answered 500 (`00d461a`, `f9f9870`, `3af45f2`, `57f1ce0`).
 - `script-src` included `'unsafe-eval'` at `bbd9f40` (2026-11-11); it was gone by `317f586` (2026-12-02). The fork's history in between is not available, so the exact commit is unknown.
 
 ## Used by

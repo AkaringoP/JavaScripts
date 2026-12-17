@@ -1,6 +1,6 @@
 # Tags, aliases, wiki pages and artists
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
@@ -42,7 +42,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 
 ### Aliases and implications
 - `/tag_aliases.json` and `/tag_implications.json` statuses: `active`, `deleted`, `retired`. `search[status]` takes one or a list.
-  Source: `app/models/tag_relationship.rb` (`STATUSES`, `status_matches`)
+  Source: `app/models/tag_relationship.rb` (`enum :status`, `status_matches`), `app/logical/concerns/searchable.rb` (a string enum is searched as a string column)
 - Search params: `search[antecedent_name]`, `search[consequent_name]` with `_comma`, `_space`, `_array[]` (exact, ≤ 500 items); `search[antecedent_name_matches]` / `search[consequent_name_matches]` (normalized LIKE, `*` wildcard); `search[name_matches]` (either side); `search[category]` (the consequent tag's category).
   Source: `app/models/tag_relationship.rb` (`SearchMethods`), `app/logical/concerns/searchable.rb`
 - Includes for `only=`: `antecedent_tag`, `consequent_tag`, `antecedent_wiki`, `consequent_wiki`, `forum_post`, `forum_topic`, `creator`, `approver` (e.g. `only=consequent_tag[category]`).
@@ -79,6 +79,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/controllers/artists_controller.rb` (`show_or_new`)
 - `/artists.json` takes `search[id]` (numeric, `1,2` lists), `search[name]` with `_comma`/`_space`, `search[is_deleted]`, `search[is_banned]`, `search[any_name_matches]`, `search[url_matches]` (≤ 10 URLs); includes `tag_alias`, `wiki_page`, `tag`, `urls`, `members`.
   Source: `app/models/artist.rb` (`search`, `available_includes`)
+- `search[url_matches]` with an http(s) address finds the artists through the site's extractor, which sends no request to a site Danbooru does not know: an address on a custom domain matches only an artist that lists that domain among its URLs.
+  Source: `app/models/artist.rb` (`.url_matches`), `app/logical/source/extractor.rb` (`#fetch_unknown_sites?`); `4e69f7a`
 - A banned artist's HTML page, and its wiki page, answer 451 to anonymous viewers.
   Source: `app/policies/artist_policy.rb` (`can_view_banned?`), `app/controllers/artists_controller.rb` and `wiki_pages_controller.rb` (`show`, `PageRemovedError`)
 
@@ -93,7 +95,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/logical/post_edit.rb` (`tag_names`), `app/models/tag_implication.rb` (`tags_implied_by`)
 - Removed = tags written `-tag` plus tags in `post[old_tag_string]` missing from the new string. `old_tag_string` defaults to the current tags; sending it empty makes `post[tag_string]` a pure delta (`-typo correct`).
   Source: `app/logical/post_edit.rb` (`explicit_removed_tag_names`, `implicit_removed_tag_names`), `app/models/post.rb` (`PostEdit.new(…, old_tag_string || tag_string_was, …)`)
-- `char:foo` (any category prefix, any case) adds `foo`; `-char:foo` is `-foo`. An invalid metatag is read as a plain tag; it never stops the rest from being parsed.
+- `char:foo` (any category prefix, any case) adds `foo`; `-char:foo` is `-foo`. An invalid metatag is read as a plain tag; it never stops the rest from being parsed. A `parent:` value that is not a post id is the exception on save: the edit fails (see [posts-api.md](posts-api.md), Updating).
   Source: `app/logical/post_edit.rb` (`tag_categorization_terms`, `tag`, `CATEGORIZATION_METATAGS`)
 - Added tags with invalid names and deprecated tags are left out.
   Source: `app/logical/post_edit.rb` (`effective_added_tag_names`)
@@ -103,7 +105,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 ## Conflicts
 - MistypedTagFixer `CLAUDE.md`: `search[name_or_alias_matches]` "took 1.5–2 s on the site against 0.2 s each" (live 2026-12-07, site at `61ca1b8`). At `75a7dcc` the method looks up the alias first, with a comment that the old `OR` form scanned the whole tags table. The measurement may no longer hold; not re-measured, and the fork's history does not show when it changed.
 - UploadBountyHelper `scripts/build-bounty.mjs` comment: Danbooru "caps names well below" 170. The cap is exactly 170 (`TagNameValidator::MAX_TAG_LENGTH`); the script's limit is equal, which is harmless.
-- Danbooru-Insights `src/core/top-level-tags.ts` comment names "deleted / declined / retired" implications. `TagRelationship::STATUSES` has no `declined`.
+- Danbooru-Insights `src/core/top-level-tags.ts` comment names "deleted / declined / retired" implications. The status enum (`TagRelationship`, `enum :status`) has no `declined`.
 - Danbooru-Insights `src/core/related-tag-rerank.ts`: frequency from "at most 5,000" posts. 5,000 is only the default sample; `search[search_sample_size]` raises it to 10,000.
 
 ## Superseded
@@ -111,6 +113,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 - Until `6b167f9` (2026-11-15) `-<category>:x`, `-rating:`, `-source:`, `-newpool:`, `-newfavgroup:`, `-disapproved:` and an unclosed quote stopped the parser, so every tag after them counted as removed.
 - Until `8f97937` (2026-11-25) list search params had no 500-item cap.
 - Until `284d9c68b` (2026-12-13) `/tags/<x>` took an id only.
+- Until `dc8a74e` (2026-12-14) the statuses were the constant `TagRelationship::STATUSES` (same values).
+- Until `4e69f7a` (2026-12-16) `search[url_matches]` fetched pages on any site to find a blog on a custom domain.
 
 ## Used by
 - BottomUpTagRemoval: implication queries (`search[antecedent_name_array][]`, `search[consequent_name_array][]`, `status=active`, `upwardClosure`), Policy B+ (server re-adds implied tags), `tagNameOfToken` / `canonicalToken` (category prefixes, `-gen:`).

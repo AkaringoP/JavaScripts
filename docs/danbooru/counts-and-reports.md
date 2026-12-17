@@ -1,6 +1,6 @@
 # Counts, reports and related tags
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 

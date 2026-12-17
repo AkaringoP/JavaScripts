@@ -1,6 +1,6 @@
 # Forum topics, forum posts and bulk update requests
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
@@ -41,6 +41,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/models/forum_topic_visit.rb`, `app/controllers/forum_topic_visits_controller.rb` (`update`), `app/policies/forum_topic_visit_policy.rb`
 - `POST /forum_topics/mark_all_as_read` sets `last_forum_read_at` to now and drops visits that are not ignored.
   Source: `app/controllers/forum_topics_controller.rb` (`mark_all_as_read`), `app/models/forum_topic_visit.rb` (`prune!`)
+- The "Mark all as read" link (`data-shortcut="shift+r"`) is offered on the forum's lists only, not inside a topic; the action itself is unchanged.
+  Source: `app/views/forum_topics/_secondary_links.html.erb` (`@forum_topic.nil?`)
 - An anonymous viewer has no visits and no `last_forum_read_at`, so `search[is_read]=false` gives every visible topic; a request sent without the session cookie is anonymous.
   Source: `app/models/forum_topic.rb` (`read_by_user`, default `2000-01-01`)
   Live: 2026-12-07 (MistypedTagFixer, Tampermonkey for Firefox for Android), logged in, the userscript's own fetch went without the cookie; see [session-and-csp.md](session-and-csp.md)
@@ -49,7 +51,7 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 
 ### Bulk update requests
 - Statuses: `pending`, `approved`, `rejected`, `processing`, `failed`. `search[status]` takes a comma list.
-  Source: `app/models/bulk_update_request.rb` (`STATUSES`, `search`)
+  Source: `app/models/bulk_update_request.rb` (`enum :status`, `search`)
 - Search by `search[forum_topic_id]` and `search[forum_post_id]` (numeric, lists like `1,2`), `search[user_id]` / `search[user_name]`, `search[approver_id]` / `search[approver_name]`, `search[tags_include_any]` / `_include_all` (`tags` is an array column), `search[script_like]` / `_matches`; `search[can_approve]`; `search[order]` defaults to `status_desc`.
   Source: `app/policies/bulk_update_request_policy.rb` (`searchable_attributes`), `app/models/bulk_update_request.rb` (`search`)
 - A forum post has at most one BUR (`has_one :bulk_update_request`); a BUR may also have only a topic, or neither.
@@ -63,6 +65,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 ## Superseded
 - Until `24ea092` (2026-11-23) a topic page took up to 1,000 posts (`?limit=1000`).
 - Until `2734d2c` (2026-12-09) there was no ignore or mark-unread; a visit had no status, and `search[is_ignored]` did not exist.
+- Until `3358034` (2026-12-16) "Mark all as read" (shift+r) was offered inside a topic too.
+- Until `dc8a74e` (2026-12-14) the BUR statuses were the constant `BulkUpdateRequest::STATUSES` (same values).
 
 ## Used by
 - Danbooru-Personal-Favorite-Pages: `boot/document-start.ts` (latest forum page from `only=response_count`, `FORUM_LIMIT_MAX`), `features/page-status.ts` (topics `is_deleted`, `is_locked`; pending BURs by `forum_topic_id`; forum posts and their BUR by `forum_post_id`; `BUR_STATUSES`; `missing`), `features/watch-check.ts` (unread topics, `search[is_read]=false`, `claimTopicCheck`), reading a topic on a visit (`mark_as_read!`), `features/danbooru-api.ts` (`pageFetch`).

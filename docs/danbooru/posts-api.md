@@ -1,6 +1,6 @@
 # Posts API
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
@@ -31,6 +31,9 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/models/media_asset.rb` (`MediaAsset#variant_types`, `Variant#serializable_hash`, `Variant#file_ext`), `app/models/post.rb` (`#preview_file_url`)
 - `only=…,media_asset[variants]` returned those five sizes for a post.
   Live: 2026-11-16 (Danbooru-Insights), login state not recorded
+- `media_asset.file_key` is 12 random letters and digits (9 until 2026-12-16; every asset's key was made again then). Image addresses are still built from the MD5 (`/original/<md5[0..1]>/<md5[2..3]>/<md5>.<ext>`). The default config also offers names by file key (`/original/<file_key>.<ext>`) or by id, with scripts to rename the stored files and keep symlinks at the MD5 names, so an MD5 address keeps working after a switch. A script should take image addresses from `file_url` or `variants[].url`, not build them.
+  Source: `app/models/media_asset.rb` (`FILE_KEY_LENGTH`, `.generate_file_key`), `config/danbooru_default_config.rb` (`#media_asset_file_path`), `script/fixes/149_list_media_asset_files_to_rename.rb`, `script/fixes/150_rename_media_asset_files.rb`
+  Live: 2026-12-17 (docs/danbooru check), anonymous: `file_key` 12 characters, `file_url` still MD5-based
 - `created_at`, `updated_at` and the other times are written in the request's time zone: the viewer's account zone, which the page shows as `<body data-current-user-time-zone>` (a Rails zone name such as `Seoul`). A logged-out viewer gets `Eastern Time (US & Canada)`.
   Source: `app/logical/session_loader.rb` (`#set_time_zone`), `app/models/user.rb` (`attribute :time_zone, default:`), `config/application.rb` (`config.time_zone`), `app/helpers/application_helper.rb` (`USER_DATA_ATTRIBUTES`)
 - A vote changes `score` without touching `updated_at`, so `order:change` does not see it.
@@ -67,6 +70,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/logical/range_parser.rb` (`#parse`, `#whole_day?`, `#end_value`, `#parse_value`), `app/logical/post_query.rb` (`#is_user_dependent_search?`)
 - `age:<1d` means newer than one day (the comparison is reversed); a month is 365.25/12 days, a year 365.25 days. It does not depend on the zone.
   Source: `app/logical/range_parser.rb` (`#reverse_range`), `app/logical/duration_parser.rb` (`.parse_duration`)
+- `ratio:` takes `16:9`, `16/9` or a decimal (`1.78`, `.5`, `178e-2`), rounded to two places. Any other value, numbers of more than 20 digits included, matches nothing, with no error.
+  Source: `app/logical/range_parser.rb` (`#parse_value`, `:ratio`)
 - `user:X order:id id:>0` for an account whose posts start millions of ids in took 3.4 s and answered 500 (`QueryCanceled`) logged out, 7–8 s logged in; `date:` from the join day took 0.35 s and `id:>` the first post 0.66 s.
   Live: 2026-11-16 (Danbooru-Insights), anonymous and logged in
 
@@ -79,6 +84,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 ### Updating
 - `PUT /posts/{id}.json` takes `post[tag_string]`, `old_tag_string`, `rating`, `old_rating`, `source`, `old_source`, `parent_id`, `old_parent_id`, `has_embedded_notes`.
   Source: `app/policies/post_policy.rb` (`#permitted_attributes_for_update`)
+- `post[parent_id]` must be digits (or empty): `123abc` fails with "Parent is not a valid post ID". A `parent:` or `-parent:` term whose value is neither digits nor `parent:none` fails the whole edit with "Could not update parent (parent:… is not a valid post ID)"; an empty value is ignored. Setting a child of the post as its parent swaps the two, so it also needs the right to edit that child.
+  Source: `app/models/post.rb` (`#validate_parent_id`, `#validate_parent_metatags`, `#validate_parent_swap_permission`), `app/logical/post_edit.rb` (`#invalid_parent_metatags`)
 - With `post[old_tag_string]`, the edit is a change against what the user saw: the post's current tags, plus the tags new to the edit, minus `-tag` terms and the tags dropped from the old string. Tags another editor added meanwhile stay. Without it the old string is the current one, so the edit replaces the tags. `old_tag_string=''` with `-typo correct` adds and removes only those.
   Source: `app/models/post.rb` (`#merge_old_changes`), `app/logical/post_edit.rb` (`PostEdit#tag_names`, `#user_added_tag_names`, `#implicit_removed_tag_names`)
 - Added tags that are invalid or deprecated are dropped without an error, and added tags go through aliases. A failed update answers 422 `{errors}`; otherwise 200 with the post's JSON.
@@ -93,6 +100,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 
 ## Superseded
 - `date:>D` with a bare date was `created_at > D 00:00` (D's posts included), and `date:A..B` ended at `B 00:00`. Since a change between danbooru `87898439a` (2026-11-06) and `cf5a8dbdb` (2026-12-12; the commit is not in the fork's history) a bare date means the whole day. Danbooru-Insights' T-304 note described the old behaviour; its milestone search is `date:>=<month start>` since 2026-12-17.
+- Until 2026-12-16 `post[parent_id]` and a `parent:` value were read as their leading digits (`123abc` set post #123 as the parent), and an empty `parent:` removed the parent (`e89107b`, `f7002aa`).
+- Until 2026-12-16 `media_asset.file_key` was 9 characters (`babc2ef`, `69211f5`).
 
 ## Used by
 - Danbooru-Insights: `core/post-record.ts` (`SYNC_POST_FIELDS`, `toPostRecord`), the syncs (`quickSyncAllPosts`, `syncAllPosts`, `findFirstPostAnchor`), the fields backfill (`id:a..b order:id`), the change catch-up (`order:change`), Grass days and hours (`created_at`'s zone, `timestampHour`), `getBestThumbnailUrl` and the milestone lookup (`media_asset[variants]`, hidden posts), the suspicious-upload lookup (`id:<csv> status:any`, `tag_string_meta`), mintag and abandoned detection (`/post_versions.json`, `is_new`, `added_tags`, `version`), tag page `milestoneLookup`, `firstPostsDateTerm`, `monthPostsQuery` (bare `date:` in the account zone), Tag Analytics' active count (`Post.active`).

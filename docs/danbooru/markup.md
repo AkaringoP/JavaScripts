@@ -2,7 +2,7 @@
 
 Selectors, `data-*` attributes, CSS variables and page scripts the userscripts depend on.
 
-Checked against danbooru `75a7dcc` (2026-12-16).
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Facts
 
@@ -89,6 +89,10 @@ Checked against danbooru `75a7dcc` (2026-12-16).
   Source: `app/components/popup_menu_component/popup_menu_component.html.erb`, `app/javascript/src/javascripts/popup_menu_component.js` (`content`, `appendTo: "parent"`)
 - A forum post's `…` menu has `a.forum-post-copy-link`, a comment's `a.comment-copy-link` ("Copy Link"). The DText editor, the blacklist, the video player and other components have popup menus of their own.
   Source: `app/components/forum_post_component/forum_post_component.html.erb`, `app/components/comment_component/comment_component.html.erb`, `app/components/dtext_editor_component/dtext_editor_component.html.erb`
+- Those Copy Link items, and a DMail's `#dmail-share`, carry the message's own address in `href` and copy it with `x-on:click="$copyLink($event)"` (`Utility.copyLink`).
+  Source: the two components above, `app/views/dmails/show.html.erb`, `app/javascript/src/javascripts/utility.js` (`copyLink`)
+- Danbooru's page scripts leave a click with Ctrl, ⌘, Shift or Alt held to the browser (`isModifiedClick`): Copy Link, popup menu items (the menu stays open), comment and forum reply and edit links, `data-dialog` links, the blacklist's rules, view original or large, Show / Hide scores.
+  Source: `app/javascript/src/javascripts/utility.js` (`isModifiedClick`), `popup_menu_component.js` (`onMenuItemClicked`), `posts.js`, `dialog.js`, `forum_post_component.js`
 
 ### Dialogs
 - Danbooru's dialogs (the `?` keyboard shortcuts, the flag dialog, saved searches, …) are non-modal `<dialog class="dialog-component">` elements opened with `show()`, moved to `<body>`, z-index from 999 up. Esc closes the front one.
@@ -137,6 +141,8 @@ Checked against danbooru `75a7dcc` (2026-12-16).
 - **Tap highlight.** Danbooru-Personal-Favorite-Pages cites `020_base.scss` for the browser's tap flash; there is no `-webkit-tap-highlight-color` rule in Danbooru's styles at `75a7dcc` or `bbd9f40`. The flash is the browser's default.
 
 ## Superseded
+- Copy Link items had `href="#"` and copied with `$copyToClipboard('…')`, so a Ctrl+click opened nothing, until `cb3f566` (2026-12-16); some other links' modified clicks were taken by page scripts until `663b1a9` and `57e5575` (2026-12-16).
+- `<body>` had `data-current-user-ip-addr` until `bbd2965` (2026-12-16). The page scripts' `Post.LOW_TAG_COUNT` and `Post.HIGH_TAG_COUNT` were removed in `5265c3a` (2026-12-16).
 - The tag counter was `span[data-tag-counter][data-for="#post_tag_string"]` (`tag_counter.js`) until `5ae5759` (2026-12-11), which made the tag box `TagEditorComponent` with `.tag-editor .tag-count`.
 - Closing the tag edit dialog ran `$("div.input").has("#post_tag_string").prevAll().show()`, writing `display: block` on hidden elements before the tag box, until `5ae5759` (2026-12-11).
 - jQuery UI modal dialogs (`modal: true`, with `.ui-widget-overlay`): the `?` keyboard shortcuts dialog, `Utility.dialog`, the saved-search dialog. Replaced by the non-modal `Dialog` (`dialog.js`) in commits authored 2026-12-05 and committed 2026-12-15 (`5ea9b78`, `3e36f46`, `17d830f`).

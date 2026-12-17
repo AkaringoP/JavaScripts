@@ -6,7 +6,18 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
-| 2026-12-17 | Live site runs `dcf6114`, which the fork does not hold yet | live, `status.json` | [README](README.md) |
+| 2026-12-17 | Every page rechecked against `dcf6114`, the live site's commit (fetched through the fork by id) | live, `status.json` | [README](README.md) |
+| 2026-12-16 | `/source` no longer sends requests to sites Danbooru does not know (custom-domain Tumblr, Misskey, Carrd…) unless `upload_media_asset_id` or `post_id` names a visible upload or post whose source is that URL; redirects are followed only to the same host or a known site; artist URL searches match a custom domain only when an artist lists it | `4e69f7a`, `63dbeda` | [uploads](uploads.md), [tags-and-wiki](tags-and-wiki.md) |
+| 2026-12-16 | `/artists/new` no longer takes `artist[source]`; the "Create new artist" link passes the name, other names and URLs itself; the missing-artist-tag warning lost its link | `ecbd61c` | [uploads](uploads.md) |
+| 2026-12-16 | A `parent:` metatag or `post[parent_id]` that is not a post id fails the edit (it was read as its leading digits; an empty `parent:` is ignored, it removed the parent); swapping with a child needs the right to edit the child | `e89107b`, `f7002aa`, `641bc07` | [posts-api](posts-api.md), [tags-and-wiki](tags-and-wiki.md) |
+| 2026-12-16 | `media_asset.file_key` is 12 characters (9 before) and every key was made again; scripts to rename image files from MD5 to file key exist; image URLs still use the MD5 on 2026-12-17 | `babc2ef`, `69211f5`, `dcf6114`; live | [posts-api](posts-api.md) |
+| 2026-12-16 | `ratio:` takes only `16:9`, `16/9` or a decimal; other values, oversized numbers included, match nothing | `c2f112f` | [posts-api](posts-api.md) |
+| 2026-12-16 | Copy Link items carry the real URL in `href` and copy through `$copyLink($event)`; page scripts leave Ctrl / ⌘ / Shift / Alt clicks to the browser | `cb3f566`, `663b1a9`, `57e5575` | [markup](markup.md) |
+| 2026-12-16 | `<body>` lost `data-current-user-ip-addr`; `Post.LOW_TAG_COUNT` / `HIGH_TAG_COUNT` removed | `bbd2965`, `5265c3a` | [markup](markup.md) |
+| 2026-12-16 | "Mark all as read" (shift+r) is no longer offered inside a forum topic | `3358034` | [forum-and-burs](forum-and-burs.md) |
+| 2026-12-16 | Malformed requests rejected outside a controller get their own status (mostly 400) and a bare error page or JSON chosen by the path's extension, no longer a 500 | `00d461a`, `3af45f2`, `f9f9870`, `57f1ce0` | [session-and-csp](session-and-csp.md) |
+| 2026-12-15 | The upload page's status checks try a failed request again with a doubling wait, five tries in all, then stop with an error notice (they stuck or looped for ever before); `FileUploadComponent.POLL_DELAY` became `Utility.upload_poll_delay` | `f96ec32`, `683b689` | [uploads](uploads.md) |
+| 2026-12-14 | Alias, implication, BUR and upload statuses became string enums (the `STATUSES` constants are gone); values and searches unchanged | `dc8a74e` | [tags-and-wiki](tags-and-wiki.md), [forum-and-burs](forum-and-burs.md) |
 | 2026-12-15 | The `?` keyboard shortcuts, flag, pool and favorite group dialogs moved from jQuery UI modals (`.ui-widget-overlay`) to the non-modal `<dialog class="dialog-component">`; page shortcuts ignore keys inside any `dialog` / `.ui-dialog`. jQuery UI dialogs are left only in `notes.js` and `posts.js` | `5ea9b78`, `17d830f`, `3e36f46`, `f56266f52` (written 2026-12-05) | [markup](markup.md) |
 | 2026-12-15 | The note editor reads `data-body` with `attr` (a body that looks like JSON is kept as text); a `#note-<id>` link to a missing note no longer breaks `notes.js` | `b8ccdd722`, `07e73dc6f` | [notes](notes.md) |
 | 2026-12-14 | Seasonal promotion clause (`is_promotion?`: unlimited tags for Member and up) removed | `cd9b4a9` | [search-tag-limit](search-tag-limit.md) |
