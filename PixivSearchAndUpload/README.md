@@ -464,18 +464,20 @@ What is left over the Mod's is that pass, 8 times: the script's own work while s
 
 **On a desktop** (with `PC pages` on; P9, 2026-12-11): the same run on the desktop following feed and tag search, built from the desktop excerpts, on the captured desktop (1920x911), CPU slowed four times, ms:
 
-| Following feed | Page alone | Mod | 1.7.0 |
-| :--- | ---: | ---: | ---: |
-| 60 thumbnails (one page of the feed): start | 4 | 102 | 53 |
-| 60: scrolling, main thread busy per second | 63 | 62 | 63 |
-| 60: requests, bytes | | 13, 121 KB | 9, 49 KB |
-| 600: start | 10 | 1,021 | 126 |
-| 600: one pass (the poll) | | 15 | 3.7 |
-| 600: scrolling, script, layout and style per second | 16 | 36 | 51 |
-| 600: scrolling, main thread busy per second | 442 | 520 | 664 |
-| 600: the list growing, per second | 66 | 179 | 90 |
-| 1,500: start | 0 | 2,015 | 391 |
-| 1,500: scrolling, main thread busy per second | 710 | 733 | 896 |
+| Following feed | Page alone | Mod | 1.7.0 | Page alone, 12-18 | `f2b366a`, 12-18 |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| 60 thumbnails (one page of the feed): start | 4 | 102 | 53 | 3 | 65 |
+| 60: scrolling, main thread busy per second | 63 | 62 | 63 | 55 | 79 |
+| 60: requests, bytes | | 13, 121 KB | 9, 49 KB | | 9, 49 KB |
+| 600: start | 10 | 1,021 | 126 | 13 | 123 |
+| 600: one pass (the poll) | | 15 | 3.7 | | 8.0 |
+| 600: scrolling, script, layout and style per second | 16 | 36 | 51 | 16 | 59 |
+| 600: scrolling, main thread busy per second | 442 | 520 | 664 | 562 | 726 |
+| 600: the list growing, per second | 66 | 179 | 90 | 95 | 129 |
+| 1,500: start | 0 | 2,015 | 391 | 0 | 243 |
+| 1,500: scrolling, main thread busy per second | 710 | 733 | 896 | 699 | 859 |
+
+The last two columns are a run of 2026-12-18 on the build after 2.0.7 with the changes of that day (`f2b366a`; the measuring build's timings included, which cost nothing on a list). Runs here differ by up to a fifth from one to the next, the page alone too (562 against 442), so compare within a run. Two pairs run back to back that day: against 2.0.7 the build was even at 1,500 (start 206 against 211, busy 803 against 760) and read slower at 600 (busy 816 against 657, a pass 5.5 against 3.6 ms); against the build before that day's changes (`c629088`) even at both (a pass 4.4 against 4.0 and 12.5 against 12.4 ms, busy 631 against 660 and 904 against 924). The start on 1,500 fell from 391 to about 240 since 1.7.0 (2.0.0 measured 394, 2.0.7 237 in one run).
 
 The tag search reads the same. The following feed, tag search, bookmarks and an artist's works are pages of 48 to 60 thumbnails: there the script costs what the Mod does, or less, and asks for less (49 against 121 KB). Long lists come from the home page and the ranking, which go on as they scroll. On them the start, the poll and a growing list cost a fifth to an eighth of the Mod's, and scrolling costs more, for the reason given above for the phone: the script draws on the thumbnails as they come near, in bursts five screens deep, and each burst costs the browser a pass over the whole page; the Mod drew on everything at the start. About 150 ms a second more with the CPU slowed four times, some 40 ms on the desktop itself. Left as it is, with the trials above. On 1,500 the Mod sends fewer requests (15 against 28) because its first asks for all 1,500 at once, over Danbooru's limit of 1,000, and finds nothing.
 
