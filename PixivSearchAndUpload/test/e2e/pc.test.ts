@@ -714,6 +714,62 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it("lays each page's line under its picture, as wide as it, and keeps it so", async () => {
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1003);
+    const session = await run(
+      browser,
+      `<style>main figure a { justify-content: center; }</style>${body}`,
+      {
+        path,
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+        posts: postsShown(
+          '1003',
+          [0, 2],
+          10030,
+          dateOf(PC_VIEWS.expanded) ?? SHOWN_DATE,
+        ),
+      },
+    );
+    /** Each line's left edge and width against its picture's, in pixels. */
+    const spans = async (): Promise<number[][]> =>
+      session.page.$$eval('main figure a[href*="/img-original/"]', links =>
+        links.map(link => {
+          const picture = link.querySelector('img')?.getBoundingClientRect();
+          const line =
+            link.nextElementSibling?.matches('.pdsu-line') === true
+              ? link.nextElementSibling.getBoundingClientRect()
+              : undefined;
+          return [
+            Math.round((line?.left ?? -1) - (picture?.left ?? 0)) + 0,
+            Math.round((line?.width ?? -1) - (picture?.width ?? 0)) + 0,
+          ];
+        }),
+      );
+    await session.page.waitForTimeout(200);
+    expect(await spans()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // pixiv sizes its pictures to the window: one drawn narrower.
+    await session.page.evaluate(() => {
+      const img = document.querySelectorAll<HTMLElement>(
+        'main figure a[href*="/img-original/"] img',
+      )[1];
+      if (img !== undefined) {
+        img.style.width = '400px';
+      }
+    });
+    await session.page.waitForTimeout(200);
+    expect(await spans()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    await session.close();
+  });
+
   it("shows a page's tip under the middle of its line, where the words are", async () => {
     const session = await artwork('expanded', 1003, [0, 2]);
     const line = session.page.locator('main .pdsu-line').nth(1);

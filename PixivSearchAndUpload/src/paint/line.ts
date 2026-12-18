@@ -3,6 +3,7 @@ import type {PostSummary} from '../lookup/response';
 import {parsePixivImage} from '../pixiv-url';
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
+import {PictureWatch} from './picture';
 import {LINE_CLASS} from './style';
 
 /**
@@ -309,6 +310,25 @@ export interface LineHost {
   readonly leave: () => void;
 }
 
+/**
+ * Lays a line under its picture, as wide as it: the picture of an artwork
+ * page can be narrower than the box the line follows, in its middle. A
+ * picture not drawn yet leaves the line as wide as the box.
+ */
+function fitLine(line: HTMLElement, picture: Element): void {
+  const at = picture.getBoundingClientRect();
+  if (at.width === 0) {
+    line.style.removeProperty('margin-left');
+    line.style.removeProperty('width');
+    return;
+  }
+  const left =
+    line.getBoundingClientRect().left -
+    parseFloat(getComputedStyle(line).marginLeft);
+  line.style.marginLeft = `${String(at.left - left)}px`;
+  line.style.width = `${String(at.width)}px`;
+}
+
 /** Whether a click asks for a tab in front: a plain left click. */
 function inFront(event: MouseEvent): boolean {
   return event.button === 0 && !event.ctrlKey && !event.metaKey;
@@ -332,6 +352,13 @@ export class Lines {
     HTMLElement,
     {readonly line: HTMLElement; readonly place: Place; key: string}
   >();
+  /** The pictures of an artwork page, which their lines keep to. */
+  private readonly pictures = new PictureWatch((cell, picture) => {
+    const placed = this.lines.get(cell);
+    if (placed?.place.kind === 'after') {
+      fitLine(placed.line, picture);
+    }
+  });
 
   /** Adds nothing to the page until the first line. */
   constructor(host: LineHost) {
@@ -380,6 +407,7 @@ export class Lines {
       }
     }
     this.lines.set(tile.cell, {line, place, key});
+    this.pictures.keep(tile);
   }
 
   /**
@@ -402,6 +430,7 @@ export class Lines {
   hide(tile: Tile): void {
     this.lines.get(tile.cell)?.line.remove();
     this.lines.delete(tile.cell);
+    this.pictures.letGo(tile.cell);
   }
 
   /**

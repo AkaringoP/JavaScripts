@@ -1519,6 +1519,45 @@
 			return element;
 		}
 	};
+	var PictureWatch = class {
+		fit;
+		pictures = new Map();
+		watched = new Map();
+		resized = null;
+		constructor(fit) {
+			this.fit = fit;
+		}
+		keep(tile) {
+			if (tile.kind !== "main" && tile.kind !== "page") return;
+			const picture = Array.from(tile.cell.querySelectorAll("img")).find((img) => parsePixivImage(img.getAttribute("src") ?? "")?.artworkId === tile.artworkId);
+			if (picture === this.pictures.get(tile.cell)) return;
+			this.letGo(tile.cell);
+			if (picture === void 0) return;
+			this.pictures.set(tile.cell, picture);
+			this.watched.set(tile.cell, tile.cell);
+			this.watched.set(picture, tile.cell);
+			this.resized ??= new ResizeObserver((entries) => {
+				for (const { target } of entries) {
+					const cell = this.watched.get(target);
+					const kept = cell === void 0 ? void 0 : this.pictures.get(cell);
+					if (cell !== void 0 && kept !== void 0) this.fit(cell, kept);
+				}
+			});
+			this.resized.observe(tile.cell);
+			this.resized.observe(picture);
+			this.fit(tile.cell, picture);
+		}
+		letGo(cell) {
+			const picture = this.pictures.get(cell);
+			if (picture !== void 0) {
+				this.resized?.unobserve(cell);
+				this.resized?.unobserve(picture);
+				this.watched.delete(cell);
+				this.watched.delete(picture);
+				this.pictures.delete(cell);
+			}
+		}
+	};
 	var QUALIFIER = {
 		partial: "some pages",
 		revised: "older"
@@ -1648,6 +1687,17 @@
 			anchor
 		};
 	}
+	function fitLine(line, picture) {
+		const at = picture.getBoundingClientRect();
+		if (at.width === 0) {
+			line.style.removeProperty("margin-left");
+			line.style.removeProperty("width");
+			return;
+		}
+		const left = line.getBoundingClientRect().left - parseFloat(getComputedStyle(line).marginLeft);
+		line.style.marginLeft = `${String(at.left - left)}px`;
+		line.style.width = `${String(at.width)}px`;
+	}
 	function inFront(event) {
 		return event.button === 0 && !event.ctrlKey && !event.metaKey;
 	}
@@ -1655,6 +1705,10 @@
 		host;
 		tiles = new WeakMap();
 		lines = new WeakMap();
+		pictures = new PictureWatch((cell, picture) => {
+			const placed = this.lines.get(cell);
+			if (placed?.place.kind === "after") fitLine(placed.line, picture);
+		});
 		constructor(host) {
 			this.host = host;
 		}
@@ -1689,6 +1743,7 @@
 				place,
 				key
 			});
+			this.pictures.keep(tile);
 		}
 		intact(tile) {
 			const placed = this.lines.get(tile.cell);
@@ -1698,6 +1753,7 @@
 		hide(tile) {
 			this.lines.get(tile.cell)?.line.remove();
 			this.lines.delete(tile.cell);
+			this.pictures.letGo(tile.cell);
 		}
 		create() {
 			const line = document.createElement("span");
@@ -1796,13 +1852,15 @@
 		desktop;
 		buttons = new WeakMap();
 		targets = new WeakMap();
-		pictures = new Map();
-		watched = new Map();
-		resized = null;
+		pictures;
 		constructor(prepare, upload, desktop = null) {
 			this.prepare = prepare;
 			this.upload = upload;
 			this.desktop = desktop;
+			this.pictures = desktop === null ? null : new PictureWatch((cell, picture) => {
+				const placed = this.buttons.get(cell);
+				if (placed !== void 0) fit(placed.button, picture, cell);
+			});
 		}
 		show(tile, url, posted, state = null) {
 			const label = state === null ? posted ? "Upload to Danbooru (it is there)" : "Upload to Danbooru" : `Upload to Danbooru: ${state.label}`;
@@ -1836,7 +1894,7 @@
 				button,
 				key
 			});
-			this.keepToPicture(tile, button);
+			this.pictures?.keep(tile);
 		}
 		intact(tile) {
 			const placed = this.buttons.get(tile.cell);
@@ -1845,38 +1903,7 @@
 		hide(tile) {
 			this.buttons.get(tile.cell)?.button.remove();
 			this.buttons.delete(tile.cell);
-			this.letGo(tile.cell);
-		}
-		keepToPicture(tile, button) {
-			if (this.desktop === null || tile.kind !== "main" && tile.kind !== "page") return;
-			const picture = Array.from(tile.cell.querySelectorAll("img")).find((img) => parsePixivImage(img.getAttribute("src") ?? "")?.artworkId === tile.artworkId);
-			if (picture === this.pictures.get(tile.cell)) return;
-			this.letGo(tile.cell);
-			if (picture === void 0) return;
-			this.pictures.set(tile.cell, picture);
-			this.watched.set(tile.cell, tile.cell);
-			this.watched.set(picture, tile.cell);
-			this.resized ??= new ResizeObserver((entries) => {
-				for (const { target } of entries) {
-					const cell = this.watched.get(target);
-					const kept = cell === void 0 ? void 0 : this.pictures.get(cell);
-					const placed = cell === void 0 ? void 0 : this.buttons.get(cell);
-					if (cell !== void 0 && kept !== void 0 && placed !== void 0) fit(placed.button, kept, cell);
-				}
-			});
-			this.resized.observe(tile.cell);
-			this.resized.observe(picture);
-			fit(button, picture, tile.cell);
-		}
-		letGo(cell) {
-			const picture = this.pictures.get(cell);
-			if (picture !== void 0) {
-				this.resized?.unobserve(cell);
-				this.resized?.unobserve(picture);
-				this.watched.delete(cell);
-				this.watched.delete(picture);
-				this.pictures.delete(cell);
-			}
+			this.pictures?.letGo(tile.cell);
 		}
 		create() {
 			const button = createLink(UPLOAD_CLASS);
