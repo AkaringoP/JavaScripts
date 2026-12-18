@@ -1,4 +1,5 @@
 import type {Judgement} from '../judge';
+import {parsePixivImage} from '../pixiv-url';
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
 import type {FixedAction} from '../upload';
@@ -124,6 +125,14 @@ function onTap(
   }
 }
 
+/** Puts a button in the top-left corner of a picture in its cell. */
+function fit(button: HTMLElement, picture: Element, cell: HTMLElement): void {
+  const at = picture.getBoundingClientRect();
+  const box = cell.getBoundingClientRect();
+  button.style.left = `${String(at.left - box.left - cell.clientLeft)}px`;
+  button.style.top = `${String(at.top - box.top - cell.clientTop)}px`;
+}
+
 /**
  * Upload buttons on pictures: list thumbnails, an artwork page's main
  * picture and its pages. A button becomes a real link when a finger comes
@@ -153,6 +162,15 @@ export class Buttons {
     HTMLAnchorElement,
     {readonly url: string; readonly artworkId: string}
   >();
+  /**
+   * On a desktop artwork page, the picture each cell's button keeps to: the
+   * cell is the box of the figure's width, and a picture narrower than it
+   * sits in its middle. Both are watched for a change of size.
+   */
+  private readonly pictures = new Map<HTMLElement, HTMLElement>();
+  /** The cell of each element watched: the cell itself, and its picture. */
+  private readonly watched = new Map<Element, HTMLElement>();
+  private resized: ResizeObserver | null = null;
 
   /**
    * Adds nothing to the page until the first button.
@@ -218,6 +236,7 @@ export class Buttons {
       tile.cell.append(button);
     }
     this.buttons.set(tile.cell, {button, key});
+    this.keepToPicture(tile, button);
   }
 
   /**
@@ -233,6 +252,62 @@ export class Buttons {
   hide(tile: Tile): void {
     this.buttons.get(tile.cell)?.button.remove();
     this.buttons.delete(tile.cell);
+    this.letGo(tile.cell);
+  }
+
+  /**
+   * On a desktop artwork page, puts the button in the corner of its
+   * picture, and keeps it there when pixiv sizes the picture to the window.
+   */
+  private keepToPicture(tile: Tile, button: HTMLAnchorElement): void {
+    if (
+      this.desktop === null ||
+      (tile.kind !== 'main' && tile.kind !== 'page')
+    ) {
+      return;
+    }
+    const picture = Array.from(
+      tile.cell.querySelectorAll<HTMLElement>('img'),
+    ).find(
+      img =>
+        parsePixivImage(img.getAttribute('src') ?? '')?.artworkId ===
+        tile.artworkId,
+    );
+    if (picture === this.pictures.get(tile.cell)) {
+      return;
+    }
+    this.letGo(tile.cell);
+    if (picture === undefined) {
+      return;
+    }
+    this.pictures.set(tile.cell, picture);
+    this.watched.set(tile.cell, tile.cell);
+    this.watched.set(picture, tile.cell);
+    this.resized ??= new ResizeObserver(entries => {
+      for (const {target} of entries) {
+        const cell = this.watched.get(target);
+        const kept = cell === undefined ? undefined : this.pictures.get(cell);
+        const placed = cell === undefined ? undefined : this.buttons.get(cell);
+        if (cell !== undefined && kept !== undefined && placed !== undefined) {
+          fit(placed.button, kept, cell);
+        }
+      }
+    });
+    this.resized.observe(tile.cell);
+    this.resized.observe(picture);
+    fit(button, picture, tile.cell);
+  }
+
+  /** Stops keeping a cell's button to its picture. */
+  private letGo(cell: HTMLElement): void {
+    const picture = this.pictures.get(cell);
+    if (picture !== undefined) {
+      this.resized?.unobserve(cell);
+      this.resized?.unobserve(picture);
+      this.watched.delete(cell);
+      this.watched.delete(picture);
+      this.pictures.delete(cell);
+    }
   }
 
   /** A button that opens its address when tapped. */

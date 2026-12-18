@@ -646,6 +646,100 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it("puts each page's button in its picture's corner, where it is narrower than its box, and keeps it there", async () => {
+    // The captured pages: the second and third are narrower than their box,
+    // in its middle (x 455 in a box from 341); the capture has no CSS to
+    // centre them.
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1003);
+    const session = await run(
+      browser,
+      `<style>main figure a { justify-content: center; }</style>${body}`,
+      {
+        path,
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+        posts: postsShown(
+          '1003',
+          [0, 2],
+          10030,
+          dateOf(PC_VIEWS.expanded) ?? SHOWN_DATE,
+        ),
+      },
+    );
+    /** Each button's corner against its picture's, in whole pixels. */
+    const corners = async (): Promise<number[][]> =>
+      session.page.$$eval('main figure a[href*="/img-original/"]', links =>
+        links.map(link => {
+          const picture = link.querySelector('img')?.getBoundingClientRect();
+          const button = link
+            .querySelector('.pdsu-upload')
+            ?.getBoundingClientRect();
+          return [
+            Math.round((button?.left ?? 0) - (picture?.left ?? 0)) + 0,
+            Math.round((button?.top ?? 0) - (picture?.top ?? 0)) + 0,
+          ];
+        }),
+      );
+    const offsets = await session.page.$$eval(
+      'main figure a[href*="/img-original/"]',
+      links =>
+        links.map(link =>
+          Math.round(
+            (link.querySelector('img')?.getBoundingClientRect().left ?? 0) -
+              link.getBoundingClientRect().left,
+          ),
+        ),
+    );
+    expect(offsets.map(offset => offset > 50)).toEqual([false, true, true]);
+    expect(await corners()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // pixiv sizes its pictures to the window: one drawn narrower.
+    await session.page.evaluate(() => {
+      const img = document.querySelectorAll<HTMLElement>(
+        'main figure a[href*="/img-original/"] img',
+      )[1];
+      if (img !== undefined) {
+        img.style.width = '400px';
+      }
+    });
+    await session.page.waitForTimeout(200);
+    expect(await corners()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    await session.close();
+  });
+
+  it("shows a page's tip under the middle of its line, where the words are", async () => {
+    const session = await artwork('expanded', 1003, [0, 2]);
+    const line = session.page.locator('main .pdsu-line').nth(1);
+    // Scrolled to first: a scroll takes a tip away.
+    await line.scrollIntoViewIfNeeded();
+    await session.page.waitForTimeout(200);
+    await line.hover();
+    await session.page.waitForTimeout(700);
+    const centres = await session.page.evaluate(() => {
+      const tip = document
+        .querySelector('.pdsu-hover[data-shown]')
+        ?.getBoundingClientRect();
+      const under = document
+        .querySelectorAll('main .pdsu-line')[1]
+        ?.getBoundingClientRect();
+      return tip === undefined || under === undefined
+        ? null
+        : [
+            Math.round(tip.left + tip.width / 2),
+            Math.round(under.left + under.width / 2),
+          ];
+    });
+    expect(centres?.[0]).toBeCloseTo(centres?.[1] ?? -1, -1);
+    await session.close();
+  });
+
   it('counts the post whose source names no page under each page', async () => {
     const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1005);
     const session = await run(browser, body, {

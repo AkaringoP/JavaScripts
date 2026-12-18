@@ -1421,6 +1421,10 @@
 		link.rel = "noopener noreferrer";
 		return link;
 	}
+	function tipLeft(at, tipWidth, screenWidth) {
+		const wanted = at.width > tipWidth ? at.left + (at.width - tipWidth) / 2 : at.left;
+		return Math.max(GAP_PX$1, Math.min(wanted, screenWidth - tipWidth - GAP_PX$1));
+	}
 	var HoverTip = class {
 		prepare;
 		element = null;
@@ -1477,10 +1481,9 @@
 			element.toggleAttribute("data-shown", true);
 			const box = at.getBoundingClientRect();
 			const tip = element.getBoundingClientRect();
-			const room = document.documentElement.clientWidth - tip.width - GAP_PX$1;
 			const below = box.bottom + GAP_PX$1;
 			const fits = below + tip.height <= window.innerHeight - GAP_PX$1;
-			element.style.left = `${String(Math.max(GAP_PX$1, Math.min(box.left, room)))}px`;
+			element.style.left = `${String(tipLeft(box, tip.width, document.documentElement.clientWidth))}px`;
 			element.style.top = `${String(fits ? below : Math.max(GAP_PX$1, box.top - tip.height - GAP_PX$1))}px`;
 		}
 		hide() {
@@ -1781,12 +1784,21 @@
 			if (event.isTrusted && !event.repeat) actOnce(true);
 		});
 	}
+	function fit(button, picture, cell) {
+		const at = picture.getBoundingClientRect();
+		const box = cell.getBoundingClientRect();
+		button.style.left = `${String(at.left - box.left - cell.clientLeft)}px`;
+		button.style.top = `${String(at.top - box.top - cell.clientTop)}px`;
+	}
 	var Buttons = class {
 		prepare;
 		upload;
 		desktop;
 		buttons = new WeakMap();
 		targets = new WeakMap();
+		pictures = new Map();
+		watched = new Map();
+		resized = null;
 		constructor(prepare, upload, desktop = null) {
 			this.prepare = prepare;
 			this.upload = upload;
@@ -1824,6 +1836,7 @@
 				button,
 				key
 			});
+			this.keepToPicture(tile, button);
 		}
 		intact(tile) {
 			const placed = this.buttons.get(tile.cell);
@@ -1832,6 +1845,38 @@
 		hide(tile) {
 			this.buttons.get(tile.cell)?.button.remove();
 			this.buttons.delete(tile.cell);
+			this.letGo(tile.cell);
+		}
+		keepToPicture(tile, button) {
+			if (this.desktop === null || tile.kind !== "main" && tile.kind !== "page") return;
+			const picture = Array.from(tile.cell.querySelectorAll("img")).find((img) => parsePixivImage(img.getAttribute("src") ?? "")?.artworkId === tile.artworkId);
+			if (picture === this.pictures.get(tile.cell)) return;
+			this.letGo(tile.cell);
+			if (picture === void 0) return;
+			this.pictures.set(tile.cell, picture);
+			this.watched.set(tile.cell, tile.cell);
+			this.watched.set(picture, tile.cell);
+			this.resized ??= new ResizeObserver((entries) => {
+				for (const { target } of entries) {
+					const cell = this.watched.get(target);
+					const kept = cell === void 0 ? void 0 : this.pictures.get(cell);
+					const placed = cell === void 0 ? void 0 : this.buttons.get(cell);
+					if (cell !== void 0 && kept !== void 0 && placed !== void 0) fit(placed.button, kept, cell);
+				}
+			});
+			this.resized.observe(tile.cell);
+			this.resized.observe(picture);
+			fit(button, picture, tile.cell);
+		}
+		letGo(cell) {
+			const picture = this.pictures.get(cell);
+			if (picture !== void 0) {
+				this.resized?.unobserve(cell);
+				this.resized?.unobserve(picture);
+				this.watched.delete(cell);
+				this.watched.delete(picture);
+				this.pictures.delete(cell);
+			}
 		}
 		create() {
 			const button = createLink(UPLOAD_CLASS);
