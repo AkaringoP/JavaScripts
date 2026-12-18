@@ -1,4 +1,4 @@
-import {BAND_OPACITY, PALETTE} from './palette';
+import {BAND_OPACITY, LINE_BAND, PALETTE} from './palette';
 
 /** The class of every bar. */
 export const BAR_CLASS = 'pdsu-bar';
@@ -113,7 +113,7 @@ export const STYLE = `
     margin: 0;
     padding: 0 2px;
     overflow: hidden;
-    background: ${BAND};
+    background: ${LINE_BAND};
     font: bold 13px/16px sans-serif;
     text-align: center;
     text-overflow: ellipsis;
@@ -124,6 +124,11 @@ export const STYLE = `
   }
   .${LINE_CLASS}[data-acts]:hover {
     text-decoration: underline;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
+      cursor: pointer;
+    }
   }
   .${HOVER_CLASS} {
     position: fixed;
@@ -420,6 +425,8 @@ export const STYLE = `
     box-sizing: border-box;
     width: calc(100% - 32px);
     max-width: 420px;
+    max-height: calc(100% - 32px);
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.9);

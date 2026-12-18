@@ -198,6 +198,74 @@ describe('the legend', () => {
     expect(await session.page.locator('.pdsu-legend').count()).toBe(0);
     await session.close();
   });
+
+  it('closes with a tap beside it, which goes no further', async () => {
+    const session = await run(browser, list());
+    await session.page.evaluate(() => {
+      document.addEventListener('click', event => {
+        event.preventDefault();
+        document.body.dataset['reached'] = 'yes';
+      });
+    });
+    await choose(session.page, 'Legend');
+    // A spot beside the panel on the page itself, none of the script's.
+    const spot = await session.page.evaluate(() => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const panel = document.querySelector('.pdsu-legend');
+      return (
+        [
+          [w - 4, 4],
+          [w - 4, h - 4],
+          [4, h - 4],
+          [w / 2, 4],
+          [w / 2, h - 4],
+        ].find(([x, y]) => {
+          const at = document.elementFromPoint(x ?? 0, y ?? 0);
+          return (
+            at !== null &&
+            panel?.contains(at) === false &&
+            at.closest('[data-pdsu-own]') === null
+          );
+        }) ?? null
+      );
+    });
+    expect(spot).not.toBeNull();
+    const [x, y] = spot ?? [0, 0];
+    await session.page.touchscreen.tap(x ?? 0, y ?? 0);
+    expect(await session.page.locator('.pdsu-legend').count()).toBe(0);
+    expect(
+      await session.page.evaluate(() => document.body.dataset['reached']),
+    ).toBeUndefined();
+    // The next tap is the page's again (later, so it is no double tap).
+    await session.page.waitForTimeout(600);
+    await session.page.touchscreen.tap(x ?? 0, y ?? 0);
+    expect(
+      await session.page.evaluate(() => document.body.dataset['reached']),
+    ).toBe('yes');
+    await session.close();
+  });
+
+  it('stays on a phone held sideways, and scrolls within', async () => {
+    const session = await run(browser, list());
+    await session.page.setViewportSize({width: 675, height: 378});
+    await choose(session.page, 'Legend');
+    const fit = await session.page.evaluate(() => {
+      const panel = document.querySelector('.pdsu-legend');
+      if (panel === null) {
+        return null;
+      }
+      const box = panel.getBoundingClientRect();
+      return {
+        inside: box.top >= 0 && box.bottom <= window.innerHeight,
+        scrolls:
+          panel.scrollHeight > panel.clientHeight &&
+          getComputedStyle(panel).overflowY === 'auto',
+      };
+    });
+    expect(fit).toEqual({inside: true, scrolls: true});
+    await session.close();
+  });
 });
 
 describe('the tips', () => {

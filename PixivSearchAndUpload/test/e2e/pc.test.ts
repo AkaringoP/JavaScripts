@@ -577,6 +577,35 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it('reads a segment of the summary out while the pointer rests on it, with a hand to click', async () => {
+    // With the pages shown: before, pixiv's "show all" lies over the summary.
+    const session = await artwork('expanded', 1003, [0, 2]);
+    const shown = async (): Promise<string | null> =>
+      session.page.evaluate(
+        () =>
+          document.querySelector('.pdsu-tip[data-shown]')?.textContent ?? null,
+      );
+    const segment = session.page
+      .locator('.pdsu-summary > .pdsu-bar-seg')
+      .nth(1);
+    expect(
+      await segment.evaluate(element => getComputedStyle(element).cursor),
+    ).toBe('pointer');
+    // Only once the pointer rests there, and for as long as it does.
+    await segment.hover();
+    await session.page.waitForTimeout(250);
+    expect(await shown()).toBeNull();
+    await session.page.waitForTimeout(450);
+    expect(await shown()).toBe('Page 2 is not on Danbooru (other pages are)');
+    await session.page.waitForTimeout(2_800);
+    expect(await shown()).not.toBeNull();
+    // It goes when the pointer leaves.
+    await session.page.mouse.move(5, 5);
+    await session.page.waitForTimeout(100);
+    expect(await shown()).toBeNull();
+    await session.close();
+  });
+
   it('leaves the one picture shown without a line, and uploads the whole work, before its pages are shown', async () => {
     const session = await artwork('multi', 1002, [0, 3]);
     // pixiv lays its "show all" button over what lies above the row of
@@ -961,6 +990,41 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
       link.click(),
     ]);
     expect(tab.url()).toBe('https://danbooru.donmai.us/posts/3001');
+    await session.close();
+  });
+
+  it('takes its tip away when the page scrolls under it', async () => {
+    const {session} = await feed([0]);
+    // Room to scroll: the feed built from the excerpt fills one screen.
+    await session.page.evaluate(() => {
+      const room = document.createElement('div');
+      room.style.height = '2000px';
+      document.body.append(room);
+    });
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(700);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      1,
+    );
+    await session.page.mouse.wheel(0, 150);
+    await session.page.waitForTimeout(150);
+    expect(await session.page.evaluate(() => window.scrollY)).toBeGreaterThan(
+      0,
+    );
+    await session.page.waitForTimeout(150);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      0,
+    );
+    await session.close();
+  });
+
+  it('writes its words on plain black, which every colour stands out from by 4.5:1', async () => {
+    const {session} = await feed([0]);
+    expect(
+      await firstLine(session).evaluate(
+        element => getComputedStyle(element).backgroundColor,
+      ),
+    ).toBe('rgb(0, 0, 0)');
     await session.close();
   });
 

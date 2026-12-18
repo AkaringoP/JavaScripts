@@ -68,8 +68,9 @@ const DESKTOP_WORDS = [
 /**
  * Shows what the bars and buttons mean, over the page, until tapped. Drawn
  * with the bars' own style, so each state shows its shape. A desktop's
- * legend shows its lines instead, says what a click and a hover do, and
- * closes with a click or Escape.
+ * legend shows its lines instead, says what a click and a hover do. It
+ * closes with a click or Escape; a click beside it only closes it. It
+ * scrolls when the screen is too low for it (a phone held sideways).
  */
 export function showLegend(prepare: () => void, desktop = false): void {
   if (document.querySelector(`.${LEGEND_CLASS}`) !== null) {
@@ -113,10 +114,14 @@ export function showLegend(prepare: () => void, desktop = false): void {
     },
     {capture: true, signal: listening.signal},
   );
-  panel.addEventListener('click', event => {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-  });
+  window.addEventListener(
+    'click',
+    event => {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    },
+    {capture: true, signal: listening.signal},
+  );
   document.body.append(panel);
 }

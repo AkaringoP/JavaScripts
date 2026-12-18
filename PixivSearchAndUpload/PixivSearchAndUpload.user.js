@@ -934,6 +934,7 @@
 		checking: "#b3b3b3"
 	};
 	var BAND_OPACITY = .8;
+	var LINE_BAND = "#000000";
 	var BAR_CLASS = "pdsu-bar";
 	var STRIP_CLASS = "pdsu-strip";
 	var LINE_CLASS = "pdsu-line";
@@ -991,7 +992,7 @@
     margin: 0;
     padding: 0 2px;
     overflow: hidden;
-    background: ${BAND};
+    background: ${LINE_BAND};
     font: bold 13px/16px sans-serif;
     text-align: center;
     text-overflow: ellipsis;
@@ -1002,6 +1003,11 @@
   }
   .${LINE_CLASS}[data-acts]:hover {
     text-decoration: underline;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
+      cursor: pointer;
+    }
   }
   .${HOVER_CLASS} {
     position: fixed;
@@ -1298,6 +1304,8 @@
     box-sizing: border-box;
     width: calc(100% - 32px);
     max-width: 420px;
+    max-height: calc(100% - 32px);
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.9);
@@ -1439,6 +1447,10 @@
 			this.timer = setTimeout(() => {
 				this.hide();
 			}, LEAVE_MS);
+		}
+		scrolled() {
+			this.wait();
+			this.hide();
 		}
 		settle() {
 			if (this.at?.isConnected === false) this.hide();
@@ -2172,10 +2184,13 @@
 			capture: true,
 			signal: listening.signal
 		});
-		panel.addEventListener("click", (event) => {
+		window.addEventListener("click", (event) => {
 			event.preventDefault();
 			event.stopPropagation();
 			close();
+		}, {
+			capture: true,
+			signal: listening.signal
 		});
 		document.body.append(panel);
 	}
@@ -2214,11 +2229,14 @@
 		document.body.append(panel);
 	}
 	var TIP_MS = 2500;
+	var REST_MS = 500;
 	var GAP_PX = 6;
 	var Tips = class {
 		prepare;
 		element = null;
 		timer = null;
+		hovered = null;
+		resting = null;
 		constructor(prepare) {
 			this.prepare = prepare;
 		}
@@ -2235,9 +2253,27 @@
 			element.style.left = `${String(Math.max(GAP_PX, Math.min(centred, room)))}px`;
 			element.style.top = `${String(above >= GAP_PX ? above : at.bottom + GAP_PX)}px`;
 			if (this.timer !== null) clearTimeout(this.timer);
-			this.timer = setTimeout(() => {
+			this.timer = segment === this.hovered ? null : setTimeout(() => {
 				this.hide();
 			}, TIP_MS);
+		}
+		enter(segment) {
+			this.leave();
+			this.hovered = segment;
+			this.resting = setTimeout(() => {
+				this.resting = null;
+				if (segment.isConnected) this.show(segment);
+			}, REST_MS);
+		}
+		leave() {
+			if (this.resting !== null) {
+				clearTimeout(this.resting);
+				this.resting = null;
+			}
+			if (this.hovered !== null) {
+				this.hovered = null;
+				this.hide();
+			}
 		}
 		hide() {
 			if (this.timer !== null) clearTimeout(this.timer);
@@ -3456,8 +3492,17 @@
 			const id = parseArtworkPage(location.href);
 			if (settings.likeRechecks && id !== null && event.target instanceof Element && event.target.closest(".illust-details-view .work-interactions-like") !== null) refresh(id);
 		}, { capture: true });
+		document.addEventListener("pointerover", (event) => {
+			const segment = segmentOf(event.target);
+			if (event.pointerType === "mouse" && segment !== null) tips.enter(segment);
+		}, { capture: true });
+		document.addEventListener("pointerout", (event) => {
+			const segment = segmentOf(event.target);
+			if (event.pointerType === "mouse" && segment !== null && segmentOf(event.relatedTarget) !== segment) tips.leave();
+		}, { capture: true });
 		window.addEventListener("scroll", () => {
 			tips.hide();
+			hoverTip.scrolled();
 		}, {
 			capture: true,
 			passive: true

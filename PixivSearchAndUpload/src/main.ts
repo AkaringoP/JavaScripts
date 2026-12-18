@@ -565,11 +565,37 @@ function main(): void {
     },
     {capture: true},
   );
+  // On a desktop a segment reads itself out while the mouse rests on it.
+  document.addEventListener(
+    'pointerover',
+    event => {
+      const segment = segmentOf(event.target);
+      if (event.pointerType === 'mouse' && segment !== null) {
+        tips.enter(segment);
+      }
+    },
+    {capture: true},
+  );
+  document.addEventListener(
+    'pointerout',
+    event => {
+      const segment = segmentOf(event.target);
+      if (
+        event.pointerType === 'mouse' &&
+        segment !== null &&
+        segmentOf(event.relatedTarget) !== segment
+      ) {
+        tips.leave();
+      }
+    },
+    {capture: true},
+  );
   // A tip goes when the page scrolls or something else is touched.
   window.addEventListener(
     'scroll',
     () => {
       tips.hide();
+      hoverTip.scrolled();
     },
     {capture: true, passive: true},
   );

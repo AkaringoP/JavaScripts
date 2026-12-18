@@ -35,7 +35,8 @@ export interface TipContent {
  * post, then the picture's searches (PD5) as links, which open in a new
  * tab only when clicked. One tip at a
  * time. An element taken out of the page under the pointer tells nobody
- * the pointer left it: settle() takes its tip away.
+ * the pointer left it: settle() takes its tip away. A scroll takes it away
+ * too (scrolled()).
  */
 export class HoverTip {
   private readonly prepare: () => void;
@@ -81,6 +82,15 @@ export class HoverTip {
     this.timer = setTimeout(() => {
       this.hide();
     }, LEAVE_MS);
+  }
+
+  /**
+   * The page scrolled: what the tip is about moved away from it. Takes it
+   * away, and one waiting for the pointer to rest.
+   */
+  scrolled(): void {
+    this.wait();
+    this.hide();
   }
 
   /** Takes the tip away when what it is about is gone from the page. */
