@@ -48,6 +48,23 @@
       "post_count_at_build": 93,
       "post_count_30d_delta": 0
     },
+    "0n1ku56": {
+      "post_ids": [
+        489603
+      ],
+      "approvers": [
+        "Haruuspex"
+      ],
+      "aliased_from": [],
+      "pixiv_user_ids": [],
+      "x_handles": [
+        "0n1ku56"
+      ],
+      "registered_at_utc": "2026-12-14T04:30:26.760Z",
+      "completed": false,
+      "post_count_at_build": 16,
+      "post_count_30d_delta": 15
+    },
     "21_ke": {
       "post_ids": [
         262287
@@ -153,6 +170,7 @@
   },
   "by_x": {
     "0_ebj": "0_ebj",
+    "0n1ku56": "0n1ku56",
     "123456789qaqaqa": "789illust",
     "1a41a4": "024_(1a41a4)",
     "1a4_xxx": "024_(1a41a4)",
