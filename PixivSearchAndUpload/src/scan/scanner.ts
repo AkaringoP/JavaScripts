@@ -91,7 +91,7 @@ export interface ScanHost {
 /** Whether a node is, or is inside, one of the script's own elements. */
 function isOwn(node: Node): boolean {
   const element = node instanceof Element ? node : node.parentElement;
-  return element?.closest(`[${OWN_ATTRIBUTE}]`) !== null && element !== null;
+  return element !== null && element.closest(`[${OWN_ATTRIBUTE}]`) !== null;
 }
 
 /**

@@ -313,9 +313,7 @@ function main(): void {
         judge(lookup?.get(tile.artworkId), subjectOf(tile)),
         postsOf(tile),
       ),
-    open: (url, inFront) => {
-      GM_openInTab(url, {active: inFront, setParent: true});
-    },
+    open,
     retry: tile => {
       lookup?.retry(tile.artworkId);
     },

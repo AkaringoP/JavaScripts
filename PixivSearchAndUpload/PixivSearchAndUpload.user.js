@@ -1928,15 +1928,18 @@
 	var TOAST_MS = 8e3;
 	var TOASTS = {
 		anonymous: {
-			text: "Not logged in to Danbooru: uploads need an account. Tap to log in.",
+			text: "Not logged in to Danbooru: uploads need an account.",
+			then: "to log in.",
 			path: "login"
 		},
 		"safe-mode": {
-			text: "Danbooru's safe mode is on: works not rated General show as missing. Tap for the settings.",
+			text: "Danbooru's safe mode is on: works not rated General show as missing.",
+			then: "for the settings.",
 			path: "settings"
 		},
 		blocked: {
-			text: "Danbooru blocked the lookups. Tap to open Danbooru once, then come back.",
+			text: "Danbooru blocked the lookups.",
+			then: "to open Danbooru once, then come back.",
 			path: ""
 		}
 	};
@@ -1963,8 +1966,9 @@
 		show(kind) {
 			if (this.told.has(kind)) return;
 			this.told.add(kind);
+			const { text, then } = TOASTS[kind];
 			this.queue.push({
-				text: this.clicked ? TOASTS[kind].text.replace("Tap ", "Click ") : TOASTS[kind].text,
+				text: `${text} ${this.clicked ? "Click" : "Tap"} ${then}`,
 				url: new URL(TOASTS[kind].path, this.base).href,
 				sticky: false
 			});
@@ -2628,7 +2632,7 @@
 	var AHEAD_VIEWPORTS = 5;
 	function isOwn(node) {
 		const element = node instanceof Element ? node : node.parentElement;
-		return element?.closest(`[data-pdsu-own]`) !== null && element !== null;
+		return element !== null && element.closest(`[data-pdsu-own]`) !== null;
 	}
 	function linkOf(target) {
 		if (target instanceof HTMLAnchorElement) return target;
@@ -3344,12 +3348,7 @@
 		const lines = new Lines({
 			prepare,
 			act: (tile) => lineAction(base, tile.artworkId, judge(lookup?.get(tile.artworkId), subjectOf(tile)), postsOf(tile)),
-			open: (url, inFront) => {
-				_GM_openInTab(url, {
-					active: inFront,
-					setParent: true
-				});
-			},
+			open,
 			retry: (tile) => {
 				lookup?.retry(tile.artworkId);
 			},
