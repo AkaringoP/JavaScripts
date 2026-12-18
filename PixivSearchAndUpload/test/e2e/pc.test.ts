@@ -1226,7 +1226,7 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     );
   }
 
-  it('are 32px for a mouse, and darken under it', async () => {
+  it('are 32px for a mouse, show a hand, grow and darken under it, and give way while pressed', async () => {
     const {session} = await feedWithButton();
     const button = session.page.locator('.pdsu-upload').first();
     const box = await button.boundingBox();
@@ -1251,11 +1251,23 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     const before = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
+    const still = await disc.boundingBox();
     await button.hover();
     const under = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
     expect(under).not.toBe(before);
+    expect(
+      await button.evaluate(element => getComputedStyle(element).cursor),
+    ).toBe('pointer');
+    // The disc grows over a short time.
+    await session.page.waitForTimeout(300);
+    const grown = await disc.boundingBox();
+    expect(grown?.width ?? 0).toBeGreaterThan((still?.width ?? 0) + 2);
+    await session.page.mouse.down();
+    await session.page.waitForTimeout(300);
+    const pressed = await disc.boundingBox();
+    expect(pressed?.width ?? 0).toBeLessThan((grown?.width ?? 0) - 2);
     await session.close();
   });
 

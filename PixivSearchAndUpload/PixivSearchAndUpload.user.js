@@ -1158,6 +1158,20 @@
       background: rgba(0, 0, 0, 0.95);
     }
   }
+  @media (hover: hover) and (pointer: fine) {
+    .${UPLOAD_CLASS} {
+      cursor: pointer;
+    }
+    .${UPLOAD_CLASS} > svg {
+      transition: transform 0.12s ease-out;
+    }
+    .${UPLOAD_CLASS}:hover > svg {
+      transform: scale(1.15);
+    }
+    .${UPLOAD_CLASS}:active > svg {
+      transform: scale(0.95);
+    }
+  }
   .${UPLOAD_CLASS}:focus-visible {
     outline: 2px solid #8cc8ff;
     outline-offset: -2px;
@@ -1336,6 +1350,9 @@
     .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
     .${FIXED_CLASS}[data-rechecking] {
       opacity: 0.6;
+    }
+    .${UPLOAD_CLASS} > svg {
+      transition: none;
     }
   }
   .ex-utb-upload-button,

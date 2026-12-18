@@ -254,6 +254,22 @@ describe('the upload buttons of list thumbnails', () => {
     await session.close();
   });
 
+  it('keep their look under a finger: no hand and no growing, which are for a mouse', async () => {
+    const one = excerpt('touch-list', 'one page, no badge');
+    const {html} = thumbnails(one, 610, 1);
+    const session = await run(browser, touchList(html));
+    const button = session.page.locator('.pdsu-upload').first();
+    await button.hover();
+    await session.page.waitForTimeout(300);
+    expect(
+      await button.evaluate(element => [
+        getComputedStyle(element).cursor,
+        getComputedStyle(element.querySelector('svg') ?? element).transform,
+      ]),
+    ).toEqual(['auto', 'none']);
+    await session.close();
+  });
+
   it('show a ring when the work is on Danbooru', async () => {
     const one = excerpt('touch-list', 'one page, no badge');
     const {html} = thumbnails(one, 610, 2);
