@@ -29,6 +29,7 @@ import {Toaster} from './paint/toast';
 import {parseArtworkPage, parsePixivImage} from './pixiv-url';
 import {registerDesktopSwitch, registerMenu} from './menu';
 import {showLegend} from './paint/legend';
+import {showTimings} from './paint/timings';
 import {Tips} from './paint/tip';
 import {RETURN_GAP_MS, Rechecker, isStale} from './recheck';
 import {readSettings} from './settings';
@@ -37,6 +38,8 @@ import type {Tile} from './scan/tile';
 import {ZOOM_CONTROLS} from './scan/viewer';
 import {LIKE_BUTTON} from './scan/work';
 import {SnipeWatch, isPixivSource, readAssetPost} from './snipe';
+import {describeTimings, readTimings, tapped} from './timing';
+import {watchTimings} from './timing-watch';
 import {fixedAction, uploadUrl} from './upload';
 import {UPLOAD_FORM, readUploadPage} from './upload-page';
 
@@ -46,6 +49,8 @@ const PIXIV_HOST = 'www.pixiv.net';
 const WATCH_KEY = 'watch';
 /** Where the last check of the account is stored, for every pixiv tab. */
 const ACCOUNT_KEY = 'account';
+/** Where the measuring build keeps the upload timings, for every tab. */
+const TIMINGS_KEY = 'timings';
 
 /** The manager's storage under a key, which every pixiv tab shares. */
 function storeOf(key: string): {
@@ -205,6 +210,7 @@ function main(): void {
   document.documentElement.dataset['pdsu'] = PDSU_VERSION;
   console.info(`[PDSU] v${PDSU_VERSION} loaded`);
   if (location.hostname !== PIXIV_HOST) {
+    watchTimings(storeOf(TIMINGS_KEY));
     watchUpload();
     return;
   }
@@ -270,8 +276,18 @@ function main(): void {
   // sends nothing.
   let accountWanted = false;
   // An upload is watched, to be looked up again on the return to the tab.
+  const timings = storeOf(TIMINGS_KEY);
   const upload = (url: string, id: string, inFront: boolean): void => {
     rechecker.watch(id);
+    // The measuring build: the tap, for the timing of the upload.
+    const source = new URL(url).searchParams.get('url');
+    if (source !== null) {
+      timings.write(
+        JSON.stringify(
+          tapped(readTimings(timings.read()), source, inFront, Date.now()),
+        ),
+      );
+    }
     open(url, inFront);
   };
   const painter = new Painter(prepare);
@@ -498,6 +514,14 @@ function main(): void {
       },
     },
     desktop,
+  );
+  // The measuring build: the upload timings, from the menu.
+  menuHost.register(
+    'Upload timings',
+    () => {
+      showTimings(prepare, describeTimings(readTimings(timings.read())));
+    },
+    'pdsu-timings',
   );
   if (desktop) {
     registerDesktopSwitch(true, menuHost);

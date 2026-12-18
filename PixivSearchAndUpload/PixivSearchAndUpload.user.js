@@ -400,7 +400,7 @@
 			}
 		};
 	}
-	function readPage$1(items) {
+	function readPage$2(items) {
 		const ids = items.map(idOf).filter((id) => id !== null);
 		return {
 			count: items.length,
@@ -430,7 +430,7 @@
 		};
 		if (status >= 200 && status < 300) return Array.isArray(body) ? {
 			kind: "posts",
-			page: readPage$1(body)
+			page: readPage$2(body)
 		} : {
 			kind: "failure",
 			reason: "bad-response",
@@ -822,7 +822,7 @@
 	var PAGE_CELL = ".manga-page";
 	var MAIN_BOX = ".work-main-image";
 	var TAG_HEADER = "[data-ga4-label=\"header\"]";
-	function readPage(link, artworkId, signature) {
+	function readPage$1(link, artworkId, signature) {
 		const found = Array.from(link.querySelectorAll("img")).flatMap((img) => {
 			const address = img.getAttribute("src") ?? "";
 			const named = parsePixivImage(address);
@@ -852,7 +852,7 @@
 		const artworkId = parseArtworkPage(link.href);
 		if (artworkId === null) return null;
 		if (link.closest(".work-main-image") !== null || link.closest(TAG_HEADER) !== null) return null;
-		if (link.closest(PAGE_CELL) !== null) return artworkId === currentArtworkId ? readPage(link, artworkId, signature) : null;
+		if (link.closest(PAGE_CELL) !== null) return artworkId === currentArtworkId ? readPage$1(link, artworkId, signature) : null;
 		const images = Array.from(link.querySelectorAll("img"));
 		const artworkImages = images.flatMap((img) => {
 			const named = parsePixivImage(img.getAttribute("src") ?? "");
@@ -2129,6 +2129,40 @@
 		});
 		document.body.append(panel);
 	}
+	function showTimings(prepare, lines) {
+		if (document.querySelector(`.pdsu-legend`) !== null) return;
+		prepare();
+		const panel = document.createElement("div");
+		panel.setAttribute(OWN_ATTRIBUTE, "");
+		panel.className = LEGEND_CLASS;
+		panel.setAttribute("role", "dialog");
+		panel.setAttribute("aria-label", "Upload timings");
+		panel.style.maxHeight = "calc(100% - 32px)";
+		panel.style.overflowY = "auto";
+		panel.style.fontSize = "12px";
+		panel.append(...[...lines, "Click to close."].map((text) => {
+			const line = document.createElement("p");
+			line.textContent = text;
+			return line;
+		}));
+		const listening = new AbortController();
+		const close = () => {
+			panel.remove();
+			listening.abort();
+		};
+		document.addEventListener("keydown", (event) => {
+			if (event.key === "Escape") close();
+		}, {
+			capture: true,
+			signal: listening.signal
+		});
+		panel.addEventListener("click", (event) => {
+			event.preventDefault();
+			event.stopPropagation();
+			close();
+		});
+		document.body.append(panel);
+	}
 	var TIP_MS = 2500;
 	var GAP_PX = 6;
 	var Tips = class {
@@ -2859,6 +2893,205 @@
 			}, SNIPE_CHECK_MS);
 		}
 	};
+	var TIMING_WINDOW_MS = 12e4;
+	var TIMINGS_SHOWN = 10;
+	function isNumber(value) {
+		return typeof value === "number" && Number.isFinite(value);
+	}
+	function isNumberOrNull(value) {
+		return value === null || isNumber(value);
+	}
+	function readPage(value) {
+		if (value === null) return null;
+		return typeof value === "object" && "navAt" in value && isNumber(value.navAt) && "htmlAt" in value && isNumber(value.htmlAt) && "sentAt" in value && isNumberOrNull(value.sentAt) && "doneAt" in value && isNumberOrNull(value.doneAt) && "polls" in value && isNumber(value.polls) && "uploadId" in value && (value.uploadId === null || typeof value.uploadId === "string") ? {
+			navAt: value.navAt,
+			htmlAt: value.htmlAt,
+			sentAt: value.sentAt,
+			doneAt: value.doneAt,
+			polls: value.polls,
+			uploadId: value.uploadId
+		} : void 0;
+	}
+	function readForm(value) {
+		if (value === null) return null;
+		return typeof value === "object" && "navAt" in value && isNumber(value.navAt) && "readyAt" in value && isNumber(value.readyAt) && "loadAt" in value && isNumberOrNull(value.loadAt) && "assets" in value && typeof value.assets === "boolean" ? {
+			navAt: value.navAt,
+			readyAt: value.readyAt,
+			loadAt: value.loadAt,
+			assets: value.assets
+		} : void 0;
+	}
+	function readTiming(value) {
+		if (typeof value !== "object" || value === null || !("source" in value) || typeof value.source !== "string" || !("tapAt" in value) || !isNumber(value.tapAt) || !("inFront" in value) || typeof value.inFront !== "boolean") return null;
+		const page = "page" in value ? readPage(value.page) : void 0;
+		const form = "form" in value ? readForm(value.form) : void 0;
+		return page === void 0 || form === void 0 ? null : {
+			source: value.source,
+			tapAt: value.tapAt,
+			inFront: value.inFront,
+			page,
+			form
+		};
+	}
+	function readTimings(raw) {
+		let parsed;
+		try {
+			parsed = JSON.parse(typeof raw === "string" ? raw : "[]");
+		} catch {
+			return [];
+		}
+		return Array.isArray(parsed) ? parsed.map(readTiming).filter((timing) => timing !== null) : [];
+	}
+	function tapped(list, source, inFront, now) {
+		return [{
+			source,
+			tapAt: now,
+			inFront,
+			page: null,
+			form: null
+		}, ...list].slice(0, 20);
+	}
+	function follows(earlier, later) {
+		return later - earlier >= -1e3 && later - earlier <= 12e4;
+	}
+	function changed(list, index, change) {
+		return list.map((timing, i) => i === index ? change(timing) : timing);
+	}
+	function withPage(list, source, page) {
+		return changed(list, list.findIndex((timing) => timing.source === source && (timing.page === null || timing.page.navAt === page.navAt) && follows(timing.tapAt, page.navAt)), (timing) => ({
+			...timing,
+			page
+		}));
+	}
+	function withForm(list, uploadId, form) {
+		const open = (timing, id) => timing.page !== null && timing.page.uploadId === id && (timing.form === null || timing.form.navAt === form.navAt) && follows(timing.page.navAt, form.navAt);
+		const exact = list.findIndex((timing) => open(timing, uploadId));
+		return changed(list, exact >= 0 ? exact : list.findIndex((t) => open(t, null)), (timing) => ({
+			...timing,
+			form
+		}));
+	}
+	function pathOf(name) {
+		try {
+			return new URL(name).pathname;
+		} catch {
+			return null;
+		}
+	}
+	var POLL = /^\/uploads\/(\d+)\.json$/;
+	function pageTiming(origin, navigation, entries) {
+		const sent = entries.find((entry) => pathOf(entry.name) === "/uploads.json");
+		const polls = entries.flatMap((entry) => {
+			const id = POLL.exec(pathOf(entry.name) ?? "")?.[1];
+			return id === void 0 ? [] : [{
+				entry,
+				id
+			}];
+		});
+		const last = polls.at(-1);
+		return {
+			navAt: origin,
+			htmlAt: origin + navigation.responseEnd,
+			sentAt: sent === void 0 ? null : origin + sent.startTime,
+			doneAt: last === void 0 || last.entry.responseEnd <= 0 ? null : origin + last.entry.responseEnd,
+			polls: polls.length,
+			uploadId: last?.id ?? null
+		};
+	}
+	function breakdown(timing) {
+		const { page, form } = timing;
+		if (page?.sentAt === null || page === null || form === null) return null;
+		return {
+			tab: page.navAt - timing.tapAt,
+			untilSent: page.sentAt - page.navAt,
+			danbooru: form.navAt - page.sentAt,
+			form: form.readyAt - form.navAt,
+			picture: form.loadAt === null ? null : form.loadAt - form.navAt,
+			total: form.readyAt - timing.tapAt
+		};
+	}
+	function seconds(ms) {
+		return (ms / 1e3).toFixed(1);
+	}
+	function clock(at) {
+		const date = new Date(at);
+		return [
+			date.getHours(),
+			date.getMinutes(),
+			date.getSeconds()
+		].map((part) => String(part).padStart(2, "0")).join(":");
+	}
+	function describeTimings(list) {
+		const shown = list.slice(0, TIMINGS_SHOWN);
+		const saved = shown.map(breakdown).filter((stages) => stages !== null).map((stages) => stages.untilSent);
+		const mean = saved.reduce((sum, ms) => sum + ms, 0) / saved.length;
+		const uploads = `${String(saved.length)} upload${saved.length === 1 ? "" : "s"}`;
+		const range = saved.length > 1 ? `, ${seconds(Math.min(...saved))} to ${seconds(Math.max(...saved))} s` : "";
+		return [saved.length === 0 ? "No upload measured yet" : `Sent from pixiv: about ${seconds(mean)} s less (${uploads}${range})`, ...shown.map((timing) => {
+			const kind = parseArtworkPage(timing.source) === null ? "picture" : "work";
+			const head = `${clock(timing.tapAt)} ${kind}${timing.inFront ? "" : ", behind"}`;
+			const stages = breakdown(timing);
+			if (stages === null) return `${head}: no form page (yet)`;
+			const picture = stages.picture === null ? "" : ` (picture ${seconds(stages.picture)})`;
+			return `${head}: tab ${seconds(stages.tab)} · page until sent ${seconds(stages.untilSent)} · Danbooru ${seconds(stages.danbooru)} · form ${seconds(stages.form)}${picture} · total ${seconds(stages.total)} s`;
+		})];
+	}
+	var READ_MS = 500;
+	var FORM_PAGE = /^\/uploads\/(\d+)(\/assets)?$/;
+	function timeOf(entry, name) {
+		const value = entry === void 0 ? void 0 : Reflect.get(entry, name);
+		return typeof value === "number" ? value : 0;
+	}
+	function navigation() {
+		return performance.getEntriesByType("navigation")[0];
+	}
+	function watchTimings(store) {
+		const { pathname } = location;
+		const origin = performance.timeOrigin;
+		const save = (change) => {
+			const raw = store.read();
+			const next = JSON.stringify(change(readTimings(raw)));
+			if (next !== raw) store.write(next);
+		};
+		if (pathname === "/uploads/new") {
+			const source = new URL(location.href).searchParams.get("url");
+			if (source === null) return;
+			performance.setResourceTimingBufferSize(1e3);
+			const read = () => {
+				const entries = performance.getEntriesByType("resource").map((entry) => ({
+					name: entry.name,
+					startTime: entry.startTime,
+					responseEnd: timeOf(entry, "responseEnd")
+				}));
+				const page = pageTiming(origin, { responseEnd: timeOf(navigation(), "responseEnd") }, entries);
+				save((list) => withPage(list, source, page));
+			};
+			read();
+			const timer = setInterval(read, READ_MS);
+			setTimeout(() => {
+				clearInterval(timer);
+			}, TIMING_WINDOW_MS);
+			window.addEventListener("pagehide", read);
+			return;
+		}
+		const match = FORM_PAGE.exec(pathname);
+		const uploadId = match?.[1];
+		if (uploadId === void 0) return;
+		const read = () => {
+			const loaded = timeOf(navigation(), "loadEventEnd");
+			save((list) => withForm(list, uploadId, {
+				navAt: origin,
+				readyAt: origin + timeOf(navigation(), "domContentLoadedEventEnd"),
+				loadAt: loaded > 0 ? origin + loaded : null,
+				assets: match?.[2] !== void 0
+			}));
+		};
+		read();
+		if (document.readyState === "complete") setTimeout(read, 0);
+		else window.addEventListener("load", () => {
+			setTimeout(read, 0);
+		}, { once: true });
+	}
 	function artworkUrl(artworkId) {
 		return `https://www.pixiv.net/artworks/${artworkId}`;
 	}
@@ -2912,6 +3145,7 @@
 	var PIXIV_HOST = "www.pixiv.net";
 	var WATCH_KEY = "watch";
 	var ACCOUNT_KEY = "account";
+	var TIMINGS_KEY = "timings";
 	function storeOf(key) {
 		return {
 			read: () => _GM_getValue(key),
@@ -2999,6 +3233,7 @@
 		document.documentElement.dataset["pdsu"] = "2.0.7";
 		console.info(`[PDSU] v2.0.7 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
+			watchTimings(storeOf(TIMINGS_KEY));
 			watchUpload();
 			return;
 		}
@@ -3035,8 +3270,11 @@
 			}
 		}, storeOf(ACCOUNT_KEY), base);
 		let accountWanted = false;
+		const timings = storeOf(TIMINGS_KEY);
 		const upload = (url, id, inFront) => {
 			rechecker.watch(id);
+			const source = new URL(url).searchParams.get("url");
+			if (source !== null) timings.write(JSON.stringify(tapped(readTimings(timings.read()), source, inFront, Date.now())));
 			open(url, inFront);
 		};
 		const painter = new Painter(prepare);
@@ -3164,6 +3402,9 @@
 				painted.forEach(paint);
 			}
 		}, desktop);
+		menuHost.register("Upload timings", () => {
+			showTimings(prepare, describeTimings(readTimings(timings.read())));
+		}, "pdsu-timings");
 		if (desktop) {
 			registerDesktopSwitch(true, menuHost);
 			watchDesktopReturns({
