@@ -91,8 +91,6 @@ describe('the gate', () => {
       'Danbooru: danbooru.donmai.us',
       'Legend',
       'Upload buttons on lists: on',
-      // The measuring build's.
-      'Upload timings',
       'PC pages: on',
     ];
     expect(await state()).toEqual({

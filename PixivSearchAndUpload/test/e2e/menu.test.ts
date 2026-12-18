@@ -72,8 +72,6 @@ describe('the menu', () => {
       'Legend',
       'Upload buttons on lists: on',
       'Like looks the work up again: on',
-      // The measuring build's.
-      'Upload timings',
     ]);
     await session.close();
   });
