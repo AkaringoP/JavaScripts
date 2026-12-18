@@ -70,7 +70,7 @@ The button in the top-left corner of a picture opens Danbooru's upload page in a
 
 ## While you upload
 
-On Danbooru's upload page the script keeps asking, every 2 seconds while the tab is shown, whether the picture you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap it, which opens that post, or send it away with its cross.
+On Danbooru's upload page the script keeps asking while the tab is shown (every 2 seconds at first, less often the longer the form stays open, and less often while Danbooru refuses), whether the picture you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap it, which opens that post, or send it away with its cross.
 
 - Nothing is said of a picture that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
 - Only for uploads from pixiv.
@@ -123,7 +123,7 @@ Open your userscript manager's menu on pixiv:
 
 ## Messages
 
-Three messages may come up at the bottom of the screen, each at most once per tab. A tap opens the page that fixes it.
+Three messages may come up at the bottom of the screen, each at most once per tab; the first two at most once in 5 minutes, however many pixiv tabs you open. A tap opens the page that fixes it.
 
 - **Not logged in to Danbooru: uploads need an account.** Tap it to log in. If you *are* logged in and still see it, your browser is not sending Danbooru's cookie with the script's requests; lookups still work.
 - **Danbooru's safe mode is on: works not rated General show as missing.** This comes from your account's settings; tap it to open them.
@@ -273,9 +273,9 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 `src/account.ts`, `src/paint/toast.ts`.
 
-- **The account.** `/profile.json` tells whether the requests are logged in (`id` is null when not) and whether the account's safe mode is on (`enable_safe_mode`). The check starts once the page shows its first artwork, and runs again when the tab is shown if the last one is older than 10 minutes or found a problem; one at a time, never from a hidden tab or offline.
-- **Shared.** A check is stored in the manager's storage (key `account`: the Danbooru, when, and the two answers; nothing that names the account). A tab takes over a check another tab made in the last 10 minutes if it found nothing wrong. One that found a problem is made again, as the user may have fixed it in another tab since.
-- **Toasts.** Three, each at most once per tab: logged out ("uploads need an account", taps to the login page), safe mode ("works not rated General show as missing", taps to the settings) and a block ("open Danbooru once", taps to Danbooru; raised by a lookup that failed as blocked). One at a time, 8 s each, at the bottom centre, 72px up. One that comes while the tab is hidden waits for the return. A tap opens its page in a new tab and takes it away.
+- **The account.** `/profile.json` tells whether the requests are logged in (`id` is null when not) and whether the account's safe mode is on (`enable_safe_mode`). The check starts once the page shows its first artwork, and runs again when the tab is shown if the last one is older than 10 minutes, or 5 minutes when it found a problem; one at a time, never from a hidden tab or offline.
+- **Shared.** A check is stored in the manager's storage (key `account`: the Danbooru, when, and the two answers; nothing that names the account). A tab takes over a check another tab made in the last 10 minutes if it found nothing wrong, and in the last 5 minutes if it found a problem (shorter, as the user may fix it in another tab), without a toast: the tab that made it told. So a problem costs one request and one toast every 5 minutes at most, however many tabs are opened.
+- **Toasts.** Three, each at most once per tab, and the account's at most once in 5 minutes across tabs: logged out ("uploads need an account", taps to the login page), safe mode ("works not rated General show as missing", taps to the settings) and a block ("open Danbooru once", taps to Danbooru; raised by a lookup that failed as blocked). One at a time, 8 s each, at the bottom centre, 72px up. One that comes while the tab is hidden waits for the return. A tap opens its page in a new tab and takes it away.
 
 ### Menu, legend and tips
 
@@ -283,7 +283,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 
 | Entry | Does |
 | :--- | :--- |
-| `Danbooru: <host>` | Asks for the Danbooru to use (`prompt`: the manager's menu has no text field). `https://` is added when left out; the query and fragment are dropped. Stored (key `danbooru`), then the page reloads to use it. Anything but an http(s) address of a named host is refused, and a toast says how to write it. Default `https://danbooru.donmai.us/`. A host outside `donmai.us` is not in `@connect`: depending on the manager, it asks the user first or refuses the requests |
+| `Danbooru: <host>` | Asks for the Danbooru to use (`prompt`: the manager's menu has no text field). `https://` is added when left out; the query and fragment are dropped. Stored (key `danbooru`), then the page reloads to use it. Anything but an https address of a named host is refused (plain http only for `localhost`: it would send Danbooru's cookie in the clear), and a toast says how to write it. Default `https://danbooru.donmai.us/`. A host outside `donmai.us` is not in `@connect`: depending on the manager, it asks the user first or refuses the requests |
 | `Legend` | A panel over the page: each state drawn with the bars' own style and its meaning, and what the buttons do. A tap closes it |
 | `Upload buttons on lists: on/off` | The list thumbnails' upload buttons. Applies at once, keeps the artwork page's buttons, is stored (`listButtons`) and confirmed by a toast; the entry is relabelled in place |
 | `Like looks the work up again: on/off` | The like recheck. The same way (`likeRechecks`) |
@@ -308,7 +308,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 `src/snipe.ts`, `src/upload-page.ts`; the header matches `*://*.donmai.us/uploads/*` for it.
 
 - The page is read once, when the script starts: the media asset of the form (`.upload-container[data-media-asset-id]`) and the post's source (`#post_source`). Without a form (an upload still being fetched, one of several files, another page under `/uploads/`) or with a source that is not on pixiv, the script does nothing: no request, no style, no listener.
-- `SnipeWatch` asks `GET /media_assets/<id>.json?only=id,post[id]` at once and 2 s after each answer, through the manager like the lookups. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one toast, and no more requests. Once the form is submitted (`submit` on `.upload-form`) the post that appears is the user's own. An answer that cannot be read counts as nothing.
+- `SnipeWatch` asks `GET /media_assets/<id>.json?only=id,post[id]` at once and then a while after each answer, through the manager like the lookups: 2 s for the first 5 minutes the form is open, 10 s until half an hour, then a minute. After an answer that cannot be read (a block, a 429, an error) the wait doubles, up to a minute, until one can. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one toast, and no more requests. Once the form is submitted (`submit` on `.upload-form`) the post that appears is the user's own. An answer that cannot be read counts as nothing, except for the wait.
 - The toast is an alert: it stays until tapped (the post opens in a new tab) or sent away by its cross. The style goes in when the watch starts, since it also hides the notice of Upload To Danbooru (`.ex-utb-posted-toast`), which tells the same.
 - No menu and no settings there: the Danbooru asked is the one the page is on.
 
@@ -376,9 +376,9 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `RECHECK_DELAYS_MS` (`recheck.ts`) | 5 s, 15 s, 40 s | The waits between the lookups that follow a return to the tab |
 | `WATCH_MAX_AGE_MS`, `WATCH_MAX_CHECKS` | 30 min, 12 | How long, and for how many lookups, an upload is watched |
 | `RETURN_GAP_MS`, `GLANCE_MAX_CHECKS` | 15 s, 12 | On a desktop: the least time between two glances' lookups, and how many lookups glances start for one upload, besides the 12 |
-| `SNIPE_CHECK_MS` (`snipe.ts`) | 2 s | How long after an answer an open upload form is asked about again |
+| `SNIPE_CHECK_MS`, `SNIPE_SLOW_MS`, `SNIPE_SLOWEST_MS` (`snipe.ts`) | 2 s, 10 s, 1 min | How long after an answer an open upload form is asked about again: in its first 5 minutes, until half an hour, and after; the last is also the most a wait grows to after answers that could not be read |
 | `RESULT_MAX_AGE_MS` | 10 min | Age past which a "missing", "partly posted" or "revised" answer is asked again when its thumbnail is shown again |
-| `ACCOUNT_MAX_AGE_MS` (`account.ts`) | 10 min | Age past which the account check is repeated on a return, and up to which another tab's check is taken over |
+| `ACCOUNT_MAX_AGE_MS`, `ACCOUNT_PROBLEM_AGE_MS` (`account.ts`) | 10 min, 5 min | Age past which the account check is repeated on a return, and up to which another tab's check is taken over: one that found nothing wrong, and one that found a problem |
 | `MAX_SEGMENTS` (`judge.ts`) | 8 | Pages up to which a summary has a segment for each |
 | `TAP_LOCK_MS` (`paint/button.ts`) | 1.5 s | Time within which a second tap on a button is ignored |
 | `TOAST_MS`, `TIP_MS` | 8 s, 2.5 s | How long a message and a tip stay |

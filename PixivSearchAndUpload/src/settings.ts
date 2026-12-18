@@ -29,7 +29,7 @@ export const SETTING_KEYS = {
 /**
  * A Danbooru address as typed or stored: "https://" is added when no scheme
  * is given, and the query and fragment are dropped. Null when it is not an
- * http(s) address of a named host.
+ * https address of a named host, or an http one of localhost.
  */
 export function normalizeDanbooruUrl(value: unknown): string | null {
   // Nothing typed fails as an address with no host.
@@ -45,10 +45,13 @@ export function normalizeDanbooruUrl(value: unknown): string | null {
   } catch {
     return null;
   }
-  const named =
-    url.hostname === 'localhost' ||
-    /^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(url.hostname);
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !named) {
+  const local = url.hostname === 'localhost';
+  const named = local || /^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(url.hostname);
+  // Plain http would send the account's cookie in the clear: only to a
+  // Danbooru on this computer.
+  const secure =
+    url.protocol === 'https:' || (local && url.protocol === 'http:');
+  if (!secure || !named) {
     return null;
   }
   return `${url.origin}${url.pathname.replace(/\/+$/, '')}/`;

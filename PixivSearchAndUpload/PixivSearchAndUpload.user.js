@@ -29,6 +29,8 @@
 	var _GM_registerMenuCommand = (() => typeof GM_registerMenuCommand != "undefined" ? GM_registerMenuCommand : void 0)();
 	var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
 	var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
+	var ACCOUNT_MAX_AGE_MS = 6e5;
+	var ACCOUNT_PROBLEM_AGE_MS = 3e5;
 	function readProfile(result) {
 		if (result.kind !== "response" || result.status !== 200) return null;
 		let body;
@@ -57,6 +59,9 @@
 			safeMode: check.safeMode
 		} : null;
 	}
+	function maxAge(troubled) {
+		return troubled ? ACCOUNT_PROBLEM_AGE_MS : ACCOUNT_MAX_AGE_MS;
+	}
 	var AccountCheck = class {
 		host;
 		store;
@@ -71,16 +76,17 @@
 		}
 		returned() {
 			this.adopt();
-			if (this.troubled || Date.now() - this.checkedAt > 6e5) this.check();
+			if (Date.now() - this.checkedAt > maxAge(this.troubled)) this.check();
 		}
 		adopt() {
 			const stored = readStored(this.store.read());
-			if (stored?.host !== this.base) return false;
+			if (stored?.host !== this.base) return;
+			const troubled = stored.anonymous || stored.safeMode;
 			const age = Date.now() - stored.at;
-			if (age < 0 || age > 6e5 || stored.anonymous || stored.safeMode) return false;
-			this.checkedAt = stored.at;
-			this.troubled = false;
-			return true;
+			if (age >= 0 && age <= maxAge(troubled)) {
+				this.checkedAt = stored.at;
+				this.troubled = troubled;
+			}
 		}
 		async check() {
 			if (this.running || !this.host.isVisible() || !this.host.isOnline()) return;
@@ -2038,8 +2044,9 @@
 		} catch {
 			return null;
 		}
-		const named = url.hostname === "localhost" || /^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(url.hostname);
-		if (url.protocol !== "https:" && url.protocol !== "http:" || !named) return null;
+		const local = url.hostname === "localhost";
+		const named = local || /^[a-z\d-]+(\.[a-z\d-]+)+$/i.test(url.hostname);
+		if (!(url.protocol === "https:" || local && url.protocol === "http:") || !named) return null;
 		return `${url.origin}${url.pathname.replace(/\/+$/, "")}/`;
 	}
 	function readSettings(read) {
@@ -2874,6 +2881,14 @@
 		}
 	};
 	var SNIPE_CHECK_MS = 2e3;
+	var SNIPE_SLOW_MS = 1e4;
+	var SNIPE_SLOWEST_MS = 6e4;
+	function nextWait(openFor, unread) {
+		let pace = SNIPE_SLOWEST_MS;
+		if (openFor < 3e5) pace = SNIPE_CHECK_MS;
+		else if (openFor < 18e5) pace = SNIPE_SLOW_MS;
+		return Math.min(pace * 2 ** unread, SNIPE_SLOWEST_MS);
+	}
 	function isPixivSource(source) {
 		return parsePixivImage(source) !== null || parseArtworkPage(source) !== null;
 	}
@@ -2896,10 +2911,13 @@
 		settled = false;
 		asking = false;
 		timer = null;
+		startedAt = 0;
+		unread = 0;
 		constructor(host) {
 			this.host = host;
 		}
 		start() {
+			this.startedAt = Date.now();
 			this.check();
 		}
 		submitted() {
@@ -2931,9 +2949,10 @@
 				return;
 			}
 			this.seenUnposted ||= post === null;
+			this.unread = post === void 0 ? this.unread + 1 : 0;
 			this.timer = setTimeout(() => {
 				this.check();
-			}, SNIPE_CHECK_MS);
+			}, nextWait(Date.now() - this.startedAt, this.unread));
 		}
 	};
 	var TIMING_WINDOW_MS = 12e4;
