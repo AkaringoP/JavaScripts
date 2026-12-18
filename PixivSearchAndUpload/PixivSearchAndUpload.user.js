@@ -754,6 +754,49 @@
 		}
 	};
 	var managerXhr = (details) => _GM_xmlhttpRequest(details);
+	function artworkUrl(artworkId) {
+		return `https://www.pixiv.net/artworks/${artworkId}`;
+	}
+	function uploadUrl(base, artworkId, picture) {
+		const url = new URL("uploads/new", base);
+		const named = parsePixivImage(picture ?? "");
+		if (picture !== null && named?.artworkId === artworkId && named.page !== null && named.date !== null) {
+			url.searchParams.set("url", picture);
+			url.searchParams.set("ref", artworkUrl(artworkId));
+		} else url.searchParams.set("url", artworkUrl(artworkId));
+		return url.href;
+	}
+	function pageOriginal(shown, original) {
+		const named = parsePixivImage(original ?? "");
+		const own = parsePixivImage(shown);
+		return original !== null && named !== null && own !== null && !named.ugoira && named.page !== null && named.artworkId === own.artworkId && named.page === own.page && named.date === own.date && new URL(original).pathname.startsWith("/img-original/") ? original : shown;
+	}
+	function fixedAction(base, artworkId, entry, judgement, picture, page) {
+		switch (judgement.verdict) {
+			case "found": {
+				const only = entry?.posts.length === 1 ? entry.posts[0]?.id : void 0;
+				const one = page === null ? only : judgement.postId ?? void 0;
+				if (one !== void 0) return {
+					kind: "open",
+					url: new URL(`posts/${String(one)}`, base).href
+				};
+				const url = new URL("posts", base);
+				url.searchParams.set("tags", `pixiv:${artworkId} status:any`);
+				return {
+					kind: "open",
+					url: url.href
+				};
+			}
+			case "partial":
+			case "revised":
+			case "missing": return {
+				kind: "upload",
+				url: uploadUrl(base, artworkId, picture)
+			};
+			case "failed": return { kind: "retry" };
+			case "checking": return { kind: "wait" };
+		}
+	}
 	function distanceToViewport(box, viewportWidth, viewportHeight) {
 		if (box.width === 0 && box.height === 0) return Number.POSITIVE_INFINITY;
 		const vertical = Math.max(0, -(box.top + box.height), box.top - viewportHeight);
@@ -841,7 +884,7 @@
 			key: link,
 			artworkId,
 			cell,
-			picture: address,
+			picture: pageOriginal(address, picture.getAttribute("data-big")),
 			date: named.date,
 			pageCount: cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,
 			pageOfWork: page,
@@ -3091,44 +3134,6 @@
 		else window.addEventListener("load", () => {
 			setTimeout(read, 0);
 		}, { once: true });
-	}
-	function artworkUrl(artworkId) {
-		return `https://www.pixiv.net/artworks/${artworkId}`;
-	}
-	function uploadUrl(base, artworkId, picture) {
-		const url = new URL("uploads/new", base);
-		const named = parsePixivImage(picture ?? "");
-		if (picture !== null && named?.artworkId === artworkId && named.page !== null && named.date !== null) {
-			url.searchParams.set("url", picture);
-			url.searchParams.set("ref", artworkUrl(artworkId));
-		} else url.searchParams.set("url", artworkUrl(artworkId));
-		return url.href;
-	}
-	function fixedAction(base, artworkId, entry, judgement, picture, page) {
-		switch (judgement.verdict) {
-			case "found": {
-				const only = entry?.posts.length === 1 ? entry.posts[0]?.id : void 0;
-				const one = page === null ? only : judgement.postId ?? void 0;
-				if (one !== void 0) return {
-					kind: "open",
-					url: new URL(`posts/${String(one)}`, base).href
-				};
-				const url = new URL("posts", base);
-				url.searchParams.set("tags", `pixiv:${artworkId} status:any`);
-				return {
-					kind: "open",
-					url: url.href
-				};
-			}
-			case "partial":
-			case "revised":
-			case "missing": return {
-				kind: "upload",
-				url: uploadUrl(base, artworkId, picture)
-			};
-			case "failed": return { kind: "retry" };
-			case "checking": return { kind: "wait" };
-		}
 	}
 	var CONTAINER = ".upload-container[data-media-asset-id]";
 	var SOURCE = "#post_source";

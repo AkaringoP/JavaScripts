@@ -1,4 +1,5 @@
 import {parseArtworkPage, parsePixivImage} from '../pixiv-url';
+import {pageOriginal} from '../upload';
 import {sameBox} from './geometry';
 
 /** Marks the script's own elements, which scans pass over. */
@@ -201,7 +202,8 @@ const TAG_HEADER = '[data-ga4-label="header"]';
  *
  * The picture is the image that names a page of the artwork, wherever it is
  * in the link: Upload To Danbooru puts its own button, with an image of its
- * icon, first in the link.
+ * icon, first in the link. The page is uploaded by the original the touch
+ * app gives beside the picture (data-big), the placeholder's too.
  */
 function readPage(
   link: HTMLAnchorElement,
@@ -228,7 +230,7 @@ function readPage(
     key: link,
     artworkId,
     cell,
-    picture: address,
+    picture: pageOriginal(address, picture.getAttribute('data-big')),
     date: named.date,
     pageCount:
       cell.parentElement?.querySelectorAll(`:scope > ${PAGE_CELL}`).length ?? 1,

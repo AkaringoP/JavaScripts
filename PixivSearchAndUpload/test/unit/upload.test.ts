@@ -3,7 +3,12 @@ import {describe, expect, it} from 'vitest';
 import type {Judgement} from '../../src/judge';
 import type {Entry} from '../../src/lookup/lookup';
 import type {PostSummary} from '../../src/lookup/response';
-import {artworkUrl, fixedAction, uploadUrl} from '../../src/upload';
+import {
+  artworkUrl,
+  fixedAction,
+  pageOriginal,
+  uploadUrl,
+} from '../../src/upload';
 
 const BASE = 'https://danbooru.donmai.us/';
 const DATE = '2024/05/06/07/08/09';
@@ -102,6 +107,52 @@ function judged(
 ): Judgement {
   return {verdict, label: verdict, postId, rechecking: false};
 }
+
+describe('pageOriginal', () => {
+  const SAMPLE = `https://i.pximg.net/img-master/img/${DATE}/123_p2_master1200.jpg`;
+  const ORIGINAL = `https://i.pximg.net/img-original/img/${DATE}/123_p2.png`;
+
+  it('takes the original pixiv gives a page, which spares Danbooru the search', () => {
+    expect(pageOriginal(SAMPLE, ORIGINAL)).toBe(ORIGINAL);
+  });
+
+  it('takes it for the small picture of a page not shown yet as well', () => {
+    const small = `https://i.pximg.net/c/100x100/img-master/img/${DATE}/123_p2_master1200.jpg`;
+    expect(pageOriginal(small, ORIGINAL)).toBe(ORIGINAL);
+  });
+
+  it.each([
+    ['none', null],
+    ['an empty one', ''],
+    ['a sample', SAMPLE],
+    [
+      'a cropped original',
+      `https://i.pximg.net/c/ic0:400:1280/img-original/img/${DATE}/123_p2.png`,
+    ],
+    ['another page', `https://i.pximg.net/img-original/img/${DATE}/123_p3.png`],
+    [
+      'another artwork',
+      `https://i.pximg.net/img-original/img/${DATE}/124_p2.png`,
+    ],
+    [
+      'another revision',
+      'https://i.pximg.net/img-original/img/2025/01/01/00/00/00/123_p2.png',
+    ],
+    [
+      'a ugoira frame',
+      `https://i.pximg.net/img-original/img/${DATE}/123_ugoira0.jpg`,
+    ],
+    [
+      'another host',
+      'https://example.com/img-original/img/2024/05/06/07/08/09/123_p2.png',
+    ],
+  ] as const)(
+    'keeps the picture shown when the original is %s',
+    (...[, original]) => {
+      expect(pageOriginal(SAMPLE, original)).toBe(SAMPLE);
+    },
+  );
+});
 
 describe('fixedAction', () => {
   const PICTURE = `https://i.pximg.net/img-original/img/${DATE}/123_p1.png`;

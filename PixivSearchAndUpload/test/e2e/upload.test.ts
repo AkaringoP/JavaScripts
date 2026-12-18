@@ -61,18 +61,26 @@ function onePicture(id: string, picture: string): string {
  * What each image button shows with a finger on it, in page order: a button
  * has its address from the moment it is touched.
  */
-async function buttons(
-  page: Page,
-): Promise<{href: string | null; posted: boolean; picture: string | null}[]> {
+async function buttons(page: Page): Promise<
+  {
+    href: string | null;
+    posted: boolean;
+    picture: string | null;
+    original: string | null;
+  }[]
+> {
   return page.$$eval('.pdsu-upload', found =>
-    found.map(button => ({
-      href: button.dispatchEvent(new PointerEvent('pointerdown'))
-        ? button.getAttribute('href')
-        : null,
-      posted: button.hasAttribute('data-posted'),
-      picture:
-        button.parentElement?.querySelector('img')?.getAttribute('src') ?? null,
-    })),
+    found.map(button => {
+      const img = button.parentElement?.querySelector('img');
+      return {
+        href: button.dispatchEvent(new PointerEvent('pointerdown'))
+          ? button.getAttribute('href')
+          : null,
+        posted: button.hasAttribute('data-posted'),
+        picture: img?.getAttribute('src') ?? null,
+        original: img?.getAttribute('data-big') ?? null,
+      };
+    }),
   );
 }
 
@@ -451,10 +459,10 @@ describe('the upload buttons of an artwork page', () => {
         {buttons: 1, strips: 1, picture: `${String(id)}_p0_master1200.jpg`},
         {buttons: 1, strips: 1, picture: `${String(id)}_p1_master1200.jpg`},
       ]);
-      // Each uploads its own page: the picture, not the Mod's icon.
+      // Each uploads its own page: its original, not the Mod's icon.
       const pictures = await session.page.$$eval(
         '.manga-page img[data-big]',
-        images => images.map(img => img.getAttribute('src') ?? ''),
+        images => images.map(img => img.getAttribute('data-big') ?? ''),
       );
       const found = await buttons(session.page);
       expect(found.map(b => b.href)).toEqual(
@@ -499,7 +507,7 @@ describe('the upload buttons of an artwork page', () => {
     await session.close();
   });
 
-  it('upload each page after "See all", the ones not shown yet as well', async () => {
+  it('upload each page after "See all" by its original, the ones not shown yet as well', async () => {
     const {body, path} = artworkPage(VIEWS.expanded, 623);
     const session = await run(browser, body, {
       path,
@@ -512,8 +520,12 @@ describe('the upload buttons of an artwork page', () => {
       '2',
       '3',
     ]);
+    // The original pixiv gives each page: Danbooru need not look for it.
+    expect(
+      found.map(b => b.original?.match(/\/img-original\/.*_p(\d)\.png$/)?.[1]),
+    ).toEqual(['0', '1', '2', '3']);
     expect(found.map(b => b.href)).toEqual(
-      found.map(b => onePicture('623', b.picture ?? '')),
+      found.map(b => onePicture('623', b.original ?? '')),
     );
     expect(found.map(b => b.posted)).toEqual([true, false, true, false]);
     await session.close();
