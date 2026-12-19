@@ -1,0 +1,112 @@
+# Posts API
+
+Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+
+## Facts
+
+### Reading posts
+- `/posts.json?tags=…` takes the search from `tags`, or from `post[tags]` when there is no `tags`.
+  Source: `app/controllers/posts_controller.rb` (`PostsController#post_set`)
+- `limit` (or a `limit:` metatag, else the account's per-page setting) is clamped to 200 posts a page for every level; only the sitemap format gets 1,000.
+  Source: `app/logical/post_sets/post.rb` (`PostSets::Post::MAX_PER_PAGE`, `#per_page`, `#max_per_page`)
+- `/posts/{id}.json` answers any post, hidden or not (`show?` is always true). The HTML page answers 451 ("Page Removed") for a banned post when the viewer is below Approver; a post hidden only by a restricted tag is not a 451.
+  Source: `app/controllers/posts_controller.rb` (`#show`, `Post#banblocked?`), `app/policies/application_policy.rb` (`#show?`)
+- `/posts.json?random=true` redirects to the same search with `random:<per page>` added, keeping only `tags`, `page`, `limit` and the format; `only=` is lost. `/posts/random.json?tags=…` answers one post object, or 404 when nothing matches; it goes through the search tag limit.
+  Source: `app/controllers/posts_controller.rb` (`#index`, `#random`), `app/models/post.rb` (`Post.user_tag_match`)
+- `/posts/random.json` and `/posts.json` add no status filter: deleted and banned posts can come back. The only implicit terms are safe mode's `rating:g` and its tags.
+  Source: `app/logical/post_query.rb` (`PostQuery#with_implicit_metatags`, `#implicit_metatags`)
+
+### `only=`
+- `only=` names fields separated by commas; an association takes nested fields in brackets (`media_asset[variants]`). Names that are not API fields of the record are left out without an error. At most 1,000 characters and 8 levels; a malformed or too long value is a 422.
+  Source: `app/logical/parameter_builder.rb` (`ParameterBuilder#only_array`, `MAX_LENGTH`, `MAX_DEPTH`, `#build_only_hash`), `app/controllers/application_controller.rb` (`ParameterBuilder::Error` → 422)
+- A post's includable associations: `uploader approver flags appeals events parent children notes comments approvals disapprovals replacements artist_commentary media_asset media_metadata ai_tags dtext_links embedding_wiki_pages`. One response includes at most 10,000 associated records.
+  Source: `app/models/post.rb` (`Post.available_includes`), `app/logical/parameter_builder.rb` (`MAX_INCLUDED_RECORDS`)
+
+### Fields
+- Every `posts` column is a field (`id created_at updated_at score up_score down_score fav_count source md5 rating is_pending is_flagged is_deleted is_banned uploader_id approver_id parent_id tag_string tag_count tag_count_general tag_count_artist tag_count_character tag_count_copyright tag_count_meta file_ext file_size image_width image_height bit_flags …`), plus `has_large`, `has_visible_children`, `media_asset` and `tag_string_general`, `tag_string_character`, `tag_string_copyright`, `tag_string_artist`, `tag_string_meta`.
+  Source: `db/structure.sql` (`posts`), `app/policies/post_policy.rb` (`PostPolicy#api_attributes`), `app/logical/tag_category.rb` (`TagCategory#categories`)
+- `bit_flags` bit 0 is `has_embedded_notes`; the other two bits are unused.
+  Source: `app/models/post.rb` (`has_bit_flags %w[has_embedded_notes _unused_has_cropped _unused_is_taken_down]`)
+- There is no top-level `variants`. The image sizes are `media_asset.variants`, each `{type, url, width, height, file_ext}`: `180x180` jpg, `360x360` jpg, `720x720` webp (not for Flash), `sample` (jpg, or webm for ugoira; wide static images and ugoira only), `full` (jpg, webp or avif originals only), `original`. `preview_file_url` is the `180x180` variant.
+  Source: `app/models/media_asset.rb` (`MediaAsset#variant_types`, `Variant#serializable_hash`, `Variant#file_ext`), `app/models/post.rb` (`#preview_file_url`)
+- `only=…,media_asset[variants]` returned those five sizes for a post.
+  Live: 2026-11-16 (Danbooru-Insights), login state not recorded
+- `media_asset.file_key` is 12 random letters and digits (9 until 2026-12-16; every asset's key was made again then). Image addresses are still built from the MD5 (`/original/<md5[0..1]>/<md5[2..3]>/<md5>.<ext>`). The default config also offers names by file key (`/original/<file_key>.<ext>`) or by id, with scripts to rename the stored files and keep symlinks at the MD5 names, so an MD5 address keeps working after a switch. A script should take image addresses from `file_url` or `variants[].url`, not build them.
+  Source: `app/models/media_asset.rb` (`FILE_KEY_LENGTH`, `.generate_file_key`), `config/danbooru_default_config.rb` (`#media_asset_file_path`), `script/fixes/149_list_media_asset_files_to_rename.rb`, `script/fixes/150_rename_media_asset_files.rb`
+  Live: 2026-12-17 (docs/danbooru check), anonymous: `file_key` 12 characters, `file_url` still MD5-based
+- `created_at`, `updated_at` and the other times are written in the request's time zone: the viewer's account zone, which the page shows as `<body data-current-user-time-zone>` (a Rails zone name such as `Seoul`). A logged-out viewer gets `Eastern Time (US & Canada)`.
+  Source: `app/logical/session_loader.rb` (`#set_time_zone`), `app/models/user.rb` (`attribute :time_zone, default:`), `config/application.rb` (`config.time_zone`), `app/helpers/application_helper.rb` (`USER_DATA_ATTRIBUTES`)
+- A vote changes `score` without touching `updated_at`, so `order:change` does not see it.
+  Source: `app/models/post_vote.rb` (`#update_score_on_create`: `Post.update_counters`)
+- Deleting a post sets `is_deleted` and clears `is_pending` and `is_flagged`; a pending post cannot be flagged. `status:active` is not pending, deleted or flagged.
+  Source: `app/models/post.rb` (`#delete!`, `scope :active`), `app/models/post_flag.rb` (validation "is pending and cannot be flagged")
+
+### Hidden, deleted and banned posts
+- A post is hidden from a viewer (`Post#visible?`) when it is banned and the viewer is below Approver, when it has a restricted tag and the viewer is below Gold and not its uploader, or in safe mode when it is not rated `g`. The restricted tags are `Danbooru.config.restricted_tags` (empty in the default config; the site's list is not in the source).
+  Source: `app/models/post.rb` (`#visible?`, `#banblocked?`, `#levelblocked?`, `#safeblocked?`), `config/danbooru_default_config.rb` (`#restricted_tags`)
+- A hidden post stays in search results. Its JSON lacks `md5`, `file_url`, `large_file_url` and `preview_file_url`, and its `media_asset` lacks `md5`, `pixel_hash`, `file_key` and `variants`; tags, rating and status flags still come.
+  Source: `app/policies/post_policy.rb` (`#api_attributes`), `app/policies/media_asset_policy.rb` (`#api_attributes`, `#can_see_image?`)
+- `user:X status:banned` with `only=…,preview_file_url` returned the banned posts with tags and rating and without `preview_file_url`.
+  Live: 2026-11-15 (Danbooru-Insights), login state not recorded
+- A search without a `status:` term includes deleted posts in JSON and in the count (`user:X` counts the same as `user:X status:any`).
+  Source: `app/logical/post_query.rb` (`#with_implicit_metatags`), `app/models/post.rb` (`.status_matches`)
+  Live: 2026-10-18 and 2026-10-29 (Danbooru-Insights), login state not recorded
+- The HTML gallery draws a thumbnail only for a visible post, and for a deleted one only when the account's "show deleted posts" is on (`data-current-user-show-deleted-posts`) or the search has `status:` or `is:` with `all any active unmoderated modqueue deleted appealed` (negated or not).
+  Source: `app/components/post_preview_component.rb` (`#render?`), `app/logical/post_sets/post.rb` (`#show_deleted?`, `#has_status_metatag?`), `app/views/posts/index.html.erb`
+  Live: 2026-12-04 (Danbooru-Personal-Favorite-Pages), logged in
+
+### Search terms scripts use
+- `user:NAME` matches the uploader by current name (lower case, spaces as underscores; past names do not match); an unknown name matches nothing, without an error. `user:any` / `user:none` exist.
+  Source: `app/models/post.rb` (`.uploader_matches`), `app/models/user.rb` (`.find_by_name`, `.name_matches`, `.normalize_name`)
+- No `order:` is `id DESC`. `order:id` / `order:id_asc` is oldest first, `order:id_desc` newest first, `order:change` is `updated_at DESC, id DESC`, `order:score` is `score DESC, id DESC`, `order:created_at` is `created_at DESC`.
+  Source: `app/models/post.rb` (`.order_matches`), `app/logical/post_query_builder.rb` (`ORDER_METATAGS`)
+- With `date:` or `age:`, no order or `order:id_desc` sorts by `created_at DESC` and `order:id` by `created_at ASC`. `ordfav:`, `ordfavgroup:`, `ordpool:` and `ordvote:` filter as well as sort.
+  Source: `app/logical/post_query_builder.rb` (`PostQueryBuilder#posts`), `app/models/post.rb` (`.ordfav_matches`, `.ordpool_matches`, `.ordfavgroup_matches`, `.ordvote_matches`)
+- `id:>N` is `id > N`; `id:` takes `A..B`, `A...B` (end excluded), `<`, `>=` and comma lists of at most 1,000 items.
+  Source: `app/logical/range_parser.rb` (`RangeParser#parse`, `MAX_ITEMS`), `app/models/post.rb` (`.metatag_matches` "id")
+- `or` binds loosest: `cat or dog id:>N` is `cat or (dog id:>N)`.
+  Source: `app/logical/post_query/parser.rb` (grammar comment, `or_clause`)
+- `date:` reads a value with `Time.zone.parse` in the viewer's zone; a value with `Z` or an offset is read in that zone. A bare date is a whole day: `date:D` is that day, `date:>D` starts at the next midnight, `date:<=D` and `date:A..D` end at the next midnight. A value with a time is exact, and `A...B` never includes `B`. `date:` searches are counted and cached per user.
+  Source: `app/logical/range_parser.rb` (`#parse`, `#whole_day?`, `#end_value`, `#parse_value`), `app/logical/post_query.rb` (`#is_user_dependent_search?`)
+- `age:<1d` means newer than one day (the comparison is reversed); a month is 365.25/12 days, a year 365.25 days. It does not depend on the zone.
+  Source: `app/logical/range_parser.rb` (`#reverse_range`), `app/logical/duration_parser.rb` (`.parse_duration`)
+- `ratio:` takes `16:9`, `16/9` or a decimal (`1.78`, `.5`, `178e-2`), rounded to two places. Any other value, numbers of more than 20 digits included, matches nothing, with no error.
+  Source: `app/logical/range_parser.rb` (`#parse_value`, `:ratio`)
+- `user:X order:id id:>0` for an account whose posts start millions of ids in took 3.4 s and answered 500 (`QueryCanceled`) logged out, 7–8 s logged in; `date:` from the join day took 0.35 s and `id:>` the first post 0.66 s.
+  Live: 2026-11-16 (Danbooru-Insights), anonymous and logged in
+
+### Post history
+- `/post_versions.json` fields include `post_id`, `updater_id`, `version`, `tags`, `added_tags`, `removed_tags` (arrays), `rating`, `source`, `parent_id`, `*_changed`, `created_at`, `updated_at`. `search[is_new]=true` is `version = 1`, `false` is the other versions. `search[post_id]=<one id>` is ordered by `version DESC`, as old versions' ids and times are out of order.
+  Source: `db/migrate/20210921164936_recreate_post_versions.rb`, `app/models/post_version.rb` (`.search`), `app/policies/post_version_policy.rb`
+- A version is written only when the tags, rating, source or parent change; `has_embedded_notes` and votes make none. Versions are written through a queue to a separate archive service.
+  Source: `app/models/post.rb` (`#create_version`, `#saved_change_to_watched_attributes?`), `app/models/post_version.rb` (`.queue`)
+
+### Updating
+- `PUT /posts/{id}.json` takes `post[tag_string]`, `old_tag_string`, `rating`, `old_rating`, `source`, `old_source`, `parent_id`, `old_parent_id`, `has_embedded_notes`.
+  Source: `app/policies/post_policy.rb` (`#permitted_attributes_for_update`)
+- `post[parent_id]` must be digits (or empty): `123abc` fails with "Parent is not a valid post ID". A `parent:` or `-parent:` term whose value is neither digits nor `parent:none` fails the whole edit with "Could not update parent (parent:… is not a valid post ID)"; an empty value is ignored. Setting a child of the post as its parent swaps the two, so it also needs the right to edit that child.
+  Source: `app/models/post.rb` (`#validate_parent_id`, `#validate_parent_metatags`, `#validate_parent_swap_permission`), `app/logical/post_edit.rb` (`#invalid_parent_metatags`)
+- With `post[old_tag_string]`, the edit is a change against what the user saw: the post's current tags, plus the tags new to the edit, minus `-tag` terms and the tags dropped from the old string. Tags another editor added meanwhile stay. Without it the old string is the current one, so the edit replaces the tags. `old_tag_string=''` with `-typo correct` adds and removes only those.
+  Source: `app/models/post.rb` (`#merge_old_changes`), `app/logical/post_edit.rb` (`PostEdit#tag_names`, `#user_added_tag_names`, `#implicit_removed_tag_names`)
+- Added tags that are invalid or deprecated are dropped without an error, and added tags go through aliases. A failed update answers 422 `{errors}`; otherwise 200 with the post's JSON.
+  Source: `app/logical/post_edit.rb` (`#effective_added_tag_names`, `#user_added_tag_names`), `app/controllers/posts_controller.rb` (`#respond_with_post_after_update`)
+
+## Conflicts
+- Deleted posts in the default search: an earlier Danbooru-Insights note (v9.8.7) said they are excluded. They are included (source above; live checks 2026-10-18 and 2026-10-29); the project corrected its note. Danbooru's own comments on `PostQuery#with_implicit_metatags` and in `RelatedTagQuery#initialize` still say `-status:deleted` is implicit; the code adds only safe-mode terms.
+- Statement timeout: Danbooru-Insights calls 3 s "the logged-out limit". It is every level below Gold (anonymous, Restricted, Member); Gold and above get 9 s (`app/models/user.rb`, `User.statement_timeout`). The source holds.
+- LocateInGallery's note: `MAX_SCAN_LIMIT = 1000` for Gold users, falling back to 200. `/posts.json` caps every level at 200 (`PostSets::Post::MAX_PER_PAGE`); the fallback is what works.
+- MistypedTagFixer's note: "the PUT answers no tags". At `75a7dcc` a successful JSON update renders `post.to_json`, which holds `tag_string` (`PostsController#respond_with_post_after_update`). The source holds; the script's read-back after the PUT is unaffected.
+- Danbooru-Insights asked `/posts.json` for a top-level `variants` until T-506; Danbooru never had one, and `only=` drops unknown names silently.
+
+## Superseded
+- `date:>D` with a bare date was `created_at > D 00:00` (D's posts included), and `date:A..B` ended at `B 00:00`. Since a change between danbooru `87898439a` (2026-11-06) and `cf5a8dbdb` (2026-12-12; the commit is not in the fork's history) a bare date means the whole day. Danbooru-Insights' T-304 note described the old behaviour; its milestone search is `date:>=<month start>` since 2026-12-17.
+- Until 2026-12-16 `post[parent_id]` and a `parent:` value were read as their leading digits (`123abc` set post #123 as the parent), and an empty `parent:` removed the parent (`e89107b`, `f7002aa`).
+- Until 2026-12-16 `media_asset.file_key` was 9 characters (`babc2ef`, `69211f5`).
+
+## Used by
+- Danbooru-Insights: `core/post-record.ts` (`SYNC_POST_FIELDS`, `toPostRecord`), the syncs (`quickSyncAllPosts`, `syncAllPosts`, `findFirstPostAnchor`), the fields backfill (`id:a..b order:id`), the change catch-up (`order:change`), Grass days and hours (`created_at`'s zone, `timestampHour`), `getBestThumbnailUrl` and the milestone lookup (`media_asset[variants]`, hidden posts), the suspicious-upload lookup (`id:<csv> status:any`, `tag_string_meta`), mintag and abandoned detection (`/post_versions.json`, `is_new`, `added_tags`, `version`), tag page `milestoneLookup`, `firstPostsDateTerm`, `monthPostsQuery` (bare `date:` in the account zone), Tag Analytics' active count (`Post.active`).
+- Danbooru-Personal-Favorite-Pages: feature C watches (`watchCheckUrl`, `isShownPost`, `newItemsUrl`, `postQueryOf`, `watchProblem`'s order metatags), feature B daily checks (`is_deleted`, `is_banned` by `id:` list).
+- Danbooru-Mobile-Note-Assist: `api/posts.ts` (`fetchPostMeta`, `fetchPostEditBase`, `apiUpdatePost`: `old_tag_string`, `has_embedded_notes`, `bit_flags`).
+- MistypedTagFixer: `fixPost` (`old_tag_string=''` delta edit, read back with `only=id,tag_string`).
+- NextRandomPost: `/posts/random.json`, `buildApiQuery` (`-status:deleted`, `-is:banned`, `DELETED_VISIBLE_STATUSES`), `detectHiddenPost` (451, `only=id,is_banned`).
+- LocateInGallery: limit detection, the `order:id` calculation.
