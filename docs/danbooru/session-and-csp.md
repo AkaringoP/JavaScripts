@@ -45,6 +45,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/logical/session_loader.rb` (`load_session_for_api`), `app/controllers/application_controller.rb` (`SessionLoader::AuthenticationFailure` → 401)
 - A key can be limited to IP addresses and to controller actions; a request outside them is a 403.
   Source: `app/logical/session_loader.rb` (`authenticate_api_key`, `api_key.has_permission?`)
+- The XML API is to be turned off on 2027-01-15; from then on JSON is the only API format. Announced, not yet in the code: `master` at `a26eee9` (2026-12-18) still answers `.xml`. Whether Atom feeds go with it is not said. None of the userscripts here asks for XML; a saved page whose address ends in `.xml` will stop opening.
+  Live: forum topic #39152 "Notice to Developers: XML API removal" (2026-12-16, locked, by nonamethanks), read 2026-12-18
 
 ### The session cookie
 - The login session is a Rails cookie store, cookie `_danbooru2_session` by default, `SameSite=Lax`, `Secure` on an https site. No `httponly:` option is set, so Rails' default (HttpOnly) applies and page scripts cannot read it.
@@ -89,7 +91,7 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Used by
 - Danbooru-Insights: architecture test rule 14 (no inline script in markup, delegated listeners in `ui/thumb-fallback.ts`); sync timeouts (T-508 first-post anchor, T-310 layer 3 of the monthly history).
-- Danbooru-Personal-Favorite-Pages: `pageFetch` in `features/danbooru-api.ts`; sync through `GM_xmlhttpRequest` (`features/sync/github.ts`); the list page over the 404 (`list-page/index.ts`, `boot/document-start.ts`); `sanitizeUrl`'s deny rules for `/.well-known/change-password` and `/maintenance/user/deletion`; `data:` SVG mask on phone cards.
+- Danbooru-Personal-Favorite-Pages: `DATA_EXTENSION_PATTERN` (`.json`, `.xml`, `.atom` addresses are saved as API pages; keep `xml` there after the removal so saved ones still read as such); `pageFetch` in `features/danbooru-api.ts`; sync through `GM_xmlhttpRequest` (`features/sync/github.ts`); the list page over the 404 (`list-page/index.ts`, `boot/document-start.ts`); `sanitizeUrl`'s deny rules for `/.well-known/change-password` and `/maintenance/user/deletion`; `data:` SVG mask on phone cards.
 - Danbooru-Mobile-Note-Assist: `api/csrf.apiCall` (CSRF token for note, tag and post writes).
 - MistypedTagFixer: `pageFetch` / `pageWindow` for edits.
 - HighlightImportantTags: `danbooruFetch` (`content.fetch`) for the verification DMail to yourself, deleted afterwards; `meta[name="csrf-token"]`; the `/important_tags` admin page over the 404.

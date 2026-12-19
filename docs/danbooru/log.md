@@ -7,6 +7,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 | Date | Change | Source | Page |
 |---|---|---|---|
 | 2026-12-17 | Every page rechecked against `dcf6114`, the live site's commit (fetched through the fork by id) | live, `status.json` | [README](README.md) |
+| 2026-12-16 | Announced: the XML API is turned off on 2027-01-15, leaving JSON as the only API format (not in the code yet at `a26eee9`, 2026-12-18) | live, forum topic #39152 | [session-and-csp](session-and-csp.md) |
 | 2026-12-16 | `/source` no longer sends requests to sites Danbooru does not know (custom-domain Tumblr, Misskey, Carrd…) unless `upload_media_asset_id` or `post_id` names a visible upload or post whose source is that URL; redirects are followed only to the same host or a known site; artist URL searches match a custom domain only when an artist lists it | `4e69f7a`, `63dbeda` | [uploads](uploads.md), [tags-and-wiki](tags-and-wiki.md) |
 | 2026-12-16 | `/artists/new` no longer takes `artist[source]`; the "Create new artist" link passes the name, other names and URLs itself; the missing-artist-tag warning lost its link | `ecbd61c` | [uploads](uploads.md) |
 | 2026-12-16 | A `parent:` metatag or `post[parent_id]` that is not a post id fails the edit (it was read as its leading digits; an empty `parent:` is ignored, it removed the parent); swapping with a child needs the right to edit the child | `e89107b`, `f7002aa`, `641bc07` | [posts-api](posts-api.md), [tags-and-wiki](tags-and-wiki.md) |
