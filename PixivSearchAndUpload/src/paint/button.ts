@@ -2,6 +2,7 @@ import type {Judgement} from '../judge';
 import {OWN_ATTRIBUTE} from '../scan/tile';
 import type {Tile} from '../scan/tile';
 import type {FixedAction} from '../upload';
+import {PictureWatch} from './picture';
 import {FIXED_CLASS, UPLOAD_CLASS} from './style';
 
 /** A second tap within this time is taken as the same one. */
@@ -124,6 +125,14 @@ function onTap(
   }
 }
 
+/** Puts a button in the top-left corner of a picture in its cell. */
+function fit(button: HTMLElement, picture: Element, cell: HTMLElement): void {
+  const at = picture.getBoundingClientRect();
+  const box = cell.getBoundingClientRect();
+  button.style.left = `${String(at.left - box.left - cell.clientLeft)}px`;
+  button.style.top = `${String(at.top - box.top - cell.clientTop)}px`;
+}
+
 /**
  * Upload buttons on pictures: list thumbnails, an artwork page's main
  * picture and its pages. A button becomes a real link when a finger comes
@@ -153,6 +162,11 @@ export class Buttons {
     HTMLAnchorElement,
     {readonly url: string; readonly artworkId: string}
   >();
+  /**
+   * On a desktop artwork page, the pictures the buttons keep to; null on a
+   * phone.
+   */
+  private readonly pictures: PictureWatch | null;
 
   /**
    * Adds nothing to the page until the first button.
@@ -168,6 +182,15 @@ export class Buttons {
     this.prepare = prepare;
     this.upload = upload;
     this.desktop = desktop;
+    this.pictures =
+      desktop === null
+        ? null
+        : new PictureWatch((cell, picture) => {
+            const placed = this.buttons.get(cell);
+            if (placed !== undefined) {
+              fit(placed.button, picture, cell);
+            }
+          });
   }
 
   /**
@@ -218,6 +241,7 @@ export class Buttons {
       tile.cell.append(button);
     }
     this.buttons.set(tile.cell, {button, key});
+    this.pictures?.keep(tile);
   }
 
   /**
@@ -233,6 +257,7 @@ export class Buttons {
   hide(tile: Tile): void {
     this.buttons.get(tile.cell)?.button.remove();
     this.buttons.delete(tile.cell);
+    this.pictures?.letGo(tile.cell);
   }
 
   /** A button that opens its address when tapped. */

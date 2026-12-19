@@ -29,13 +29,35 @@ export interface TipContent {
 }
 
 /**
+ * Where a tip goes across the screen, under what it is about: lined up with
+ * its left, or in its middle when it is wider than the tip (the line under
+ * a picture of an artwork page, whose words are in the middle); inside the
+ * screen, GAP_PX from its edges.
+ * @param at The box of what the tip is about.
+ * @param at.left Its left edge on the screen.
+ * @param at.width How wide it is.
+ * @param tipWidth How wide the tip is.
+ * @param screenWidth The screen's width, without its scroll bar.
+ */
+export function tipLeft(
+  at: {readonly left: number; readonly width: number},
+  tipWidth: number,
+  screenWidth: number,
+): number {
+  const wanted =
+    at.width > tipWidth ? at.left + (at.width - tipWidth) / 2 : at.left;
+  return Math.max(GAP_PX, Math.min(wanted, screenWidth - tipWidth - GAP_PX));
+}
+
+/**
  * The desktop's tip for a thumbnail's line, shown while the pointer is on
  * the line or on the tip, once it has rested on the line a moment: its
  * lines of words, each post's linking to the
  * post, then the picture's searches (PD5) as links, which open in a new
  * tab only when clicked. One tip at a
  * time. An element taken out of the page under the pointer tells nobody
- * the pointer left it: settle() takes its tip away.
+ * the pointer left it: settle() takes its tip away. A scroll takes it away
+ * too (scrolled()).
  */
 export class HoverTip {
   private readonly prepare: () => void;
@@ -83,6 +105,15 @@ export class HoverTip {
     }, LEAVE_MS);
   }
 
+  /**
+   * The page scrolled: what the tip is about moved away from it. Takes it
+   * away, and one waiting for the pointer to rest.
+   */
+  scrolled(): void {
+    this.wait();
+    this.hide();
+  }
+
   /** Takes the tip away when what it is about is gone from the page. */
   settle(): void {
     if (this.at?.isConnected === false) {
@@ -122,10 +153,9 @@ export class HoverTip {
     element.toggleAttribute('data-shown', true);
     const box = at.getBoundingClientRect();
     const tip = element.getBoundingClientRect();
-    const room = document.documentElement.clientWidth - tip.width - GAP_PX;
     const below = box.bottom + GAP_PX;
     const fits = below + tip.height <= window.innerHeight - GAP_PX;
-    element.style.left = `${String(Math.max(GAP_PX, Math.min(box.left, room)))}px`;
+    element.style.left = `${String(tipLeft(box, tip.width, document.documentElement.clientWidth))}px`;
     element.style.top = `${String(fits ? below : Math.max(GAP_PX, box.top - tip.height - GAP_PX))}px`;
   }
 

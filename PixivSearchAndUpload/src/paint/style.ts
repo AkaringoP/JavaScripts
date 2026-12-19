@@ -1,4 +1,4 @@
-import {BAND_OPACITY, PALETTE} from './palette';
+import {BAND_OPACITY, LINE_BAND, PALETTE} from './palette';
 
 /** The class of every bar. */
 export const BAR_CLASS = 'pdsu-bar';
@@ -113,7 +113,7 @@ export const STYLE = `
     margin: 0;
     padding: 0 2px;
     overflow: hidden;
-    background: ${BAND};
+    background: ${LINE_BAND};
     font: bold 13px/16px sans-serif;
     text-align: center;
     text-overflow: ellipsis;
@@ -124,6 +124,11 @@ export const STYLE = `
   }
   .${LINE_CLASS}[data-acts]:hover {
     text-decoration: underline;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .${SUMMARY_CLASS} > .${SEGMENT_CLASS} {
+      cursor: pointer;
+    }
   }
   .${HOVER_CLASS} {
     position: fixed;
@@ -274,6 +279,20 @@ export const STYLE = `
       background: rgba(0, 0, 0, 0.95);
     }
   }
+  @media (hover: hover) and (pointer: fine) {
+    .${UPLOAD_CLASS} {
+      cursor: pointer;
+    }
+    .${UPLOAD_CLASS} > svg {
+      transition: transform 0.12s ease-out;
+    }
+    .${UPLOAD_CLASS}:hover > svg {
+      transform: scale(1.15);
+    }
+    .${UPLOAD_CLASS}:active > svg {
+      transform: scale(0.95);
+    }
+  }
   .${UPLOAD_CLASS}:focus-visible {
     outline: 2px solid #8cc8ff;
     outline-offset: -2px;
@@ -420,6 +439,8 @@ export const STYLE = `
     box-sizing: border-box;
     width: calc(100% - 32px);
     max-width: 420px;
+    max-height: calc(100% - 32px);
+    overflow-y: auto;
     padding: 14px 16px;
     border-radius: 10px;
     background: rgba(0, 0, 0, 0.9);
@@ -450,6 +471,9 @@ export const STYLE = `
     .${BAR_CLASS}[data-rechecking] > .${SEGMENT_CLASS},
     .${FIXED_CLASS}[data-rechecking] {
       opacity: 0.6;
+    }
+    .${UPLOAD_CLASS} > svg {
+      transition: none;
     }
   }
   .ex-utb-upload-button,

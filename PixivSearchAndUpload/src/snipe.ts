@@ -1,8 +1,30 @@
 import type {FetchResult} from './lookup/response';
 import {parseArtworkPage, parsePixivImage} from './pixiv-url';
 
-/** How often an open upload form is asked about. */
+/** How often an open upload form is asked about, at first. */
 export const SNIPE_CHECK_MS = 2_000;
+/** How often once the form has been open five minutes. */
+const SNIPE_SLOW_MS = 10_000;
+/**
+ * How often once it has been open half an hour, and the longest wait after
+ * answers that could not be read.
+ */
+export const SNIPE_SLOWEST_MS = 60_000;
+
+/**
+ * The wait before the next ask: slower the longer the form has been open,
+ * and twice as long after each answer in a row that could not be read (a
+ * block, a request to slow down, an error), up to SNIPE_SLOWEST_MS.
+ */
+function nextWait(openFor: number, unread: number): number {
+  let pace = SNIPE_SLOWEST_MS;
+  if (openFor < 5 * 60 * 1000) {
+    pace = SNIPE_CHECK_MS;
+  } else if (openFor < 30 * 60 * 1000) {
+    pace = SNIPE_SLOW_MS;
+  }
+  return Math.min(pace * 2 ** unread, SNIPE_SLOWEST_MS);
+}
 
 /**
  * Whether a post's source is on pixiv: one of its pictures, a ugoira's
@@ -57,8 +79,8 @@ export interface SnipeHost {
  * - A file that is a post at the first answer was posted before the form
  *   opened (Danbooru's own page says so): nothing to tell.
  * - After the form is submitted, the post that appears is the user's own.
- * - One request at a time, SNIPE_CHECK_MS after the last answer, and none
- *   from a hidden tab: a return starts it again.
+ * - One request at a time, a while after the last answer (see nextWait),
+ *   and none from a hidden tab: a return starts it again.
  */
 export class SnipeWatch {
   private readonly host: SnipeHost;
@@ -67,6 +89,9 @@ export class SnipeWatch {
   private settled = false;
   private asking = false;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private startedAt = 0;
+  /** Answers in a row that could not be read. */
+  private unread = 0;
 
   /** Asks nothing yet: see start(). */
   constructor(host: SnipeHost) {
@@ -75,6 +100,7 @@ export class SnipeWatch {
 
   /** Asks now, and on from there. */
   start(): void {
+    this.startedAt = Date.now();
     void this.check();
   }
 
@@ -127,8 +153,12 @@ export class SnipeWatch {
       return;
     }
     this.seenUnposted ||= post === null;
-    this.timer = setTimeout(() => {
-      void this.check();
-    }, SNIPE_CHECK_MS);
+    this.unread = post === undefined ? this.unread + 1 : 0;
+    this.timer = setTimeout(
+      () => {
+        void this.check();
+      },
+      nextWait(Date.now() - this.startedAt, this.unread),
+    );
   }
 }

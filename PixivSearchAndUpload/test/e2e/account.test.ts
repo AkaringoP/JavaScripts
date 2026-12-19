@@ -154,14 +154,38 @@ describe('the account', () => {
       `${DANBOORU}login`,
     ]);
     expect(await toast(session.page)).toBeNull();
-    // Checked again on a return, still logged out: not said again.
+    // Believed for five minutes: not checked again on a return.
     await setShown(session.page, false);
     await setShown(session.page, true);
     await session.page.waitForTimeout(500);
-    expect(profileChecks(session)).toBe(2);
+    expect(profileChecks(session)).toBe(1);
     expect(await toast(session.page)).toBeNull();
     await session.close();
   });
+
+  it.each([
+    {what: 'logged out', anonymous: true, safeMode: false},
+    {what: 'in safe mode', anonymous: false, safeMode: true},
+  ])(
+    'is not checked, and nothing is said, when another tab found it $what in the last five minutes',
+    async ({anonymous, safeMode}) => {
+      const session = await run(browser, list(), {
+        store: {
+          account: JSON.stringify({
+            host: DANBOORU,
+            at: Date.now() - 60_000,
+            anonymous,
+            safeMode,
+          }),
+        },
+        responder: answering(anonymous ? LOGGED_OUT : SAFE_MODE),
+      });
+      await session.page.waitForTimeout(500);
+      expect(profileChecks(session)).toBe(0);
+      expect(await toast(session.page)).toBeNull();
+      await session.close();
+    },
+  );
 
   it('in safe mode: says works not rated General show as missing', async () => {
     const session = await run(browser, list(), {

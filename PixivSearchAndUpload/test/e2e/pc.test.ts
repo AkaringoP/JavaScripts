@@ -577,6 +577,35 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it('reads a segment of the summary out while the pointer rests on it, with a hand to click', async () => {
+    // With the pages shown: before, pixiv's "show all" lies over the summary.
+    const session = await artwork('expanded', 1003, [0, 2]);
+    const shown = async (): Promise<string | null> =>
+      session.page.evaluate(
+        () =>
+          document.querySelector('.pdsu-tip[data-shown]')?.textContent ?? null,
+      );
+    const segment = session.page
+      .locator('.pdsu-summary > .pdsu-bar-seg')
+      .nth(1);
+    expect(
+      await segment.evaluate(element => getComputedStyle(element).cursor),
+    ).toBe('pointer');
+    // Only once the pointer rests there, and for as long as it does.
+    await segment.hover();
+    await session.page.waitForTimeout(250);
+    expect(await shown()).toBeNull();
+    await session.page.waitForTimeout(450);
+    expect(await shown()).toBe('Page 2 is not on Danbooru (other pages are)');
+    await session.page.waitForTimeout(2_800);
+    expect(await shown()).not.toBeNull();
+    // It goes when the pointer leaves.
+    await session.page.mouse.move(5, 5);
+    await session.page.waitForTimeout(100);
+    expect(await shown()).toBeNull();
+    await session.close();
+  });
+
   it('leaves the one picture shown without a line, and uploads the whole work, before its pages are shown', async () => {
     const session = await artwork('multi', 1002, [0, 3]);
     // pixiv lays its "show all" button over what lies above the row of
@@ -614,6 +643,156 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
       originals.map(original => onePicture(1003, original)),
     );
     expect(await summary(session.page)).toHaveLength(8);
+    await session.close();
+  });
+
+  it("puts each page's button in its picture's corner, where it is narrower than its box, and keeps it there", async () => {
+    // The captured pages: the second and third are narrower than their box,
+    // in its middle (x 455 in a box from 341); the capture has no CSS to
+    // centre them.
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1003);
+    const session = await run(
+      browser,
+      `<style>main figure a { justify-content: center; }</style>${body}`,
+      {
+        path,
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+        posts: postsShown(
+          '1003',
+          [0, 2],
+          10030,
+          dateOf(PC_VIEWS.expanded) ?? SHOWN_DATE,
+        ),
+      },
+    );
+    /** Each button's corner against its picture's, in whole pixels. */
+    const corners = async (): Promise<number[][]> =>
+      session.page.$$eval('main figure a[href*="/img-original/"]', links =>
+        links.map(link => {
+          const picture = link.querySelector('img')?.getBoundingClientRect();
+          const button = link
+            .querySelector('.pdsu-upload')
+            ?.getBoundingClientRect();
+          return [
+            Math.round((button?.left ?? 0) - (picture?.left ?? 0)) + 0,
+            Math.round((button?.top ?? 0) - (picture?.top ?? 0)) + 0,
+          ];
+        }),
+      );
+    const offsets = await session.page.$$eval(
+      'main figure a[href*="/img-original/"]',
+      links =>
+        links.map(link =>
+          Math.round(
+            (link.querySelector('img')?.getBoundingClientRect().left ?? 0) -
+              link.getBoundingClientRect().left,
+          ),
+        ),
+    );
+    expect(offsets.map(offset => offset > 50)).toEqual([false, true, true]);
+    expect(await corners()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // pixiv sizes its pictures to the window: one drawn narrower.
+    await session.page.evaluate(() => {
+      const img = document.querySelectorAll<HTMLElement>(
+        'main figure a[href*="/img-original/"] img',
+      )[1];
+      if (img !== undefined) {
+        img.style.width = '400px';
+      }
+    });
+    await session.page.waitForTimeout(200);
+    expect(await corners()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    await session.close();
+  });
+
+  it("lays each page's line under its picture, as wide as it, and keeps it so", async () => {
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 1003);
+    const session = await run(
+      browser,
+      `<style>main figure a { justify-content: center; }</style>${body}`,
+      {
+        path,
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+        posts: postsShown(
+          '1003',
+          [0, 2],
+          10030,
+          dateOf(PC_VIEWS.expanded) ?? SHOWN_DATE,
+        ),
+      },
+    );
+    /** Each line's left edge and width against its picture's, in pixels. */
+    const spans = async (): Promise<number[][]> =>
+      session.page.$$eval('main figure a[href*="/img-original/"]', links =>
+        links.map(link => {
+          const picture = link.querySelector('img')?.getBoundingClientRect();
+          const line =
+            link.nextElementSibling?.matches('.pdsu-line') === true
+              ? link.nextElementSibling.getBoundingClientRect()
+              : undefined;
+          return [
+            Math.round((line?.left ?? -1) - (picture?.left ?? 0)) + 0,
+            Math.round((line?.width ?? -1) - (picture?.width ?? 0)) + 0,
+          ];
+        }),
+      );
+    await session.page.waitForTimeout(200);
+    expect(await spans()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    // pixiv sizes its pictures to the window: one drawn narrower.
+    await session.page.evaluate(() => {
+      const img = document.querySelectorAll<HTMLElement>(
+        'main figure a[href*="/img-original/"] img',
+      )[1];
+      if (img !== undefined) {
+        img.style.width = '400px';
+      }
+    });
+    await session.page.waitForTimeout(200);
+    expect(await spans()).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+    ]);
+    await session.close();
+  });
+
+  it("shows a page's tip under the middle of its line, where the words are", async () => {
+    const session = await artwork('expanded', 1003, [0, 2]);
+    const line = session.page.locator('main .pdsu-line').nth(1);
+    // Scrolled to first: a scroll takes a tip away.
+    await line.scrollIntoViewIfNeeded();
+    await session.page.waitForTimeout(200);
+    await line.hover();
+    await session.page.waitForTimeout(700);
+    const centres = await session.page.evaluate(() => {
+      const tip = document
+        .querySelector('.pdsu-hover[data-shown]')
+        ?.getBoundingClientRect();
+      const under = document
+        .querySelectorAll('main .pdsu-line')[1]
+        ?.getBoundingClientRect();
+      return tip === undefined || under === undefined
+        ? null
+        : [
+            Math.round(tip.left + tip.width / 2),
+            Math.round(under.left + under.width / 2),
+          ];
+    });
+    expect(centres?.[0]).toBeCloseTo(centres?.[1] ?? -1, -1);
     await session.close();
   });
 
@@ -964,6 +1143,41 @@ describe('the line of a desktop thumbnail, with the desktop pages switched on', 
     await session.close();
   });
 
+  it('takes its tip away when the page scrolls under it', async () => {
+    const {session} = await feed([0]);
+    // Room to scroll: the feed built from the excerpt fills one screen.
+    await session.page.evaluate(() => {
+      const room = document.createElement('div');
+      room.style.height = '2000px';
+      document.body.append(room);
+    });
+    await firstLine(session).hover();
+    await session.page.waitForTimeout(700);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      1,
+    );
+    await session.page.mouse.wheel(0, 150);
+    await session.page.waitForTimeout(150);
+    expect(await session.page.evaluate(() => window.scrollY)).toBeGreaterThan(
+      0,
+    );
+    await session.page.waitForTimeout(150);
+    expect(await session.page.locator('.pdsu-hover[data-shown]').count()).toBe(
+      0,
+    );
+    await session.close();
+  });
+
+  it('writes its words on plain black, which every colour stands out from by 4.5:1', async () => {
+    const {session} = await feed([0]);
+    expect(
+      await firstLine(session).evaluate(
+        element => getComputedStyle(element).backgroundColor,
+      ),
+    ).toBe('rgb(0, 0, 0)');
+    await session.close();
+  });
+
   it('takes its tip away when pixiv takes the thumbnail away under the pointer', async () => {
     const {session} = await feed([0]);
     await firstLine(session).hover();
@@ -1012,7 +1226,7 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     );
   }
 
-  it('are 32px for a mouse, and darken under it', async () => {
+  it('are 32px for a mouse, show a hand, grow and darken under it, and give way while pressed', async () => {
     const {session} = await feedWithButton();
     const button = session.page.locator('.pdsu-upload').first();
     const box = await button.boundingBox();
@@ -1020,7 +1234,10 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     // The disc inside the button is what darkens.
     const disc = button.locator('svg');
     // Off every button first: the first one sits in the page's top-left
-    // corner, where the mouse may start (it does on the CI's runner).
+    // corner, where the mouse may start (it does on the CI's runner), so
+    // it starts there here too.
+    await button.hover();
+    await session.page.waitForTimeout(300);
     const away = await session.page.evaluate(() => [
       window.innerWidth - 5,
       window.innerHeight - 5,
@@ -1034,14 +1251,28 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
         away,
       ),
     ).toBeNull();
+    // The disc goes back to its size over a short time.
+    await session.page.waitForTimeout(300);
     const before = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
+    const still = await disc.boundingBox();
     await button.hover();
     const under = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
     expect(under).not.toBe(before);
+    expect(
+      await button.evaluate(element => getComputedStyle(element).cursor),
+    ).toBe('pointer');
+    // The disc grows over a short time.
+    await session.page.waitForTimeout(300);
+    const grown = await disc.boundingBox();
+    expect(grown?.width ?? 0).toBeGreaterThan((still?.width ?? 0) + 2);
+    await session.page.mouse.down();
+    await session.page.waitForTimeout(300);
+    const pressed = await disc.boundingBox();
+    expect(pressed?.width ?? 0).toBeLessThan((grown?.width ?? 0) - 2);
     await session.close();
   });
 
