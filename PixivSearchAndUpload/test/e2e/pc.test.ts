@@ -1234,7 +1234,10 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
     // The disc inside the button is what darkens.
     const disc = button.locator('svg');
     // Off every button first: the first one sits in the page's top-left
-    // corner, where the mouse may start (it does on the CI's runner).
+    // corner, where the mouse may start (it does on the CI's runner), so
+    // it starts there here too.
+    await button.hover();
+    await session.page.waitForTimeout(300);
     const away = await session.page.evaluate(() => [
       window.innerWidth - 5,
       window.innerHeight - 5,
@@ -1248,6 +1251,8 @@ describe('the upload buttons on a desktop, with the desktop pages switched on', 
         away,
       ),
     ).toBeNull();
+    // The disc goes back to its size over a short time.
+    await session.page.waitForTimeout(300);
     const before = await disc.evaluate(
       element => getComputedStyle(element).backgroundColor,
     );
