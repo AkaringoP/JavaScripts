@@ -6,6 +6,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-18 | Checked: the source URL parsers' `site` declarations (158 sites, their domains and the shared ones) are unchanged from `dcf6114` to `f7128f8` | `app/logical/source/url/*.rb` | [posts-api](posts-api.md) |
 | 2026-12-17 | Every page rechecked against `dcf6114`, the live site's commit (fetched through the fork by id) | live, `status.json` | [README](README.md) |
 | 2026-12-16 | Announced: the XML API is turned off on 2027-01-15, leaving JSON as the only API format (not in the code yet at `a26eee9`, 2026-12-18) | live, forum topic #39152 | [session-and-csp](session-and-csp.md) |
 | 2026-12-16 | `/source` no longer sends requests to sites Danbooru does not know (custom-domain Tumblr, Misskey, Carrd…) unless `upload_media_asset_id` or `post_id` names a visible upload or post whose source is that URL; redirects are followed only to the same host or a known site; artist URL searches match a custom domain only when an artist lists it | `4e69f7a`, `63dbeda` | [uploads](uploads.md), [tags-and-wiki](tags-and-wiki.md) |
