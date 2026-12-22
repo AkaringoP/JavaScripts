@@ -78,6 +78,8 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 | Found | Belief | What holds | Where it was believed |
 |---|---|---|---|
 | 2026-12-22 | `order:random` with `limit=1` is a cheap way to one random post of a tag | It sorts every matching post and times out on a large tag (500 after about 4 s); `random:1` picks by the MD5 index (0.18 s on `1girl`) | Danbooru-Insights (tag dashboard Popular Posts, v10 before release; fixed 2026-12-22) |
+| 2026-12-22 | A range list over 1000 items (`search[id]=…`, `id:…`) gives an empty list, no error | A 422 since `4948f7c2c` (2026-12-20, live 2026-12-22) | Danbooru-Personal-Favorite-Pages `config.ts`, `danbooru-api.ts` comments (fixed in 2.9.2; `batches` never sends more) |
+| 2026-12-22 | The tag edit window is a jQuery UI dialog (`.ui-dialog` round `#edit-dialog`; `.ui-widget-overlay` worth checking) | A `<dialog>` since `8ac39909d`; no jQuery UI dialog on the site since `b34803c30` | Danbooru-Personal-Favorite-Pages `tag-flags.ts`, `shortcuts.ts`, `keys.ts`, `styles.css` (fixed in 2.9.2) |
 | 2026-12-17 | Reports and their dates are in UTC | The viewer's account time zone (`Report#dataframe`, `user.time_zone`) | Danbooru-Insights (monthly history, rankings; fixed 2026-12-17), Danbooru-Personal-Favorite-Pages `config.ts` (said US Eastern) |
 | 2026-12-17 | Logged-out reports time out at 3 s | They get 403 since 2026-11-15; the 2026-11-14 checks came the day before | Danbooru-Insights (T-310, ranking message; fixed 2026-12-17) |
 | 2026-12-17 | The 3 s statement timeout is the logged-out limit | It is every level below Gold, Members included; Gold and above get 9 s | Danbooru-Insights |
