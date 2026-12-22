@@ -1,6 +1,6 @@
 # Search tag limit
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 

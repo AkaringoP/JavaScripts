@@ -1,6 +1,6 @@
 # Session, CSRF and the Content Security Policy
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -45,7 +45,7 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/logical/session_loader.rb` (`load_session_for_api`), `app/controllers/application_controller.rb` (`SessionLoader::AuthenticationFailure` → 401)
 - A key can be limited to IP addresses and to controller actions; a request outside them is a 403.
   Source: `app/logical/session_loader.rb` (`authenticate_api_key`, `api_key.has_permission?`)
-- The XML API is to be turned off on 2027-01-15; from then on JSON is the only API format. Announced, not yet in the code: `master` at `a26eee9` (2026-12-18) still answers `.xml`. Whether Atom feeds go with it is not said. None of the userscripts here asks for XML; a saved page whose address ends in `.xml` will stop opening.
+- The XML API is to be turned off on 2027-01-15; from then on JSON is the only API format. Announced, not yet in the code: `f3daafd` (2026-12-21), the live commit, still answers `.xml`. Whether Atom feeds go with it is not said. None of the userscripts here asks for XML; a saved page whose address ends in `.xml` will stop opening.
   Live: forum topic #39152 "Notice to Developers: XML API removal" (2026-12-16, locked, by nonamethanks), read 2026-12-18
 
 ### The session cookie
@@ -69,8 +69,18 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/controllers/static_controller.rb` (`page_not_found_pool_id`)
 - `/.well-known/change-password` redirects (302) to `/password/edit`; `/maintenance/user/deletion` redirects (301) to `/users/deactivate`.
   Source: `config/routes.rb`
+- A login from a new location is verified on a page of its own: the email's link is `GET /login_verification/new?signed_login_event=<token>`, which only shows the login (no rate limit); the form there sends `POST /login_verification`, which verifies it (1 a minute, burst 10). `/login?signed_login_event=…`, the link of earlier emails, redirects there. The token lasts 15 minutes and stops working when the account's password or email address changes.
+  Source: `config/routes.rb` (`resource :login_verification`), `app/controllers/login_verifications_controller.rb`, `app/policies/login_verification_policy.rb`, `app/controllers/sessions_controller.rb` (`new`), `app/models/user_event.rb` (`generates_token_for :login_verification`); `b9bf6edf0`, `90a061b97`, `0b0414d7b`
+- The API key pages are `/api_keys`, `/api_keys/new` and `/api_keys/<id>/edit`. `GET /users/<id>/api_keys` and `/users/<id>/api_keys/new` redirect to them; the other `/users/<id>/api_keys/…` addresses are gone.
+  Source: `config/routes.rb` (`resources :api_keys`, the two redirects), `app/controllers/api_keys_controller.rb`; `2249e39c3`
+- A user's own settings are saved by `PUT` / `PATCH /settings` (`users#update` without an id; the form adds `?tab=<slug>`); a failed validation draws the form again with its errors.
+  Source: `config/routes.rb`, `app/controllers/users_controller.rb` (`update`), `app/views/users/edit.html.erb`; `f07b258ab`
 - A request rejected outside a controller (malformed parameters, a cut-off multipart form, an unsupported HTTP method, Client-IP / Forwarded / X-Forwarded-For headers that disagree…) gets its own status, mostly 400, no longer 500. The format comes from the path's extension, not the Accept header: `.json` gives `{"success": false, "error", "message", "backtrace"}`, `.xml` the same, anything else a bare HTML page with no layout (no `<body>` data attributes, no CSRF meta tags, no `#a-not-found`). It is sent with `Cache-Control: no-store` and `Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
   Source: `app/logical/exceptions_app.rb` (`ExceptionsApp.call`), `config/initializers/exceptions.rb`, `config/initializers/multipart_errors.rb`, `config/puma.rb` (`lowlevel_error_handler`)
+- Inside a controller a malformed parameter is a 400 or a 422, not a 500. 400 `ActionController::BadRequest`: a parameter named after the controller's model that is not a hash (`/comments?comment=foo`: "comment parameter must be a hash"; checked on GET too), a `tags` that is not a string on `/posts`, an id parameter (`id`, `post_id`, `version_id`, …) given as an array or a hash. 422: a number that does not fit its column ("Number is out of range."), a value that is not a string or an array for an array attribute. `size`, `show_votes`, `estimate_count` and `save_data` are read only when they are strings; `/autocomplete` answers 400 when `search[query]` or `search[type]` is not a string. A media asset thumbnail `size` other than 150, 180, 225, 270, 360, 540 or 720 reads as 180.
+  Source: `app/controllers/application_controller.rb` (`check_model_params`, `pundit_params_for`, `rescue_exception`, `show_votes?`, `preview_size`), `app/controllers/posts_controller.rb` (`post_set`), `app/logical/concerns/array_attribute.rb`, `app/controllers/counts_controller.rb`, `app/logical/session_loader.rb`, `app/components/media_asset_preview_component.rb` (`SIZES`), `app/controllers/autocomplete_controller.rb`; `6601d2e1e`, `6a8995b9a`, `6580e9c69`, `7208e7f66`, `6b499a713`, `49e067696`, `292a567e3`
+- An Atom feed exists only for lists: `/comments/<id>.atom` answers 406.
+  Source: `app/controllers/comments_controller.rb` (`respond_to :atom, only: [:index]`); `c38cd60`
 
 ### DMail to yourself
 - Sending a DMail creates the recipient's copy and the sender's copy; when sender and recipient are the same user only the sender's copy is saved, already marked read. It is still emailed when the user has DMail emails turned on.
@@ -86,6 +96,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 - **"Danbooru's CSP allows only same-origin requests".** Danbooru-Personal-Favorite-Pages (`CLAUDE.md`, `src/features/sync/github.ts`) says so. `connect-src` also allows the image server, reportbooru and cloudflareinsights.com; for GitHub the conclusion (use `GM_xmlhttpRequest`) holds.
 
 ## Superseded
+- Until `2249e39c3` (2026-12-20, live 2026-12-22) the API key pages were under `/users/<id>/api_keys`. Until `b9bf6edf0` (2026-12-20, live 2026-12-22) opening the emailed link `/login?signed_login_event=…` verified the login by itself (and was refused when already logged in).
+- Until 2026-12-18 these malformed parameters answered 500: a model-named parameter that is not a hash on a GET, a `tags` that is not a string, an id parameter that is an array or a hash, a number too large for its column (`6580e9c69`, `7208e7f66`, `6a8995b9a`, `49e067696`).
 - Until 2026-12-16 a malformed request rejected outside a controller answered 500 (`00d461a`, `f9f9870`, `3af45f2`, `57f1ce0`).
 - `script-src` included `'unsafe-eval'` at `bbd9f40` (2026-11-11); it was gone by `317f586` (2026-12-02). The fork's history in between is not available, so the exact commit is unknown.
 

@@ -1,6 +1,6 @@
 # Rate limits
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -61,8 +61,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/controllers/application_controller.rb` (`check_rate_limit`), `app/logical/rate_limiter.rb` (`#as_json`)
 - The wait until the next request passes is `(cost - lowest points) / rate` seconds.
   Source: `app/models/rate_limit.rb` (`create_or_update!`)
-- A response cached publicly has no `X-Rate-Limit`. `/related_tag.json` (not HTML) is cached publicly for 4 hours when its search does not depend on the user and did not time out; `/autocomplete.json` can be too.
-  Source: `app/controllers/application_controller.rb` (`skip_session_if_publicly_cached`), `app/controllers/related_tags_controller.rb` (`show`), `app/logical/related_tag_query.rb` (`cache_publicly?`), `app/controllers/autocomplete_controller.rb`
+- A response cached publicly has no `X-Rate-Limit`. `/related_tag.json` (not HTML) is cached publicly for 4 hours when its search does not depend on the user and did not time out. `/autocomplete.json` (with a format in the path) is cached publicly for tags, artists, wiki pages, pools, emoji and OpenSearch, and for a tag query unless it is completing a metatag that depends on the user (`USER_METATAGS`, `PRIVATE_METATAGS`); other metatags and wildcards are cached since `462d0f959`.
+  Source: `app/controllers/application_controller.rb` (`skip_session_if_publicly_cached`), `app/controllers/related_tags_controller.rb` (`show`), `app/logical/related_tag_query.rb` (`cache_publicly?`), `app/controllers/autocomplete_controller.rb`, `app/logical/autocomplete_service.rb` (`cache_publicly?`)
 - A refused request gets 429 with "You're doing that too fast. Wait a minute and try again." (JSON: `{success: false, error: "RateLimiter::RateLimitError", message}`). Danbooru sends no `Retry-After`.
   Source: `app/controllers/application_controller.rb` (`rescue_exception`, `render_error_page`); no `Retry-After` is set anywhere in `app/`
 - `/rate_limits.json` lists the logged-in user's own buckets (the user key only; none for anonymous).

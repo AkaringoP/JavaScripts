@@ -2,7 +2,7 @@
 
 Selectors, `data-*` attributes, CSS variables and page scripts the userscripts depend on.
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -17,7 +17,7 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/components/navbar_component/navbar_component.html.erb`
 - `.desktop-only` is `display: none !important` at a width of 660px or less; `.mobile-only` is shown only there. Danbooru's scripts use the same width for "mobile" (`isMobile`).
   Source: `app/javascript/src/styles/base/020_base.scss`, `app/javascript/src/javascripts/utility.js` (`isMobile`)
-- Page scripts are on `window`: `$` / `jQuery` (jQuery 4.x), `Alpine` (`@alpinejs/csp`), `Danbooru` (`Danbooru.Autocomplete`, `Danbooru.Shortcuts`, `Danbooru.TagEditor`, `Danbooru.Dialog`, `Danbooru.Note`, `Danbooru.Post`, `Danbooru.notice`, `Danbooru.error`, …). jQuery UI 1.14, tippy.js and rails-ujs are bundled.
+- Page scripts are on `window`: `$` / `jQuery` (jQuery 4.x), `Alpine` (`@alpinejs/csp`), `Danbooru` (`Danbooru.Autocomplete`, `Danbooru.Shortcuts`, `Danbooru.TagEditor`, `Danbooru.Dialog`, `Danbooru.Note`, `Danbooru.Post`, `Danbooru.notice`, `Danbooru.error`, …). jQuery UI 1.14 (only its autocomplete and, on the pool order page, sortable widgets: `$.fn.dialog` and `$.fn.button` are gone), tippy.js and rails-ujs are bundled.
   Source: `app/javascript/packs/application.js`, `package.json`
 
 ### `<body>` data attributes
@@ -31,6 +31,9 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/models/user.rb` (`attribute :time_zone, default:`)
 - `data-current-user-theme` is `light`, `dark`, `pumpkin_spice` (light) or `halloween_night` (dark). A user (or anonymous visitor, default `auto`) on `auto` gets an inline script at the top of `<body>` that sets it from `prefers-color-scheme` to `dark` / `light`, or on Halloween (31 October, with easter eggs on) to `halloween_night` / `pumpkin_spice`, and follows changes. The theme's colour variables are set on `[data-current-user-theme]`, i.e. on `<body>`.
   Source: `app/models/user.rb` (`enum :theme`, `attribute :theme`), `app/views/layouts/default.html.erb` (`applySystemTheme`), `app/helpers/application_helper.rb` (`halloween?`), `app/javascript/src/styles/base/040_colors.scss` (end of file)
+- On the anniversary of the first post, that post's page draws a party hat over the image: `section.image-container` gets the class `danbirthday` when the post is the first post (`Post.first`, post #1) and its `created_at` has today's month and day in the viewer's time zone (`Time.zone`), the day it was made excepted. The same date fills the reports page's "All Time" link (`first_danbirthday`). Post #1 was made at `2005-05-23T23:35:31-04:00`, so the day is 23 May in the Americas' zones and 24 May east of them.
+  Source: `app/helpers/posts_helper.rb` (`first_post`, `first_danbirthday`, `is_danbirthday?`), `app/views/posts/show.html.erb`, `app/javascript/src/styles/specific/posts.scss` (`.danbirthday::before`), danbooru `f7128f8`
+  Live: 2026-12-22 (Danbooru-Insights), `/posts/1.json` `created_at`, login state not recorded
 - On a page about one record the record's numeric, boolean and time fields are on `<body>` too: on a post page `data-post-id`, `data-post-uploader-id`, … .
   Source: `app/helpers/application_helper.rb` (`current_item_data_attributes`), `app/policies/application_policy.rb` (`html_data_attributes`)
 - `data-cookie-*` mirrors a few cookies (`news-ticker`, `post-preview-size`, …); `data-beta-features` lists the beta features turned on.
@@ -38,25 +41,33 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ### Post page
 - The image sits in `section.image-container.note-container` with `data-id`, `data-tags`, `data-rating`, `data-width`, `data-height`, `data-large-width`, `data-large-height`, `data-flags`, `data-score`, `data-uploader-id`, `data-source`, `data-normalized-source`, `data-can-have-notes` and, when the viewer may see it, `data-file-url`.
-  Source: `app/views/posts/show.html.erb`, `app/helpers/posts_helper.rb` (`image_container_data_attributes`)
+  Source: `app/views/posts/show.html.erb`, `app/components/post_media_component.rb` (`data_attributes`), `app/components/post_media_component/post_media_component.html.erb`; `4665215ae`
+- The blacklist's blur is on `.image-container picture img`, `.image-container .video-component` and `.image-container .flash-player`, not on `#image`. The note pages (`/notes/new`, `/notes/<id>/edit`) draw the post with the same component, so they follow the blacklist and the viewer's level too.
+  Source: `app/components/blacklist_component/blacklist_component.scss`, `app/views/notes/_form.html.erb`; `da06944e4`
 - In it: `img#image.fit-width` inside a `<picture>` whose `<source media="(max-width: 660px)">` is the sample (a video or ugoira is the `VideoComponent` with `id="image"`); `div.embedded-notes` when the post has embedded notes; `div#note-preview`.
   Source: `app/views/posts/show.html.erb`
 - The notes are `section#notes` (hidden), one `<article data-width data-height data-x data-y data-id data-body>` per active note, holding the sanitized body. Note markup in detail: [notes.md](notes.md).
   Source: `app/views/posts/show.html.erb`
+- The artist commentary is `div#artist-commentary.artist-commentary-component` holding a tab panel (below): tabs `a.tab.original-artist-commentary` and `a.tab.translated-artist-commentary`, panels `div.tab-panel` with the same classes; the translated one is shown first when there is a translation.
+  Source: `app/components/artist_commentary_component/artist_commentary_component.html.erb`, `app/views/posts/show.html.erb`; `6a1e0f84c`, `d4ea27fc6`
 - Head meta tags: `meta[name=post-id]`, `meta[name=post-has-embedded-notes]` (`"true"` / `"false"`), and `meta[name=rating][content=adult]` for rating `e`.
   Source: `app/views/posts/show.html.erb` (`content_for(:html_header)`)
-- "Add note" is `a#translate` with `data-shortcut="n"`; notes.js handles its click. In note mode `<body>` has the class `mode-translation`; a note's edit window is a jQuery UI dialog with the class `note-edit-dialog` on `.ui-dialog`.
-  Source: `app/views/posts/show.html.erb`, `app/javascript/src/javascripts/notes.js` (`classes: { "ui-dialog": "note-edit-dialog" }`, `mode-translation`)
+- "Add note" is `a#translate` with `data-shortcut="n"` and `href="/notes/new?note[post_id]=<id>"`; notes.js handles its click, leaving a click with a modifier key to the browser. In note mode `<body>` has the class `mode-translation`; a note's edit window is `dialog.dialog-component.note-edit-dialog` (details: [notes.md](notes.md)).
+  Source: `app/views/posts/show.html.erb`, `app/javascript/src/javascripts/notes.js` (`Note.Edit.show`, `mode-translation`), `app/views/notes/new.js.erb`; `7be4f95eb`, `0d38dd78e`
 - Native note z-indexes: `div.note-box` 100 (200 while hovered; embedded boxes with `level-1`…`level-5` 101–105 when not hovered), `div.note-body` 150, `div#note-preview` 250. `div.embedded-notes` is absolutely positioned with `z-index: 100` and `contain: paint`. Details: [notes.md](notes.md).
   Source: `app/javascript/src/styles/specific/notes.scss`
 - The post's tag list is `section#tag-list` with `li.tag-type-<N>[data-tag-name][data-is-deprecated]`, each holding `a.wiki-link` ("?"), `a.search-tag` and `span.post-count[title]` (the exact count in `title`). Nested child tags carry `tag-nesting-level-<n>`.
   Source: `app/components/categorized_tag_list_entry_component/categorized_tag_list_entry_component.html.erb`, `app/views/posts/show.html.erb`
 - The edit form is `section#edit` (hidden until the Edit tab, `a#post-edit-link`, `data-shortcut="e"`) holding `form#form` with the hidden `#post_old_tag_string`, `#post_old_parent_id`, `#post_old_source`, `#post_old_rating`, the tag editor and `#related-tags-container`.
   Source: `app/views/posts/partials/show/_edit.html.erb`
-- `a#open-edit-dialog` (`data-shortcut="shift+e"`) moves the same `form#form` node into a jQuery UI dialog `div#edit-dialog` and back into `#c-posts #edit` (or `.upload-edit-container`) on close. Events `danbooru:open-post-edit-dialog` and `danbooru:close-post-edit-dialog` fire on `document`.
-  Source: `app/javascript/src/javascripts/posts.js` (`open_edit_dialog`, `close_edit_dialog`)
+- `a#open-edit-dialog` (`data-shortcut="shift+e"`) opens the tag edit window: `dialog#edit-dialog.dialog-component.dialog-translucent` (title "Edit tags"), in the page closed from the start on a post and on the upload page, moved to `<body>` at its first opening (`Danbooru.Post.editDialog`). Opening moves the same `form#form` node into its `.dialog-content`; closing moves it back into `#c-posts #edit` (or `.upload-edit-container`) and leaves the dialog in the document. Shift+E while it is open brings it to the front. Events `danbooru:open-post-edit-dialog` and `danbooru:close-post-edit-dialog` fire on `document`.
+  Source: `app/javascript/src/javascripts/posts.js` (`open_edit_dialog`, `close_edit_dialog`), `app/views/posts/partials/show/_edit.html.erb`, `app/components/upload_post_component/upload_post_component.html.erb`; `8ac39909d`
+- The tag edit window is 640px by `max(50vh, 320px)`, fixed to the screen (no pin button), and fades to 0.6 opacity (`.dialog-faded`) once the mouse leaves it. While it is open the tag field's autocomplete menu is appended to the dialog, not to `<body>`. A dialog closes when a form inside it is submitted, unless the submit event was `preventDefault`ed.
+  Source: `app/javascript/src/styles/specific/posts.scss` (`#edit-dialog`), `app/components/dialog_component/dialog_component.scss` (`.dialog-translucent`), `app/javascript/src/javascripts/dialog.js` (constructor: `submit.danbooru`, `mouseleave.danbooru`), `posts.js` (`open_edit_dialog`); `8ac39909d`
 - Post searches: each thumbnail is `article#post_<id>.post-preview` with `data-id`, `data-tags`, `data-rating`, `data-flags`, `data-score`, `data-uploader-id`. Users who may use the mode menu get `section#mode-box`, `input#tag-script-field` and a hidden `#quick-edit-div` with `form#quick-edit-form` (`data-post-id` set by script): a tag editor with no related tags. The mode menu sets `data-mode-menu` on `<body>`.
   Source: `app/components/post_preview_component.rb` (`data_attributes`), `app/views/posts/index.html.erb`, `app/javascript/src/javascripts/post_mode_menu.js`
+- Tag-script and quick-edit updates from a post search go out as `PUT /posts/<id>.js`; their failures are gathered in `Danbooru.Post.update_errors` and shown together in `#notice` as one error when the batch ends: "Post #N: …" for a refused edit, "Couldn't update post #N" with " (access denied)" for a 403 or " (too many requests)" for a 429, the first 5 (`Post.MAX_UPDATE_ERRORS`) and then "and N more". A batch with a failure does not say "Posts updated".
+  Source: `app/javascript/src/javascripts/posts.js` (`Post.update`, `show_pending_update_notice`), `app/views/posts/update.js.erb`; `d4ebe3d`
 
 ### Tag editor
 - The tag box is `.tag-editor` (Alpine `tagEditorComponent`) holding a label, `span.tag-count` and the textarea `#post_tag_string` (`data-autocomplete="tag-edit"`). The post edit form, the upload form and the quick edit form all use it.
@@ -75,6 +86,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/helpers/tags_helper.rb` (`tag_class`), `app/logical/tag_category.rb`
 - A wiki link is `a.wiki-link` to `/wiki_pages/<title>`, with `~` before a title of digits; an artist tag's link goes to `/artists/show_or_new?name=<tag>` instead.
   Source: `app/helpers/application_helper.rb` (`link_to_wiki`, `link_to_wiki_or_artist`)
+- A DText wiki link (`a.dtext-wiki-link`) says what is missing by class: `dtext-wiki-does-not-exist` with a title ("This wiki page does not exist" / "…has been deleted") and a dotted underline when the wiki page is missing or deleted; `dtext-tag-does-not-exist` (no title, no underline) when there is no such tag; `dtext-tag-empty` with the title "This tag has no posts" when the tag has none. A meta wiki (`help:…` and the like) is not checked for a tag. Artist links use `dtext-artist-does-not-exist` the same way. A link to a section (`[[touhou#See also]]`) is checked by the page alone, the section left out (`74d007982`).
+  Source: `app/logical/d_text.rb`, `app/javascript/src/styles/common/dtext.scss`; `7feb8b20e`, `f0e30b4b2`, `3e10d7916`
 - The alias notice on a wiki page is a `p.fineprint` in `#wiki-page-body`: "This tag has been aliased to" + `a.wiki-link.tag-type-<N>` whose text is the new tag. The same component draws it on artist pages and post searches.
   Source: `app/components/tag_relationships_component/tag_relationships_component.html.erb`, `app/views/wiki_pages/show.html.erb`
 
@@ -95,21 +108,29 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/javascript/src/javascripts/utility.js` (`isModifiedClick`), `popup_menu_component.js` (`onMenuItemClicked`), `posts.js`, `dialog.js`, `forum_post_component.js`
 
 ### Dialogs
-- Danbooru's dialogs (the `?` keyboard shortcuts, the flag dialog, saved searches, …) are non-modal `<dialog class="dialog-component">` elements opened with `show()`, moved to `<body>`, z-index from 999 up. Esc closes the front one.
-  Source: `app/components/dialog_component/dialog_component.html.erb`, `app/javascript/src/javascripts/dialog.js` (`BASE_Z_INDEX`, `open`, `onKeydown`), `app/views/static/keyboard_shortcuts.js.erb`
-- Two jQuery UI dialogs remain: the tag edit dialog (`#edit-dialog`) and the note edit dialog (`.note-edit-dialog`), both non-modal. `div.ui-dialog` has `z-index: 999 !important`; `.ui-front` is 1000. `.ui-widget-overlay` is still styled (white, half opacity) but no dialog opens one.
-  Source: `app/javascript/src/javascripts/posts.js`, `app/javascript/src/javascripts/notes.js`, `app/javascript/src/styles/common/jquery_ui_custom.scss`
+- Danbooru's dialogs (the `?` keyboard shortcuts, the flag dialog, saved searches, the note edit window, …) are non-modal `<dialog class="dialog-component">` elements opened with `show()`, moved to `<body>`, z-index from 999 up. Esc closes the front one. Each holds `.dialog-titlebar` (`.dialog-title`, `button.dialog-close-button`), `.dialog-content` and `.dialog-resize-handle`; a `button[name=cancel]` inside closes it, and a closed dialog is removed from the document.
+  Source: `app/components/dialog_component/dialog_component.html.erb`, `app/javascript/src/javascripts/dialog.js` (`BASE_Z_INDEX`, `initialize`, `open`, `onKeydown`), `app/views/static/keyboard_shortcuts.js.erb`
+- `Danbooru.Dialog.load(url, {method, name, show, cache})` fetches a dialog as a script and returns a promise of the opened `Dialog` (`null` when it only preloaded or the load failed). `show: false` fetches without opening; `cache: true` keeps the HTML in `Dialog.preloaded`, so the next open sends no request. The answer's script runs through `$.globalEval` with the page's CSP nonce.
+  Source: `app/javascript/src/javascripts/dialog.js` (`load`, `fetch`, `open`, `preloaded`); `7be4f95eb`
+- No jQuery UI dialog is left: the tag edit window is a `Dialog` too. `$.fn.dialog`, `$.fn.button`, `$.fn.disableSelection` and the `.ui-dialog*`, `.ui-button*`, `.ui-icon*`, `.ui-resizable*` and `.ui-widget-overlay` styles are gone; `.ui-front` (z-index 1000) and the autocomplete menu's classes stay.
+  Source: `app/javascript/packs/application.js`, `app/javascript/src/javascripts/common.js`, `app/javascript/src/styles/common/jquery_ui_custom.scss`; `b34803c30`
+
+### Tab panels
+- A tab panel is `div.tab-panel-component` (Alpine `tabPanel(index, updateUrl)`): `div.tab-list` of `a.tab` links and `div.tab-panels` of `div.tab-panel`, the shown tab and panel carrying `active-tab`; a tab and its panel share a class, the tab's id (by default the tab's name parameterized + `-tab`).
+  Source: `app/components/tab_panel_component.rb`, `app/components/tab_panel_component/tab_panel_component.html.erb`, `app/javascript/src/javascripts/tab_panel_component.js`
+- A panel given a URL parameter (only the settings page's, `tab`) makes its tabs links to `?tab=<slug>` (the tab's name parameterized: `/settings?tab=advanced`): a click selects the tab and puts that address in the bar with `history.replaceState`, a click with a modifier key is left to the browser, and opening the address shows that tab. Logged out, `/settings?tab=…` goes to the login page and comes back with the tab.
+  Source: `app/components/tab_panel_component.rb` (`param_tab`, `tab_url`), `app/javascript/src/javascripts/tab_panel_component.js` (`show`), `app/views/users/edit.html.erb`, `app/controllers/users_controller.rb` (`settings`); `cbaca6aea`, `a9c8add70`
 
 ### Keyboard shortcuts
 - At load, every element with `data-shortcut="keys"` (space-separated alternatives, e.g. `"a left"`, `"shift+e"`) is bound: the key clicks the first such element that matches `data-shortcut-when` (or focuses it, for a text field). Elements added later are not bound. `g` then a letter goes to a nav link (`g p` posts, `g f` forum, …), in the capture phase.
   Source: `app/javascript/src/javascripts/shortcuts.js` (`initialize_data_shortcuts`, `initialize_nav_shortcuts`, `NAV_KEYS`)
-- A shortcut is ignored when the event's `defaultPrevented` is set, during IME composition (`isComposing` or keyCode 229), in a text field, and when the key is pressed inside a `dialog` or `.ui-dialog` element. Letters match the typed character, or the key's position (`KeyD`) for a non-Latin layout. Exposed as `Danbooru.Shortcuts`.
+- A shortcut is ignored when the event's `defaultPrevented` is set, during IME composition (`isComposing` or keyCode 229), in a text field, and when the key is pressed inside a `dialog` element (unless the shortcut is bound inside that dialog). Letters match the typed character, or the key's position (`KeyD`) for a non-Latin layout. Exposed as `Danbooru.Shortcuts`.
   Source: `app/javascript/src/javascripts/shortcuts.js` (`isShortcut`, `matchShortcut`)
 - Pages with their own Shift+letter shortcuts: the upload page's `#dock-bottom-link` (`shift+b`) and `#dock-left-link` (`shift+l`); `#open-edit-dialog` (`shift+e`).
   Source: `app/components/upload_post_component/upload_post_component.html.erb`, `app/views/posts/partials/show/_edit.html.erb`
 
 ### Swipe navigation
-- On a post search, a post and a forum topic, at 660px wide or less and unless the user turned mobile gestures off, `document.body` listens to `touchstart` / `touchend` (passive): a quick sideways swipe (60px or more, 0.6 px/ms, more than twice as wide as tall) slides the page off and opens `a[rel~=next]` / `a[rel~=prev]`. Swipes starting in a text field, `[contenteditable]`, `dialog`, `.ui-dialog` or a note being drawn, with text selected, or on a zoomed page do nothing. The body's `touch-action` is set to `pan-y pinch-zoom` unless the page is zoomed or wider than the screen.
+- On a post search, a post and a forum topic, at 660px wide or less and unless the user turned mobile gestures off, `document.body` listens to `touchstart` / `touchend` (passive): a quick sideways swipe (60px or more, 0.6 px/ms, more than twice as wide as tall) slides the page off and opens `a[rel~=next]` / `a[rel~=prev]`. Swipes starting in a text field, `[contenteditable]`, a `dialog` or a note being drawn, with text selected, or on a zoomed page do nothing. The body's `touch-action` is set to `pan-y pinch-zoom` unless the page is zoomed or wider than the screen.
   Source: `app/javascript/src/javascripts/swipeable.js`, `app/javascript/src/javascripts/posts.js`, `app/javascript/src/javascripts/forum_post_component.js`
 
 ### Profile, site map and the 404 page
@@ -135,12 +156,18 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/javascript/src/styles/common/utilities.scss`
 
 ## Conflicts
-- **`.ui-widget-overlay` and the `?` dialog.** Danbooru-Personal-Favorite-Pages (`CLAUDE.md`, "Hotkeys" and "Danbooru markup the script depends on", final review R31) says jQuery UI's modals, the `?` key's keyboard shortcuts among them, put up `.ui-widget-overlay` and take the focus back, and that `/static/keyboard_shortcuts` loads into a jQuery UI `.ui-dialog`. At `75a7dcc` the `?` dialog is a non-modal `<dialog class="dialog-component">` and no jQuery UI dialog is modal (`5ea9b78`, `3e36f46`, committed 2026-12-15). The source holds; the script's check of `.ui-widget-overlay` is harmless but now finds nothing. Note that Danbooru's shortcuts are now skipped for keys pressed inside any `<dialog>`. Fixed in Danbooru-Personal-Favorite-Pages 2.7.2 (2026-12-17): the box goes into either window, and the notes say the overlay check now finds nothing.
-- **jQuery UI dialog z-index.** Danbooru-Mobile-Note-Assist (`CLAUDE.md`, "On-image layers stack like Danbooru's notes") gives a jQuery UI dialog 1000. `div.ui-dialog` is `z-index: 999 !important` (also at `bbd9f40`); 1000 is `.ui-front`. Either way it is above the script's on-image layers (≤ 250), so the rule holds.
+- **`.ui-widget-overlay` and the `?` dialog.** Danbooru-Personal-Favorite-Pages (`CLAUDE.md`, "Hotkeys" and "Danbooru markup the script depends on", final review R31) says jQuery UI's modals, the `?` key's keyboard shortcuts among them, put up `.ui-widget-overlay` and take the focus back, and that `/static/keyboard_shortcuts` loads into a jQuery UI `.ui-dialog`. At `75a7dcc` the `?` dialog is a non-modal `<dialog class="dialog-component">` and no jQuery UI dialog is modal (`5ea9b78`, `3e36f46`, committed 2026-12-15). The source holds; the script's check of `.ui-widget-overlay` is harmless but now finds nothing (since `b34803c30` the class is not even styled). Note that Danbooru's shortcuts are now skipped for keys pressed inside any `<dialog>`. Fixed in Danbooru-Personal-Favorite-Pages 2.7.2 (2026-12-17): the box goes into either window, and the notes say the overlay check now finds nothing.
+- **jQuery UI dialog z-index.** Danbooru-Mobile-Note-Assist (`CLAUDE.md`, "On-image layers stack like Danbooru's notes") gives a jQuery UI dialog 1000. `div.ui-dialog` is `z-index: 999 !important` (also at `bbd9f40`); 1000 is `.ui-front`. Either way it is above the script's on-image layers (≤ 250), so the rule holds. Since `7be4f95eb` the note edit window is no jQuery UI dialog, and since `b34803c30` (live 2026-12-22) no jQuery UI dialog is left at all; Danbooru's own dialogs start at 999, still above those layers.
 - **Dark themes.** BottomUpTagRemoval (`CLAUDE.md`, "Theme") detects dark mode by `body[data-current-user-theme="dark"]` only; `halloween_night` is a dark theme too (`040_colors.scss` gives it the dark palette), and `auto` resolves to it on 31 October when easter eggs are on. HighlightImportantTags checks both. Danbooru-Mobile-Note-Assist's light list (`light`, `pumpkin_spice`) is complete.
 - **Tap highlight.** Danbooru-Personal-Favorite-Pages cites `020_base.scss` for the browser's tap flash; there is no `-webkit-tap-highlight-color` rule in Danbooru's styles at `75a7dcc` or `bbd9f40`. The flash is the browser's default.
 
 ## Superseded
+- The tag edit window was a jQuery UI dialog until `8ac39909d` (2026-12-21, live 2026-12-22): a `div#edit-dialog` made when first opened and wrapped in `.ui-dialog`, with a pin button; shortcuts and swipes also skipped `.ui-dialog`. `b34803c30` then removed jQuery UI's dialog and button widgets and their styles.
+- The note edit window was a jQuery UI dialog (`.ui-dialog.note-edit-dialog`) until `7be4f95eb` (2026-12-18); "Add note" was `href="#"` until `0d38dd78e` (2026-12-19).
+- The artist commentary was `#artist-commentary` holding `menu#commentary-sections`, an `h2` and sections with the ids `#original-artist-commentary` / `#translated-artist-commentary`, until `6a1e0f84c` and `d4ea27fc6` (2026-12-18); those names are classes now.
+- A failed tag-script or quick-edit request (a 403, a 429) showed nothing until `d4ebe3d` (2026-12-17).
+- A DText link to a wiki page whose tag does not exist had a title and a dotted underline for the missing tag until `7feb8b20e` (2026-12-18).
+- The profile statistics' "User Activity" row (Moderators and above) had an unclosed `<td>` until `c38a6a3` (2026-12-15).
 - Copy Link items had `href="#"` and copied with `$copyToClipboard('…')`, so a Ctrl+click opened nothing, until `cb3f566` (2026-12-16); some other links' modified clicks were taken by page scripts until `663b1a9` and `57e5575` (2026-12-16).
 - `<body>` had `data-current-user-ip-addr` until `bbd2965` (2026-12-16). The page scripts' `Post.LOW_TAG_COUNT` and `Post.HIGH_TAG_COUNT` were removed in `5265c3a` (2026-12-16).
 - The tag counter was `span[data-tag-counter][data-for="#post_tag_string"]` (`tag_counter.js`) until `5ae5759` (2026-12-11), which made the tag box `TagEditorComponent` with `.tag-editor .tag-count`.
@@ -149,8 +176,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 
 ## Used by
 - Danbooru-Personal-Favorite-Pages: the list page over `#a-not-found`; navbar buttons beside `#nav-more` / in `#main-menu`; logo double tap on `a#app-logo` (`integrations/navbar.ts`); the memo band as `#page`'s first child; `table.user-statistics` (`integrations/profile.ts`); the site map's Profile list; `…` menu item (`integrations/message-menu.ts`); tag memo flags around `.tag-editor`, `.tag-count`, `.colored-tag-input`, `#related-tags-container`, `#edit-dialog`, `#quick-edit-form` (`integrations/tag-flags.ts`); wiki alias notice (`integrations/alias.ts`); `data-shortcut` give-way and `.ui-widget-overlay` (`integrations/hotkeys.ts`); `keepTouches` against `swipeable.js`; `body` attributes `current-user-id`, `show-deleted-posts`, `is-approver` (`model/user.ts`); forum label and tag colour variables, `[inert]` dimming, button rules (`src/styles.css`).
-- Danbooru-Mobile-Note-Assist: `section.image-container.note-container`, `#image`, `#notes article`, post meta tags; native conflict guard on `body.mode-translation` and `.ui-dialog.note-edit-dialog`, blocking `#translate` and bare N (`state/native-conflict`, `interactions/native-block`); `header#top` (`interactions/layout-watch`); note z-indexes (`config.ts`); theme attribute (Confirm popover palette); button rules (`styles/`, `test/styles.test.ts`).
-- Danbooru-Insights: `data-current-user-time-zone`, `data-current-user-level`; `table.user-statistics` label column (`ensureGrassWrapper`, `keepStatsLabelColumn`).
+- Danbooru-Mobile-Note-Assist: `section.image-container.note-container`, `#image`, `#notes article`, post meta tags; native conflict guard on `body.mode-translation` and `dialog.note-edit-dialog[open]` (v6.6.0; `.ui-dialog.note-edit-dialog` before), blocking `#translate` and bare N (`state/native-conflict`, `interactions/native-block`); `header#top` (`interactions/layout-watch`); note z-indexes (`config.ts`); theme attribute (Confirm popover palette); button rules (`styles/`, `test/styles.test.ts`).
+- Danbooru-Insights: `data-current-user-time-zone`, `data-current-user-level`; `data-current-user-theme` (`ui/theme-palette.ts`, `DANBOORU_DARK_THEMES`); Danbooru's birthday backdrop (`core/seasons.ts`, post #1's day as `is_danbirthday?` reads it); `table.user-statistics` label column (`ensureGrassWrapper`, `keepStatsLabelColumn`).
 - MistypedTagFixer: `form#form`, `#post_tag_string`, `#post_old_tag_string`, `li.tag-type-<n>[data-tag-name]`, `span.post-count[title]`, the image container's data, `.tag-editor .tag-count`, `ul.ui-autocomplete` items, `#mode-box`, `#tag-script-field`, `body[data-mode-menu]`, `#quick-edit-form[data-post-id]`, `article.post-preview`, `#notice`, `#a-not-found`, the site map.
 - HighlightImportantTags: `body` attributes `postId`, `postUploaderId`, `currentUserId`, `currentUserTheme` (`dark`, `halloween_night`); `#tag-list li[data-tag-name]`, `a.search-tag`, `.post-count`, `#tag-list h3`; `#a-not-found`; `meta[name="csrf-token"]`; Danbooru's `<button>` styling.
 - BottomUpTagRemoval, GroupingTags: the tag edit form's submit (`form#form`) and `#post_tag_string`; BottomUpTagRemoval's dark-theme check.

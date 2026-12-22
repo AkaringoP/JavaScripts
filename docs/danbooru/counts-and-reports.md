@@ -1,6 +1,6 @@
 # Counts, reports and related tags
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -37,6 +37,9 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/logical/concerns/aggregatable.rb` (`MAX_TIMESERIES_BUCKETS`), `app/controllers/application_controller.rb` (`Aggregatable::Error` → 422)
 - With `group` and no `period`, the answer is `[{"<group>": value, "posts": n}, …]`: values with posts in the range, most first, at most `group_limit`, null values left out. `uploader` and `approver` come back as the user's name with underscores shown as spaces (`User#pretty_name`).
   Source: `app/logical/concerns/aggregatable.rb` (`#aggregate`), `app/logical/report.rb` (`USER_GROUPS`, `#dataframe`), `app/models/user.rb` (`#pretty_name`)
+- A report's user is a name only, and the name cannot always be turned back: `pretty_name` writes a run of underscores between two other characters as one space (`a__b` reads `a b`), and leaves leading and trailing underscores as they are. To find the users, `/users.json?search[name_comma]=a,b,c` matches the names exactly, capitals included, up to 500 a list; `search[name]` (and `search[name_matches]`) matches one name whatever its capitals, reads a space as an underscore and takes `*` as a wildcard.
+  Source: `app/models/user.rb` (`#pretty_name`, `SearchMethods#search`, `normalize_name`), `app/policies/user_policy.rb` (`searchable_attributes`: `name`), `app/logical/concerns/searchable.rb` (`_comma`, `where_ilike`, `MAX_SEARCH_LIST_ITEMS`), danbooru `f7128f8`
+  Live: 2026-12-22 (Danbooru-Insights), login state not recorded
 - A report counts only the records its model's policy lets the viewer see (`visible`), and grouping leaves out records whose attribute the viewer may not see. `PostPolicy` defines no `visible` scope, so the posts report counts deleted, banned and restricted posts alike.
   Source: `app/logical/report.rb` (`#relation`), `app/policies/application_policy.rb` (`#visible`), `app/policies/post_policy.rb`
 - Logged in, one `period=month` report from 2005 to today answered for touhou (1.1M posts) and idolmaster (290k posts) without timing out (4 runs).
@@ -65,7 +68,7 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 - Until danbooru `830210ff3` (2026-11-05) `/counts/posts.json` had no rate limit, did not check the search tag limit, and let anyone use `estimate_count` and `skip_cache`.
 
 ## Used by
-- Danbooru-Insights: `fetchRemoteCount` (`CountUnavailableError` on `null`), `countBatch` / `cacheUnlessPartial`, the Grass integrity check, `getTotalPostCount`, `findFirstPostAnchor`'s check count, tag page `fetchCountWithRetry`; `fetchMonthlyHistory` and `core/monthly-report.ts` (period reports, halving on 5xx), `fetchReportRanking`, `parseGroupReport` (T-306 `rating` / `is_deleted`), the ranking failure messages; the related-tag pies (`/related_tag.json` frequency × post count, T-307 `fetchExactRelatedCounts`).
+- Danbooru-Insights: `fetchRemoteCount` (`CountUnavailableError` on `null`), `countBatch` / `cacheUnlessPartial`, the Grass integrity check, `getTotalPostCount`, `findFirstPostAnchor`'s check count, tag page `fetchCountWithRetry`; `fetchMonthlyHistory` and `core/monthly-report.ts` (period reports, halving on 5xx), `fetchReportRanking`, `parseGroupReport` (T-306 `rating` / `is_deleted`), the ranking failure messages, the rankings' users (`fetchUserMapByNames`: `search[name_comma]`, 100 a request, then `search[name]` for a name not found); At a glance's uploader cards (`core/tag-uploader-rank.ts`: `group=uploader`, `group_limit=200`, the user found by name); the profile card's reports (`core/profile-card.ts`: `rating`, `is_deleted`, `period=month`); the related-tag pies (`/related_tag.json` frequency × post count, T-307 `fetchExactRelatedCounts`).
 - Danbooru-Personal-Favorite-Pages: the latest-report redirect (`search[to]=latest` → tomorrow's date, `config.ts`, Resolved 48).
 - LocateInGallery: the Calculation strategy (counts the posts before the current one).
 - UploadBountyHelper: `scripts/build-bounty.mjs` step 4c (per-tag counts).

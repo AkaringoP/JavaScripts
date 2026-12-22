@@ -1,6 +1,6 @@
 # Notes
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -27,6 +27,10 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/controllers/notes_controller.rb` (`index`, `max_limit`), `app/logical/concerns/searchable.rb` (`default_order`)
 - `POST /notes.json` takes `note[x, y, width, height, body, post_id]` and answers the note; `PUT /notes/<id>.json` takes `note[x, y, width, height, body, is_active]`. A refusal is 422 `{"success": false, "reasons": [...]}`.
   Source: `app/controllers/notes_controller.rb` (`create`, `update`), `app/policies/note_policy.rb` (`permitted_attributes_for_create`, `permitted_attributes_for_update`)
+- Notes have HTML pages too: `/notes/new` (takes `note[post_id]` and the other note params) and `/notes/<id>/edit`, a form of position, size and body with the post drawn as on its own page (`section.image-container`, so blacklisted and level-restricted posts stay hidden) and the note's place over it (`svg.note-position-preview` holding one `<rect>`, only when the note has a position and the viewer may see the post) and, on the edit page, a "Deleted" toggle (`note[is_active]`, inverted). An HTML update returns to the edit page. The `/notes` list has an Edit link per note, and a note's pages an Edit link in the secondary links (`data-shortcut="e"`). The JSON answers are unchanged.
+  Source: `config/routes.rb` (`resources :notes`), `app/controllers/notes_controller.rb` (`new`, `edit`, `update`), `app/views/notes/_form.html.erb`, `app/components/post_media_component/post_media_component.html.erb`, `app/views/notes/index.html.erb`, `app/views/notes/_secondary_links.html.erb`; `d47b7ec82`, `0d38dd78e`, `4665215ae`, `da06944e4`
+- A note saved without `x`, `y`, `width` or `height` fails validation (422 in JSON) as any other invalid note.
+  Source: `app/models/note.rb` (`validates … presence`, `validate_note_within_image`); `8a5a1bd44`
 - Writing and previewing need an unbanned, unrestricted member, and a post not ban-blocked for the user.
   Source: `app/policies/note_policy.rb` (`create?`, `preview?`), `app/policies/application_policy.rb` (`unbanned?`)
 - notes#preview (`GET` or `POST /notes/preview.json`) builds a new note from `note[x, y, width, height, body, post_id]` and validates it as a create, so a body alone is a 422 (position and size missing). Valid, it answers the note with `sanitized_body`. Danbooru's own editor sends the whole note.
@@ -89,10 +93,12 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `notes.js` (`Box` constructor, `Box#on_click`, `Note.initialize_all`)
 
 ### Danbooru's note editor
-- Translation mode is `body.mode-translation`. The "Add note" link `#translate` (`data-shortcut="n"`, only on posts that can have notes) toggles it; shortcuts.js clicks it on a bare `n`. In it a drag on `#image` draws a new note.
+- Translation mode is `body.mode-translation`. The "Add note" link `#translate` (`data-shortcut="n"`, only on posts that can have notes; its `href` is `/notes/new?note[post_id]=<id>`) toggles it; shortcuts.js clicks it on a bare `n`. A click with Ctrl, ⌘, Shift or Alt held is left to the browser, which opens the new-note page. In it a drag on `#image` draws a new note, and turning it on fetches the edit window's HTML ahead of use.
   Source: `notes.js` (`TranslationMode`, `Note.initialize_all`), `app/views/posts/show.html.erb`, `app/javascript/src/javascripts/shortcuts.js` (`initialize_data_shortcuts`)
-- The edit window is a jQuery UI dialog with `classes: {"ui-dialog": "note-edit-dialog"}`, buttons Save, Preview, Cancel, Delete, History (`/note_versions?search[note_id]=<id>`); Ctrl/Cmd+Enter saves; every `.note-box` on the page gets `.editing` while it is open. At 75a7dcc only notes.js and posts.js still use jQuery UI dialogs.
-  Source: `notes.js` (`Note.Edit`)
+- The edit window is Danbooru's own dialog, `dialog.dialog-component.note-edit-dialog` (title "Edit note" in `.dialog-title`), not a jQuery UI one. Its HTML comes from `GET /notes/new?note[post_id]=<id>` asked as a script (the answer calls `Danbooru.Dialog.open(…)`) and is kept, so opening it again sends nothing. Inside: a `textarea`, `button.note-save-button`, `.note-preview-button`, `button[name=cancel]`, `.note-delete-button` and `a.note-history-button` (`/note_versions?search[note_id]=<id>`); Ctrl/Cmd+Enter saves.
+  Source: `notes.js` (`Note.Edit.show`, `bind`, `TranslationMode.start`), `app/views/notes/new.js.erb`, `app/views/notes/_edit_dialog.html.erb`, `app/components/dialog_component/dialog_component.html.erb`; `7be4f95eb`
+- Every `.note-box` on the page gets `.editing` before the window is fetched and loses it on the window's `close` (or when the fetch fails). A click on another note while the window is open switches the window to that note (asking first when the text has unsaved changes; not while a save is under way). A closed window is removed from the document.
+  Source: `notes.js` (`Note.Edit.show`, `switchNote`, `bind`), `app/javascript/src/javascripts/dialog.js` (`open`); `7be4f95eb`, `32caebe20`
 - A selected box (`.movable`) moves 1 original-image px per arrow key and resizes with Shift+arrows.
   Source: `notes.js` (`Note#select`, `key_nudge`, `key_resize`)
 
@@ -106,6 +112,9 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 - Danbooru-Mobile-Note-Assist `CLAUDE.md` ("On-image layers stack like Danbooru's notes") gives Danbooru's notes as `div.note-box` 100, hovered 200, `#note-preview` 250. That holds for a post without embedded notes. On an embedded post the native boxes sit inside `div.embedded-notes`, its own stacking context at z-index 100, so their 101–105 and 200 order them only among themselves (`notes.scss`). The script's layers outside it compare against 100.
 
 ## Superseded
+- Until `4665215ae` and `da06944e4` (2026-12-20, live 2026-12-22) the note form drew the image inside the SVG (an `<image>` and the `<rect>`), whatever the viewer's blacklist.
+- Until `7be4f95eb` (2026-12-18) the edit window was a jQuery UI dialog (`classes: {"ui-dialog": "note-edit-dialog"}`, so `.ui-dialog.note-edit-dialog`), built in the page with no request, and a click on another note while it was open did nothing.
+- Until `d47b7ec82` (2026-12-19) notes had no HTML pages of their own (`resources :notes, except: [:new, :edit]`) and "Add note" was `href="#"`. Until `8a5a1bd44` (2026-12-19) a note saved without a position answered 500.
 - Until 2026-12-15 Danbooru's editor read `data-body` with jQuery `.data()`, which parsed a body that looked like JSON (`{"a": 1}`, `[ ]`, `null`), so saving it overwrote the body; it now reads `attr("data-body")` (`b8ccdd722`).
 - Until 2026-12-15 a `#note-<id>` address naming a note not on the post threw in notes.js and stopped the rest of it (a click on the image no longer toggled notes) (`07e73dc6f`).
 
