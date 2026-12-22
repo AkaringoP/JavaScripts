@@ -5,8 +5,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 ## Facts
 
 ### Reading posts
-- `/posts.json?tags=…` takes the search from `tags`, or from `post[tags]` when there is no `tags`.
-  Source: `app/controllers/posts_controller.rb` (`PostsController#post_set`)
+- `/posts.json?tags=…` takes the search from `tags` only; `post[tags]` is no longer read (it was the fallback when there was no `tags` until `0dd2471`, 2026-12-18), so an address with only `post[tags]` lists every post.
+  Source: `app/controllers/posts_controller.rb` (`PostsController#post_set`, checked at `0dd2471`; in the live site's `745ef3c` on 2026-12-19)
 - `limit` (or a `limit:` metatag, else the account's per-page setting) is clamped to 200 posts a page for every level; only the sitemap format gets 1,000.
   Source: `app/logical/post_sets/post.rb` (`PostSets::Post::MAX_PER_PAGE`, `#per_page`, `#max_per_page`)
 - `/posts/{id}.json` answers any post, hidden or not (`show?` is always true). The HTML page answers 451 ("Page Removed") for a banned post when the viewer is below Approver; a post hidden only by a restricted tag is not a 451.

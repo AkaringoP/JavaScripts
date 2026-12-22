@@ -7,6 +7,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 | Date | Change | Source | Page |
 |---|---|---|---|
 | 2026-12-22 | Checked for Danbooru-Insights v10: a report names a user only by `pretty_name`, found again with `/users.json` `search[name_comma]` (exact) or `search[name]`; post #1's party hat (`is_danbirthday?`) follows the viewer's time zone | `app/models/user.rb`, `app/helpers/posts_helper.rb`, `f7128f8` | [counts-and-reports](counts-and-reports.md), [markup](markup.md) |
+| 2026-12-18 | `/posts` no longer reads `post[tags]` as the search when `tags` is missing; such an address lists every post (live from `745ef3c`, 2026-12-19) | `0dd2471` | [posts-api](posts-api.md) |
 | 2026-12-18 | Checked: the source URL parsers' `site` declarations (158 sites, their domains and the shared ones) are unchanged from `dcf6114` to `f7128f8` | `app/logical/source/url/*.rb` | [posts-api](posts-api.md) |
 | 2026-12-17 | Every page rechecked against `dcf6114`, the live site's commit (fetched through the fork by id) | live, `status.json` | [README](README.md) |
 | 2026-12-16 | Announced: the XML API is turned off on 2027-01-15, leaving JSON as the only API format (not in the code yet at `a26eee9`, 2026-12-18) | live, forum topic #39152 | [session-and-csp](session-and-csp.md) |
