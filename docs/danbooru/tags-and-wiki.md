@@ -1,6 +1,6 @@
 # Tags, aliases, wiki pages and artists
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -101,6 +101,8 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/logical/post_edit.rb` (`effective_added_tag_names`)
 - A post holds at most 1,250 tags. A non-uploader below Builder changes at most 100 tags a minute.
   Source: `app/models/post.rb` (`MAX_TAG_COUNT`, `MAX_CHANGED_TAGS`, `validate_changed_tags`)
+- Undoing a post version (`PUT /post_versions/<id>/undo`) that would leave the post invalid changes nothing and answers the post's validation errors, no longer a 500. "Undo selected" stops at the first failure and says "n/m changes undone. Error: …".
+  Source: `app/models/post_version.rb` (`undo!`), `app/controllers/post_versions_controller.rb` (`undo`), `app/javascript/src/javascripts/post_version.js`; `ca80b23`, `a59c901`
 
 ## Conflicts
 - MistypedTagFixer `CLAUDE.md`: `search[name_or_alias_matches]` "took 1.5–2 s on the site against 0.2 s each" (live 2026-12-07, site at `61ca1b8`). At `75a7dcc` the method looks up the alias first, with a comment that the old `OR` form scanned the whole tags table. The measurement may no longer hold; not re-measured, and the fork's history does not show when it changed.

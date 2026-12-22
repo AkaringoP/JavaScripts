@@ -1,6 +1,6 @@
 # Pagination and list sizes
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -45,17 +45,26 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 ### Lists inside a search
 - A list search param holds at most 500 items: `search[x_comma]`, `search[x_space]`, `_lower_comma`, `_lower_space`, array params (`search[x][]=`, `search[x_array][]=`), enum and IP lists, tags' `search[name_normalize]` and BURs' `search[status]`. More is HTTP 422 `Searchable::SearchError`, "<param> can't have more than 500 items".
   Source: `app/logical/concerns/searchable.rb` (`MAX_SEARCH_LIST_ITEMS`, `limit_search_list!`, `list_param`, `validate_array_sizes!`), `app/models/tag.rb` (`name_normalize`), `app/models/bulk_update_request.rb` (`status`); commit `8f97937`
-- A range list (`search[id]=1,2,3`, `search[score]=>1,<5`, the metatags `id:1,2,3`, `pixiv:1,2,3`, `score:` …) holds at most 1000 items. More matches nothing: an empty answer with HTTP 200, no error.
-  Source: `app/logical/range_parser.rb` (`MAX_ITEMS`, `items`), `app/logical/concerns/searchable.rb` (`attribute_matches`: `rescue RangeParser::ParseError` → `none`), `app/models/post.rb` (`metatag_matches`)
+- A search attribute that allows only exact matches answers 422 "<key> has an invalid value" for a value it cannot hold (`abc` for a number), in `search[x]`, `_eq`, `_not_eq`, `_array`, `_comma` and `_space`; before it searched for rows where the attribute is empty.
+  Source: `app/logical/concerns/searchable.rb` (`search_exact_attribute`), `app/controllers/application_controller.rb` (`rescue_exception`, `Searchable::SearchError`); `c7d43a33f`
+- A range list (`search[id]=1,2,3`, `search[score]=>1,<5`, the metatags `id:1,2,3`, `pixiv:1,2,3`, `score:` …) holds at most 1000 items. More is HTTP 422 `Searchable::SearchError`, "Can't search for more than 1000 items in a list" (in a post search, `PostQuery::Error` with the same words).
+  Source: `app/logical/range_parser.rb` (`MAX_ITEMS`, `items`), `app/logical/concerns/searchable.rb` (`attribute_matches`: `rescue RangeParser::ParseError` → `SearchError`), `app/models/post.rb` (`metatag_matches`), `app/controllers/application_controller.rb` (`rescue_exception`); `4948f7c2c`
+- A range value that cannot be read is a 422 as well, in a search param and in a metatag alike: "'abc' is not a valid integer" (or number, date, duration, file size, ratio, MD5), "Search value can't be blank". Before, such a value matched nothing, and everything when negated (`search[id_not]=abc`, `-score:foo`).
+  Source: `app/logical/range_parser.rb` (`parse_value`), `app/logical/concerns/searchable.rb` (`attribute_matches`, `order_custom`); `4948f7c2c`, `578d0a6bd`
+- A time search (`search[created_at]=…`) takes no bare number (`20211105`, `<3600`: 422 "… is not a valid date. Use a date like 2021-11-05"). It is read as ages only when every part has a unit letter (`<1w`, `1d..2d`), else as dates. The dates of `_eq`, `_not_eq`, `_gt`, `_gteq`, `_lt` and `_lteq` are read in the account's time zone unless they name one; a value they cannot read is 422 "<key> must be a date, like 2021-11-05" (an integer, a number or a duration for the other types).
+  Source: `app/logical/concerns/searchable.rb` (`search_numeric_attribute`, `comparison_value`), `app/logical/range_parser.rb` (`parse_value`); `fb45db307`, `6ddfcc069`, `b88a38277`
 - A GET parameter value may be at most 16 KB; longer is HTTP 422 `ParamTooLongError`.
   Source: `app/controllers/application_controller.rb` (`MAX_GET_PARAMETER_LENGTH`, `check_param_length!`)
 - In practice the address runs out before 1000 ids: a `pixiv:` list answered 414 at about 1,000 ids.
   Live: 2026-11-30 (PixivSearchAndUpload), anonymous
 
 ## Conflicts
+- **"More than 1000 ids gives an empty list".** Danbooru-Personal-Favorite-Pages (`src/config.ts`, the `QUERY_LIMIT` comment: "more gives an empty list, not an error"; `src/features/danbooru-api.ts`) describes the behaviour before `4948f7c2c`; it is a 422 now. The code holds: `batches` never sends more than 1000 ids, and a 422 would be treated as a failed check. The script lines are as the 2026-12-22 change report gives them, not read here.
 - LocateInGallery `CLAUDE.md` gives `MAX_SCAN_LIMIT = 1000` "for Gold users, falls back to 200" and "adaptive limit detection (Gold 1000 / Basic 200)". `/posts.json` takes at most 200 for every level; the script's own source already uses 200 (`MAX_SCAN_LIMIT = 200`). The code holds; the note is out of date.
 
 ## Superseded
+- From 2026-11-06 (`8789843`) to `4948f7c2c` (2026-12-20, live 2026-12-22): a range list of more than 1000 items, and a range value that could not be read, matched nothing: an empty answer with HTTP 200, no error.
+- Until 2026-12-17 (`c7d43a33f`): an exact-only search attribute given a value it cannot hold matched the rows where it is NULL.
 - Until 2026-11-23 (`24ea092`): a forum topic page took up to 1000 posts (the default maximum), then 200.
 - Until 2026-11-25 (`8f97937`, written 2026-11-22): list search params had no item limit.
 - Until 2026-11-06 (`8789843`): range lists had no item limit.

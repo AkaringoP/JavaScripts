@@ -1,6 +1,6 @@
 # Posts API
 
-Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
+Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Facts
 
@@ -38,6 +38,10 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Live: 2026-12-17 (docs/danbooru check), anonymous: `file_key` 12 characters, `file_url` still MD5-based
 - `created_at`, `updated_at` and the other times are written in the request's time zone: the viewer's account zone, which the page shows as `<body data-current-user-time-zone>` (a Rails zone name such as `Seoul`). A logged-out viewer gets `Eastern Time (US & Canada)`.
   Source: `app/logical/session_loader.rb` (`#set_time_zone`), `app/models/user.rb` (`attribute :time_zone, default:`), `config/application.rb` (`config.time_zone`), `app/helpers/application_helper.rb` (`USER_DATA_ATTRIBUTES`)
+- A publicly cached answer (`/related_tag.json`, `/autocomplete.json`) writes its times in the site's default zone, whoever asked first; the offset in each time still names the same moment.
+  Source: `app/controllers/application_controller.rb` (`expires_in`); `0e4e570f9`
+- The `posts.status` column (active, pending, flagged, appealed, deleted) is written since `d2a788c12` but kept out of the API (`attributes -= [:status]`, "not backfilled yet"); `is_pending`, `is_flagged`, `is_deleted` and `is_banned` are what the JSON gives.
+  Source: `app/models/post.rb` (`enum :status`), `app/policies/post_policy.rb` (`api_attributes`); `d2a788c12`, `b95c5db70`
 - A vote changes `score` without touching `updated_at`, so `order:change` does not see it.
   Source: `app/models/post_vote.rb` (`#update_score_on_create`: `Post.update_counters`)
 - Deleting a post sets `is_deleted` and clears `is_pending` and `is_flagged`; a pending post cannot be flagged. `status:active` is not pending, deleted or flagged.
@@ -72,16 +76,20 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
   Source: `app/models/post.rb` (`.order_matches`), `app/logical/post_query_builder.rb` (`ORDER_METATAGS`)
 - With `date:` or `age:`, no order or `order:id_desc` sorts by `created_at DESC` and `order:id` by `created_at ASC`. `ordfav:`, `ordfavgroup:`, `ordpool:` and `ordvote:` filter as well as sort.
   Source: `app/logical/post_query_builder.rb` (`PostQueryBuilder#posts`), `app/models/post.rb` (`.ordfav_matches`, `.ordpool_matches`, `.ordfavgroup_matches`, `.ordvote_matches`)
-- `id:>N` is `id > N`; `id:` takes `A..B`, `A...B` (end excluded), `<`, `>=` and comma lists of at most 1,000 items.
-  Source: `app/logical/range_parser.rb` (`RangeParser#parse`, `MAX_ITEMS`), `app/models/post.rb` (`.metatag_matches` "id")
+- `id:>N` is `id > N`; `id:` takes `A..B`, `A...B` (end excluded), `<`, `>=` and comma lists of at most 1,000 items. A longer list, or a value that is not a number, is a 422 (see [pagination.md](pagination.md), "Lists inside a search"), for every range metatag (`score:`, `date:`, `age:`, `filesize:`, `md5:` …).
+  Source: `app/logical/range_parser.rb` (`RangeParser#parse`, `MAX_ITEMS`), `app/models/post.rb` (`.metatag_matches` "id"), `app/logical/concerns/searchable.rb` (`attribute_matches`); `4948f7c2c`
+- In a tag edit, a metatag with a value that cannot be read (`-child:foo`) is skipped and the rest of the edit applies. A saved search and a BUR's mass update with such a value fail validation.
+  Source: `app/models/post.rb` (the metatags applied on save: `rescue Searchable::SearchError`), `app/logical/post_query.rb` (`error`), `app/models/saved_search.rb`, `app/logical/bulk_update_request/command/mass_update.rb`; `4948f7c2c`, `282c622f2`
 - `or` binds loosest: `cat or dog id:>N` is `cat or (dog id:>N)`.
   Source: `app/logical/post_query/parser.rb` (grammar comment, `or_clause`)
 - `date:` reads a value with `Time.zone.parse` in the viewer's zone; a value with `Z` or an offset is read in that zone. A bare date is a whole day: `date:D` is that day, `date:>D` starts at the next midnight, `date:<=D` and `date:A..D` end at the next midnight. A value with a time is exact, and `A...B` never includes `B`. `date:` searches are counted and cached per user.
   Source: `app/logical/range_parser.rb` (`#parse`, `#whole_day?`, `#end_value`, `#parse_value`), `app/logical/post_query.rb` (`#is_user_dependent_search?`)
 - `age:<1d` means newer than one day (the comparison is reversed); a month is 365.25/12 days, a year 365.25 days. It does not depend on the zone.
   Source: `app/logical/range_parser.rb` (`#reverse_range`), `app/logical/duration_parser.rb` (`.parse_duration`)
-- `ratio:` takes `16:9`, `16/9` or a decimal (`1.78`, `.5`, `178e-2`), rounded to two places. Any other value, numbers of more than 20 digits included, matches nothing, with no error.
-  Source: `app/logical/range_parser.rb` (`#parse_value`, `:ratio`)
+- `ratio:` takes `16:9`, `16/9` or a decimal (`1.78`, `.5`, `178e-2`), rounded to two places. Any other value, numbers of more than 20 digits included, is a 422 ("'x' is not a valid ratio"). An asset with no height is skipped (the division is by `NULLIF(image_height, 0)`).
+  Source: `app/logical/range_parser.rb` (`#parse_value`, `:ratio`), `app/models/post.rb` (`.metatag_matches` "ratio"), `app/logical/media_asset_query.rb`; `97e6781dd`, `4948f7c2c`
+- A `date:` or `age:` time outside what Postgres holds is clamped to it (year −4711 to 294275), so `age:<99999y` is a search, not an error; a `filesize:` too large for a float is a 422 like any value that cannot be read.
+  Source: `app/logical/range_parser.rb` (`clamp_time`, `parse_value`: `FloatDomainError`); `65989b6e0`, `4948f7c2c`
 - `user:X order:id id:>0` for an account whose posts start millions of ids in took 3.4 s and answered 500 (`QueryCanceled`) logged out, 7–8 s logged in; `date:` from the join day took 0.35 s and `id:>` the first post 0.66 s.
   Live: 2026-11-16 (Danbooru-Insights), anonymous and logged in
 
@@ -109,6 +117,7 @@ Checked against danbooru `dcf6114` (2026-12-17), the commit the live site runs.
 - Danbooru-Insights asked `/posts.json` for a top-level `variants` until T-506; Danbooru never had one, and `only=` drops unknown names silently.
 
 ## Superseded
+- Until `4948f7c2c` (2026-12-20, live 2026-12-22) a range metatag value that could not be read (`score:foo`, a `ratio:` that is no ratio, an `id:` list over 1,000) matched nothing with no error, and everything when negated.
 - `date:>D` with a bare date was `created_at > D 00:00` (D's posts included), and `date:A..B` ended at `B 00:00`. Since a change between danbooru `87898439a` (2026-11-06) and `cf5a8dbdb` (2026-12-12; the commit is not in the fork's history) a bare date means the whole day. Danbooru-Insights' T-304 note described the old behaviour; its milestone search is `date:>=<month start>` since 2026-12-17.
 - Until 2026-12-16 `post[parent_id]` and a `parent:` value were read as their leading digits (`123abc` set post #123 as the parent), and an empty `parent:` removed the parent (`e89107b`, `f7002aa`).
 - Until 2026-12-16 `media_asset.file_key` was 9 characters (`babc2ef`, `69211f5`).
