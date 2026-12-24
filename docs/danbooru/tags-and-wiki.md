@@ -31,7 +31,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/tag.rb` (`Tag.search`)
 - `search[name_or_alias_matches]` without `*` looks up the alias first and then matches `name IN (name, consequent)`.
   Source: `app/models/tag.rb` (`name_or_alias_matches`)
-- The HTML tag list hides empty tags by default; the JSON list does not, so a tag with 0 posts still comes back.
+- The HTML tag list hides empty tags by default; the JSON list does not, so a tag with 0 posts still comes back: a tag whose posts an alias or a rename moved away keeps its record, with `post_count: 0`. A client that asks counts by name (`search[name_comma]`) for names it stored earlier must read that 0 as "no such tag any more", not as the tag's size.
   Source: `app/controllers/tags_controller.rb` (`index`, `defaults: { hide_empty: true }` for HTML only)
 - A category change through `char:foo` and the like is made only when the editor may: Admin, Builder on a small tag, or anyone below 50 posts; never for an artist tag that has an artist entry.
   Source: `app/policies/tag_policy.rb` (`can_change_category?`), `app/models/tag.rb` (`find_or_create_by_name`)

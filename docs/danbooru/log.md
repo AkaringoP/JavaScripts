@@ -77,6 +77,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Found | Belief | What holds | Where it was believed |
 |---|---|---|---|
+| 2026-12-24 | A tag `/tags.json` returns by name has that many posts | A tag emptied by an alias or a rename still comes back, with `post_count: 0` (only the HTML list hides empty tags) | Danbooru-Insights (Signature Characters, v10.1.0: such a tag stood in the lists at 100%; fixed on the v10.2 branch, 2026-12-24) |
 | 2026-12-22 | `order:random` with `limit=1` is a cheap way to one random post of a tag | It sorts every matching post and times out on a large tag (500 after about 4 s); `random:1` picks by the MD5 index (0.18 s on `1girl`) | Danbooru-Insights (tag dashboard Popular Posts, v10 before release; fixed 2026-12-22) |
 | 2026-12-17 | Reports and their dates are in UTC | The viewer's account time zone (`Report#dataframe`, `user.time_zone`) | Danbooru-Insights (monthly history, rankings; fixed 2026-12-17), Danbooru-Personal-Favorite-Pages `config.ts` (said US Eastern) |
 | 2026-12-17 | Logged-out reports time out at 3 s | They get 403 since 2026-11-15; the 2026-11-14 checks came the day before | Danbooru-Insights (T-310, ranking message; fixed 2026-12-17) |
