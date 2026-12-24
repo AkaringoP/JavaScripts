@@ -6,6 +6,8 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-22 | The settings page has its own controller: `/users/<id>/edit` redirects to `/users/<id>/settings`, `<body>` is `c-settings a-show` (was `c-users a-edit`), JSON updates go inside `user` (live 2026-12-24) | `1c5695acf` | [session-and-csp](session-and-csp.md) |
+| 2026-12-22 | The colored tag input beta's `div.colored-tag-input` is inside the tag box's `div.input`, not round it; the overlay and the textarea both fill it, with no ResizeObserver (live 2026-12-24) | `80bc0c00c` | [markup](markup.md) |
 | 2026-12-22 | Every page brought up to `f3daafd` (2026-12-21), the commit the live site runs (`status.json` read 2026-12-22, image built 00:17 UTC): the changes of `dcf6114..f3daafd` listed below, each checked against the source at that commit, and the cited files' diffs read | live, `status.json` | [README](README.md) |
 | 2026-12-22 | Checked for Danbooru-Insights v10: a report names a user only by `pretty_name`, found again with `/users.json` `search[name_comma]` (exact) or `search[name]`; post #1's party hat (`is_danbirthday?`) follows the viewer's time zone | `app/models/user.rb`, `app/helpers/posts_helper.rb`, `f7128f8` | [counts-and-reports](counts-and-reports.md), [markup](markup.md) |
 | 2026-12-21 | The tag edit window (Shift+E) is `dialog#edit-dialog.dialog-component`, in the page from the start and moved to `<body>` when first opened, not a jQuery UI dialog; jQuery UI's dialog and button widgets and the `.ui-dialog*`, `.ui-button*`, `.ui-widget-overlay` styles are gone (live 2026-12-22) | `8ac39909d`, `b34803c30` | [markup](markup.md) |
