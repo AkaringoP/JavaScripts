@@ -5,6 +5,11 @@ All notable changes to **Danbooru Bottom-Up Tag Removal** will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-12-24
+
+### Fixed
+- The popover came out light on Danbooru's dark seasonal themes: Halloween Night, and the Christmas Night theme Danbooru is about to add. It now follows every dark theme. An account whose Danbooru theme is Auto gets these on October 31 and on December 24 and 25.
+
 ## [1.2.2] - 2026-12-06
 
 ### Fixed
