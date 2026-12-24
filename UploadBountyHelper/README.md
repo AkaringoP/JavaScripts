@@ -95,7 +95,7 @@ On the forum thread page itself, a small icon appears next to the heading. Click
 - Tested with Tampermonkey on Safari (the maintainer's primary browser) and Chrome/Firefox.
 - Should work on any UserScript manager that supports `GM_xmlhttpRequest` and the standard `@match` directive.
 - Requires a modern browser (`fetch`, `Promise`, optional chaining, CSS custom properties).
-- Dark mode is detected via Danbooru's `body[data-current-user-theme="dark"]` attribute and the popover follows automatically.
+- Dark mode follows Danbooru's `data-current-user-theme` attribute on `<body>`: the dark theme and the dark Halloween and Christmas ones.
 
 ## FAQ
 
@@ -122,6 +122,7 @@ Yes. Missing newer fields (registered date, completed flag, post count, growth d
 
 ## Changelog
 
+- **v1.0.2** (2026-12-24) — Labels, warnings and the Bounty Thread popover use their dark colours on Danbooru's dark Halloween and Christmas themes too.
 - **v1.0.0** (2026-05-28) — Codebase review pass + security hardening: dedup `injectStyles` / `installSpaNavHooks` helpers, fetcher fix (in-flight guard for first fetch, 30s timeout, 5min negative backoff), build script input validation (length caps + response shape validation), `enrichWithUrls` concurrency, sort-tab contrast fix on the Bounty Thread popover. Released as v1.0.0 from the cumulative v0.1 → v0.3 cycles.
 - **v0.3** (2026-05-28) — Bounty Thread popover: sortable / paginated artist list with hide-completed toggle, sort/filter persistence, post-count + 30-day growth indicator.
 - **v0.2** (2026-05-27) — Pixiv and X (Twitter) external marks: profile + artwork + timeline. CSP-safe fetching via `GM_xmlhttpRequest` to work around X's strict `connect-src` policy.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Bottom-Up Tag Removal
 // @namespace    https://github.com/AkaringoP
-// @version      1.2.2
+// @version      1.2.3
 // @description  When you remove a tag on submit, also offer to remove its implied parent tags via a confirmation dialog.
 // @author       AkaringoP
 // @license      MIT
@@ -202,7 +202,7 @@
    * @version for auto-update detection, while this constant is only for the
    * in-popover credit display. Keep them in sync on each release.
    */
-  const SCRIPT_VERSION = '1.2.2';
+  const SCRIPT_VERSION = '1.2.3';
 
   /**
    * @const {number} Debounce window for typing-style edits before kicking
@@ -1186,15 +1186,17 @@
   }
 
   /**
-   * Returns true when Danbooru is currently rendering in dark mode. Reads
-   * the `data-current-user-theme` attribute on `<body>` — Danbooru sets it
-   * to `dark` for the dark theme (and resolves auto-mode against the OS
-   * preference for us, so we don't have to handle prefers-color-scheme).
+   * Returns true when Danbooru is currently rendering in dark mode. Every
+   * Danbooru theme sets `--theme-background` on `<body>` to `light` or
+   * `dark` (Danbooru's own `CurrentUser.darkMode` reads it), so themes
+   * other than `dark` (`halloween_night`, `christmas_night`, later ones)
+   * need no list here. Auto-mode is resolved to one of them for us.
    *
    * @return {boolean}
    */
   function isDarkMode() {
-    return document.body?.getAttribute('data-current-user-theme') === 'dark';
+    return getComputedStyle(document.body)
+        .getPropertyValue('--theme-background').trim() === 'dark';
   }
 
   /**
