@@ -74,8 +74,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/components/tag_editor_component/tag_editor_component.html.erb`, `app/components/tag_editor_component.rb`, `app/views/posts/partials/show/_edit.html.erb`, `app/components/upload_post_component/upload_post_component.html.erb`, `app/views/posts/index.html.erb`
 - `span.tag-count` reads "N / 20 tags"; Alpine writes it (`x-text="editor.tagCountText"`), so its text changes only when the number of tags does. The count follows jQuery `input` events on the textarea. `.tag-editor` has the `TagEditor` object as its `tagEditor` property.
   Source: `app/javascript/src/javascripts/tag_editor.js` (`TAG_COUNT_GOAL`, `tagCountText`, `initialize`)
-- With the `colored_tag_input` beta feature, the textarea sits in `div.colored-tag-input` (with `colored-tag-input-disabled` until it draws) beside `div.colored-tag-input-overlay[aria-hidden]`. The overlay is redrawn on input, on `danbooru:tag-string-changed`, on autocomplete and on related-tag updates; its layout follows the textarea through a ResizeObserver.
-  Source: `app/components/tag_editor_component/tag_editor_component.html.erb`, `app/javascript/src/javascripts/colored_tag_input.js`
+- With the `colored_tag_input` beta feature, the tag box's `div.input.post_tag_string` holds `div.colored-tag-input` (with `colored-tag-input-disabled` until it draws) with `div.colored-tag-input-overlay[aria-hidden]` and the textarea in it. The overlay is redrawn on input, on `danbooru:tag-string-changed`, on autocomplete and on related-tag updates. Both fill that box, which has a height of its own (20vh, 10rem at most), is what the user resizes (not in the tag edit window) and hides what runs over.
+  Source: `app/components/tag_editor_component/tag_editor_component.html.erb`, `app/javascript/src/javascripts/colored_tag_input.js`, `app/javascript/src/styles/common/colored_tag_input.css`; `80bc0c00c`, checked at the live `2ba6c60` (2026-12-24)
 - Related tags: `div#related-tags-container.related-tags[data-media-asset-id]`, after the tag editor in `form#form`.
   Source: `app/views/related_tags/_container.html.erb`
 - Autocomplete is jQuery UI's: `ul.ui-autocomplete` with `li.ui-menu-item[data-autocomplete-type][data-autocomplete-value][data-autocomplete-category]`; Tab takes the highlighted item, or the first when none is (`Autocomplete.onTab`).
@@ -162,6 +162,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - **Tap highlight.** Danbooru-Personal-Favorite-Pages cites `020_base.scss` for the browser's tap flash; there is no `-webkit-tap-highlight-color` rule in Danbooru's styles at `75a7dcc` or `bbd9f40`. The flash is the browser's default.
 
 ## Superseded
+- With the `colored_tag_input` beta, `div.colored-tag-input` was round `div.input.post_tag_string`, and a ResizeObserver (`syncLayout`) copied the textarea's size and styles to the overlay, until `80bc0c00c` (2026-12-22, live 2026-12-24).
 - The tag edit window was a jQuery UI dialog until `8ac39909d` (2026-12-21, live 2026-12-22): a `div#edit-dialog` made when first opened and wrapped in `.ui-dialog`, with a pin button; shortcuts and swipes also skipped `.ui-dialog`. `b34803c30` then removed jQuery UI's dialog and button widgets and their styles.
 - The note edit window was a jQuery UI dialog (`.ui-dialog.note-edit-dialog`) until `7be4f95eb` (2026-12-18); "Add note" was `href="#"` until `0d38dd78e` (2026-12-19).
 - The artist commentary was `#artist-commentary` holding `menu#commentary-sections`, an `h2` and sections with the ids `#original-artist-commentary` / `#translated-artist-commentary`, until `6a1e0f84c` and `d4ea27fc6` (2026-12-18); those names are classes now.
