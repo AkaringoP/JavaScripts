@@ -11,7 +11,7 @@ import {
   SMALL_BATCH_IDS,
 } from '../../src/lookup/lookup';
 import type {LookupHost} from '../../src/lookup/lookup';
-import type {FetchResult} from '../../src/lookup/response';
+import type {FetchResult, PostSummary} from '../../src/lookup/response';
 import {answerDanbooru, pixivPost} from '../e2e/danbooru-stub';
 import type {StubPost} from '../e2e/danbooru-stub';
 
@@ -48,6 +48,13 @@ interface Rig {
   readonly posts: StubPost[];
   /** How often the lookup asked whether the tab is shown. */
   readonly visibleChecks: () => number;
+  /** What the tabs remember of artworks, as from their shared store. */
+  readonly remembered: Map<
+    string,
+    {readonly posts: readonly PostSummary[]; readonly checkedAt: number}
+  >;
+  /** The artworks whose answers the lookup gave to be remembered. */
+  readonly kept: string[];
 }
 
 /** Builds a rig. Every artwork is in view unless a test says otherwise. */
@@ -58,7 +65,13 @@ function rig(): Rig {
   const distances = new Map<string, number | null>();
   const posts: StubPost[] = [];
   let visibleChecks = 0;
+  const remembered: Rig['remembered'] = new Map();
+  const kept: string[] = [];
   const host: LookupHost = {
+    remembered: id => remembered.get(id),
+    remember: id => {
+      kept.push(id);
+    },
     fetch: async (url: string): Promise<FetchResult> => {
       const params = new URL(url).searchParams;
       const tags = params.get('tags') ?? '';
@@ -98,6 +111,8 @@ function rig(): Rig {
     distances,
     posts,
     visibleChecks: () => visibleChecks,
+    remembered,
+    kept,
   };
 }
 
@@ -673,6 +688,68 @@ describe('Lookup: when to send', () => {
     await wait(1000);
     expect(r.lookup.get('111')?.state).toBe('done');
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe('Lookup: what the tabs remember', () => {
+  it('takes what is remembered of an artwork wanted, and asks only for the others', async () => {
+    const r = rig();
+    const checkedAt = Date.now() - 60_000;
+    r.remembered.set('111', {posts: [], checkedAt});
+    r.lookup.want(['111', '222']);
+    expect(r.lookup.get('111')).toMatchObject({
+      state: 'done',
+      posts: [],
+      complete: true,
+      checkedAt,
+    });
+    await wait(1000);
+    expect(r.asked.map(a => a.ids)).toEqual([['222']]);
+  });
+
+  it('asks nothing at all when every artwork wanted is remembered', async () => {
+    const r = rig();
+    r.remembered.set('111', {posts: [], checkedAt: Date.now()});
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.asked).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('keeps what it knows of an artwork, whatever is remembered of it since', async () => {
+    const r = rig();
+    r.posts.push(pixivPost(10, 111, 0));
+    r.lookup.want(['111']);
+    await wait(1000);
+    r.remembered.set('111', {posts: [], checkedAt: Date.now()});
+    r.lookup.want(['111']);
+    expect(r.lookup.get('111')?.posts.map(p => p.id)).toEqual([10]);
+  });
+
+  it('looks a remembered artwork up again when asked to', async () => {
+    const r = rig();
+    r.remembered.set('111', {posts: [], checkedAt: Date.now()});
+    r.lookup.want(['111']);
+    expect(r.lookup.refresh('111')).toBe(true);
+    await wait(1000);
+    expect(r.asked.map(a => a.ids)).toEqual([['111']]);
+  });
+
+  it('gives each answer of Danbooru to be remembered, and not what it only took over', async () => {
+    const r = rig();
+    r.remembered.set('111', {posts: [], checkedAt: Date.now()});
+    r.lookup.want(['111', '222', '333']);
+    await wait(1000);
+    expect(new Set(r.kept)).toEqual(new Set(['222', '333']));
+  });
+
+  it('gives no failure to be remembered', async () => {
+    const r = rig();
+    r.ctl.override = () => status(404);
+    r.lookup.want(['111']);
+    await wait(1000);
+    expect(r.lookup.get('111')?.state).toBe('failed');
+    expect(r.kept).toEqual([]);
   });
 });
 

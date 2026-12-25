@@ -663,13 +663,14 @@ describe('a long session', () => {
       window.pdsuTimers = () => [running.timeouts.size, running.intervals.size];
     })()`);
     await runUserscript(session);
-    await session.page.waitForTimeout(1500);
+    // Past the one write of the answers for the other tabs, 2 s after them.
+    await session.page.waitForTimeout(2800);
     expect(await session.page.evaluate('window.pdsuTimers()')).toEqual([0, 1]);
     // Scrolling by itself starts none that stays.
     await session.page.evaluate(() => {
       window.scrollBy(0, 300);
     });
-    await session.page.waitForTimeout(1500);
+    await session.page.waitForTimeout(2800);
     expect(await session.page.evaluate('window.pdsuTimers()')).toEqual([0, 1]);
     await session.close();
   });

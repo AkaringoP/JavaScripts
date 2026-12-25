@@ -12,6 +12,7 @@ import {judge, judgeSegments} from './judge';
 import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
+import {SharedAnswers} from './lookup/shared';
 import {managerXhr} from './lookup/manager-xhr';
 import type {FetchResult, PostSummary} from './lookup/response';
 import {Painter} from './paint/bar';
@@ -46,6 +47,8 @@ const PIXIV_HOST = 'www.pixiv.net';
 const WATCH_KEY = 'watch';
 /** Where the last check of the account is stored, for every pixiv tab. */
 const ACCOUNT_KEY = 'account';
+/** Where the answers of the last half hour are stored, for every pixiv tab. */
+const ANSWERS_KEY = 'answers';
 
 /** The manager's storage under a key, which every pixiv tab shares. */
 function storeOf(key: string): {
@@ -412,9 +415,25 @@ function main(): void {
       }
     }
   };
+  // What Danbooru answered in the last half hour, shared by every pixiv
+  // tab: a work opened in a new tab, or a page loaded again, shows it at
+  // once. Written a while after an answer, and before the tab is left.
+  const shared = new SharedAnswers(storeOf(ANSWERS_KEY), base);
+  document.addEventListener('visibilitychange', () => {
+    if (!isShown()) {
+      shared.flush();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    shared.flush();
+  });
   lookup = new Lookup(
     {
       fetch,
+      remembered: id => shared.get(id),
+      remember: (id, answer) => {
+        shared.put(id, answer);
+      },
       distance: id => scanner?.distance(id) ?? null,
       isVisible: isShown,
       isOnline,
@@ -502,6 +521,7 @@ function main(): void {
       showClose();
     },
     returned: () => {
+      shared.read();
       lookup.resume();
       rechecker.returned();
       if (accountWanted) {

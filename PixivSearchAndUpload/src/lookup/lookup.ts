@@ -91,6 +91,20 @@ export interface LookupHost {
   readonly isOnline: () => boolean;
   /** Called after the entries of these artworks changed. */
   readonly onChange: (artworkIds: readonly string[]) => void;
+  /**
+   * What is remembered of an artwork from another tab or before a reload:
+   * its posts and when Danbooru gave them. An artwork wanted for the first
+   * time takes it as its answer, and is not asked for.
+   */
+  readonly remembered?: (artworkId: string) => Remembered | undefined;
+  /** Called with each whole answer of Danbooru, to remember it. */
+  readonly remember?: (artworkId: string, answer: Remembered) => void;
+}
+
+/** An answer as it is remembered between tabs. */
+export interface Remembered {
+  readonly posts: readonly PostSummary[];
+  readonly checkedAt: number;
 }
 
 /** An entry for an artwork not asked for yet. */
@@ -188,13 +202,19 @@ export class Lookup {
   }
 
   /**
-   * Looks the artworks up unless they were already. Called when their
-   * thumbnails come near the viewport.
+   * Looks the artworks up unless they were already, or are remembered.
+   * Called when their thumbnails come near the viewport.
    */
   want(artworkIds: Iterable<string>): void {
     for (const id of artworkIds) {
       if (!this.cache.has(id)) {
-        this.cache.set(id, newEntry());
+        const known = this.host.remembered?.(id);
+        this.cache.set(
+          id,
+          known === undefined
+            ? newEntry()
+            : {...newEntry(), ...known, state: 'done'},
+        );
       }
     }
     this.trim();
@@ -502,6 +522,9 @@ export class Lookup {
       entry.checkedAt = now;
       entry.tries = 0;
       entry.reason = null;
+      if (complete) {
+        this.host.remember?.(id, {posts: entry.posts, checkedAt: now});
+      }
     });
     this.host.onChange(ids);
   }

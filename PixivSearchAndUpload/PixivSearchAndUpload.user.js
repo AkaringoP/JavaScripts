@@ -373,23 +373,23 @@
 	function isTransient(reason) {
 		return TRANSIENT.has(reason);
 	}
-	function field(value, name) {
+	function field$1(value, name) {
 		return Object.prototype.hasOwnProperty.call(value, name) ? Reflect.get(value, name) : void 0;
 	}
 	function idOf(item) {
 		if (typeof item !== "object" || item === null) return null;
-		const id = field(item, "id");
+		const id = field$1(item, "id");
 		return typeof id === "number" && Number.isInteger(id) ? id : null;
 	}
 	function readPost(item) {
 		const id = idOf(item);
 		if (id === null || typeof item !== "object" || item === null) return null;
-		const pixivId = field(item, "pixiv_id");
-		const source = field(item, "source");
+		const pixivId = field$1(item, "pixiv_id");
+		const source = field$1(item, "source");
 		if (typeof pixivId !== "number" || typeof source !== "string") return null;
-		const meta = field(item, "tag_string_meta");
-		const rating = field(item, "rating");
-		const score = field(item, "score");
+		const meta = field$1(item, "tag_string_meta");
+		const rating = field$1(item, "rating");
+		const score = field$1(item, "score");
 		const image = parsePixivImage(source);
 		return {
 			artworkId: String(pixivId),
@@ -398,8 +398,8 @@
 				page: image?.page ?? null,
 				date: image?.date ?? null,
 				ugoira: image?.ugoira ?? false,
-				deleted: field(item, "is_deleted") === true,
-				banned: field(item, "is_banned") === true,
+				deleted: field$1(item, "is_deleted") === true,
+				banned: field$1(item, "is_banned") === true,
 				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision"),
 				rating: typeof rating === "string" ? rating : null,
 				score: typeof score === "number" ? score : null
@@ -459,7 +459,7 @@
 		};
 		if (status >= 400) return {
 			kind: "failure",
-			reason: (typeof body === "object" && body !== null ? field(body, "error") : void 0) === "PostQuery::TagLimitError" ? "tag-limit" : "client",
+			reason: (typeof body === "object" && body !== null ? field$1(body, "error") : void 0) === "PostQuery::TagLimitError" ? "tag-limit" : "client",
 			retryNow: false
 		};
 		return {
@@ -530,7 +530,14 @@
 			return this.cache.get(artworkId);
 		}
 		want(artworkIds) {
-			for (const id of artworkIds) if (!this.cache.has(id)) this.cache.set(id, newEntry());
+			for (const id of artworkIds) if (!this.cache.has(id)) {
+				const known = this.host.remembered?.(id);
+				this.cache.set(id, known === void 0 ? newEntry() : {
+					...newEntry(),
+					...known,
+					state: "done"
+				});
+			}
 			this.trim();
 			this.schedule();
 		}
@@ -696,6 +703,10 @@
 				entry.checkedAt = now;
 				entry.tries = 0;
 				entry.reason = null;
+				if (complete) this.host.remember?.(id, {
+					posts: entry.posts,
+					checkedAt: now
+				});
 			});
 			this.host.onChange(ids);
 		}
@@ -759,6 +770,101 @@
 				}
 			}
 			this.host.onChange([...failed]);
+		}
+	};
+	var SHARED_WRITE_DELAY_MS = 2e3;
+	var VERSION = 1;
+	function field(value, name) {
+		return Object.prototype.hasOwnProperty.call(value, name) ? Reflect.get(value, name) : void 0;
+	}
+	function isPost(value) {
+		if (typeof value !== "object" || value === null) return false;
+		const is = (name, ...types) => {
+			const found = field(value, name);
+			return found === null ? types.includes("null") : types.includes(typeof found);
+		};
+		return Number.isInteger(field(value, "id")) && is("page", "number", "null") && is("date", "string", "null") && is("ugoira", "boolean") && is("deleted", "boolean") && is("banned", "boolean") && is("badRevision", "boolean") && is("rating", "string", "null") && is("score", "number", "null");
+	}
+	function inTime(checkedAt, now) {
+		return checkedAt <= now && now - checkedAt <= 18e5;
+	}
+	function readAnswer(value) {
+		if (typeof value !== "object" || value === null) return null;
+		const checkedAt = field(value, "t");
+		const posts = field(value, "p");
+		if (typeof checkedAt !== "number" || !Array.isArray(posts) || !posts.every(isPost)) return null;
+		return {
+			posts,
+			checkedAt
+		};
+	}
+	function parseShared(value, base, now) {
+		const answers = new Map();
+		if (typeof value !== "string") return answers;
+		let stored;
+		try {
+			stored = JSON.parse(value);
+		} catch {
+			return answers;
+		}
+		if (typeof stored !== "object" || stored === null || field(stored, "v") !== VERSION || field(stored, "base") !== base) return answers;
+		const kept = field(stored, "answers");
+		if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return answers;
+		for (const [id, item] of Object.entries(kept)) {
+			const answer = readAnswer(item);
+			if (/^\d+$/.test(id) && answer !== null && inTime(answer.checkedAt, now)) answers.set(id, answer);
+		}
+		return answers;
+	}
+	function serializeShared(base, answers) {
+		return JSON.stringify({
+			v: VERSION,
+			base,
+			answers: Object.fromEntries([...answers].map(([id, answer]) => [id, {
+				t: answer.checkedAt,
+				p: answer.posts
+			}]))
+		});
+	}
+	function mergeShared(stored, fresh, now) {
+		const merged = new Map(stored);
+		for (const [id, answer] of fresh) if (answer.checkedAt >= (merged.get(id)?.checkedAt ?? 0)) merged.set(id, answer);
+		return new Map([...merged].filter(([, answer]) => inTime(answer.checkedAt, now)).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 500));
+	}
+	var SharedAnswers = class {
+		store;
+		base;
+		known = new Map();
+		fresh = new Map();
+		timer = null;
+		constructor(store, base) {
+			this.store = store;
+			this.base = base;
+			this.read();
+		}
+		read() {
+			this.known = mergeShared(parseShared(this.store.read(), this.base, Date.now()), this.fresh, Date.now());
+		}
+		get(artworkId) {
+			const answer = this.known.get(artworkId);
+			return answer !== void 0 && inTime(answer.checkedAt, Date.now()) ? answer : void 0;
+		}
+		put(artworkId, answer) {
+			this.known.set(artworkId, answer);
+			this.fresh.set(artworkId, answer);
+			this.timer ??= setTimeout(() => {
+				this.flush();
+			}, SHARED_WRITE_DELAY_MS);
+		}
+		flush() {
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+			if (this.fresh.size === 0) return;
+			this.read();
+			this.fresh.clear();
+			this.store.write(serializeShared(this.base, this.known));
 		}
 	};
 	var managerXhr = (details) => _GM_xmlhttpRequest(details);
@@ -3072,6 +3178,7 @@
 	var PIXIV_HOST = "www.pixiv.net";
 	var WATCH_KEY = "watch";
 	var ACCOUNT_KEY = "account";
+	var ANSWERS_KEY = "answers";
 	function storeOf(key) {
 		return {
 			read: () => _GM_getValue(key),
@@ -3257,8 +3364,19 @@
 		const showClose = () => {
 			for (const tile of awaited) if (scanner?.isClose(tile) === true) show(tile);
 		};
+		const shared = new SharedAnswers(storeOf(ANSWERS_KEY), base);
+		document.addEventListener("visibilitychange", () => {
+			if (!isShown()) shared.flush();
+		});
+		window.addEventListener("pagehide", () => {
+			shared.flush();
+		});
 		lookup = new Lookup({
 			fetch,
+			remembered: (id) => shared.get(id),
+			remember: (id, answer) => {
+				shared.put(id, answer);
+			},
 			distance: (id) => scanner?.distance(id) ?? null,
 			isVisible: isShown,
 			isOnline,
@@ -3311,6 +3429,7 @@
 				showClose();
 			},
 			returned: () => {
+				shared.read();
 				lookup.resume();
 				rechecker.returned();
 				if (accountWanted) account.returned();

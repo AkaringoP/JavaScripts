@@ -136,7 +136,7 @@ A message that comes up while the pixiv tab is in the background waits until you
 - On a desktop, the Like trigger, and anything at all once `PC pages` is switched off.
 - Novels, FANBOX, pixiv Sketch and pixivコミック.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
-- Lookup results are not kept across a reload or shared between tabs. The uploads being watched and the account check are.
+- Lookup results are kept for half an hour and shared between pixiv tabs, so a work opened in a new tab or a page loaded again shows them at once. They are kept in the userscript manager's storage on this device, as a list of the pixiv works that were on screen and their posts; nothing of it is sent anywhere. Older results are asked for again.
 
 ## For maintainers
 
@@ -158,7 +158,7 @@ npm run build      # check, then bundle
 | `vite.config.ts` | The build, and the userscript's header. `@grant` lines come from the `GM_*` imports in `src/`, `@version` from `package.json` |
 | `src/gate.ts` | Whether the script runs in this browser: a phone, or a desktop with `PC pages` on |
 | `src/pixiv-url.ts` | Reads pixiv image and page addresses with Danbooru's rules: artwork, page, revision date, ugoira |
-| `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
+| `src/lookup/` | Looks artworks up on Danbooru: the queue (`lookup.ts`), the answers every tab shares (`shared.ts`), reading answers (`response.ts`), requests through the manager (`gm-fetch.ts`, `manager-xhr.ts`) |
 | `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`), the artwork page's summary (`work.ts`), the pictures in pixiv's two viewers (`viewer.ts`) and the desktop's artwork page and viewer (`pc-work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the round button does |
@@ -214,6 +214,7 @@ On an artwork page (touch app), `src/scan/work.ts` and `tile.ts`:
 4. One request at a time, for the artworks nearest the viewport first, and only for those within five screen heights of it; farther ones wait for a scroll, or for a new thumbnail of them in range (an artwork page lists its pages above its summary). Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 5. Answers are written into the entries taken when the request went out, so an artwork forgotten meanwhile is not touched.
 6. At most 2,400 artworks are remembered. Past that, the ones asked for longest ago that the page no longer shows are forgotten; they are looked up again if they come back.
+7. Every whole answer of Danbooru is also kept for the other tabs and for a reload (`src/lookup/shared.ts`, `answers` in the manager's storage): an artwork wanted for the first time in a tab takes the answer kept for it, with the time Danbooru gave it, and is not asked for. Answers are kept for 30 minutes (`SHARED_MAX_AGE_MS`), the 500 latest (`SHARED_MAX_ENTRIES`), for the Danbooru set only. A tab reads what is kept when it starts and when it is returned to; it writes its own answers together 2 s after the first of them (`SHARED_WRITE_DELAY_MS`), and at once when it is hidden or left, added to what the other tabs wrote meanwhile. An answer taken over is as old as it is: a "missing", "partly posted" or "revised" one older than 10 minutes is shown at once and looked up again like the tab's own (see "Looking up again"), and a lookup again (an upload watched, the round button) always asks Danbooru. Failures and answers that are not whole are not kept.
 
 | Answer | What happens |
 | :--- | :--- |
@@ -332,7 +333,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 - **The script sends nothing except to the Danbooru set**: the IDs of the artworks near the screen (`posts.json`), a request for the account's profile, and on Danbooru's upload page the asset's number. A tap opens Danbooru with the picture's and the artwork's address. The one address of another site is the SauceNAO link in the desktop's tip, which carries the picture's address: it is a plain link (`rel="noopener noreferrer"`), and nothing goes there unless the user clicks it. The tip's other links (each `post #`, IQDB) are plain links too: the browser opens them, and holds them back as it does any page's link. The script reads no cookie and no storage of the page, and what it reads of the profile is `id` and `enable_safe_mode`.
 - **No pulse on a picture for a first lookup, and no upload button that is a link before it is touched.** Both were among the largest costs of the script on a scrolling list (see "What it costs").
 - **The two Mods' files are left alone** by work on this script, unless the owner asks. At run time the script hides Upload To Danbooru's buttons and notice only where it runs itself, and it does nothing to what Pixiv Image Searches and Stuff draws.
-- **What is stored names no account**: the Danbooru address, three switches, the uploads being watched (`watch`) and the last account check (`account`: the host, when, logged out or not, safe mode or not).
+- **What is stored names no account**: the Danbooru address, three switches, the uploads being watched (`watch`), the last account check (`account`: the host, when, logged out or not, safe mode or not) and the answers of the last half hour (`answers`: pixiv artwork IDs and their posts). The answers tell what was on screen: keep them no longer than `SHARED_MAX_AGE_MS` and no more than `SHARED_MAX_ENTRIES`, and send them nowhere.
 - **The header changes only after the owner confirms**: `@name`, `@match`, `@connect`, `@updateURL` and the like. `@grant` follows the `GM_*` imports and `@version` follows `package.json`.
 - **Real markup only.** Scenario pages are built from the excerpts in `test/fixtures/`. The captures of the R-18 list pages are never committed, and the capture tool's replacement rules are never loosened.
 
@@ -377,6 +378,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `RETRY_DELAY_MS`, `ERROR_BACKOFF_MS`, `PAUSE_MS` | 1.5 s; 30 s, 2 min, 10 min; 60 s | The one quick retry, the waits after failures, and the pause after a block or a 429 |
 | `FETCH_TIMEOUT_MS` (`lookup/gm-fetch.ts`) | 15 s | When a request counts as timed out |
 | `MAX_ENTRIES` | 2,400 | Artworks remembered in a tab left open |
+| `SHARED_MAX_AGE_MS`, `SHARED_MAX_ENTRIES`, `SHARED_WRITE_DELAY_MS` (`lookup/shared.ts`) | 30 min, 500, 2 s | How long and how many answers are kept for the other tabs and a reload, and how long a tab's answers gather before one write |
 | `RECHECK_DELAYS_MS` (`recheck.ts`) | 5 s, 15 s, 40 s | The waits between the lookups that follow a return to the tab |
 | `WATCH_MAX_AGE_MS`, `WATCH_MAX_CHECKS` | 30 min, 12 | How long, and for how many lookups, an upload is watched |
 | `RETURN_GAP_MS`, `GLANCE_MAX_CHECKS` | 15 s, 12 | On a desktop: the least time between two glances' lookups, and how many lookups glances start for one upload, besides the 12 |
@@ -392,6 +394,7 @@ Stored with `GM_setValue`, and so shared by every pixiv tab:
 - `danbooru` (the address), `listButtons`, `likeRechecks`, `desktopPages`.
 - `watch`: the uploads awaiting a lookup, each with when it was opened and how many posts were known then. An entry goes when its post count rises, after 12 lookups started by returns, or after 30 minutes; the list is cleaned on every return to a tab.
 - `account`: the last account check (host, time, logged out or not, safe mode or not; no ID or name).
+- `answers`: what Danbooru answered in the last 30 minutes, for the 500 artworks answered last: the Danbooru asked, and for each pixiv artwork ID the time and its posts (post ID, page, revision date, ugoira, deleted, banned, bad revision, rating, score). It tells which works were on screen in that time, R-18 ones too; the owner chose half an hour over a day for that reason (2026-12-25). It is rewritten without what is too old with every write, and is not cleared when the tabs close: an entry too old is never read.
 
 ### Verifying a change
 
@@ -460,9 +463,14 @@ What is left over the Mod's is that pass, 8 times: the script's own work while s
 **Tried or weighed, and left.**
 
 - *Everything drawn at the start, shown when it comes near.* The start went from 167 to 543 ms (CPU slowed) and the 6 s of scrolling from 1,042 to 1,431 ms (the trace): showing a bar is a change to the page like any other, and every button is in the page from the start.
-- *A thumbnail ahead drawn only with its answer*, one change for a burst, not two: 105 ms less in the trace, where the stand-in answers at once. On a network the answer often comes after the thumbnail is on the screen, and each tile would need a third state. Worth another look with numbers from a phone.
 - *The poll every 2 s* stays: 5.7 ms a pass, and it finds what no observed change tells.
 - *The `data-pdsu-own` mark* on the script's elements stays: it is how the observer passes over what the script drew itself. Without it each burst of drawing sets off a scan (scenario "does not scan the page again for what it drew itself").
+
+**After 2.1.0** (2026-12-25; the touch app's and the desktop's following feed, 600 and 1,500 thumbnails, CPU slowed four times, each build next to the one before it in the same run):
+
+- *The first request sent at once* (`FLUSH_GAP_MS`) changed no count: 19 and 31 requests on the touch feed, 16 and 26 on the desktop's, the same bytes, and timings within the noise. What it gains is the 250 ms each first answer used to wait, which the stand-in does not show.
+- *A thumbnail ahead drawn on only with its answer* (`CLOSE_VIEWPORTS`), one change to the page for a burst, not two. It had been weighed for 0.9.0 (105 ms less in the 6 s trace) and left, because on a network the answer can come after the thumbnail is on the screen; now such a thumbnail is drawn on as checking once it is within half a screen. On the touch feed the main thread was busy less while scrolling in each of four comparisons over two runs (342 against 568 and 383 against 498 ms per second at 600; 486 against 602 and 604 against 641 at 1,500). On the desktop feed it was within the noise (596 against 644 and 671 against 617 at 600; 819 against 736 and 744 against 708 at 1,500): a line under a picture changes the height of its row either way. The first of the two runs shared the machine with other work.
+- *The answers every tab shares* (`src/lookup/shared.ts`) cost nothing that shows next to the build before them: the same requests on a page nobody answered before, 0.2 MB more heap, and one write every 2 s while answers come, which takes 0.6 to 1.8 ms unslowed for 500 artworks (19 to 228 KB, by how many of them have posts). What they gain is not in this run: a page loaded again, or a work opened in a new tab, asks nothing for what was answered in the last half hour (scenarios in `test/e2e/shared.test.ts`).
 
 **Requests.** One for each burst of thumbnails that comes near, up to 100 artworks in it. A run ends with every thumbnail passed (the 1,500, and 600 more that the list grew by): 0.9.0 made 31 requests for them, where 100 at a time would be 21, and 0.8.0 with its range of one screen made 61. The Mod made 16, gathering a second's worth each time; its first, for all 1,500 artworks at once, is over Danbooru's limit of 1,000 and found nothing. On 600 thumbnails, where the Mod's requests all go through: 19 requests and 80 KB against the Mod's 17 and 220 KB (217 against 610 bytes a post for the fields asked for). Going back to a list sends nothing (scenario "asks nothing on the way back to a list it has seen"). Sending a request at once, without the 250 ms it waited until 2.1.0, left the counts as they were: 19 and 31 requests on the touch feed of 600 and 1,500, 16 and 26 on the desktop feed, the same bytes, against 2.1.0 in the same run (2026-12-25).
 
@@ -485,7 +493,7 @@ The last two columns are a run of 2026-12-18 on the build after 2.0.7 with the c
 
 The tag search reads the same. The following feed, tag search, bookmarks and an artist's works are pages of 48 to 60 thumbnails: there the script costs what the Mod does, or less, and asks for less (49 against 121 KB). Long lists come from the home page and the ranking, which go on as they scroll. On them the start, the poll and a growing list cost a fifth to an eighth of the Mod's, and scrolling costs more, for the reason given above for the phone: the script draws on the thumbnails as they come near, in bursts five screens deep, and each burst costs the browser a pass over the whole page; the Mod drew on everything at the start. About 150 ms a second more with the CPU slowed four times, some 40 ms on the desktop itself. Left as it is, with the trials above. On 1,500 the Mod sends fewer requests (15 against 28) because its first asks for all 1,500 at once, over Danbooru's limit of 1,000, and finds nothing.
 
-**Long sessions.** At most 2,400 artworks are remembered. The watched uploads are cleaned from the manager's storage on every return to the tab. With nothing to do, the one timer is the poll, and it stops while the tab is hidden.
+**Long sessions.** At most 2,400 artworks are remembered. The watched uploads are cleaned from the manager's storage on every return to the tab. With nothing to do, the one timer is the poll, and it stops while the tab is hidden; the timer that writes the answers for the other tabs runs for 2 s after an answer and ends.
 
 ### pixiv's mobile markup
 
@@ -594,7 +602,7 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 
 - **Tried on a phone** (Firefox for Android, 2026-12-01). Lists, the artwork page and its summary, and the buttons of the vertical viewer showed as meant; what came back from the first look is 0.10.0 to 0.12.0. Not seen on the phone yet: whether taps land and the buttons are in reach of a thumb; overlap with pixiv's own controls; a phone held sideways; whether Danbooru's cookie goes with the script's requests (the logged-out message tells); the lookups after coming back from an upload; an hour of use.
 - **The long press on an upload button.** The button becomes a link when a finger comes down on it. That this is in time for the browser's link menu was checked in Chromium's touch emulation only.
-- **Scrolling fast still costs more than with the Mod** (see "What it costs"). Drawing a thumbnail ahead of the screen only once its answer is there was measured and left for numbers from a phone.
+- **Scrolling fast still costs more than with the Mod** (see "What it costs"). A thumbnail ahead of the screen is drawn on only once its answer is there since 2026-12-25, which showed on the touch list and not on the desktop's. Not measured on a phone.
 - **A work of very many pages.** Whether "See all" draws every page of, say, 80 at once was not captured. If it draws only some, the summary counts too few pages after it.
 - **pixiv's viewers.** Their markup was captured without boxes or styles. That the zoom viewer keeps its controls along the bottom of the screen is from a screenshot, and the boxes of the vertical viewer's pages are taken as they are. On the phone the buttons of the vertical viewer's pages sit in their corners; where the round button sits in the zoom viewer is still to check. A toast that comes while the zoom viewer is open may cover the round button for its 8 s.
 - **The old list markup** of the R-18 lists is tested from an excerpt written by hand from the analysis, since those captures are not committed. Muted or hidden works were never captured.
@@ -603,4 +611,5 @@ The version is `package.json`'s: the header's `@version` and the version the scr
 - **Release.** The script is released as the bundle on `main`, the file the Install link names; nothing is deployed. Since 1.0.0 `@updateURL` and `@downloadURL` point at that file, so a copy installed from a branch moves to `main` with its next update. The CI job (`.github/workflows/build.yml`) runs on pushes and pull requests to `main`; its first run, on the merge of 1.0.0, passed.
 - **Tried on a real desktop only in part.** The desktop pages (2.0.0) rest on one capture and the scenarios built from it. The first look (2026-12-11, an artwork page) showed the upload buttons in place and no lines under the thumbnails, which is 2.0.1. With 2.0.1 (2026-12-11) the lines show on the three lists of an artwork page, the following feed, tag search, the home page and the ranking (there the line spans the row, the picture's box and the room beside it, and pushes the title down). The tip shows on hover there; what the owner asked for after that look is 2.0.2 to 2.0.5 (larger words, post links in the tip, no line under the one picture of a work of several pages, shorter words, plain red). Still to check there: the place of the upload buttons in the viewer opened by a click on a picture, whose links were recorded without boxes or styles (if a link there is inline, its button has no room: capture the open viewer then); a click on a line and on the tip's links; middle click and Ctrl; the lookups after coming back from an upload done in another window; that nothing shows twice once the Mods are off for pixiv.
 - **A right click on an upload button** watches the work for 30 minutes whether or not the menu went on to open the link: the page cannot tell. It costs at most the watch's lookups.
-- **Left out so far:** a link to an IQDB search for works shown as missing on a phone (the desktop's tip has it), lookup results shared between tabs or kept across a reload, and the like trigger on a desktop.
+- **Left out so far:** a link to an IQDB search for works shown as missing on a phone (the desktop's tip has it), and the like trigger on a desktop.
+- **Answers shared between tabs** are read when a tab starts and when it is returned to. A tab that stays in front does not learn what another tab was answered meanwhile (the manager can tell it, with `GM_addValueChangeListener`, which is one more `@grant` and was not asked for); it asks Danbooru itself, as before.
