@@ -81,6 +81,8 @@ Come back to the pixiv tab and the work is looked up again by itself: at once, t
 
 **Like** on an artwork page also looks that work up again. This can be turned off in the menu.
 
+**Results are kept for half an hour** and shared between pixiv tabs, so a work opened in a new tab or a page loaded again shows them at once, without asking Danbooru. A work that was missing is asked for again once its result is ten minutes old; coming back from an upload started with the script's buttons looks it up at once, as above. The results are kept in the userscript manager's storage on this device, as a list of the pixiv works that were on screen and their posts; nothing of it is sent anywhere.
+
 ## On a desktop
 
 Since 2.0.0 the script runs on desktop pixiv as it is installed. The lookups, the judgement of each state, the upload addresses and the notice on Danbooru's upload page are the phone's. What differs is where things are shown and what a mouse and a keyboard do. To stop it on a desktop, switch `PC pages` off in the menu: it then leaves the page alone.
@@ -136,7 +138,6 @@ A message that comes up while the pixiv tab is in the background waits until you
 - On a desktop, the Like trigger, and anything at all once `PC pages` is switched off.
 - Novels, FANBOX, pixiv Sketch and pixivコミック.
 - Userscript managers that only provide the promise-style `GM.*` API (Userscripts for Safari on iOS, Greasemonkey 4).
-- Lookup results are kept for half an hour and shared between pixiv tabs, so a work opened in a new tab or a page loaded again shows them at once. They are kept in the userscript manager's storage on this device, as a list of the pixiv works that were on screen and their posts; nothing of it is sent anywhere. Older results are asked for again.
 
 ## For maintainers
 
@@ -466,7 +467,7 @@ What is left over the Mod's is that pass, 8 times: the script's own work while s
 - *The poll every 2 s* stays: 5.7 ms a pass, and it finds what no observed change tells.
 - *The `data-pdsu-own` mark* on the script's elements stays: it is how the observer passes over what the script drew itself. Without it each burst of drawing sets off a scan (scenario "does not scan the page again for what it drew itself").
 
-**After 2.1.0** (2026-12-25; the touch app's and the desktop's following feed, 600 and 1,500 thumbnails, CPU slowed four times, each build next to the one before it in the same run):
+**2.2.0** (2026-12-25; the touch app's and the desktop's following feed, 600 and 1,500 thumbnails, CPU slowed four times, each build next to the one before it in the same run):
 
 - *The first request sent at once* (`FLUSH_GAP_MS`) changed no count: 19 and 31 requests on the touch feed, 16 and 26 on the desktop's, the same bytes, and timings within the noise. What it gains is the 250 ms each first answer used to wait, which the stand-in does not show.
 - *A thumbnail ahead drawn on only with its answer* (`CLOSE_VIEWPORTS`), one change to the page for a burst, not two. It had been weighed for 0.9.0 (105 ms less in the 6 s trace) and left, because on a network the answer can come after the thumbnail is on the screen; now such a thumbnail is drawn on as checking once it is within half a screen. On the touch feed the main thread was busy less while scrolling in each of four comparisons over two runs (342 against 568 and 383 against 498 ms per second at 600; 486 against 602 and 604 against 641 at 1,500). On the desktop feed it was within the noise (596 against 644 and 671 against 617 at 600; 819 against 736 and 744 against 708 at 1,500): a line under a picture changes the height of its row either way. The first of the two runs shared the machine with other work.
@@ -595,7 +596,7 @@ From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, 
 | 2.0.6 | `9743842` | Desktop tag pages: the tag's picture in the header is no thumbnail any more. It had a line across the page under the header (seen on a real desktop), and an upload button |
 | 2.0.7 | `a3d744d` | Asked for after the desktop check: the tip of a line shows only once the pointer has rested on the line for half a second, so a pointer passing over the list opens none. What it says is read when it shows |
 | 2.1.0 | `719c784` | Review and the owner's desktop look. A page after "See all" on a phone uploads by its original (`data-big`), so Danbooru need not try its extensions. The notice on Danbooru's upload page asks every 2 s for 5 minutes, then every 10 s, then every 60 s after 30 minutes, and waits longer while answers do not come (at most 60 s). A problem with the account that one pixiv tab found (logged out, for one) holds for the other tabs for 5 minutes, with no second toast; the Danbooru address must be https (http for `localhost` only). The legend closes with a click beside it, which goes no further, and scrolls on a low screen. Desktop: the lines are on plain black; a segment of the summary reads itself out under a resting pointer; a scroll takes a tip away; on the artwork page the upload button sits in the picture's corner and the line is as wide as the picture and right under it, both kept so when the window changes, and a page's tip shows under the middle of its line; the upload button shows a hand under the mouse, grows a little and gives way while pressed. Sending uploads from pixiv was measured and not taken ("What it uploads") |
-| not released | `9732f6f`, `333357e`, `c2e67a1` | Lookups, on the branch after 2.1.0. The first request is sent at once (it waited 250 ms). A list thumbnail more than half a screen away is drawn on when its answer is there, once. Answers are kept for half an hour and shared between pixiv tabs and over a reload (`answers` in the manager's storage) |
+| 2.2.0 | `9732f6f`, `333357e`, `c2e67a1` | Lookups. The first request is sent at once (it waited 250 ms). A list thumbnail more than half a screen away is drawn on when its answer is there, once. Answers are kept for half an hour and shared between pixiv tabs and over a reload (`answers` in the manager's storage) |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 
