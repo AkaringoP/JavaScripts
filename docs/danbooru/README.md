@@ -18,6 +18,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs (
 | [notes.md](notes.md) | Note boxes, embedded notes, the sanitizer, notes#preview |
 | [uploads.md](uploads.md) | Upload URLs and forms, source lookups, versions |
 | [session-and-csp.md](session-and-csp.md) | Content Security Policy, CSRF, the session cookie, requests from a userscript |
+| [access.md](access.md) | Who may open which page by level, the 403 / 404 / 422 answers and the error page's body, secrets carried in an address |
 | [markup.md](markup.md) | Selectors, `data-*` attributes, CSS variables and page scripts the userscripts depend on |
 | [log.md](log.md) | What changed on Danbooru and when, and which earlier beliefs were wrong |
 
