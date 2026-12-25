@@ -90,6 +90,10 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - The owner can update only `is_read` and `is_deleted`; deleting is a flag (soft delete), the record stays.
   Source: `app/policies/dmail_policy.rb` (`permitted_attributes_for_update`)
 
+### A DMail form filled in
+- `/dmails/new` builds the form's DMail from the address: `dmail[to_id]` (or `dmail[to_name]`), `dmail[title]` and `dmail[body]` fill the To, title and body fields, and nothing is sent until the user presses Send. Danbooru's own "Send message" links are `/dmails/new?dmail[to_id]=<id>`. The page needs what sending needs (a Member or above, neither banned nor Restricted).
+  Source: `app/controllers/dmails_controller.rb` (`new`: `Dmail.new(permitted_attributes(Dmail))`), `app/policies/dmail_policy.rb` (`permitted_attributes_for_create`, which `new` uses too), `app/policies/application_policy.rb` (`permitted_attributes_for_new`, `new?`), `app/views/dmails/_form.html.erb`, `app/views/users/_secondary_links.html.erb`; `f7128f8`
+
 ## Conflicts
 - **Why a Firefox userscript's write fails.** MistypedTagFixer (`CLAUDE.md`) says the request goes without the SameSite=Lax session cookie and the CSRF check answers 403; HighlightImportantTags (`CLAUDE.md`) says it "fails Danbooru's CSRF origin check". The source has both checks (the token needs the session, and Rails' Origin check is on), so either alone gives the 403; neither project recorded which one fired. Both agree on the cure: send the request with the page's own `fetch`.
 - **"3-second logged-out limit".** Danbooru-Insights (`CLAUDE.md`, `.claude/rules/sync-strategies.md`, T-508, T-310) calls the 3 s statement timeout the logged-out limit. At `75a7dcc` it applies to every level below Gold, Members included (`User.statement_timeout`); "logged in" escapes it only for Gold and above. The notes' measurements (a logged-in run passing at 7–8 s) fit a Gold+ account.
