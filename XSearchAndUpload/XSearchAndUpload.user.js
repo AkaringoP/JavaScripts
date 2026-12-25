@@ -411,7 +411,8 @@
   const SMALL_TILE_PX = 120;
   // A tweet opened for upload is watched until its post count rises, for at
   // most WATCH_MAX_AGE_MS, and for at most WATCH_MAX_CHECKS lookups started by
-  // the re-checks.
+  // the re-checks. Every X tab that shows the tweet watches it so, and the
+  // stored entry lasts WATCH_MAX_AGE_MS for them.
   const WATCH_MAX_AGE_MS = 30 * 60 * 1000;
   const WATCH_MAX_CHECKS = 12;
   // Delays between the re-checks that follow a return to the tab.
@@ -1368,12 +1369,19 @@
 
   // Tweets opened for upload: tweetId -> {t0, n0, checks}, n0 = posts known
   // when the upload was opened, checks = lookups the re-checks started for it.
-  // {t0, n0} is stored too, so that the list survives the browser discarding
-  // and reloading the X tab; checks is kept in this tab only. This map is this
-  // tab's own view: it starts from the stored list and changes only through
-  // this tab, which writes each change to the store entry by entry.
+  // {t0, n0} is stored too, for the other X tabs, and so that the list
+  // survives the browser discarding and reloading the X tab; checks is kept in
+  // this tab only. This map is this tab's own view: it starts from the stored
+  // list and takes up what the other tabs stored since at every re-check
+  // (adoptStoredWatch). A stored entry is left to run out: a tab that is done
+  // with one notes so in watchDone, for itself only.
   const watch = new Map(readStoredWatch().map(
       ([id, w]) => [id, {t0: w.t0, n0: w.n0, checks: 0}]));
+  /**
+   * @const {!Map<string, number>} The stored entries this tab is done with:
+   * tweetId -> t0 of the entry.
+   */
+  const watchDone = new Map();
   // Prunes the expired entries from the store, whichever tab wrote them.
   updateStoredWatch(() => {});
 
@@ -3640,14 +3648,49 @@
     const t0 = Date.now();
     const n0 = knownPostCount(tweetId);
     watch.set(tweetId, {t0, n0, checks: 0});
+    watchDone.delete(tweetId);
     updateStoredWatch((stored) => stored.set(tweetId, {t0, n0}));
+  }
+
+  /**
+   * Takes up the watch entries other X tabs stored: a tweet opened for upload
+   * from another tab (the tweet's own page in a new tab, say) is re-checked
+   * here too. Only a tweet that is in this page is taken up, and only while
+   * no more posts are known here than the other tab knew; the others wait in
+   * the store, so that this tab watches nothing it cannot re-check. An entry
+   * this tab is done with is not taken up again; one stored anew for the same
+   * tweet (a later t0) is.
+   */
+  function adoptStoredWatch() {
+    const now = Date.now();
+    for (const [id, t0] of watchDone) {
+      if (now - t0 > WATCH_MAX_AGE_MS) {
+        watchDone.delete(id);
+      }
+    }
+    for (const [id, s] of readStoredWatch()) {
+      const mine = watch.get(id);
+      if (watchDone.get(id) === s.t0 || (mine && s.t0 <= mine.t0) ||
+          !imageRefs.some(
+              (ref) => ref.tweetId === id && ref.bar.isConnected)) {
+        continue;
+      }
+      if (knownPostCount(id) > s.n0) {
+        // The post is known here already.
+        watch.delete(id);
+        watchDone.set(id, s.t0);
+      } else {
+        watch.set(id, {t0: s.t0, n0: s.n0, checks: 0});
+      }
+    }
   }
 
   // Re-checks of the watched tweets come in passes. A return to the tab
   // (visibilitychange, pageshow) starts a ladder: a pass at once, then one
   // after each of RECHECK_DELAYS_MS on a single timer while the tab stays
   // visible. A return noticed while the tab stayed visible runs a single pass
-  // (onVisibleReturn). An entry is dropped once its post count rose, after
+  // (onVisibleReturn). Every pass first takes up what the other tabs stored.
+  // An entry is dropped here once its post count rose, after
   // WATCH_MAX_AGE_MS, or once the passes queued WATCH_MAX_CHECKS lookups for
   // it. The end of a ladder does not drop it, so a later return checks it
   // again.
@@ -3657,15 +3700,15 @@
   let lastReturnPassAt = 0;
 
   /**
-   * Re-checks every watched tweet once and drops the entries that are done,
-   * here and in the store.
+   * Re-checks every watched tweet once and drops the entries that are done.
+   * The stored entries stay for the other tabs until they run out.
    */
   function recheckPass() {
+    adoptStoredWatch();
     if (!watch.size) {
       return;
     }
     const now = Date.now();
-    const dropped = [];
     for (const [id, w] of watch) {
       let done = now - w.t0 > WATCH_MAX_AGE_MS || knownPostCount(id) > w.n0;
       // Only a queued lookup counts. None is queued while the tweet is not
@@ -3676,18 +3719,8 @@
       }
       if (done) {
         watch.delete(id);
-        dropped.push([id, w.t0]);
+        watchDone.set(id, w.t0);
       }
-    }
-    if (dropped.length) {
-      // An entry another tab stored for the same tweet since (another t0)
-      // stays.
-      updateStoredWatch((stored) => dropped.forEach(([id, t0]) => {
-        const s = stored.get(id);
-        if (s && s.t0 === t0) {
-          stored.delete(id);
-        }
-      }));
     }
   }
 
@@ -3714,12 +3747,17 @@
    * window gets the focus back, or the mouse comes back over the page. Skipped
    * within RETURN_GAP_MS of the last return's pass. A ladder step in between
    * does not hold it back (the post may have been made since that step), and
-   * a running ladder goes on unchanged.
+   * a running ladder goes on unchanged. Nothing watched, here or by another
+   * tab for a tweet of this page: no pass.
    */
   function onVisibleReturn() {
     const now = Date.now();
-    if (document.hidden || !watch.size ||
-        now - lastReturnPassAt < RETURN_GAP_MS) {
+    if (document.hidden || now - lastReturnPassAt < RETURN_GAP_MS) {
+      return;
+    }
+    // A return with nothing to re-check does not count against the next one.
+    adoptStoredWatch();
+    if (!watch.size) {
       return;
     }
     lastReturnPassAt = now;

@@ -575,7 +575,8 @@ const S = {
     const sent = await waitUntil(r.page, (n) => window.lookups('status/7301').length > n, n1, 3000);
     const msSent = Date.now() - t0;
     const green = sent && await waitUntil(r.page, () => window.seg('7301').dataset.state === 'found' && window.settled(), null, 3000);
-    // A later return finds the post count risen: the entry goes, without a lookup.
+    // A later return finds the post count risen: this tab is done with the entry, without a
+    // lookup. The entry stays stored for the other X tabs.
     await r.page.evaluate(() => {
       window.__dnOff += 16000;
       window.focusWin();
@@ -585,7 +586,7 @@ const S = {
     const end = await r.page.evaluate(() => ({n: window.lookups('status/7301').length, stored: window.storedIds()}));
     const ladderOk = ladder && mid.times.length === 4 && mid.times[3] >= 59000 && mid.times[3] <= 62000;
     const pass = red && ladderOk && mid.stored.includes('7301') && mid.state === 'missing' && sent && green
-      && end.n === n1 + 1 && !end.stored.includes('7301');
+      && end.n === n1 + 1 && end.stored.includes('7301');
     return fin(r, {pass, detail: `red before=${red} | ladder: lookups at ${JSON.stringify(mid.times)} ms after the return,`
       + ` none in the 5 s after (${ladderOk ? 'ok' : 'WRONG'}) state=${mid.state} stored watch=${JSON.stringify(mid.stored)}`
       + ` | focus after the post: lookup ${sent ? 'after ' + msSent + ' ms' : 'NOT sent within 3 s'}, ${green ? 'green' : 'not green'}`
@@ -785,24 +786,19 @@ const S = {
       // Back to the upload tab; this also ends the ladder the switch started.
       await r.page.evaluate(() => window.setHidden(true));
     }
-    // Single returns (visibilitychange) until both entries have left the store. Each ends long
-    // before the ladder's 5 s step; were one to come, it would be a counted lookup too.
+    // Single returns (visibilitychange), more than use up the 12 lookups of each entry. Each ends
+    // long before the ladder's 5 s step; were one to come, it would be a counted lookup too.
     const singles = [];
-    const left = {};
-    for (let i = 0; i < 14 && Object.keys(left).length < IDS.length; i++) {
+    let storedEnd = [];
+    for (let i = 0; i < 12; i++) {
       const b = await count();
       await r.page.evaluate(() => {
         window.__dnOff += 2000;
         window.setHidden(false);
       });
-      await waitUntil(r.page, grew, [IDS, b], 3000);
-      const stored = await r.page.evaluate(() => window.storedIds());
+      await waitUntil(r.page, grew, [IDS, b], i < 10 ? 3000 : 1500);
+      storedEnd = await r.page.evaluate(() => window.storedIds());
       const c = (await count()).map((x, k) => x - n0[k]);
-      IDS.forEach((id, k) => {
-        if (!(id in left) && !stored.includes(id)) {
-          left[id] = c[k];
-        }
-      });
       singles.push(c.join('/'));
       await r.page.evaluate(() => window.setHidden(true));
     }
@@ -815,17 +811,21 @@ const S = {
     });
     await sleep(1500);
     const extra = (await count()).map((x, i) => x - b[i]);
-    const capOk = IDS.every((id) => left[id] === 12) && extra.every((x) => x === 0);
+    // Two lookups each came from the two orders above, so the tenth single return is the twelfth.
+    const capOk = singles.slice(8).join() === '11/11,12/12,12/12,12/12' && extra.every((x) => x === 0)
+      && IDS.every((id) => storedEnd.includes(id));
     return fin(r, {pass: ok && capOk,
       detail: `red before=${red} | ${rows.join(' | ')} | lookups of each tweet after each single return: ${singles.join(', ')}`
-        + ` | left the store at lookup ${JSON.stringify(left)} (want 12 each) | a switch after that: lookups ${JSON.stringify(extra)}`});
+        + ` (want 12/12 from the tenth on) | still stored for the other tabs=${JSON.stringify(storedEnd)}`
+        + ` | a switch after that: lookups ${JSON.stringify(extra)}`});
   },
 
   // T2, D4: every X tab stores its watch entries under one key. A tab adds and removes its own
   // entries by reading the stored list, changing that entry and writing it back, so an entry
   // another tab stored after this one loaded survives both. Start-up prunes expired (and
   // malformed) entries, whoever wrote them. An entry another tab stored since for the same tweet
-  // (another t0) is that tab's, so this tab's removal leaves it.
+  // (another t0) is that tab's. Since 2.4.0 an entry whose tweet got its post stays stored until
+  // it runs out, so that the other tabs that show the tweet learn of the post (d33).
   async d10_watch_store(browser, v) {
     const now = Date.now();
     const seeded = [['8801', {t0: now - 60000, n0: 0}], ['8802', {t0: now - 31 * 60 * 1000, n0: 0}], ['8803'],
@@ -882,11 +882,11 @@ const S = {
     });
     // Fixed: 1 s for lookups that must not come (the post counts rose).
     await sleep(1000);
-    const end = await ids('this tab drops 7701 and 7702');
+    const end = await ids('this tab is done with 7701 and 7702 (both stay stored)');
     const last = await r.page.evaluate(() => ({n: window.lookups('status/77').length, foreign: window.lookups('status/88').length,
       e7702: ((window.storedWatch() || []).find((e) => e[0] === '7702') || [])[1] || null}));
     const pass = startOk && res1.pass && red && JSON.stringify(add1) === '["8811","7701"]'
-      && JSON.stringify(add2) === '["8811","7701","7702"]' && green && JSON.stringify(end) === '["8811","7702"]'
+      && JSON.stringify(add2) === '["8811","7701","7702"]' && green && JSON.stringify(end) === '["8811","7701","7702"]'
       && last.e7702 && last.e7702.t0 === t0b && last.n === n && last.foreign === 0;
     return fin(r, {pass, detail: `start-up: seeded ${JSON.stringify(seeded.map((e) => e[0]))} (8802 expired, 8803/8804/88x5 malformed)`
       + ` -> stored ${atStart}${startOk ? '' : ' <-- want only 8801'}${res1.detail} | red before=${red} | ${steps.join(' | ')}`
@@ -2514,6 +2514,101 @@ const S = {
     return {pass: okA && okB, detail: `A states ${JSON.stringify(e.states)} (want missing, found), hash lookups ${JSON.stringify(e.hash)}`
       + `${okA ? '' : ' <-- A wrong'}${res.detail} | B a lookup whose reading throws: states ${JSON.stringify(eb.states)} (want error, found),`
       + ` label "${eb.label}", other errors logged=${JSON.stringify(logged)}${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+  },
+
+  // 2.4.0: a tweet opened for upload in another X tab (the tweet opened in a tab of its own, and
+  // uploaded from there) is re-checked here too on the return, when it has a tile here and no
+  // more posts are known here than the other tab knew. A: timeline. 7801 and 7802 not posted, 7803 posted. Another tab stores 7801,
+  // 7803 and 8899 (no tile here), and 7801 gets its post: the return looks 7801 up (green) and
+  // nothing else, the stored list stays, and a later return sends nothing. B: the same for a
+  // tile of a profile's photo grid. C: the other tab's upload is not posted yet at the first
+  // return: the tweet stays watched here and turns green at a later one.
+  async d33_watch_other_tab(browser, v) {
+    const store = (list) => {
+      const now = Date.now();
+      window.__store.watch = JSON.stringify((window.storedWatch() || []).concat(list.map((id) => [id, {t0: now, n0: 0}])));
+    };
+    const lookupsOf = (ids) => ids.map((id) => window.lookups(`status/${id}`).length);
+
+    const a = await setup(browser);
+    await a.page.evaluate(() => {
+      window.__db.push(window.post(781, 'https://x.com/u/status/7803/photo/1'));
+      window.addBig('7801', 'OT1');
+      window.addBig('7802', 'OT2');
+      window.addBig('7803', 'OT3');
+    });
+    await inject(a.page, v);
+    const readyA = await waitUntil(a.page, () => window.redIdle('7801', 'OT1') && window.redIdle('7802', 'OT2')
+      && window.seg('7803').dataset.state === 'found', null, 5000);
+    const before = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    await a.page.evaluate(store, ['7801', '7803', '8899']);
+    await a.page.evaluate(() => {
+      window.__db.push(window.post(782, 'https://x.com/u/status/7801/photo/1'));
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const greenA = await waitUntil(a.page, () => window.seg('7801').dataset.state === 'found' && window.settled(), null, 3000);
+    const after = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    await a.page.evaluate(() => {
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    // Fixed: 1 s for lookups that must not come.
+    await sleep(1000);
+    const later = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    const storedA = await a.page.evaluate(() => window.storedIds());
+    const resA = await fin(a, {pass: true, detail: ''});
+    const diff = (x, y) => x.map((n, i) => n - y[i]);
+    const okA = readyA && greenA && JSON.stringify(diff(after, before)) === '[1,0,0,0]' && JSON.stringify(diff(later, after)) === '[0,0,0,0]'
+      && JSON.stringify(storedA) === '["7801","7803","8899"]' && resA.pass;
+
+    const b = await gridSetup(browser, 'Tab', ['7811', '7812'], {});
+    await inject(b.page, v);
+    const readyB = await waitUntil(b.page, () => window.gstate('7811') === 'missing' && window.gstate('7812') === 'missing'
+      && window.__inflight === 0, null, 5000);
+    await sleep(600);
+    const beforeB = await b.page.evaluate(lookupsOf, ['7811', '7812']);
+    await b.page.evaluate(store, ['7811']);
+    await b.page.evaluate(() => {
+      window.__db.push(window.post(783, 'https://x.com/tab/status/7811'));
+      window.setHidden(true);
+      window.setHidden(false);
+    });
+    const greenB = await waitUntil(b.page, () => window.gstate('7811') === 'found' && window.settled(), null, 3000);
+    const afterB = await b.page.evaluate(lookupsOf, ['7811', '7812']);
+    const resB = await fin(b, {pass: true, detail: ''});
+    const okB = readyB && greenB && JSON.stringify(diff(afterB, beforeB)) === '[1,0]' && resB.pass;
+
+    const c = await setup(browser);
+    await c.page.evaluate(() => window.addBig('7821', 'OT5'));
+    await inject(c.page, v);
+    const readyC = await waitUntil(c.page, () => window.redIdle('7821', 'OT5'), null, 5000);
+    const beforeC = await c.page.evaluate(lookupsOf, ['7821']);
+    await c.page.evaluate(store, ['7821']);
+    await c.page.evaluate(() => {
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const still = await waitUntil(c.page, (n) => window.lookups('status/7821').length === n + 1 && window.settled()
+      && window.seg('7821').dataset.state === 'missing', beforeC[0], 3000);
+    await c.page.evaluate(() => {
+      window.__db.push(window.post(784, 'https://x.com/u/status/7821/photo/1'));
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const greenC = await waitUntil(c.page, () => window.seg('7821').dataset.state === 'found' && window.settled(), null, 3000);
+    const afterC = await c.page.evaluate(lookupsOf, ['7821']);
+    const storedC = await c.page.evaluate(() => window.storedIds());
+    const resC = await fin(c, {pass: true, detail: ''});
+    const okC = readyC && still && greenC && afterC[0] - beforeC[0] === 2 && JSON.stringify(storedC) === '["7821"]' && resC.pass;
+
+    return {pass: okA && okB && okC,
+      detail: `A timeline: ready=${readyA}, 7801 green after the return=${greenA}, lookups of [7801,7802,7803,8899] at the return `
+        + `${JSON.stringify(diff(after, before))} (want [1,0,0,0]), at the next ${JSON.stringify(diff(later, after))} (want none), stored `
+        + `${JSON.stringify(storedA)}${okA ? '' : ' <-- A wrong'}${resA.detail} | B photo grid: ready=${readyB}, tile green=${greenB}, lookups of `
+        + `[7811,7812] ${JSON.stringify(diff(afterB, beforeB))} (want [1,0])${okB ? '' : ' <-- B wrong'}${resB.detail} | C not posted at the first `
+        + `return: looked up and still red=${still}, green at the next=${greenC}, lookups ${afterC[0] - beforeC[0]} (want 2), stored `
+        + `${JSON.stringify(storedC)}${okC ? '' : ' <-- C wrong'}${resC.detail}`};
   },
 };
 
