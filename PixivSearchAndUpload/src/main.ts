@@ -388,6 +388,30 @@ function main(): void {
       );
     }
   };
+  // Thumbnails handed on that are drawn on only with their answer: those
+  // not close to the screen, so that the page changes once for them, not
+  // once for "checking" and once more for the answer. The pictures of the
+  // artwork the page shows are few, and are drawn on at once.
+  const awaited = new Set<Tile>();
+  // Whether there is something to show for a tile: an answer or a failure,
+  // now or before.
+  const answered = (tile: Tile): boolean =>
+    (lookup?.get(tile.artworkId)?.checkedAt ?? 0) > 0;
+  // Draws on a tile from now on.
+  const show = (tile: Tile): void => {
+    awaited.delete(tile);
+    painted.add(tile);
+    paint(tile);
+  };
+  // Draws on the awaited tiles that came close to the screen meanwhile:
+  // their answer is late.
+  const showClose = (): void => {
+    for (const tile of awaited) {
+      if (scanner?.isClose(tile) === true) {
+        show(tile);
+      }
+    }
+  };
   lookup = new Lookup(
     {
       fetch,
@@ -399,6 +423,8 @@ function main(): void {
           for (const tile of scanner?.tilesOf(id) ?? []) {
             if (painted.has(tile)) {
               paint(tile);
+            } else if (awaited.has(tile) && answered(tile)) {
+              show(tile);
             }
           }
         }
@@ -411,13 +437,8 @@ function main(): void {
     },
     base,
   );
-  // Draws on a tile from now on, and looks its artwork up.
-  const show = (tile: Tile): void => {
-    painted.add(tile);
-    paint(tile);
-  };
   scanner = new Scanner({
-    near: tiles => {
+    near: (tiles, close) => {
       lookup.want(tiles.map(tile => tile.artworkId));
       if (!accountWanted) {
         accountWanted = true;
@@ -431,16 +452,30 @@ function main(): void {
           return isStale(entry, judge(entry, subjectOf(tile)), now);
         })
         .forEach(tile => lookup.refresh(tile.artworkId));
-      tiles.forEach(show);
+      for (const tile of tiles) {
+        if (tile.kind !== 'thumbnail' || close.has(tile) || answered(tile)) {
+          show(tile);
+        } else {
+          awaited.add(tile);
+        }
+      }
     },
     replaced: (previous, next) => {
       // Drawn in place: the cell is the same.
       if (painted.delete(previous)) {
         lookup.want([next.artworkId]);
         show(next);
+      } else if (awaited.delete(previous)) {
+        lookup.want([next.artworkId]);
+        if (next.kind !== 'thumbnail' || answered(next)) {
+          show(next);
+        } else {
+          awaited.add(next);
+        }
       }
     },
     lost: tile => {
+      awaited.delete(tile);
       painted.delete(tile);
       painter.hide(tile);
       lines.hide(tile);
@@ -459,10 +494,12 @@ function main(): void {
           paint(tile);
         }
       }
+      showClose();
       hoverTip.settle();
     },
     moved: () => {
       lookup.wake();
+      showClose();
     },
     returned: () => {
       lookup.resume();
