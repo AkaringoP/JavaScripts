@@ -61,8 +61,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ### Hidden, deleted and banned posts
 - A post is hidden from a viewer (`Post#visible?`) when it is banned and the viewer is below Approver, when it has a restricted tag and the viewer is below Gold and not its uploader, or in safe mode when it is not rated `g`. The restricted tags are `Danbooru.config.restricted_tags` (empty in the default config; the site's list is not in the source).
   Source: `app/models/post.rb` (`#visible?`, `#banblocked?`, `#levelblocked?`, `#safeblocked?`), `config/danbooru_default_config.rb` (`#restricted_tags`)
-- A hidden post stays in search results. Its JSON lacks `md5`, `file_url`, `large_file_url` and `preview_file_url`, and its `media_asset` lacks `md5`, `pixel_hash`, `file_key` and `variants`; tags, rating and status flags still come.
-  Source: `app/policies/post_policy.rb` (`#api_attributes`), `app/policies/media_asset_policy.rb` (`#api_attributes`, `#can_see_image?`)
+- A hidden post stays in search results. Its JSON lacks `md5`, `file_url`, `large_file_url` and `preview_file_url`, and its `media_asset` lacks `md5`, `pixel_hash`, `file_key` and `variants`; `id`, `source`, tags, rating and status flags still come. So a page of a search is as long as for any viewer, and a page shorter than `limit` is the last one.
+  Source: `app/policies/post_policy.rb` (`#api_attributes`), `app/policies/media_asset_policy.rb` (`#api_attributes`, `#can_see_image?`); `id` and `source` checked at `b63e8c6`
 - `user:X status:banned` with `only=…,preview_file_url` returned the banned posts with tags and rating and without `preview_file_url`.
   Live: 2026-11-15 (Danbooru-Insights), login state not recorded
 - A search without a `status:` term includes deleted posts in JSON and in the count (`user:X` counts the same as `user:X status:any`).
@@ -73,6 +73,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Live: 2026-12-04 (Danbooru-Personal-Favorite-Pages), logged in
 
 ### Search terms scripts use
+- `source:<text>` matches a source that starts with the text, without regard to case; a `*` in the text stands for anything (`source:*/name/status/*`). The match is an `ILIKE` on `posts.source`, served by a trigram index, and runs under the viewer's statement timeout. An empty value, or an unquoted `none`, matches posts without a source. The term costs one against the search-term limit.
+  Source: `app/models/post.rb` (`source_matches`), `app/logical/concerns/searchable.rb` (`where_ilike`), `db/structure.sql` (`index_posts_on_source_trgm`), `app/logical/post_query.rb` (`UNLIMITED_METATAGS`); checked at `b63e8c6`
 - `user:NAME` matches the uploader by current name (lower case, spaces as underscores; past names do not match); an unknown name matches nothing, without an error. `user:any` / `user:none` exist.
   Source: `app/models/post.rb` (`.uploader_matches`), `app/models/user.rb` (`.find_by_name`, `.name_matches`, `.normalize_name`)
 - No `order:` is `id DESC`. `order:id` / `order:id_asc` is oldest first, `order:id_desc` newest first, `order:change` is `updated_at DESC, id DESC`, `order:score` is `score DESC, id DESC`, `order:created_at` is `created_at DESC`.
@@ -132,3 +134,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - MistypedTagFixer: `fixPost` (`old_tag_string=''` delta edit, read back with `only=id,tag_string`).
 - NextRandomPost: `/posts/random.json`, `buildApiQuery` (`-status:deleted`, `-is:banned`, `DELETED_VISIBLE_STATUSES`), `detectHiddenPost` (451, `only=id,is_banned`).
 - LocateInGallery: limit detection, the `order:id` calculation.
+- XSearchAndUpload: lookups by `source:` (`runBatch`: a tweet id or a media hash per term); the author lookup of a profile's photo grid (`readAuthorPosts`: `status:any source:*/<name>/status/*`, `limit=200`, `only=id,source,is_deleted,is_banned`, a short page taken as the last one).

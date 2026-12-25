@@ -7,6 +7,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 | Date | Change | Source | Page |
 |---|---|---|---|
 | 2026-12-25 | Measured, no change of behaviour: a `pixiv:` lookup on `/posts.json` takes about 0.2 s whether it names 1 artwork or 100 (0.3 to 0.5 s when all 100 are posted) | live, 24 requests | [posts-api](posts-api.md) |
+| 2026-12-25 | Checked for XSearchAndUpload 2.4.0 at `b63e8c6` (2026-12-23): how `source:` matches (prefix, no case, `*`, a trigram index), and that a hidden post keeps `id` and `source`, so a short page is the last one. No change of behaviour found | `app/models/post.rb`, `app/policies/post_policy.rb` | [posts-api](posts-api.md) |
 | 2026-12-25 | New page: every GET route against its policy at the live `2ba6c60` — who may open what, lists narrowed by viewer, what a refusal answers, secrets in addresses. No change of behaviour found | `config/routes.rb`, `app/policies/` | [access](access.md) |
 | 2026-12-22 | The settings page has its own controller: `/users/<id>/edit` redirects to `/users/<id>/settings`, `<body>` is `c-settings a-show` (was `c-users a-edit`), JSON updates go inside `user` (live 2026-12-24) | `1c5695acf` | [session-and-csp](session-and-csp.md) |
 | 2026-12-22 | The colored tag input beta's `div.colored-tag-input` is inside the tag box's `div.input`, not round it; the overlay and the textarea both fill it, with no ResizeObserver (live 2026-12-24) | `80bc0c00c` | [markup](markup.md) |

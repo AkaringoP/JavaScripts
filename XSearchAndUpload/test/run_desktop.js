@@ -163,6 +163,53 @@ async function fin(r, {pass, detail, sound = true}) {
     detail: detail + (unh.length ? ` | unhandled=${JSON.stringify(unh)}` : '') + (errs.length ? ` | errors=${JSON.stringify(errs)}` : '')};
 }
 
+const range = (a, n) => Array.from({length: n}, (_, i) => String(a + i));
+
+// A profile's media tab with one tile per tweet id (six columns of 194 px), on the fake post
+// table of setup(). The author search (every post whose source has /<user>/status/, without
+// regard to case, by page) is answered after authorDelay ms, every other lookup after tweetDelay.
+async function gridSetup(browser, user, ids, {tweetDelay = 50, authorDelay = 50} = {}) {
+  const r = await setup(browser);
+  await r.page.evaluate(([user, ids, tweetDelay, authorDelay]) => {
+    history.replaceState(null, '', `/${user.toLowerCase()}/media`);
+    const ul = document.createElement('ul');
+    ul.id = 'grid';
+    ul.style.cssText = 'display:grid;grid-template-columns:repeat(6,194px);gap:4px 3px;list-style:none;margin:0;padding:0';
+    ul.innerHTML = ids.map((id) => `<li role="listitem"><a role="link" href="/${user}/status/${id}/photo/1"`
+      + ` style="display:block;width:194px;height:194px"><img src="https://pbs.twimg.com/media/GN${id}?format=jpg&name=360x360"`
+      + ` style="display:block;width:194px;height:194px"></a></li>`).join('');
+    document.getElementById('root').replaceWith(ul);
+    window.gseg = (id) => document.querySelector(`#grid a[href*="/status/${id}/"] .xdsu-bar-seg`);
+    window.gstate = (id) => (window.gseg(id) ? window.gseg(id).dataset.state : null);
+    const AUTHOR = /source:\*\/([^/*]+)\/status\/\*/;
+    const table = window.__responder;
+    window.__responder = (u) => {
+      const am = u.match(AUTHOR);
+      if (!am) {
+        return Object.assign(table(u), {delay: tweetDelay});
+      }
+      // __authorFail: true = every author search fails, a number = that many fail first.
+      if (window.__authorFail === true || window.__authorFail > 0) {
+        if (window.__authorFail !== true) {
+          window.__authorFail--;
+        }
+        return {status: 500, body: 'oops'};
+      }
+      const limit = Number(u.match(/limit=(\d+)/)[1]);
+      const page = Number((u.match(/[?&]page=(\d+)/) || [0, 1])[1]);
+      const all = window.__db.filter((p) => p.source.toLowerCase().includes(`/${am[1].toLowerCase()}/status/`));
+      return {body: JSON.stringify(all.slice((page - 1) * limit, page * limit)), delay: authorDelay};
+    };
+    const lookups = () => window.__reqLog.filter((x) => !x.url.includes('/profile.json'));
+    window.authorReqs = () => lookups().filter((x) => AUTHOR.test(x.url));
+    window.tweetReqs = () => lookups().filter((x) => /source:\*status\//.test(x.url));
+    // Tweet ids named by the lookups that are not author searches.
+    window.idsLookedUp = () => [...new Set(window.tweetReqs()
+        .flatMap((x) => [...x.url.matchAll(/status\/(\d+)\*/g)].map((m) => m[1])))].sort();
+  }, [user, ids, tweetDelay, authorDelay]);
+  return r;
+}
+
 // Resolves true once fn(arg) is truthy in the page, false after ms.
 const waitUntil = (page, fn, arg, ms) => page.waitForFunction(fn, arg, {timeout: ms, polling: 20}).then(() => true, () => false);
 
@@ -528,7 +575,8 @@ const S = {
     const sent = await waitUntil(r.page, (n) => window.lookups('status/7301').length > n, n1, 3000);
     const msSent = Date.now() - t0;
     const green = sent && await waitUntil(r.page, () => window.seg('7301').dataset.state === 'found' && window.settled(), null, 3000);
-    // A later return finds the post count risen: the entry goes, without a lookup.
+    // A later return finds the post count risen: this tab is done with the entry, without a
+    // lookup. The entry stays stored for the other X tabs.
     await r.page.evaluate(() => {
       window.__dnOff += 16000;
       window.focusWin();
@@ -538,7 +586,7 @@ const S = {
     const end = await r.page.evaluate(() => ({n: window.lookups('status/7301').length, stored: window.storedIds()}));
     const ladderOk = ladder && mid.times.length === 4 && mid.times[3] >= 59000 && mid.times[3] <= 62000;
     const pass = red && ladderOk && mid.stored.includes('7301') && mid.state === 'missing' && sent && green
-      && end.n === n1 + 1 && !end.stored.includes('7301');
+      && end.n === n1 + 1 && end.stored.includes('7301');
     return fin(r, {pass, detail: `red before=${red} | ladder: lookups at ${JSON.stringify(mid.times)} ms after the return,`
       + ` none in the 5 s after (${ladderOk ? 'ok' : 'WRONG'}) state=${mid.state} stored watch=${JSON.stringify(mid.stored)}`
       + ` | focus after the post: lookup ${sent ? 'after ' + msSent + ' ms' : 'NOT sent within 3 s'}, ${green ? 'green' : 'not green'}`
@@ -738,24 +786,19 @@ const S = {
       // Back to the upload tab; this also ends the ladder the switch started.
       await r.page.evaluate(() => window.setHidden(true));
     }
-    // Single returns (visibilitychange) until both entries have left the store. Each ends long
-    // before the ladder's 5 s step; were one to come, it would be a counted lookup too.
+    // Single returns (visibilitychange), more than use up the 12 lookups of each entry. Each ends
+    // long before the ladder's 5 s step; were one to come, it would be a counted lookup too.
     const singles = [];
-    const left = {};
-    for (let i = 0; i < 14 && Object.keys(left).length < IDS.length; i++) {
+    let storedEnd = [];
+    for (let i = 0; i < 12; i++) {
       const b = await count();
       await r.page.evaluate(() => {
         window.__dnOff += 2000;
         window.setHidden(false);
       });
-      await waitUntil(r.page, grew, [IDS, b], 3000);
-      const stored = await r.page.evaluate(() => window.storedIds());
+      await waitUntil(r.page, grew, [IDS, b], i < 10 ? 3000 : 1500);
+      storedEnd = await r.page.evaluate(() => window.storedIds());
       const c = (await count()).map((x, k) => x - n0[k]);
-      IDS.forEach((id, k) => {
-        if (!(id in left) && !stored.includes(id)) {
-          left[id] = c[k];
-        }
-      });
       singles.push(c.join('/'));
       await r.page.evaluate(() => window.setHidden(true));
     }
@@ -768,21 +811,25 @@ const S = {
     });
     await sleep(1500);
     const extra = (await count()).map((x, i) => x - b[i]);
-    const capOk = IDS.every((id) => left[id] === 12) && extra.every((x) => x === 0);
+    // Two lookups each came from the two orders above, so the tenth single return is the twelfth.
+    const capOk = singles.slice(8).join() === '11/11,12/12,12/12,12/12' && extra.every((x) => x === 0)
+      && IDS.every((id) => storedEnd.includes(id));
     return fin(r, {pass: ok && capOk,
       detail: `red before=${red} | ${rows.join(' | ')} | lookups of each tweet after each single return: ${singles.join(', ')}`
-        + ` | left the store at lookup ${JSON.stringify(left)} (want 12 each) | a switch after that: lookups ${JSON.stringify(extra)}`});
+        + ` (want 12/12 from the tenth on) | still stored for the other tabs=${JSON.stringify(storedEnd)}`
+        + ` | a switch after that: lookups ${JSON.stringify(extra)}`});
   },
 
   // T2, D4: every X tab stores its watch entries under one key. A tab adds and removes its own
   // entries by reading the stored list, changing that entry and writing it back, so an entry
   // another tab stored after this one loaded survives both. Start-up prunes expired (and
   // malformed) entries, whoever wrote them. An entry another tab stored since for the same tweet
-  // (another t0) is that tab's, so this tab's removal leaves it.
+  // (another t0) is that tab's. Since 2.4.0 an entry whose tweet got its post stays stored until
+  // it runs out, so that the other tabs that show the tweet learn of the post (d33).
   async d10_watch_store(browser, v) {
     const now = Date.now();
     const seeded = [['8801', {t0: now - 60000, n0: 0}], ['8802', {t0: now - 31 * 60 * 1000, n0: 0}], ['8803'],
-      ['8804', {t0: 'x', n0: 0}]];
+      ['8804', {t0: 'x', n0: 0}], ['88x5', {t0: now - 60000, n0: 0}]];
     const r1 = await setup(browser, {store: {watch: JSON.stringify(seeded)}});
     await inject(r1.page, v);
     await sleep(300);
@@ -835,13 +882,13 @@ const S = {
     });
     // Fixed: 1 s for lookups that must not come (the post counts rose).
     await sleep(1000);
-    const end = await ids('this tab drops 7701 and 7702');
+    const end = await ids('this tab is done with 7701 and 7702 (both stay stored)');
     const last = await r.page.evaluate(() => ({n: window.lookups('status/77').length, foreign: window.lookups('status/88').length,
       e7702: ((window.storedWatch() || []).find((e) => e[0] === '7702') || [])[1] || null}));
     const pass = startOk && res1.pass && red && JSON.stringify(add1) === '["8811","7701"]'
-      && JSON.stringify(add2) === '["8811","7701","7702"]' && green && JSON.stringify(end) === '["8811","7702"]'
+      && JSON.stringify(add2) === '["8811","7701","7702"]' && green && JSON.stringify(end) === '["8811","7701","7702"]'
       && last.e7702 && last.e7702.t0 === t0b && last.n === n && last.foreign === 0;
-    return fin(r, {pass, detail: `start-up: seeded ${JSON.stringify(seeded.map((e) => e[0]))} (8802 expired, 8803/8804 malformed)`
+    return fin(r, {pass, detail: `start-up: seeded ${JSON.stringify(seeded.map((e) => e[0]))} (8802 expired, 8803/8804/88x5 malformed)`
       + ` -> stored ${atStart}${startOk ? '' : ' <-- want only 8801'}${res1.detail} | red before=${red} | ${steps.join(' | ')}`
       + ` | stored 7702 is the other tab's (t0 kept)=${!!last.e7702 && last.e7702.t0 === t0b} | green after the focus=${green}`
       + ` | lookups at the dropping pass=${last.n - n} | lookups of the other tab's tweets=${last.foreign}`});
@@ -1170,6 +1217,11 @@ const S = {
       window.__hc.CT2.checkedAt = 1;
       window.__hc.CT3.checkedAt = 2;
       window.__tc.p1 = {state: 'pending', posts: []};
+      // 30 authors looked up and one being looked up, none with a tile in the page.
+      for (let i = 0; i < 30; i++) {
+        window.__ac['a' + i] = {state: 'done', posts: new Map(), checkedAt: now - (100 - i) * 1000, complete: true, aliases: []};
+      }
+      window.__ac.busy = {state: 'pending', posts: new Map(), checkedAt: 0, complete: false, aliases: []};
       window.__lr.old = now - 60 * 1000;
       // A scan at once: an element added inside a tweet (since T7 the observer ignores the rest).
       window.poke = () => document.getElementById('t8101').appendChild(document.createElement('div'));
@@ -1190,7 +1242,8 @@ const S = {
       return {tweets: ['8101', '8102', '8103', 'p1'].filter((k) => has(window.__tc, k)).join(),
         tweetEdge: [has(window.__tc, 'f803'), has(window.__tc, 'f804')], hashes: ['CT2', 'CT3'].filter((k) => has(window.__hc, k)).join(),
         hashEdge: [has(window.__hc, 'h800'), has(window.__hc, 'h801')], oldStamp: has(window.__lr, 'old'),
-        watched: (window.storedIds() || []).includes('8103'), states: [window.seg('8101').dataset.state, window.seg('8102').dataset.state]};
+        watched: (window.storedIds() || []).includes('8103'), states: [window.seg('8101').dataset.state, window.seg('8102').dataset.state],
+        authors: Object.keys(window.__ac).length, authorEdge: [has(window.__ac, 'a10'), has(window.__ac, 'a11'), has(window.__ac, 'busy')]};
     });
     // More results within the minute: not trimmed until the minute has passed.
     await r.page.evaluate(() => {
@@ -1211,12 +1264,14 @@ const S = {
     const pass = ready && early[0] === 3204 && early[1] === 3202 && after[0] === 2400 && after[1] === 2400
       && kept.tweets === '8101,8102,8103,p1' && JSON.stringify(kept.tweetEdge) === '[false,true]' && kept.hashes === 'CT2'
       && JSON.stringify(kept.hashEdge) === '[false,true]' && !kept.oldStamp && kept.watched
-      && kept.states.join() === 'found,missing' && within[0] === 3400 && later[0] === 2400;
+      && kept.states.join() === 'found,missing' && within[0] === 3400 && later[0] === 2400
+      && kept.authors === 20 && JSON.stringify(kept.authorEdge) === '[false,true,true]';
     return fin(r, {pass, detail: `ready=${ready} | sizes [tweet ids, hashes]: filled ${JSON.stringify(early)} (within the first`
       + ` minute), a minute on ${JSON.stringify(after)} (want [2400,2400]) | kept: tweet ids ${kept.tweets}`
       + ` (want 8101,8102,8103,p1: in the page, watched, pending), f803/f804 ${JSON.stringify(kept.tweetEdge)},`
       + ` hashes ${kept.hashes} (want CT2: CT3's tile is gone), h800/h801 ${JSON.stringify(kept.hashEdge)},`
       + ` stale debounce stamp kept=${kept.oldStamp}, 8103 still watched=${kept.watched}, states ${kept.states}`
+      + ` | authors kept ${kept.authors} of 31 (want 20), a10/a11/the one being looked up ${JSON.stringify(kept.authorEdge)}`
       + ` | 1000 more within the minute: ${within[0]}, a minute on: ${later[0]} (want 3400, then 2400)`});
   },
 
@@ -1584,7 +1639,6 @@ const S = {
       }, [tiles, cols]);
       return r;
     };
-    const range = (a, n) => Array.from({length: n}, (_, i) => String(a + i));
 
     // A: 31 tiles. 8600-8619 posted under the author's name, 8620 posted as i/web, 8621 posted with
     // the image as its source, 8622-8629 not posted, 8630 a tile whose link names no author.
@@ -1627,7 +1681,8 @@ const S = {
     const okA = greens && firstOk && early.author === 1 && early.ids.every((id) => !posted.includes(id)) && doneA
       && endA.author === 1 && idsOk && endA.label === 'On Danbooru: 2 posts' && pill && resA.pass;
 
-    // B: an author with 250 posts. The tile of the 230th post turns green from page 2.
+    // B: an author with 250 posts. The tile of the 230th post turns green from page 2. After a
+    // full first page the next two are asked for together, so page 3 is asked for in vain.
     const b = await gridPage([['/Big/status/8700', 'GB0'], ['/Big/status/8701', 'GB1'], ['/Big/status/8702', 'GB2']], 3);
     await b.page.evaluate(() => {
       for (let i = 0; i < 250; i++) {
@@ -1641,9 +1696,10 @@ const S = {
     const endB = await b.page.evaluate(() => ({pages: window.authorReqs().map((x) => Number(x.url.match(/[?&]page=(\d+)/)[1])),
       ids: window.idsLookedUp()}));
     const resB = await fin(b, {pass: true, detail: ''});
-    const okB = doneB && JSON.stringify(endB.pages) === '[1,2]' && JSON.stringify(endB.ids) === '["8702"]' && resB.pass;
+    const okB = doneB && JSON.stringify(endB.pages) === '[1,2,3]' && JSON.stringify(endB.ids) === '["8702"]' && resB.pass;
 
-    // C: the author search fails (500). Every tile is then looked up by itself.
+    // C: the author search fails (500), and again when asked once more. Every tile is then looked
+    // up by itself.
     const c = await gridPage([['/Down/status/8800', 'GC0'], ['/Down/status/8801', 'GC1']], 3);
     await c.page.evaluate(() => {
       window.__authorFail = true;
@@ -1654,7 +1710,7 @@ const S = {
       && window.__inflight === 0, null, 8000);
     const endC = await c.page.evaluate(() => ({author: window.authorReqs().length, ids: window.idsLookedUp()}));
     const resC = await fin(c, {pass: true, detail: ''});
-    const okC = doneC && endC.author === 1 && JSON.stringify(endC.ids) === '["8800","8801"]' && resC.pass;
+    const okC = doneC && endC.author === 2 && JSON.stringify(endC.ids) === '["8800","8801"]' && resC.pass;
 
     return {pass: okA && okB && okC,
       detail: `A: 20 posted tiles green=${greens}, first lookup is the author search=${firstOk}, by then author searches=${early.author}`
@@ -2162,17 +2218,17 @@ const S = {
     await b.page.evaluate(grid, ['Big', idsB]);
     const back = await waitUntil(b.page, () => {
       const s = [...document.querySelectorAll('#grid .xdsu-bar-seg')].map((x) => x.dataset.state);
-      return s.length === 6 && s.every((x) => x === 'found') && window.authorPages().length >= 3 && window.__inflight === 0;
+      return s.length === 6 && s.every((x) => x === 'found') && window.authorPages().length >= 4 && window.__inflight === 0;
     }, null, 10000);
     const endB = await b.page.evaluate(() => window.authorPages());
     const resB = await fin(b, {pass: true, detail: ''});
-    const okB = sent && JSON.stringify(gone) === '[1]' && back && JSON.stringify(endB) === '[1,1,2]' && resB.pass;
+    const okB = sent && JSON.stringify(gone) === '[1]' && back && JSON.stringify(endB) === '[1,1,2,3]' && resB.pass;
 
     return {pass: okA && okB,
       detail: `A a 500 and a 429 among four lookups: paused=${paused}, lookups sent during the pause=${n1 - n0} (want 0),`
         + ` all 24 resolved after the return=${doneA} (${JSON.stringify([...new Set(endA)])})${okA ? '' : ' <-- A wrong'}${resA.detail}`
         + ` | B grid removed during page 1: author pages asked for=${JSON.stringify(gone)} (want [1]); back on the grid: green=${back},`
-        + ` pages=${JSON.stringify(endB)} (want [1,1,2])${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+        + ` pages=${JSON.stringify(endB)} (want [1,1,2,3])${okB ? '' : ' <-- B wrong'}${resB.detail}`};
   },
   // A tap on a tweet's segment shows its label as a tip (run_bar.js, e17_taps_pass). Not so a mouse
   // click, which has the tooltip, and not a tap on a photo-grid bar: that bar takes no taps, the
@@ -2236,14 +2292,333 @@ const S = {
         + ` | B tap on a grid bar: bars=${bars}, tip shown=${afterTap} (want false), tile clicks=${JSON.stringify(sb.clicks)}`
         + ` (want the tile)${okB ? '' : ' <-- B wrong'}${resB.detail}`};
   },
+
+  // 2.4.0: a profile's grid shows what the author search says at once. A: the search reached the
+  // author's last post (complete), so a tile it has no post for is "probably not posted" (fainter
+  // red, its own label) while its own lookup is out; that lookup then confirms it or finds the
+  // post (named as i/web, or by the image). B: an author with more posts than are read (10 pages)
+  // is not complete: its open tiles stay "checking". The pages after the first are asked for
+  // together: 2-3, 4-7, 8-10. C: after a failed author search the tiles stay "checking" too.
+  async d29_grid_probable(browser, v) {
+    const A = await gridSetup(browser, 'Prob', range(9000, 6), {tweetDelay: 1500});
+    await A.page.evaluate(() => {
+      window.__db.push(window.post(901, 'https://x.com/prob/status/9000'), window.post(902, 'https://twitter.com/Prob/status/9001'),
+          window.post(903, 'https://x.com/i/web/status/9002'), window.post(904, 'https://pbs.twimg.com/media/GN9003?format=jpg&name=orig'),
+          // Not a post id: ignored, by the author search and by the tile's own lookup.
+          window.post('905?x', 'https://x.com/prob/status/9005'), window.post(-1, 'https://x.com/prob/status/9004'));
+    });
+    await inject(A.page, v);
+    const early = await waitUntil(A.page, () => window.gstate('9000') === 'found' && window.gstate('9004') === 'missingWeak', null, 4000);
+    const a1 = await A.page.evaluate(() => ({states: ['9000', '9001', '9002', '9003', '9004', '9005'].map(window.gstate),
+      label: window.gseg('9004').title, aria: window.gseg('9004').getAttribute('aria-label'),
+      opacity: getComputedStyle(window.gseg('9004')).opacity, ring: getComputedStyle(window.gseg('9004')).boxShadow,
+      out: window.__inflight, answered: window.tweetReqs().filter((x) => x.done !== null).length}));
+    const late = await waitUntil(A.page, () => window.gstate('9002') === 'found' && window.gstate('9003') === 'found'
+      && window.gstate('9004') === 'missing' && window.gstate('9005') === 'missing' && window.__inflight === 0, null, 9000);
+    const a2 = await A.page.evaluate(() => ({opacity: getComputedStyle(window.gseg('9004')).opacity, label: window.gseg('9004').title,
+      ids: window.idsLookedUp()}));
+    const resA = await fin(A, {pass: true, detail: ''});
+    const okA = early && JSON.stringify(a1.states) === '["found","found","missingWeak","missingWeak","missingWeak","missingWeak"]'
+      && a1.label === 'Probably not on Danbooru – checking' && a1.aria === a1.label && a1.opacity === '0.5'
+      && /244, 33, 46/.test(a1.ring) && a1.out > 0 && a1.answered === 0 && late && a2.opacity === '1' && a2.label === 'Not on Danbooru'
+      && JSON.stringify(a2.ids) === '["9002","9003","9004","9005"]' && resA.pass;
+
+    const B = await gridSetup(browser, 'Huge', ['9100', '9101'], {tweetDelay: 1200, authorDelay: 200});
+    await B.page.evaluate(() => {
+      for (let i = 0; i < 2000; i++) {
+        window.__db.push(window.post(10000 + i, `https://x.com/huge/status/${700000 + i}`));
+      }
+    });
+    await inject(B.page, v);
+    const outB = await waitUntil(B.page, () => window.tweetReqs().length >= 1, null, 8000);
+    const b1 = await B.page.evaluate(() => ({states: ['9100', '9101'].map(window.gstate),
+      pages: window.authorReqs().map((x) => [x.t, Number(x.url.match(/[?&]page=(\d+)/)[1])])}));
+    const doneB = await waitUntil(B.page, () => window.gstate('9100') === 'missing' && window.gstate('9101') === 'missing', null, 6000);
+    const resB = await fin(B, {pass: true, detail: ''});
+    // Pages sent within 40 ms of one another went out together.
+    const waves = [];
+    b1.pages.forEach(([t, page]) => {
+      const last = waves[waves.length - 1];
+      if (last && t - last.t < 40) {
+        last.pages.push(page);
+      } else {
+        waves.push({t, pages: [page]});
+      }
+    });
+    const wavesB = JSON.stringify(waves.map((w) => w.pages.sort((x, y) => x - y)));
+    const okB = outB && JSON.stringify(b1.states) === '["searching","searching"]' && wavesB === '[[1],[2,3],[4,5,6,7],[8,9,10]]'
+      && doneB && resB.pass;
+
+    const C = await gridSetup(browser, 'Down', ['9150', '9151'], {tweetDelay: 1200});
+    await C.page.evaluate(() => {
+      window.__authorFail = true;
+    });
+    await inject(C.page, v);
+    const outC = await waitUntil(C.page, () => window.tweetReqs().length >= 1, null, 6000);
+    const c1 = await C.page.evaluate(() => ['9150', '9151'].map(window.gstate));
+    const doneC = await waitUntil(C.page, () => window.gstate('9150') === 'missing' && window.gstate('9151') === 'missing', null, 6000);
+    const resC = await fin(C, {pass: true, detail: ''});
+    const okC = outC && JSON.stringify(c1) === '["searching","searching"]' && doneC && resC.pass;
+
+    // D: the author search fails once (500) and is asked again 1.5 s later: its answer stands.
+    const D = await gridSetup(browser, 'Once', ['9160', '9161'], {tweetDelay: 300});
+    await D.page.evaluate(() => {
+      window.__authorFail = 1;
+      window.__db.push(window.post(916, 'https://x.com/once/status/9160'));
+    });
+    await inject(D.page, v);
+    const doneD = await waitUntil(D.page, () => window.gstate('9160') === 'found' && window.gstate('9161') === 'missing'
+      && window.__inflight === 0, null, 8000);
+    const d1 = await D.page.evaluate(() => ({author: window.authorReqs().length, ids: window.idsLookedUp()}));
+    const resD = await fin(D, {pass: true, detail: ''});
+    const okD = doneD && d1.author === 2 && JSON.stringify(d1.ids) === '["9161"]' && resD.pass;
+
+    return {pass: okA && okB && okC && okD,
+      detail: `A after the author search, own lookups out (${a1.out} in flight, ${a1.answered} answered): ${JSON.stringify(a1.states)}`
+        + ` label "${a1.label}" opacity ${a1.opacity} ring ${a1.ring}; in the end right=${late}, opacity ${a2.opacity}, "${a2.label}",`
+        + ` tweets looked up=[${a2.ids}]${okA ? '' : ' <-- A wrong'}${resA.detail} | B 2000 posts: pages together ${wavesB}`
+        + ` (want [[1],[2,3],[4,5,6,7],[8,9,10]]), open tiles ${JSON.stringify(b1.states)} (want searching), then missing=${doneB}`
+        + `${okB ? '' : ' <-- B wrong'}${resB.detail} | C author search failed: ${JSON.stringify(c1)} (want searching), then missing=${doneC}`
+        + `${okC ? '' : ' <-- C wrong'}${resC.detail} | D author search failed once: right in the end=${doneD}, author searches=`
+        + `${d1.author} (want 2), tweets looked up=[${d1.ids}] (want 9161)${okD ? '' : ' <-- D wrong'}${resD.detail}`};
+  },
+
+  // 2.4.0: an author who changed the user name. All 24 tiles are posted under the old name, so the
+  // author search finds none. The first tile lookups (4 requests of 3) find posts whose source
+  // names the old name; one author search for that name then turns the other tiles green, and
+  // their own lookups are not sent. B: a name seen on one tweet only gets no search.
+  async d30_grid_alias(browser, v) {
+    const ids = range(9200, 24);
+    const r = await gridSetup(browser, 'NewName', ids, {tweetDelay: 400});
+    await r.page.evaluate((ids) => {
+      ids.forEach((id, i) => window.__db.push(window.post(2200 + i, `https://twitter.com/OldName/status/${id}`)));
+    }, ids);
+    await inject(r.page, v);
+    const done = await waitUntil(r.page, (ids) => ids.every((id) => window.gstate(id) === 'found') && window.__inflight === 0, ids, 8000);
+    await sleep(800);
+    const e = await r.page.evaluate(() => ({authors: window.authorReqs().map((x) => x.url.match(/source:\*\/([^/*]+)\/status/)[1]),
+      ids: window.idsLookedUp().length, label: window.gseg('9223').title, idle: window.__inflight === 0}));
+    const res = await fin(r, {pass: true, detail: ''});
+    const okA = done && JSON.stringify(e.authors) === '["newname","oldname"]' && e.ids === 12 && e.idle
+      && /^On Danbooru: post #22/.test(e.label) && res.pass;
+
+    // B: one post names a tweet under another name (a source typed by hand, or someone else's
+    // name put there). One tweet is no sign of an earlier name: no search for that name.
+    const idsB = range(9250, 6);
+    const b = await gridSetup(browser, 'Solo', idsB, {tweetDelay: 100});
+    await b.page.evaluate(() => {
+      window.__db.push(window.post(2300, 'https://x.com/SomebodyElse/status/9251'));
+    });
+    await inject(b.page, v);
+    const doneB = await waitUntil(b.page, (ids) => ids.every((id) => window.gstate(id) === (id === '9251' ? 'found' : 'missing'))
+      && window.__inflight === 0, idsB, 8000);
+    await sleep(800);
+    const authorsB = await b.page.evaluate(() => window.authorReqs().map((x) => x.url.match(/source:\*\/([^/*]+)\/status/)[1]));
+    const resB = await fin(b, {pass: true, detail: ''});
+    const okB = doneB && JSON.stringify(authorsB) === '["solo"]' && resB.pass;
+
+    return {pass: okA && okB, detail: `A all 24 green=${done}, author searches=${JSON.stringify(e.authors)} (want newname, oldname),`
+      + ` tweets looked up=${e.ids} of 24 (want 12), last tile "${e.label}"${okA ? '' : ' <-- A wrong'}${res.detail}`
+      + ` | B one post under another name: states right=${doneB}, author searches=${JSON.stringify(authorsB)} (want solo only)`
+      + `${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+  },
+
+  // 2.4.0: no tile lookup is started while a photo grid scrolls fast (more than 2.5 screens a
+  // second); the lookups go to the tiles the scroll stops at. A slow scroll is looked up as it
+  // goes. 300 tiles, none posted: every tile is "probably not posted" from the author search.
+  async d31_grid_scroll_hold(browser, v) {
+    const ids = range(9300, 300);
+    const r = await gridSetup(browser, 'Scr', ids, {tweetDelay: 150});
+    await inject(r.page, v);
+    const first = await waitUntil(r.page, () => window.gstate('9300') === 'missing', null, 6000);
+    await sleep(2500);
+    const scroll = (page, screens, ms) => page.evaluate(async ([screens, ms]) => {
+      const steps = Math.round(ms / 16);
+      for (let i = 0; i < steps; i++) {
+        window.scrollBy(0, innerHeight * screens / steps);
+        await new Promise((res) => setTimeout(res, 16));
+      }
+    }, [screens, ms]);
+    const count = () => r.page.evaluate(() => window.tweetReqs().length);
+    const rowOf = (id) => Math.floor((Number(id) - 9300) / 6);
+    const n0 = await count();
+    await scroll(r.page, 8, 1600);
+    const n1 = await count();
+    const weak = await r.page.evaluate(() => [...document.querySelectorAll('#grid .xdsu-bar-seg')].filter((s) => {
+      const b = s.getBoundingClientRect();
+      return b.bottom > 0 && b.top < innerHeight;
+    }).map((s) => s.dataset.state));
+    const stopped = await waitUntil(r.page, () => [...document.querySelectorAll('#grid .xdsu-bar-seg')].filter((s) => {
+      const b = s.getBoundingClientRect();
+      return b.bottom > 0 && b.top < innerHeight;
+    }).every((s) => s.dataset.state === 'missing'), null, 5000);
+    await sleep(1500);
+    const after = await r.page.evaluate((n0) => ({top: Math.floor(window.scrollY / 198), bottom: Math.floor((window.scrollY + innerHeight) / 198),
+      ids: [...new Set(window.tweetReqs().slice(n0).flatMap((x) => [...x.url.matchAll(/status\/(\d+)\*/g)].map((m) => m[1])))]}), n0);
+    const rows = [...new Set(after.ids.map(rowOf))].sort((x, y) => x - y);
+    // One screen is 4 rows; lookups reach one screen beyond the viewport.
+    const near = rows.length > 0 && rows.every((row) => row >= after.top - 5 && row <= after.bottom + 5);
+    const n2 = await count();
+    await scroll(r.page, 2, 2500);
+    const n3 = await count();
+    const res = await fin(r, {pass: true, detail: ''});
+    const pass = first && n1 === n0 && weak.length > 0 && weak.every((x) => x === 'missingWeak') && stopped && near && n3 > n2 && res.pass;
+    return {pass, detail: `fast scroll (8 screens in 1.6 s): lookups sent during it=${n1 - n0} (want 0), tiles on screen at the stop=`
+      + `${JSON.stringify([...new Set(weak)])} (want missingWeak), confirmed after the stop=${stopped}, rows looked up after it=`
+      + `[${rows}] with rows ${after.top}-${after.bottom} on screen (near=${near}) | slow scroll (2 screens in 2.5 s): lookups sent during it=`
+      + `${n3 - n2} (want >0)${res.detail}`};
+  },
+
+  // Review of 2.4.0: a post's source is text anyone on Danbooru can edit. One that puts a name
+  // every object has ("constructor", "__proto__") where the media hash stands, and names a looked
+  // up image elsewhere in it, used to break the whole hash lookup: its other images then stayed
+  // "not posted" for good. 8501's image is named by such sources only; 8502's image has a post.
+  async d32_hostile_source(browser, v) {
+    const r = await setup(browser, {profile: {id: 1, name: 't', level: 30, tag_query_limit: 6, enable_safe_mode: false}});
+    await r.page.evaluate(() => {
+      window.__db.push(window.post(861, 'https://pbs.twimg.com/media/constructor?x=media/HS1'),
+          window.post(862, 'https://pbs.twimg.com/media/__proto__?x=media/HS1'),
+          window.post(863, 'https://pbs.twimg.com/media/HS2?format=jpg&name=orig'));
+      window.addBig('8501', 'HS1');
+      window.addBig('8502', 'HS2');
+    });
+    await inject(r.page, v);
+    const done = await waitUntil(r.page, () => window.seg('8502') && window.seg('8502').dataset.state === 'found'
+      && window.seg('8501').dataset.state === 'missing' && window.__inflight === 0, null, 6000);
+    const e = await r.page.evaluate(() => ({states: ['8501', '8502'].map((id) => window.seg(id) && window.seg(id).dataset.state),
+      hash: window.lookups('media/').map((x) => (x.url.match(/media\/[A-Za-z0-9_-]+/g) || []).join('+'))}));
+    const res = await fin(r, {pass: true, detail: ''});
+    const okA = done && res.pass;
+
+    // B: the safety net under it. The script's reading of an answer is made to throw for post
+    // 666 (in memory only): the tweets of that lookup then show a failed lookup instead of
+    // waiting for good, and a lookup made after it still works.
+    const b = await setup(browser, {profile: {id: 1, name: 't', level: 20, tag_query_limit: 1, enable_safe_mode: false}});
+    await b.page.evaluate(() => {
+      window.__db.push(window.post(666, 'https://x.com/u/status/8511'), window.post(864, 'https://x.com/u/status/8512'));
+      window.addBig('8511', 'HS3');
+      window.addBig('8512', 'HS4');
+    });
+    b.errors.length = 0;
+    await injectExposed(b.page, v, [['function readPost(item) {', ' if (item && item.id === 666) { throw new Error("boom"); }']]);
+    const doneB = await waitUntil(b.page, () => window.seg('8511') && window.seg('8511').dataset.state === 'error'
+      && window.seg('8512').dataset.state === 'found', null, 6000);
+    const eb = await b.page.evaluate(() => ({states: ['8511', '8512'].map((id) => window.seg(id) && window.seg(id).dataset.state),
+      label: window.seg('8511').title}));
+    // The thrown error is logged, as meant; nothing else may be.
+    const logged = b.errors.filter((x) => !x.includes('lookup broke'));
+    b.errors.length = 0;
+    const resB = await fin(b, {pass: true, detail: ''});
+    const okB = doneB && eb.label === 'Lookup failed – The answer could not be read.' && !logged.length && resB.pass;
+
+    return {pass: okA && okB, detail: `A states ${JSON.stringify(e.states)} (want missing, found), hash lookups ${JSON.stringify(e.hash)}`
+      + `${okA ? '' : ' <-- A wrong'}${res.detail} | B a lookup whose reading throws: states ${JSON.stringify(eb.states)} (want error, found),`
+      + ` label "${eb.label}", other errors logged=${JSON.stringify(logged)}${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+  },
+
+  // 2.4.0: a tweet opened for upload in another X tab (the tweet opened in a tab of its own, and
+  // uploaded from there) is re-checked here too on the return, when it has a tile here and no
+  // more posts are known here than the other tab knew. A: timeline. 7801 and 7802 not posted, 7803 posted. Another tab stores 7801,
+  // 7803 and 8899 (no tile here), and 7801 gets its post: the return looks 7801 up (green) and
+  // nothing else, the stored list stays, and a later return sends nothing. B: the same for a
+  // tile of a profile's photo grid. C: the other tab's upload is not posted yet at the first
+  // return: the tweet stays watched here and turns green at a later one.
+  async d33_watch_other_tab(browser, v) {
+    const store = (list) => {
+      const now = Date.now();
+      window.__store.watch = JSON.stringify((window.storedWatch() || []).concat(list.map((id) => [id, {t0: now, n0: 0}])));
+    };
+    const lookupsOf = (ids) => ids.map((id) => window.lookups(`status/${id}`).length);
+
+    const a = await setup(browser);
+    await a.page.evaluate(() => {
+      window.__db.push(window.post(781, 'https://x.com/u/status/7803/photo/1'));
+      window.addBig('7801', 'OT1');
+      window.addBig('7802', 'OT2');
+      window.addBig('7803', 'OT3');
+    });
+    await inject(a.page, v);
+    const readyA = await waitUntil(a.page, () => window.redIdle('7801', 'OT1') && window.redIdle('7802', 'OT2')
+      && window.seg('7803').dataset.state === 'found', null, 5000);
+    const before = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    await a.page.evaluate(store, ['7801', '7803', '8899']);
+    await a.page.evaluate(() => {
+      window.__db.push(window.post(782, 'https://x.com/u/status/7801/photo/1'));
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const greenA = await waitUntil(a.page, () => window.seg('7801').dataset.state === 'found' && window.settled(), null, 3000);
+    const after = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    await a.page.evaluate(() => {
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    // Fixed: 1 s for lookups that must not come.
+    await sleep(1000);
+    const later = await a.page.evaluate(lookupsOf, ['7801', '7802', '7803', '8899']);
+    const storedA = await a.page.evaluate(() => window.storedIds());
+    const resA = await fin(a, {pass: true, detail: ''});
+    const diff = (x, y) => x.map((n, i) => n - y[i]);
+    const okA = readyA && greenA && JSON.stringify(diff(after, before)) === '[1,0,0,0]' && JSON.stringify(diff(later, after)) === '[0,0,0,0]'
+      && JSON.stringify(storedA) === '["7801","7803","8899"]' && resA.pass;
+
+    const b = await gridSetup(browser, 'Tab', ['7811', '7812'], {});
+    await inject(b.page, v);
+    const readyB = await waitUntil(b.page, () => window.gstate('7811') === 'missing' && window.gstate('7812') === 'missing'
+      && window.__inflight === 0, null, 5000);
+    await sleep(600);
+    const beforeB = await b.page.evaluate(lookupsOf, ['7811', '7812']);
+    await b.page.evaluate(store, ['7811']);
+    await b.page.evaluate(() => {
+      window.__db.push(window.post(783, 'https://x.com/tab/status/7811'));
+      window.setHidden(true);
+      window.setHidden(false);
+    });
+    const greenB = await waitUntil(b.page, () => window.gstate('7811') === 'found' && window.settled(), null, 3000);
+    const afterB = await b.page.evaluate(lookupsOf, ['7811', '7812']);
+    const resB = await fin(b, {pass: true, detail: ''});
+    const okB = readyB && greenB && JSON.stringify(diff(afterB, beforeB)) === '[1,0]' && resB.pass;
+
+    const c = await setup(browser);
+    await c.page.evaluate(() => window.addBig('7821', 'OT5'));
+    await inject(c.page, v);
+    const readyC = await waitUntil(c.page, () => window.redIdle('7821', 'OT5'), null, 5000);
+    const beforeC = await c.page.evaluate(lookupsOf, ['7821']);
+    await c.page.evaluate(store, ['7821']);
+    await c.page.evaluate(() => {
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const still = await waitUntil(c.page, (n) => window.lookups('status/7821').length === n + 1 && window.settled()
+      && window.seg('7821').dataset.state === 'missing', beforeC[0], 3000);
+    await c.page.evaluate(() => {
+      window.__db.push(window.post(784, 'https://x.com/u/status/7821/photo/1'));
+      window.__dnOff += 16000;
+      window.focusWin();
+    });
+    const greenC = await waitUntil(c.page, () => window.seg('7821').dataset.state === 'found' && window.settled(), null, 3000);
+    const afterC = await c.page.evaluate(lookupsOf, ['7821']);
+    const storedC = await c.page.evaluate(() => window.storedIds());
+    const resC = await fin(c, {pass: true, detail: ''});
+    const okC = readyC && still && greenC && afterC[0] - beforeC[0] === 2 && JSON.stringify(storedC) === '["7821"]' && resC.pass;
+
+    return {pass: okA && okB && okC,
+      detail: `A timeline: ready=${readyA}, 7801 green after the return=${greenA}, lookups of [7801,7802,7803,8899] at the return `
+        + `${JSON.stringify(diff(after, before))} (want [1,0,0,0]), at the next ${JSON.stringify(diff(later, after))} (want none), stored `
+        + `${JSON.stringify(storedA)}${okA ? '' : ' <-- A wrong'}${resA.detail} | B photo grid: ready=${readyB}, tile green=${greenB}, lookups of `
+        + `[7811,7812] ${JSON.stringify(diff(afterB, beforeB))} (want [1,0])${okB ? '' : ' <-- B wrong'}${resB.detail} | C not posted at the first `
+        + `return: looked up and still red=${still}, green at the next=${greenC}, lookups ${afterC[0] - beforeC[0]} (want 2), stored `
+        + `${JSON.stringify(storedC)}${okC ? '' : ' <-- C wrong'}${resC.detail}`};
+  },
 };
 
 // Injects an in-memory copy of the variant that publishes its caches as window.__tc (tweet ids),
-// __hc (media hashes) and __lr (refresh debounce stamps). Throws if an anchor is not found once.
-async function injectExposed(page, v) {
+// __hc (media hashes), __ac (authors) and __lr (refresh debounce stamps). Throws if an anchor is not found once.
+async function injectExposed(page, v, more = []) {
   let src = readScript(v);
-  for (const [anchor, add] of [
+  for (const [anchor, add] of [...more,
     ['const hashCache = Object.create(null);', ' window.__tc = tweetCache; window.__hc = hashCache;'],
+    ['const authorCache = Object.create(null);', ' window.__ac = authorCache;'],
     ['const lastRefresh = Object.create(null);', ' window.__lr = lastRefresh;'],
   ]) {
     if (src.split(anchor).length !== 2) {
