@@ -479,8 +479,14 @@
   const AUTHOR_MAX_PAGES = 10;
   // A post found by a tile's own lookup may name the tweet under another user
   // name: the author's earlier one. Up to this many such names per author get
-  // an author search of their own (learnAliases).
+  // an author search of their own (learnAliases), each once posts of
+  // AUTHOR_ALIAS_MIN_TWEETS tweets were seen under it: one post may carry a
+  // source typed by hand, or someone else's name.
   const AUTHOR_MAX_ALIASES = 3;
+  const AUTHOR_ALIAS_MIN_TWEETS = 2;
+  // Authors whose posts are kept in a tab left open for long; beyond it the
+  // oldest lookups without a tile in the page are dropped (trimCaches).
+  const AUTHOR_CACHE_MAX = 20;
   // Lookups sent at once while a photo grid is in the page (one at a time
   // everywhere else): a grid shows a screenful of tweets at once. Danbooru
   // sets no rate limit on reads; after a 429 or a block the tab goes back to
@@ -856,22 +862,23 @@
 
   /**
    * Reads what a post's source says about its tweet.
-   * @param {?string} source
+   * @param {*} source A post's source; anything but a string says nothing.
    * @return {{tweetId: (string|undefined), photoIndex: (number|undefined),
    *     imageHash: (string|undefined), user: (string|undefined)}} user is the
    *     tweet's user name in lower case, where the source names one.
    */
   function parseDanbooruSource(source) {
     const out = {};
-    if (!source) {
+    if (!source || typeof source !== 'string') {
       return out;
     }
     const tweet = source.match(/status(?:es)?\/(\d+)/);
     if (tweet) {
       out.tweetId = tweet[1];
     }
+    // A user name on X has 15 characters at most.
     const user =
-        source.match(/(?:twitter|x)\.com\/(\w+)\/status(?:es)?\/\d/i);
+        source.match(/(?:twitter|x)\.com\/(\w{1,20})\/status(?:es)?\/\d/i);
     if (user && user[1].toLowerCase() !== 'i') {
       out.user = user[1].toLowerCase();
     }
@@ -884,6 +891,33 @@
       out.imageHash = media[1];
     }
     return out;
+  }
+
+  /**
+   * Reads one item of a posts.json answer. The answer comes from the Danbooru
+   * URL of the settings, so nothing about it is taken for granted.
+   * @param {*} item
+   * @return {?{post: !Post, tweetId: (string|undefined)}} The post and the
+   *     tweet its source names, or null when the item is not a post with a
+   *     post id.
+   */
+  function readPost(item) {
+    if (!item || typeof item !== 'object' || !Number.isInteger(item.id) ||
+        item.id < 1) {
+      return null;
+    }
+    const info = parseDanbooruSource(item.source);
+    return {
+      tweetId: info.tweetId,
+      post: {
+        id: item.id,
+        photoIndex: info.photoIndex,
+        imageHash: info.imageHash,
+        isDeleted: !!item.is_deleted,
+        isBanned: !!item.is_banned,
+        user: info.user,
+      },
+    };
   }
 
   /**
@@ -1268,13 +1302,15 @@
    * kept while a later lookup of the same author runs; checkedAt is when the
    * last lookup ended; complete says that posts holds every post of the
    * author, so a tweet without one is probably not posted; aliases are other
-   * user names the author's tweets were posted under (learnAliases).
+   * user names the author's tweets were posted under, and aliasTweets the
+   * tweets seen under each other name so far (learnAliases).
    * @typedef {{
    *   state: string,
    *   posts: !Map<string, !Array<!Post>>,
    *   checkedAt: number,
    *   complete: boolean,
    *   aliases: !Array<string>,
+   *   aliasTweets: !Map<string, !Set<string>>,
    * }} AuthorEntry
    */
 
@@ -1308,7 +1344,8 @@
     try {
       const saved = JSON.parse(GM_getValue('watch', '[]'));
       return (Array.isArray(saved) ? saved : []).filter(
-          (e) => Array.isArray(e) && e[1] && Number.isFinite(e[1].t0) &&
+          (e) => Array.isArray(e) && typeof e[0] === 'string' &&
+              /^\d+$/.test(e[0]) && e[1] && Number.isFinite(e[1].t0) &&
               Number.isFinite(e[1].n0) &&
               Date.now() - e[1].t0 <= WATCH_MAX_AGE_MS);
     } catch {
@@ -1876,6 +1913,7 @@
       checkedAt: 0,
       complete: !!a && a.complete,
       aliases: a ? a.aliases : [],
+      aliasTweets: a ? a.aliasTweets : new Map(),
     };
     if (!pendingAuthors.includes(user)) {
       pendingAuthors.push(user);
@@ -1926,9 +1964,9 @@
 
   /**
    * Notes the user names, other than the author's present one, under which the
-   * tweets just looked up were posted, and queues a search for each: an author
-   * who changed the name has the earlier posts under the old one, which the
-   * author search does not find.
+   * tweets just looked up were posted, and queues a search for a name seen on
+   * AUTHOR_ALIAS_MIN_TWEETS tweets: an author who changed the name has the
+   * earlier posts under the old one, which the author search does not find.
    * @param {!Array<string>} ids The tweet ids of a lookup that has answered.
    */
   function learnAliases(ids) {
@@ -1939,9 +1977,17 @@
         continue;
       }
       for (const post of tc.posts) {
-        if (post.user && post.user !== ref.user &&
-            !a.aliases.includes(post.user) &&
-            a.aliases.length < AUTHOR_MAX_ALIASES) {
+        if (!post.user || post.user === ref.user ||
+            a.aliases.includes(post.user) ||
+            a.aliases.length >= AUTHOR_MAX_ALIASES) {
+          continue;
+        }
+        if (!a.aliasTweets.has(post.user)) {
+          a.aliasTweets.set(post.user, new Set());
+        }
+        const tweets = a.aliasTweets.get(post.user).add(ref.tweetId);
+        if (tweets.size >= AUTHOR_ALIAS_MIN_TWEETS) {
+          a.aliasTweets.delete(post.user);
           a.aliases.push(post.user);
           pendingAliases.push({user: ref.user, alias: post.user});
         }
@@ -2206,6 +2252,21 @@
   }
 
   /**
+   * Ends a lookup whose own code threw (an answer it could not read): its
+   * keys that are still pending are marked failed, so their segments say so
+   * instead of waiting for good, and the other lookups go on.
+   * @param {!Object<string, !CacheEntry>} cache
+   * @param {!Array<string>} keys
+   * @param {*} e What was thrown.
+   */
+  function lookupBroke(cache, keys, e) {
+    console.error('[XDSU] lookup broke', e);
+    const open = keys.filter((k) => cache[k] && cache[k].state === 'pending');
+    setKeysError(cache, open, open.map((k) => cache[k]), 'internal');
+    applyColors();
+  }
+
+  /**
    * Starts the lookup nearest to the viewport, a tweet lookup before a hash
    * lookup, and paints its result when it answers.
    * @return {?Promise<void>} Null when nothing is in range.
@@ -2218,10 +2279,13 @@
         imageRefs.filter((ref) => ref.bar.isConnected)
             .forEach(ensureHashLookup);
         applyColors();
-      });
+      }).catch((e) => lookupBroke(tweetCache, ids, e));
     }
     const hashes = takeBatch(pendingHashes, hashCache, ownsHash);
-    return hashes.length ? runHashBatch(hashes).then(applyColors) : null;
+    return hashes.length ?
+        runHashBatch(hashes).then(applyColors)
+            .catch((e) => lookupBroke(hashCache, hashes, e)) :
+        null;
   }
 
   /**
@@ -2325,28 +2389,33 @@
       const url = `${DANBOORU_URL}posts.json?limit=${AUTHOR_PAGE_SIZE}` +
           `&page=${page}&only=id,source,is_deleted,is_banned` +
           `&tags=${encodeURIComponent(tags)}`;
-      return classifyResponse(await gmFetch(url).catch(() => null));
+      const sentAt = Date.now();
+      let res = classifyResponse(await gmFetch(url).catch(() => null));
+      // Like a lookup (runBatch), a page that failed for the moment is asked
+      // for once more; not one that ran into the time limit, which would only
+      // keep the author's tiles waiting as long again.
+      if (res.retry && Date.now() - sentAt < FETCH_TIMEOUT_MS) {
+        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        if (isOffline() || Date.now() < pausedUntil) {
+          return res;
+        }
+        res = classifyResponse(await gmFetch(url).catch(() => null));
+      }
+      return res;
     };
     const file = (res) => {
-      for (const post of res.posts) {
-        const info = parseDanbooruSource(post.source);
-        if (!info.tweetId) {
+      for (const item of res.posts) {
+        const read = readPost(item);
+        if (!read || !read.tweetId) {
           continue;
         }
-        if (!posts.has(info.tweetId)) {
-          posts.set(info.tweetId, []);
+        if (!posts.has(read.tweetId)) {
+          posts.set(read.tweetId, []);
         }
-        if (posts.get(info.tweetId).some((p) => p.id === post.id)) {
+        if (posts.get(read.tweetId).some((p) => p.id === read.post.id)) {
           continue;
         }
-        posts.get(info.tweetId).push({
-          id: post.id,
-          photoIndex: info.photoIndex,
-          imageHash: info.imageHash,
-          isDeleted: !!post.is_deleted,
-          isBanned: !!post.is_banned,
-          user: info.user,
-        });
+        posts.get(read.tweetId).push(read.post);
       }
     };
     let page = 1;
@@ -2459,7 +2528,7 @@
     const tagStr = 'status:any ' +
         ids.map((id) => `~source:*status/${id}*`).join(' ');
     const parts = await runBatch(
-        ids, tweetCache, pendingTweetIds, tagStr, (info) => info.tweetId);
+        ids, tweetCache, pendingTweetIds, tagStr, (read) => read.tweetId);
     for (const part of parts) {
       if (isOffline() || Date.now() < pausedUntil) {
         pendingTweetIds.unshift(...part);
@@ -2478,7 +2547,8 @@
     const tagStr = 'status:any ' +
         hashes.map((h) => `~source:*media/${h}*`).join(' ');
     const parts = await runBatch(
-        hashes, hashCache, pendingHashes, tagStr, (info) => info.imageHash);
+        hashes, hashCache, pendingHashes, tagStr,
+        (read) => read.post.imageHash);
     for (const part of parts) {
       if (isOffline() || Date.now() < pausedUntil) {
         pendingHashes.unshift(...part);
@@ -2542,8 +2612,8 @@
    * @param {!Object<string, !CacheEntry>} cache
    * @param {!Array<string>} queue The queue the keys came from.
    * @param {string} tagStr The search.
-   * @param {function(!Object): (string|undefined)} keyOf The key a parsed
-   *     source belongs to.
+   * @param {function(!Object): (string|undefined)} keyOf The key a post read
+   *     by readPost belongs to.
    * @return {!Promise<!Array<!Array<string>>>} The key groups to run again,
    *     non-empty only after a TagLimitError.
    */
@@ -2565,24 +2635,19 @@
     const now = Date.now();
     if (res.posts) {
       failedBatches = 0;
-      const bucket = Object.fromEntries(keys.map((k) => [k, []]));
-      for (const post of res.posts) {
-        const info = parseDanbooruSource(post.source);
-        const k = keyOf(info);
-        if (k && bucket[k]) {
-          bucket[k].push({
-            id: post.id,
-            photoIndex: info.photoIndex,
-            imageHash: info.imageHash,
-            isDeleted: !!post.is_deleted,
-            isBanned: !!post.is_banned,
-            user: info.user,
-          });
+      // A Map: the key read from a post's source is text anyone can edit, and
+      // a plain object would answer "constructor" or "__proto__" too.
+      const bucket = new Map(keys.map((k) => [k, []]));
+      for (const item of res.posts) {
+        const read = readPost(item);
+        const k = read && keyOf(read);
+        if (k && bucket.has(k)) {
+          bucket.get(k).push(read.post);
         }
       }
       keys.forEach((k, i) => {
         if (entries[i] && cache[k] === entries[i]) {
-          entries[i].posts = bucket[k];
+          entries[i].posts = bucket.get(k);
           entries[i].state = 'done';
           entries[i].checkedAt = now;
         }
@@ -3045,6 +3110,7 @@
     blocked: 'Danbooru blocked the request. Open Danbooru once.',
     limit: 'The search had too many terms for this account.',
     client: 'Danbooru refused the search.',
+    internal: 'The answer could not be read.',
   };
 
   /**
@@ -3777,7 +3843,8 @@
    * that have run out, and a cache past CACHE_MAX_ENTRIES loses its oldest
    * answered entries that no tile in the page and no watched tweet uses, down
    * to CACHE_TRIM_TO. Pending and failed entries stay: the queue (takeBatch)
-   * and retryFailed drop those whose tweet is gone.
+   * and retryFailed drop those whose tweet is gone. Past AUTHOR_CACHE_MAX
+   * authors, the oldest author lookups without a tile in the page go too.
    */
   function trimCaches() {
     const now = Date.now();
@@ -3805,6 +3872,14 @@
               .slice(0, keys.length - CACHE_TRIM_TO)
               .forEach((k) => delete cache[k]);
         });
+    // Author lookups hold up to AUTHOR_MAX_PAGES pages of posts each.
+    const authors = Object.keys(authorCache);
+    const usedAuthors = new Set(live.map((ref) => ref.grid && ref.user));
+    authors.filter((u) => authorCache[u].state !== 'pending' &&
+            !usedAuthors.has(u))
+        .sort((a, b) => authorCache[a].checkedAt - authorCache[b].checkedAt)
+        .slice(0, Math.max(0, authors.length - AUTHOR_CACHE_MAX))
+        .forEach((u) => delete authorCache[u]);
   }
 
   // -------------- MutationObserver + polling fallback --------------
