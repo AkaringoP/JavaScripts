@@ -19,6 +19,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/pagination_extension.rb` (`paginate`, `page.to_i`)
 - `/forum_posts/<id>` (HTML) redirects to its topic page with `#forum_post_<id>`.
   Source: `app/controllers/forum_posts_controller.rb` (`show`), `app/models/forum_post.rb` (`forum_topic_page`)
+- `/forum_posts/<id>.json` answers the post itself, `only=` honoured (`id,creator_id,body`), logged out too when its topic is public and the post is not deleted; `body` keeps the DText as written, with CRLF line ends.
+  Source: `app/controllers/forum_posts_controller.rb` (`show`), `app/policies/forum_post_policy.rb` (`show?`); danbooru `f7128f8`, live 2026-12-25 (anonymous)
 - `/forum_posts.json` lists posts newest id first; search by `search[topic_id]`, `search[creator_id]`, `search[is_deleted]`, `search[body_matches]` (full text), `search[linked_to]` (a wiki title), `search[linked_to_forum_post]`.
   Source: `app/policies/forum_post_policy.rb` (`searchable_attributes`), `app/models/forum_post.rb` (`search`), `app/logical/concerns/searchable.rb` (`default_order`)
 - Deleting a topic deletes all its posts; undeleting brings them back.
@@ -76,4 +78,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ## Used by
 - Danbooru-Personal-Favorite-Pages: `boot/document-start.ts` (latest forum page from `only=response_count`, `FORUM_LIMIT_MAX`), `features/page-status.ts` (topics `is_deleted`, `is_locked`; pending BURs by `forum_topic_id`; forum posts and their BUR by `forum_post_id`; `BUR_STATUSES`; `missing`), `features/watch-check.ts` (unread topics, `search[is_read]=false`, `claimTopicCheck`), reading a topic on a visit (`mark_as_read!`), `features/danbooru-api.ts` (`pageFetch`).
 - UploadBountyHelper: `scripts/build-bounty.mjs` (`/forum_posts.json?search[topic_id]=`, `limit=1000`, numbered pages), the forum popover on `/forum_topics/24186`.
-- Danbooru-Insights: the activity feed's `forum` type (`/forum_posts.json` by `search[creator_id]`), `core/analytics-data-manager.ts` (`search[body_matches]`); the update notice, `core/update-check.ts` (the author's 20 newest posts in the script's topic, `search[topic_id]` + `search[creator_id]`, `only=id,creator_id,body`, once a day; both filters and the newest-first order checked live 2026-12-25).
+- Danbooru-Insights: the activity feed's `forum` type (`/forum_posts.json` by `search[creator_id]`), `core/analytics-data-manager.ts` (`search[body_matches]`); the update notice, `core/update-check.ts` (the first post of the script's topic by id, `/forum_posts/<id>.json?only=id,creator_id,body`, once a day: the versions under its "Latest edits" heading).
