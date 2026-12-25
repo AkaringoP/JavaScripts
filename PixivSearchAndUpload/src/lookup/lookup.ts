@@ -29,8 +29,13 @@ export const RETRY_DELAY_MS = 1_500;
 export const PAUSE_MS = 60_000;
 /** When a failed artwork is tried again, by the number of its failures. */
 export const ERROR_BACKOFF_MS = [30_000, 120_000, 600_000] as const;
-/** Lookups wanted close together go out in one request. */
-export const FLUSH_DELAY_MS = 250;
+/**
+ * The least time from one request to the next one that is not its sequel:
+ * what is wanted one by one in that time goes out together. The first
+ * request waits for nothing (Danbooru answers in about 0.2 s, less than
+ * this).
+ */
+export const FLUSH_GAP_MS = 250;
 /**
  * Artworks remembered at most. Beyond it, those no longer on the page are
  * forgotten, oldest first; those on the page are all kept.
@@ -146,7 +151,10 @@ interface Candidate {
  * Looks artworks up on Danbooru by their pixiv IDs.
  *
  * One request at a time, nearest to the viewport first, up to
- * MAX_IDS_PER_REQUEST artworks a request. A block or a 429 pauses
+ * MAX_IDS_PER_REQUEST artworks a request. What is wanted goes out at once,
+ * with all that was wanted in the same turn; what is wanted while a
+ * request is out goes with the next, and what is wanted within
+ * FLUSH_GAP_MS of the last request waits for the gap to pass. A block or a 429 pauses
  * everything for PAUSE_MS; a 5xx, a timeout or a network error is asked once
  * more, then tried again after ERROR_BACKOFF_MS. Answers are written only
  * into the entries that existed when the request went out.
@@ -159,6 +167,8 @@ export class Lookup {
   /** When the timer fires. */
   private timerAt = 0;
   private running = false;
+  /** When the last request of a new batch went out; 0 before the first. */
+  private sentAt = 0;
   private pausedUntil = 0;
   private failedBatches = 0;
 
@@ -322,7 +332,7 @@ export class Lookup {
       this.clearTimer();
       return;
     }
-    const at = now + Math.max(wait, FLUSH_DELAY_MS);
+    const at = Math.max(now + wait, this.sentAt + FLUSH_GAP_MS);
     if (this.timer !== null && this.timerAt <= at) {
       return;
     }
@@ -352,6 +362,7 @@ export class Lookup {
         if (batch.length === 0) {
           break;
         }
+        this.sentAt = Date.now();
         await this.runBatch(batch);
       }
     } catch (error: unknown) {

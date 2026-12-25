@@ -209,9 +209,10 @@ On an artwork page (touch app), `src/scan/work.ts` and `tile.ts`:
 
 1. Artworks wanted are queued. One request asks for up to 100 of them: `GET /posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<id>,<id>,…`. The posts are filed under their artworks by `pixiv_id`, and each post's page and revision date are read from its source with Danbooru's own rules (`src/pixiv-url.ts`).
 2. A full page (200 posts) is followed by the next one, `page=b<lowest post ID>`. At most ten pages are read for a batch. If they are not enough, the artworks with posts are answered but marked incomplete, and the others are asked for again in batches of ten; one that such a small batch cannot finish either fails as `too-many-posts`.
-3. One request at a time, for the artworks nearest the viewport first, and only for those within five screen heights of it; farther ones wait for a scroll, or for a new thumbnail of them in range (an artwork page lists its pages above its summary). Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
-4. Answers are written into the entries taken when the request went out, so an artwork forgotten meanwhile is not touched.
-5. At most 2,400 artworks are remembered. Past that, the ones asked for longest ago that the page no longer shows are forgotten; they are looked up again if they come back.
+3. What is wanted is asked for at once, together with all that was wanted in the same turn: the scanner hands a burst of thumbnails on in one go, and Danbooru answers in about 0.2 s whether the request names 1 artwork or 100 (live, 2026-12-25, logged out, 24 requests: 0.14 to 0.26 s up to 100 artworks of which a fifth are posted, 0.31 to 0.47 s when all 100 are; 0.2 to 4 KB compressed), so waiting to gather more cost more than it saved (until 2.1.0 every request waited 250 ms first). What is wanted while a request is out goes with the next one, as soon as the answer is in; what is wanted within 250 ms of the last request (`FLUSH_GAP_MS`) waits for that time to pass, so a page that fills one thumbnail at a time does not get a request for each.
+4. One request at a time, for the artworks nearest the viewport first, and only for those within five screen heights of it; farther ones wait for a scroll, or for a new thumbnail of them in range (an artwork page lists its pages above its summary). Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
+5. Answers are written into the entries taken when the request went out, so an artwork forgotten meanwhile is not touched.
+6. At most 2,400 artworks are remembered. Past that, the ones asked for longest ago that the page no longer shows are forgotten; they are looked up again if they come back.
 
 | Answer | What happens |
 | :--- | :--- |
@@ -370,7 +371,7 @@ Checked in the Danbooru source (`danbooru/danbooru` at `bbd9f40`, 2026-11-11) an
 | `SCAN_DELAY_MS`, `POLL_MS`, `MOVE_DELAY_MS` | 100 ms, 2 s, 150 ms | How long changes settle before a scan, the poll, and how often a scrolling page is looked at |
 | `MAX_IDS_PER_REQUEST`, `SMALL_BATCH_IDS` (`lookup/lookup.ts`) | 100, 10 | Artworks in one request, and in the requests that follow a batch with too many posts |
 | `PAGE_SIZE`, `MAX_PAGES` | 200, 10 | Posts in a page of answers, and how many pages are read for a batch |
-| `FLUSH_DELAY_MS` | 250 ms | How long artworks gather before a request goes out |
+| `FLUSH_GAP_MS` | 250 ms | The least time from a request to the next that is not its sequel; the first waits for nothing |
 | `RETRY_DELAY_MS`, `ERROR_BACKOFF_MS`, `PAUSE_MS` | 1.5 s; 30 s, 2 min, 10 min; 60 s | The one quick retry, the waits after failures, and the pause after a block or a 429 |
 | `FETCH_TIMEOUT_MS` (`lookup/gm-fetch.ts`) | 15 s | When a request counts as timed out |
 | `MAX_ENTRIES` | 2,400 | Artworks remembered in a tab left open |

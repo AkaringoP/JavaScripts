@@ -519,6 +519,7 @@
 		timer = null;
 		timerAt = 0;
 		running = false;
+		sentAt = 0;
 		pausedUntil = 0;
 		failedBatches = 0;
 		constructor(host, base) {
@@ -592,7 +593,7 @@
 				this.clearTimer();
 				return;
 			}
-			const at = now + Math.max(wait, 250);
+			const at = Math.max(now + wait, this.sentAt + 250);
 			if (this.timer !== null && this.timerAt <= at) return;
 			this.clearTimer();
 			this.timerAt = at;
@@ -614,6 +615,7 @@
 					this.requeueDueFailures(Date.now());
 					const batch = this.takeBatch();
 					if (batch.length === 0) break;
+					this.sentAt = Date.now();
 					await this.runBatch(batch);
 				}
 			} catch (error) {

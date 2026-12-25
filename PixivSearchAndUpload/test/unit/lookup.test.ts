@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
   ERROR_BACKOFF_MS,
-  FLUSH_DELAY_MS,
+  FLUSH_GAP_MS,
   Lookup,
   MAX_ENTRIES,
   MAX_IDS_PER_REQUEST,
@@ -518,7 +518,7 @@ describe('Lookup: a long session', () => {
   it('does not forget an artwork whose answer is on its way', async () => {
     const r = rig();
     r.lookup.want(['1']);
-    await wait(FLUSH_DELAY_MS + ANSWER_MS / 2);
+    await wait(ANSWER_MS / 2);
     expect(r.lookup.get('1')?.state).toBe('loading');
     r.distances.set('1', null);
     r.lookup.want(ids(1000, MAX_ENTRIES));
@@ -543,7 +543,7 @@ describe('Lookup: when to send', () => {
     const r = rig();
     r.lookup.want(ids(1000, 250));
     // The first request is out; the tab goes to the background.
-    await wait(FLUSH_DELAY_MS + ANSWER_MS / 2);
+    await wait(ANSWER_MS / 2);
     r.ctl.visible = false;
     await wait(PAUSE_MS);
     expect(r.asked).toHaveLength(1);
@@ -615,6 +615,58 @@ describe('Lookup: when to send', () => {
     expect(r.lookup.get('111')?.state).toBe('done');
   });
 
+  it('sends the first request at once, with all that was wanted in the same turn', async () => {
+    const r = rig();
+    const start = Date.now();
+    r.lookup.want(['111']);
+    r.lookup.want(['222', '333']);
+    await wait(1);
+    expect(r.asked.map(a => [a.ids, a.at - start])).toEqual([
+      [['333', '222', '111'], 0],
+    ]);
+  });
+
+  it('sends what is wanted while a request is out with the next, as soon as the answer is in', async () => {
+    const r = rig();
+    const start = Date.now();
+    r.lookup.want(['111']);
+    await wait(10);
+    r.lookup.want(['222']);
+    await wait(10);
+    r.lookup.want(['333']);
+    await wait(1000);
+    expect(r.asked.map(a => [a.ids, a.at - start])).toEqual([
+      [['111'], 0],
+      [['333', '222'], ANSWER_MS],
+    ]);
+  });
+
+  it('lets FLUSH_GAP_MS pass after a request before one for what is wanted later, one by one', async () => {
+    const r = rig();
+    const start = Date.now();
+    r.lookup.want(['111']);
+    // Answered; then artworks come one at a time, as a page fills.
+    await wait(ANSWER_MS + 10);
+    r.lookup.want(['222']);
+    await wait(50);
+    r.lookup.want(['333']);
+    await wait(1000);
+    expect(r.asked.map(a => [a.ids, a.at - start])).toEqual([
+      [['111'], 0],
+      [['333', '222'], FLUSH_GAP_MS],
+    ]);
+  });
+
+  it('asks at once for what is wanted long after the last request', async () => {
+    const r = rig();
+    r.lookup.want(['111']);
+    await wait(5000);
+    const later = Date.now();
+    r.lookup.want(['222']);
+    await wait(1);
+    expect(r.asked.map(a => a.at)).toEqual([later - 5000, later]);
+  });
+
   it('sets no timer when there is nothing to do', async () => {
     const r = rig();
     r.lookup.want(['111']);
@@ -629,8 +681,8 @@ describe('Lookup: results land only where they were asked from', () => {
     const r = rig();
     r.posts.push(pixivPost(10, 111, 0));
     r.lookup.want(['111']);
-    // The request goes out after FLUSH_DELAY_MS and takes ANSWER_MS.
-    await wait(FLUSH_DELAY_MS + ANSWER_MS / 2);
+    // The request goes out at once and takes ANSWER_MS.
+    await wait(ANSWER_MS / 2);
     // In flight: the artwork is forgotten and wanted anew.
     expect(r.asked).toHaveLength(1);
     r.lookup.forget('111');
