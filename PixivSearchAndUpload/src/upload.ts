@@ -38,6 +38,29 @@ export function uploadUrl(
   return url.href;
 }
 
+/**
+ * The address to upload a page of a work by: the original pixiv gives the
+ * page beside its picture (the touch app's data-big after "See all") when
+ * it names the same artwork, page and revision, else the picture shown.
+ * Danbooru takes an original as it is; for a sample it tries the original's
+ * extensions in turn (jpg, png, gif) until one exists.
+ */
+export function pageOriginal(shown: string, original: string | null): string {
+  const named = parsePixivImage(original ?? '');
+  const own = parsePixivImage(shown);
+  return original !== null &&
+    named !== null &&
+    own !== null &&
+    !named.ugoira &&
+    named.page !== null &&
+    named.artworkId === own.artworkId &&
+    named.page === own.page &&
+    named.date === own.date &&
+    new URL(original).pathname.startsWith('/img-original/')
+    ? original
+    : shown;
+}
+
 /** What the round button of the zoom viewer does when tapped. */
 export type FixedAction =
   | {readonly kind: 'open'; readonly url: string}

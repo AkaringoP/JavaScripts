@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.0.1
+// @version      1.0.2
 // @description  Bounty-artist marks on Danbooru upload + Pixiv/X, plus a Bounty Thread popover on forum_topics/24186
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -437,7 +437,7 @@
       line-height: 1.4;
       vertical-align: middle;
     }
-    body[data-current-user-theme="dark"] .ubm-label {
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .ubm-label {
       --ubm-bounty-bg: #16a34a;
       --ubm-bounty-bg-hover: #15803d;
       --ubm-focus-outline: #4ade80;
@@ -486,7 +486,7 @@
       --ubm-bounty-bg-hover: #d97706;
       --ubm-focus-outline: #f59e0b;
     }
-    body[data-current-user-theme="dark"] .ubm-label-bounty.ubm-state-dup {
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .ubm-label-bounty.ubm-state-dup {
       --ubm-bounty-bg: #d97706;
       --ubm-bounty-bg-hover: #b45309;
       --ubm-focus-outline: #fbbf24;
@@ -548,7 +548,7 @@
       --ubm-bubble-bg: #f59e0b;
       animation: ubm-bubble-in 0.25s ease-out;
     }
-    body[data-current-user-theme="dark"] .ubm-bubble-dup {
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .ubm-bubble-dup {
       --ubm-bubble-bg: #d97706;
     }
     .ubm-bubble-dup.ubm-bubble-out {
@@ -567,7 +567,7 @@
     .ubm-bubble-ppd {
       --ubm-bubble-bg: #dc2626;
     }
-    body[data-current-user-theme="dark"] .ubm-bubble-ppd {
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .ubm-bubble-ppd {
       --ubm-bubble-bg: #b91c1c;
     }
 
@@ -1430,7 +1430,7 @@
       font-size: 13px;
       line-height: 1.4;
     }
-    body[data-current-user-theme="dark"] .${FORUM_POPOVER_CLASS} {
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .${FORUM_POPOVER_CLASS} {
       --ubm-bt-bg: #1f2937;
       --ubm-bt-text: #e5e7eb;
       --ubm-bt-text-muted: #9ca3af;

@@ -3,6 +3,11 @@ import type {WatchStore} from './recheck';
 
 /** How long a check of the account holds, in this tab and for the others. */
 export const ACCOUNT_MAX_AGE_MS = 10 * 60 * 1000;
+/**
+ * How long a check that found a problem holds: shorter, since the user may
+ * fix it in another tab. Within it no tab asks again, and none tells again.
+ */
+export const ACCOUNT_PROBLEM_AGE_MS = 5 * 60 * 1000;
 
 /** What the script needs to know about the account asking Danbooru. */
 export interface Account {
@@ -72,6 +77,11 @@ function readStored(raw: unknown): StoredCheck | null {
     : null;
 }
 
+/** How long a check holds, by whether it found a problem. */
+function maxAge(troubled: boolean): number {
+  return troubled ? ACCOUNT_PROBLEM_AGE_MS : ACCOUNT_MAX_AGE_MS;
+}
+
 /** What the account check needs from the rest of the script. */
 export interface AccountHost {
   readonly fetch: (url: string) => Promise<FetchResult>;
@@ -85,11 +95,11 @@ export interface AccountHost {
  * Checks the account asking Danbooru: logged in or out, safe mode on or off.
  *
  * A check is stored for every pixiv tab. A tab takes over a check another
- * tab made in the last ACCOUNT_MAX_AGE_MS if it found nothing wrong; one
- * that found a problem is made again, since the user may have fixed it in
- * another tab. A check runs when the tab is shown, at start too, if the
- * last is older than ACCOUNT_MAX_AGE_MS or found a problem, one at a time,
- * never from a hidden tab or offline.
+ * tab made in the last ACCOUNT_MAX_AGE_MS if it found nothing wrong, or in
+ * the last ACCOUNT_PROBLEM_AGE_MS if it found a problem, without telling
+ * it: the tab that made it did. A check runs when the tab is shown, at
+ * start too, once the last is older than that, one at a time, never from
+ * a hidden tab or offline.
  */
 export class AccountCheck {
   private readonly host: AccountHost;
@@ -108,36 +118,30 @@ export class AccountCheck {
 
   /**
    * When the tab is shown, at start too: takes over a check from another
-   * tab, or checks if there is none, it is old, or it found a problem.
+   * tab, or checks if there is none or it is too old.
    */
   returned(): void {
     this.adopt();
-    if (this.troubled || Date.now() - this.checkedAt > ACCOUNT_MAX_AGE_MS) {
+    if (Date.now() - this.checkedAt > maxAge(this.troubled)) {
       void this.check();
     }
   }
 
   /**
-   * Takes over a recent check that found nothing wrong. Every check, this
-   * tab's own too, replaces the one stored, so it is never older than ours.
+   * Takes over a recent check. Every check, this tab's own too, replaces
+   * the one stored, so it is never older than ours.
    */
-  private adopt(): boolean {
+  private adopt(): void {
     const stored = readStored(this.store.read());
     if (stored?.host !== this.base) {
-      return false;
+      return;
     }
+    const troubled = stored.anonymous || stored.safeMode;
     const age = Date.now() - stored.at;
-    if (
-      age < 0 ||
-      age > ACCOUNT_MAX_AGE_MS ||
-      stored.anonymous ||
-      stored.safeMode
-    ) {
-      return false;
+    if (age >= 0 && age <= maxAge(troubled)) {
+      this.checkedAt = stored.at;
+      this.troubled = troubled;
     }
-    this.checkedAt = stored.at;
-    this.troubled = false;
-    return true;
   }
 
   /** Asks Danbooru, stores what it says, and tells. */

@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {FetchResult} from '../../src/lookup/response';
 import {
   SNIPE_CHECK_MS,
+  SNIPE_SLOWEST_MS,
   SnipeWatch,
   isPixivSource,
   readAssetPost,
@@ -201,10 +202,48 @@ describe('SnipeWatch', () => {
   it('goes on after an answer it could not read, without taking it as no post', async () => {
     const r = rig([undefined, undefined, 99]);
     r.watch.start();
-    await wait(SNIPE_CHECK_MS * 5);
+    await wait(SNIPE_CHECK_MS * 10);
     // Never seen without a post: the post may have been there all along.
     expect(r.asked).toHaveLength(3);
     expect(r.sniped).toEqual([]);
+  });
+
+  it('waits twice as long after each answer it could not read, up to a minute, and 2 s again after one it could', async () => {
+    const r = rig([...Array<undefined>(7), null, null]);
+    r.watch.start();
+    await wait(5 * 60 * 1000);
+    expect(r.asked.slice(1, 9).map((at, i) => at - (r.asked[i] ?? 0))).toEqual([
+      4_000,
+      8_000,
+      16_000,
+      32_000,
+      SNIPE_SLOWEST_MS,
+      SNIPE_SLOWEST_MS,
+      SNIPE_SLOWEST_MS,
+      SNIPE_CHECK_MS,
+    ]);
+  });
+
+  it('asks less often the longer the form stays open: every 10 s after five minutes, every minute after half an hour', async () => {
+    const r = rig([null]);
+    r.watch.start();
+    await wait(60 * 60 * 1000);
+    const gaps = new Map<number, number>();
+    for (const [i, at] of r.asked.slice(1).entries()) {
+      const since = (r.asked[i] ?? 0) - 1_000_000;
+      const gap = at - (r.asked[i] ?? 0);
+      // Minutes since the form opened: from 0, 5 or 30.
+      const from = [30, 5, 0].find(m => since >= m * 60 * 1000) ?? 0;
+      expect([from, gap]).toEqual([from, gaps.get(from) ?? gap]);
+      gaps.set(from, gap);
+    }
+    expect(Object.fromEntries(gaps)).toEqual({
+      0: SNIPE_CHECK_MS,
+      5: 10_000,
+      30: SNIPE_SLOWEST_MS,
+    });
+    // 150 asks in the first five minutes, 150 to half an hour, 30 after.
+    expect(r.asked).toHaveLength(331);
   });
 
   it('asks one at a time, however slow the answers', async () => {

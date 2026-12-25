@@ -45,8 +45,25 @@
       ],
       "registered_at_utc": "2025-09-28T23:04:33.281Z",
       "completed": false,
-      "post_count_at_build": 93,
-      "post_count_30d_delta": 0
+      "post_count_at_build": 95,
+      "post_count_30d_delta": 2
+    },
+    "0n1ku56": {
+      "post_ids": [
+        489603
+      ],
+      "approvers": [
+        "Haruuspex"
+      ],
+      "aliased_from": [],
+      "pixiv_user_ids": [],
+      "x_handles": [
+        "0n1ku56"
+      ],
+      "registered_at_utc": "2026-12-14T04:30:26.760Z",
+      "completed": false,
+      "post_count_at_build": 19,
+      "post_count_30d_delta": 17
     },
     "21_ke": {
       "post_ids": [
@@ -82,8 +99,8 @@
       ],
       "registered_at_utc": "2024-10-27T06:06:38.288Z",
       "completed": false,
-      "post_count_at_build": 82,
-      "post_count_30d_delta": 3
+      "post_count_at_build": 83,
+      "post_count_30d_delta": 4
     },
     "37kuki770": {
       "post_ids": [
@@ -162,6 +179,23 @@
       "completed": false,
       "post_count_at_build": 15,
       "post_count_30d_delta": 0
+    },
+    "ahad": {
+      "post_ids": [
+        393615
+      ],
+      "approvers": [
+        "VeryActiveDuringTheNight"
+      ],
+      "aliased_from": [],
+      "pixiv_user_ids": [],
+      "x_handles": [
+        "wiresandtrees"
+      ],
+      "registered_at_utc": "2025-10-17T14:22:39.616Z",
+      "completed": false,
+      "post_count_at_build": 15,
+      "post_count_30d_delta": 0
     }
   },
   "by_pixiv": {
@@ -173,6 +207,7 @@
   },
   "by_x": {
     "0_ebj": "0_ebj",
+    "0n1ku56": "0n1ku56",
     "123456789qaqaqa": "789illust",
     "1a41a4": "024_(1a41a4)",
     "1a4_xxx": "024_(1a41a4)",
@@ -190,6 +225,7 @@
     "uku3h": "0_ebj",
     "ukumxd": "0_ebj",
     "ver2268581": "789illust",
+    "wiresandtrees": "ahad",
     "z_we3n": "0_ebj",
     "z_we6n": "0_ebj"
   }

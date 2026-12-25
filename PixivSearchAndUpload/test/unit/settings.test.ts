@@ -24,6 +24,7 @@ describe('normalizeDanbooruUrl', () => {
       ['blanks', '   '],
       ['not text', 42],
       ['another scheme', 'ftp://danbooru.donmai.us'],
+      ['plain http to a host on the net', 'http://danbooru.donmai.us'],
       ['a script', ['javascript', 'alert(1)'].join(':')],
       ['a bare word', 'danbooru'],
       ['a bad host', 'https://exa mple.com'],

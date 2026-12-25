@@ -8,18 +8,26 @@ export type ToastKind = 'anonymous' | 'safe-mode' | 'blocked';
 /** How long a toast stays. */
 export const TOAST_MS = 8_000;
 
-/** Each toast's words, and the Danbooru page a tap opens. */
-const TOASTS: Readonly<Record<ToastKind, {text: string; path: string}>> = {
+/**
+ * Each toast's words, what a tap on it does (after "Tap", or "Click" for a
+ * mouse), and the Danbooru page it opens.
+ */
+const TOASTS: Readonly<
+  Record<ToastKind, {text: string; then: string; path: string}>
+> = {
   anonymous: {
-    text: 'Not logged in to Danbooru: uploads need an account. Tap to log in.',
+    text: 'Not logged in to Danbooru: uploads need an account.',
+    then: 'to log in.',
     path: 'login',
   },
   'safe-mode': {
-    text: "Danbooru's safe mode is on: works not rated General show as missing. Tap for the settings.",
+    text: "Danbooru's safe mode is on: works not rated General show as missing.",
+    then: 'for the settings.',
     path: 'settings',
   },
   blocked: {
-    text: 'Danbooru blocked the lookups. Tap to open Danbooru once, then come back.',
+    text: 'Danbooru blocked the lookups.',
+    then: 'to open Danbooru once, then come back.',
     path: '',
   },
 };
@@ -86,10 +94,9 @@ export class Toaster {
       return;
     }
     this.told.add(kind);
+    const {text, then} = TOASTS[kind];
     this.queue.push({
-      text: this.clicked
-        ? TOASTS[kind].text.replace('Tap ', 'Click ')
-        : TOASTS[kind].text,
+      text: `${text} ${this.clicked ? 'Click' : 'Tap'} ${then}`,
       url: new URL(TOASTS[kind].path, this.base).href,
       sticky: false,
     });

@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {BAND_OPACITY, PALETTE} from '../../src/paint/palette';
+import {BAND_OPACITY, LINE_BAND, PALETTE} from '../../src/paint/palette';
 
 /** Relative luminance of an sRGB colour (WCAG 2). */
 function luminance(rgb: readonly number[]): number {
@@ -43,6 +43,15 @@ describe('PALETTE', () => {
     ({hex}) => {
       expect(contrast(rgbOf(hex), bandOver(255))).toBeGreaterThanOrEqual(3);
       expect(contrast(rgbOf(hex), bandOver(0))).toBeGreaterThanOrEqual(3);
+    },
+  );
+
+  it.each(colours)(
+    "$state as a line's words stands out by 4.5:1 from the line's band, whatever is under it",
+    ({hex}) => {
+      expect(contrast(rgbOf(hex), rgbOf(LINE_BAND))).toBeGreaterThanOrEqual(
+        4.5,
+      );
     },
   );
 });

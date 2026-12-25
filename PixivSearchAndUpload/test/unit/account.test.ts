@@ -1,6 +1,11 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
-import {ACCOUNT_MAX_AGE_MS, AccountCheck, readProfile} from '../../src/account';
+import {
+  ACCOUNT_MAX_AGE_MS,
+  ACCOUNT_PROBLEM_AGE_MS,
+  AccountCheck,
+  readProfile,
+} from '../../src/account';
 import type {Account} from '../../src/account';
 import type {FetchResult} from '../../src/lookup/response';
 
@@ -134,10 +139,30 @@ describe('AccountCheck', () => {
     expect(r.found).toEqual([]);
   });
 
+  it.each([
+    {what: 'the account logged out', value: {anonymous: true}},
+    {what: 'safe mode on', value: {safeMode: true}},
+  ])(
+    'takes a check from another tab that found $what in the last five minutes, and tells nothing',
+    async ({value}) => {
+      const r = rig(stored(value));
+      r.check.returned();
+      await wait();
+      expect(r.asked).toEqual([]);
+      expect(r.found).toEqual([]);
+    },
+  );
+
   it.each(
     [
-      ['found the account logged out', stored({anonymous: true})],
-      ['found safe mode on', stored({safeMode: true})],
+      [
+        'found the account logged out over five minutes ago',
+        stored({anonymous: true, at: START - ACCOUNT_PROBLEM_AGE_MS - 1}),
+      ],
+      [
+        'found safe mode on over five minutes ago',
+        stored({safeMode: true, at: START - ACCOUNT_PROBLEM_AGE_MS - 1}),
+      ],
       [
         'is older than ten minutes',
         stored({at: START - ACCOUNT_MAX_AGE_MS - 1}),
@@ -184,26 +209,33 @@ describe('AccountCheck', () => {
     expect(r.asked).toHaveLength(2);
   });
 
-  it('checks again on a return when the account was logged out', async () => {
+  it('checks again on a return five minutes after it found the account logged out', async () => {
     const r = rig();
     r.answer = profile({id: null});
     r.check.returned();
     await wait();
     r.check.returned();
+    await wait(ACCOUNT_PROBLEM_AGE_MS);
+    r.check.returned();
+    await wait();
+    expect(r.asked).toHaveLength(1);
+    await wait(1);
+    r.check.returned();
     await wait();
     expect(r.asked).toHaveLength(2);
   });
 
-  it('checks again on every return while something is wrong', async () => {
+  it('checks again on returns every five minutes while something is wrong', async () => {
     const r = rig();
     r.answer = profile({id: 7, enable_safe_mode: true});
     r.check.returned();
-    await wait();
+    await wait(ACCOUNT_PROBLEM_AGE_MS + 1);
     r.check.returned();
     await wait();
     expect(r.asked).toHaveLength(2);
     // Safe mode was switched off meanwhile.
     r.answer = LOGGED_IN;
+    await wait(ACCOUNT_PROBLEM_AGE_MS + 1);
     r.check.returned();
     await wait();
     r.check.returned();

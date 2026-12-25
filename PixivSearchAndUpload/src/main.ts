@@ -297,21 +297,19 @@ function main(): void {
         judge(lookup?.get(tile.artworkId), subjectOf(tile)),
         postsOf(tile),
       ),
-    open: (url, inFront) => {
-      GM_openInTab(url, {active: inFront, setParent: true});
-    },
+    open,
     retry: tile => {
       lookup?.retry(tile.artworkId);
     },
     hover: (tile, line) => {
-      hoverTip.show(line, {
+      hoverTip.show(line, () => ({
         lines: tipLines(
           base,
           judge(lookup?.get(tile.artworkId), subjectOf(tile)),
           postsOf(tile),
         ),
         links: searchLinks(base, pictureOf(tile)),
-      });
+      }));
     },
     leave: () => {
       hoverTip.leave();
@@ -541,11 +539,37 @@ function main(): void {
     },
     {capture: true},
   );
+  // On a desktop a segment reads itself out while the mouse rests on it.
+  document.addEventListener(
+    'pointerover',
+    event => {
+      const segment = segmentOf(event.target);
+      if (event.pointerType === 'mouse' && segment !== null) {
+        tips.enter(segment);
+      }
+    },
+    {capture: true},
+  );
+  document.addEventListener(
+    'pointerout',
+    event => {
+      const segment = segmentOf(event.target);
+      if (
+        event.pointerType === 'mouse' &&
+        segment !== null &&
+        segmentOf(event.relatedTarget) !== segment
+      ) {
+        tips.leave();
+      }
+    },
+    {capture: true},
+  );
   // A tip goes when the page scrolls or something else is touched.
   window.addEventListener(
     'scroll',
     () => {
       tips.hide();
+      hoverTip.scrolled();
     },
     {capture: true, passive: true},
   );

@@ -20,3 +20,11 @@ export const PALETTE: Readonly<Record<Verdict, string>> = {
  * plain red (2.0.5): at 0.75 it stood out by 2.6:1 over a white picture.
  */
 export const BAND_OPACITY = 0.8;
+
+/**
+ * The band under a desktop's line of words: plain black, so every colour
+ * stands out by 4.5:1 whatever is under the line, as words of its size
+ * need (the 80% band let a white page through: plain red stood out by
+ * 3.2:1).
+ */
+export const LINE_BAND = '#000000';
