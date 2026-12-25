@@ -6,6 +6,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-25 | New page: every GET route against its policy at the live `2ba6c60` — who may open what, lists narrowed by viewer, what a refusal answers, secrets in addresses. No change of behaviour found | `config/routes.rb`, `app/policies/` | [access](access.md) |
 | 2026-12-22 | The settings page has its own controller: `/users/<id>/edit` redirects to `/users/<id>/settings`, `<body>` is `c-settings a-show` (was `c-users a-edit`), JSON updates go inside `user` (live 2026-12-24) | `1c5695acf` | [session-and-csp](session-and-csp.md) |
 | 2026-12-22 | The colored tag input beta's `div.colored-tag-input` is inside the tag box's `div.input`, not round it; the overlay and the textarea both fill it, with no ResizeObserver (live 2026-12-24) | `80bc0c00c` | [markup](markup.md) |
 | 2026-12-22 | Every page brought up to `f3daafd` (2026-12-21), the commit the live site runs (`status.json` read 2026-12-22, image built 00:17 UTC): the changes of `dcf6114..f3daafd` listed below, each checked against the source at that commit, and the cited files' diffs read | live, `status.json` | [README](README.md) |
