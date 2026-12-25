@@ -65,13 +65,23 @@ const NEAR_VIEWPORTS = 1;
  */
 const AHEAD_VIEWPORTS = 5;
 
+/**
+ * A tile within this many viewport heights of the viewport is close: it is
+ * drawn on at once, whether its answer is there or not. One farther off is
+ * drawn on with its answer, so that the page changes once for it, not
+ * twice. Half a screen is more than a page scrolls between two looks at it
+ * (MOVE_DELAY_MS) at 2,000 px/s.
+ */
+const CLOSE_VIEWPORTS = 0.5;
+
 /** What the scanner hands its findings to. */
 export interface ScanHost {
   /**
    * Tiles to draw on and look up from now on: one of them came near the
    * viewport, the others are a few screens around it. Each tile comes once.
+   * `close` holds those close to the viewport (see CLOSE_VIEWPORTS).
    */
-  readonly near: (tiles: readonly Tile[]) => void;
+  readonly near: (tiles: readonly Tile[], close: ReadonlySet<Tile>) => void;
   /**
    * An element handed on before was read again, with the same cell: `next`
    * takes the place of `previous` (its picture arrived, or it shows another
@@ -203,6 +213,14 @@ export class Scanner {
     return nearest <= this.viewport.height * AHEAD_VIEWPORTS
       ? nearest
       : Number.POSITIVE_INFINITY;
+  }
+
+  /** Whether a tile is close to the viewport now (see CLOSE_VIEWPORTS). */
+  isClose(tile: Tile): boolean {
+    return (
+      isOfThePage(tile) ||
+      this.distanceOf(tile) <= this.viewport.height * CLOSE_VIEWPORTS
+    );
   }
 
   /** Scans now, and from then on whenever the page changes. */
@@ -464,7 +482,15 @@ export class Scanner {
       for (const [tile] of within) {
         this.waiting.delete(tile);
       }
-      this.host.near(within.map(([tile]) => tile));
+      const close = height * CLOSE_VIEWPORTS;
+      this.host.near(
+        within.map(([tile]) => tile),
+        new Set(
+          within
+            .filter(([, distance]) => distance <= close)
+            .map(([tile]) => tile),
+        ),
+      );
     }
   }
 

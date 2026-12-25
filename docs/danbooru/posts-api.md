@@ -18,6 +18,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - `/posts/random.json` and `/posts.json` add no status filter: deleted and banned posts can come back. The only implicit terms are safe mode's `rating:g` and its tags.
   Source: `app/logical/post_query.rb` (`PostQuery#with_implicit_metatags`, `#implicit_metatags`)
 
+- How long a `pixiv:` lookup takes does not grow with the artworks it names. Live, 2026-12-25, logged out, 24 requests of `/posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<ids>`: 0.14 to 0.26 s for 1 to 60 artworks, 0.20 to 0.23 s for 100 of which a fifth are posted (about 1 KB compressed), 0.31 to 0.47 s when all 100 are (about 4 KB). So gathering artworks into one request saves requests but no time, and waiting to gather them costs more than it saves.
+  Source: live requests from a cloud machine, 2026-12-25 (times include the network; not in the source)
+
 ### `only=`
 - `only=` names fields separated by commas; an association takes nested fields in brackets (`media_asset[variants]`). Names that are not API fields of the record are left out without an error. At most 1,000 characters and 8 levels; a malformed or too long value is a 422.
   Source: `app/logical/parameter_builder.rb` (`ParameterBuilder#only_array`, `MAX_LENGTH`, `MAX_DEPTH`, `#build_only_hash`), `app/controllers/application_controller.rb` (`ParameterBuilder::Error` → 422)

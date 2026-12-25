@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.1.0
+// @version      2.2.0
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -373,23 +373,23 @@
 	function isTransient(reason) {
 		return TRANSIENT.has(reason);
 	}
-	function field(value, name) {
+	function field$1(value, name) {
 		return Object.prototype.hasOwnProperty.call(value, name) ? Reflect.get(value, name) : void 0;
 	}
 	function idOf(item) {
 		if (typeof item !== "object" || item === null) return null;
-		const id = field(item, "id");
+		const id = field$1(item, "id");
 		return typeof id === "number" && Number.isInteger(id) ? id : null;
 	}
 	function readPost(item) {
 		const id = idOf(item);
 		if (id === null || typeof item !== "object" || item === null) return null;
-		const pixivId = field(item, "pixiv_id");
-		const source = field(item, "source");
+		const pixivId = field$1(item, "pixiv_id");
+		const source = field$1(item, "source");
 		if (typeof pixivId !== "number" || typeof source !== "string") return null;
-		const meta = field(item, "tag_string_meta");
-		const rating = field(item, "rating");
-		const score = field(item, "score");
+		const meta = field$1(item, "tag_string_meta");
+		const rating = field$1(item, "rating");
+		const score = field$1(item, "score");
 		const image = parsePixivImage(source);
 		return {
 			artworkId: String(pixivId),
@@ -398,8 +398,8 @@
 				page: image?.page ?? null,
 				date: image?.date ?? null,
 				ugoira: image?.ugoira ?? false,
-				deleted: field(item, "is_deleted") === true,
-				banned: field(item, "is_banned") === true,
+				deleted: field$1(item, "is_deleted") === true,
+				banned: field$1(item, "is_banned") === true,
 				badRevision: typeof meta === "string" && meta.split(" ").includes("has_bad_revision"),
 				rating: typeof rating === "string" ? rating : null,
 				score: typeof score === "number" ? score : null
@@ -459,7 +459,7 @@
 		};
 		if (status >= 400) return {
 			kind: "failure",
-			reason: (typeof body === "object" && body !== null ? field(body, "error") : void 0) === "PostQuery::TagLimitError" ? "tag-limit" : "client",
+			reason: (typeof body === "object" && body !== null ? field$1(body, "error") : void 0) === "PostQuery::TagLimitError" ? "tag-limit" : "client",
 			retryNow: false
 		};
 		return {
@@ -519,6 +519,7 @@
 		timer = null;
 		timerAt = 0;
 		running = false;
+		sentAt = 0;
 		pausedUntil = 0;
 		failedBatches = 0;
 		constructor(host, base) {
@@ -529,7 +530,14 @@
 			return this.cache.get(artworkId);
 		}
 		want(artworkIds) {
-			for (const id of artworkIds) if (!this.cache.has(id)) this.cache.set(id, newEntry());
+			for (const id of artworkIds) if (!this.cache.has(id)) {
+				const known = this.host.remembered?.(id);
+				this.cache.set(id, known === void 0 ? newEntry() : {
+					...newEntry(),
+					...known,
+					state: "done"
+				});
+			}
 			this.trim();
 			this.schedule();
 		}
@@ -592,7 +600,7 @@
 				this.clearTimer();
 				return;
 			}
-			const at = now + Math.max(wait, 250);
+			const at = Math.max(now + wait, this.sentAt + 250);
 			if (this.timer !== null && this.timerAt <= at) return;
 			this.clearTimer();
 			this.timerAt = at;
@@ -614,6 +622,7 @@
 					this.requeueDueFailures(Date.now());
 					const batch = this.takeBatch();
 					if (batch.length === 0) break;
+					this.sentAt = Date.now();
 					await this.runBatch(batch);
 				}
 			} catch (error) {
@@ -694,6 +703,10 @@
 				entry.checkedAt = now;
 				entry.tries = 0;
 				entry.reason = null;
+				if (complete) this.host.remember?.(id, {
+					posts: entry.posts,
+					checkedAt: now
+				});
 			});
 			this.host.onChange(ids);
 		}
@@ -757,6 +770,101 @@
 				}
 			}
 			this.host.onChange([...failed]);
+		}
+	};
+	var SHARED_WRITE_DELAY_MS = 2e3;
+	var VERSION = 1;
+	function field(value, name) {
+		return Object.prototype.hasOwnProperty.call(value, name) ? Reflect.get(value, name) : void 0;
+	}
+	function isPost(value) {
+		if (typeof value !== "object" || value === null) return false;
+		const is = (name, ...types) => {
+			const found = field(value, name);
+			return found === null ? types.includes("null") : types.includes(typeof found);
+		};
+		return Number.isInteger(field(value, "id")) && is("page", "number", "null") && is("date", "string", "null") && is("ugoira", "boolean") && is("deleted", "boolean") && is("banned", "boolean") && is("badRevision", "boolean") && is("rating", "string", "null") && is("score", "number", "null");
+	}
+	function inTime(checkedAt, now) {
+		return checkedAt <= now && now - checkedAt <= 18e5;
+	}
+	function readAnswer(value) {
+		if (typeof value !== "object" || value === null) return null;
+		const checkedAt = field(value, "t");
+		const posts = field(value, "p");
+		if (typeof checkedAt !== "number" || !Array.isArray(posts) || !posts.every(isPost)) return null;
+		return {
+			posts,
+			checkedAt
+		};
+	}
+	function parseShared(value, base, now) {
+		const answers = new Map();
+		if (typeof value !== "string") return answers;
+		let stored;
+		try {
+			stored = JSON.parse(value);
+		} catch {
+			return answers;
+		}
+		if (typeof stored !== "object" || stored === null || field(stored, "v") !== VERSION || field(stored, "base") !== base) return answers;
+		const kept = field(stored, "answers");
+		if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return answers;
+		for (const [id, item] of Object.entries(kept)) {
+			const answer = readAnswer(item);
+			if (/^\d+$/.test(id) && answer !== null && inTime(answer.checkedAt, now)) answers.set(id, answer);
+		}
+		return answers;
+	}
+	function serializeShared(base, answers) {
+		return JSON.stringify({
+			v: VERSION,
+			base,
+			answers: Object.fromEntries([...answers].map(([id, answer]) => [id, {
+				t: answer.checkedAt,
+				p: answer.posts
+			}]))
+		});
+	}
+	function mergeShared(stored, fresh, now) {
+		const merged = new Map(stored);
+		for (const [id, answer] of fresh) if (answer.checkedAt >= (merged.get(id)?.checkedAt ?? 0)) merged.set(id, answer);
+		return new Map([...merged].filter(([, answer]) => inTime(answer.checkedAt, now)).sort(([, a], [, b]) => b.checkedAt - a.checkedAt).slice(0, 500));
+	}
+	var SharedAnswers = class {
+		store;
+		base;
+		known = new Map();
+		fresh = new Map();
+		timer = null;
+		constructor(store, base) {
+			this.store = store;
+			this.base = base;
+			this.read();
+		}
+		read() {
+			this.known = mergeShared(parseShared(this.store.read(), this.base, Date.now()), this.fresh, Date.now());
+		}
+		get(artworkId) {
+			const answer = this.known.get(artworkId);
+			return answer !== void 0 && inTime(answer.checkedAt, Date.now()) ? answer : void 0;
+		}
+		put(artworkId, answer) {
+			this.known.set(artworkId, answer);
+			this.fresh.set(artworkId, answer);
+			this.timer ??= setTimeout(() => {
+				this.flush();
+			}, SHARED_WRITE_DELAY_MS);
+		}
+		flush() {
+			if (this.timer !== null) {
+				clearTimeout(this.timer);
+				this.timer = null;
+			}
+			if (this.fresh.size === 0) return;
+			this.read();
+			this.fresh.clear();
+			this.store.write(serializeShared(this.base, this.known));
 		}
 	};
 	var managerXhr = (details) => _GM_xmlhttpRequest(details);
@@ -2685,6 +2793,7 @@
 	var LINK = "a[href*=\"/artworks/\"]";
 	var NEAR_VIEWPORTS = 1;
 	var AHEAD_VIEWPORTS = 5;
+	var CLOSE_VIEWPORTS = .5;
 	function isOwn(node) {
 		const element = node instanceof Element ? node : node.parentElement;
 		return element !== null && element.closest(`[data-pdsu-own]`) !== null;
@@ -2738,6 +2847,9 @@
 				nearest = Math.min(nearest, this.distanceOf(tile));
 			}
 			return nearest <= this.viewport.height * AHEAD_VIEWPORTS ? nearest : Number.POSITIVE_INFINITY;
+		}
+		isClose(tile) {
+			return isOfThePage(tile) || this.distanceOf(tile) <= this.viewport.height * CLOSE_VIEWPORTS;
 		}
 		start() {
 			new MutationObserver((records) => {
@@ -2896,7 +3008,8 @@
 			const within = [...distances].filter(([, distance]) => distance <= ahead);
 			if (within.some(([, distance]) => distance <= near)) {
 				for (const [tile] of within) this.waiting.delete(tile);
-				this.host.near(within.map(([tile]) => tile));
+				const close = height * CLOSE_VIEWPORTS;
+				this.host.near(within.map(([tile]) => tile), new Set(within.filter(([, distance]) => distance <= close).map(([tile]) => tile)));
 			}
 		}
 		consider(key, signature, read) {
@@ -3065,6 +3178,7 @@
 	var PIXIV_HOST = "www.pixiv.net";
 	var WATCH_KEY = "watch";
 	var ACCOUNT_KEY = "account";
+	var ANSWERS_KEY = "answers";
 	function storeOf(key) {
 		return {
 			read: () => _GM_getValue(key),
@@ -3145,12 +3259,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.1.0 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.2.0 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.1.0";
-		console.info(`[PDSU] v2.1.0 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.2.0";
+		console.info(`[PDSU] v2.2.0 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
@@ -3240,22 +3354,40 @@
 			if (tile.kind === "thumbnail" && !settings.listButtons) buttons.hide(tile);
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};
+		const awaited = new Set();
+		const answered = (tile) => (lookup?.get(tile.artworkId)?.checkedAt ?? 0) > 0;
+		const show = (tile) => {
+			awaited.delete(tile);
+			painted.add(tile);
+			paint(tile);
+		};
+		const showClose = () => {
+			for (const tile of awaited) if (scanner?.isClose(tile) === true) show(tile);
+		};
+		const shared = new SharedAnswers(storeOf(ANSWERS_KEY), base);
+		document.addEventListener("visibilitychange", () => {
+			if (!isShown()) shared.flush();
+		});
+		window.addEventListener("pagehide", () => {
+			shared.flush();
+		});
 		lookup = new Lookup({
 			fetch,
+			remembered: (id) => shared.get(id),
+			remember: (id, answer) => {
+				shared.put(id, answer);
+			},
 			distance: (id) => scanner?.distance(id) ?? null,
 			isVisible: isShown,
 			isOnline,
 			onChange: (ids) => {
 				for (const id of ids) for (const tile of scanner?.tilesOf(id) ?? []) if (painted.has(tile)) paint(tile);
+				else if (awaited.has(tile) && answered(tile)) show(tile);
 				if (ids.some((id) => lookup?.get(id)?.reason === "blocked")) toaster.show("blocked");
 			}
 		}, base);
-		const show = (tile) => {
-			painted.add(tile);
-			paint(tile);
-		};
 		scanner = new Scanner({
-			near: (tiles) => {
+			near: (tiles, close) => {
 				lookup.want(tiles.map((tile) => tile.artworkId));
 				if (!accountWanted) {
 					accountWanted = true;
@@ -3266,15 +3398,21 @@
 					const entry = lookup.get(tile.artworkId);
 					return isStale(entry, judge(entry, subjectOf(tile)), now);
 				}).forEach((tile) => lookup.refresh(tile.artworkId));
-				tiles.forEach(show);
+				for (const tile of tiles) if (tile.kind !== "thumbnail" || close.has(tile) || answered(tile)) show(tile);
+				else awaited.add(tile);
 			},
 			replaced: (previous, next) => {
 				if (painted.delete(previous)) {
 					lookup.want([next.artworkId]);
 					show(next);
+				} else if (awaited.delete(previous)) {
+					lookup.want([next.artworkId]);
+					if (next.kind !== "thumbnail" || answered(next)) show(next);
+					else awaited.add(next);
 				}
 			},
 			lost: (tile) => {
+				awaited.delete(tile);
 				painted.delete(tile);
 				painter.hide(tile);
 				lines.hide(tile);
@@ -3283,12 +3421,15 @@
 			},
 			scanned: () => {
 				for (const tile of painted) if (!(painter.intact(tile) && lines.intact(tile) && buttons.intact(tile)) || tile.kind === "zoomed") paint(tile);
+				showClose();
 				hoverTip.settle();
 			},
 			moved: () => {
 				lookup.wake();
+				showClose();
 			},
 			returned: () => {
+				shared.read();
 				lookup.resume();
 				rechecker.returned();
 				if (accountWanted) account.returned();
