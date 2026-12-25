@@ -163,6 +163,49 @@ async function fin(r, {pass, detail, sound = true}) {
     detail: detail + (unh.length ? ` | unhandled=${JSON.stringify(unh)}` : '') + (errs.length ? ` | errors=${JSON.stringify(errs)}` : '')};
 }
 
+const range = (a, n) => Array.from({length: n}, (_, i) => String(a + i));
+
+// A profile's media tab with one tile per tweet id (six columns of 194 px), on the fake post
+// table of setup(). The author search (every post whose source has /<user>/status/, without
+// regard to case, by page) is answered after authorDelay ms, every other lookup after tweetDelay.
+async function gridSetup(browser, user, ids, {tweetDelay = 50, authorDelay = 50} = {}) {
+  const r = await setup(browser);
+  await r.page.evaluate(([user, ids, tweetDelay, authorDelay]) => {
+    history.replaceState(null, '', `/${user.toLowerCase()}/media`);
+    const ul = document.createElement('ul');
+    ul.id = 'grid';
+    ul.style.cssText = 'display:grid;grid-template-columns:repeat(6,194px);gap:4px 3px;list-style:none;margin:0;padding:0';
+    ul.innerHTML = ids.map((id) => `<li role="listitem"><a role="link" href="/${user}/status/${id}/photo/1"`
+      + ` style="display:block;width:194px;height:194px"><img src="https://pbs.twimg.com/media/GN${id}?format=jpg&name=360x360"`
+      + ` style="display:block;width:194px;height:194px"></a></li>`).join('');
+    document.getElementById('root').replaceWith(ul);
+    window.gseg = (id) => document.querySelector(`#grid a[href*="/status/${id}/"] .xdsu-bar-seg`);
+    window.gstate = (id) => (window.gseg(id) ? window.gseg(id).dataset.state : null);
+    const AUTHOR = /source:\*\/([^/*]+)\/status\/\*/;
+    const table = window.__responder;
+    window.__responder = (u) => {
+      const am = u.match(AUTHOR);
+      if (!am) {
+        return Object.assign(table(u), {delay: tweetDelay});
+      }
+      if (window.__authorFail) {
+        return {status: 500, body: 'oops'};
+      }
+      const limit = Number(u.match(/limit=(\d+)/)[1]);
+      const page = Number((u.match(/[?&]page=(\d+)/) || [0, 1])[1]);
+      const all = window.__db.filter((p) => p.source.toLowerCase().includes(`/${am[1].toLowerCase()}/status/`));
+      return {body: JSON.stringify(all.slice((page - 1) * limit, page * limit)), delay: authorDelay};
+    };
+    const lookups = () => window.__reqLog.filter((x) => !x.url.includes('/profile.json'));
+    window.authorReqs = () => lookups().filter((x) => AUTHOR.test(x.url));
+    window.tweetReqs = () => lookups().filter((x) => /source:\*status\//.test(x.url));
+    // Tweet ids named by the lookups that are not author searches.
+    window.idsLookedUp = () => [...new Set(window.tweetReqs()
+        .flatMap((x) => [...x.url.matchAll(/status\/(\d+)\*/g)].map((m) => m[1])))].sort();
+  }, [user, ids, tweetDelay, authorDelay]);
+  return r;
+}
+
 // Resolves true once fn(arg) is truthy in the page, false after ms.
 const waitUntil = (page, fn, arg, ms) => page.waitForFunction(fn, arg, {timeout: ms, polling: 20}).then(() => true, () => false);
 
@@ -1584,7 +1627,6 @@ const S = {
       }, [tiles, cols]);
       return r;
     };
-    const range = (a, n) => Array.from({length: n}, (_, i) => String(a + i));
 
     // A: 31 tiles. 8600-8619 posted under the author's name, 8620 posted as i/web, 8621 posted with
     // the image as its source, 8622-8629 not posted, 8630 a tile whose link names no author.
@@ -1627,7 +1669,8 @@ const S = {
     const okA = greens && firstOk && early.author === 1 && early.ids.every((id) => !posted.includes(id)) && doneA
       && endA.author === 1 && idsOk && endA.label === 'On Danbooru: 2 posts' && pill && resA.pass;
 
-    // B: an author with 250 posts. The tile of the 230th post turns green from page 2.
+    // B: an author with 250 posts. The tile of the 230th post turns green from page 2. After a
+    // full first page the next two are asked for together, so page 3 is asked for in vain.
     const b = await gridPage([['/Big/status/8700', 'GB0'], ['/Big/status/8701', 'GB1'], ['/Big/status/8702', 'GB2']], 3);
     await b.page.evaluate(() => {
       for (let i = 0; i < 250; i++) {
@@ -1641,7 +1684,7 @@ const S = {
     const endB = await b.page.evaluate(() => ({pages: window.authorReqs().map((x) => Number(x.url.match(/[?&]page=(\d+)/)[1])),
       ids: window.idsLookedUp()}));
     const resB = await fin(b, {pass: true, detail: ''});
-    const okB = doneB && JSON.stringify(endB.pages) === '[1,2]' && JSON.stringify(endB.ids) === '["8702"]' && resB.pass;
+    const okB = doneB && JSON.stringify(endB.pages) === '[1,2,3]' && JSON.stringify(endB.ids) === '["8702"]' && resB.pass;
 
     // C: the author search fails (500). Every tile is then looked up by itself.
     const c = await gridPage([['/Down/status/8800', 'GC0'], ['/Down/status/8801', 'GC1']], 3);
@@ -2162,17 +2205,17 @@ const S = {
     await b.page.evaluate(grid, ['Big', idsB]);
     const back = await waitUntil(b.page, () => {
       const s = [...document.querySelectorAll('#grid .xdsu-bar-seg')].map((x) => x.dataset.state);
-      return s.length === 6 && s.every((x) => x === 'found') && window.authorPages().length >= 3 && window.__inflight === 0;
+      return s.length === 6 && s.every((x) => x === 'found') && window.authorPages().length >= 4 && window.__inflight === 0;
     }, null, 10000);
     const endB = await b.page.evaluate(() => window.authorPages());
     const resB = await fin(b, {pass: true, detail: ''});
-    const okB = sent && JSON.stringify(gone) === '[1]' && back && JSON.stringify(endB) === '[1,1,2]' && resB.pass;
+    const okB = sent && JSON.stringify(gone) === '[1]' && back && JSON.stringify(endB) === '[1,1,2,3]' && resB.pass;
 
     return {pass: okA && okB,
       detail: `A a 500 and a 429 among four lookups: paused=${paused}, lookups sent during the pause=${n1 - n0} (want 0),`
         + ` all 24 resolved after the return=${doneA} (${JSON.stringify([...new Set(endA)])})${okA ? '' : ' <-- A wrong'}${resA.detail}`
         + ` | B grid removed during page 1: author pages asked for=${JSON.stringify(gone)} (want [1]); back on the grid: green=${back},`
-        + ` pages=${JSON.stringify(endB)} (want [1,1,2])${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+        + ` pages=${JSON.stringify(endB)} (want [1,1,2,3])${okB ? '' : ' <-- B wrong'}${resB.detail}`};
   },
   // A tap on a tweet's segment shows its label as a tip (run_bar.js, e17_taps_pass). Not so a mouse
   // click, which has the tooltip, and not a tap on a photo-grid bar: that bar takes no taps, the
@@ -2235,6 +2278,148 @@ const S = {
       detail: `A mouse click on a posted segment: tip shown=${afterMouse} (want false), segment green=${green}${okA ? '' : ' <-- A wrong'}${resA.detail}`
         + ` | B tap on a grid bar: bars=${bars}, tip shown=${afterTap} (want false), tile clicks=${JSON.stringify(sb.clicks)}`
         + ` (want the tile)${okB ? '' : ' <-- B wrong'}${resB.detail}`};
+  },
+
+  // 2.4.0: a profile's grid shows what the author search says at once. A: the search reached the
+  // author's last post (complete), so a tile it has no post for is "probably not posted" (fainter
+  // red, its own label) while its own lookup is out; that lookup then confirms it or finds the
+  // post (named as i/web, or by the image). B: an author with more posts than are read (10 pages)
+  // is not complete: its open tiles stay "checking". The pages after the first are asked for
+  // together: 2-3, 4-7, 8-10. C: after a failed author search the tiles stay "checking" too.
+  async d29_grid_probable(browser, v) {
+    const A = await gridSetup(browser, 'Prob', range(9000, 6), {tweetDelay: 1500});
+    await A.page.evaluate(() => {
+      window.__db.push(window.post(901, 'https://x.com/prob/status/9000'), window.post(902, 'https://twitter.com/Prob/status/9001'),
+          window.post(903, 'https://x.com/i/web/status/9002'), window.post(904, 'https://pbs.twimg.com/media/GN9003?format=jpg&name=orig'));
+    });
+    await inject(A.page, v);
+    const early = await waitUntil(A.page, () => window.gstate('9000') === 'found' && window.gstate('9004') === 'missingWeak', null, 4000);
+    const a1 = await A.page.evaluate(() => ({states: ['9000', '9001', '9002', '9003', '9004', '9005'].map(window.gstate),
+      label: window.gseg('9004').title, aria: window.gseg('9004').getAttribute('aria-label'),
+      opacity: getComputedStyle(window.gseg('9004')).opacity, ring: getComputedStyle(window.gseg('9004')).boxShadow,
+      out: window.__inflight, answered: window.tweetReqs().filter((x) => x.done !== null).length}));
+    const late = await waitUntil(A.page, () => window.gstate('9002') === 'found' && window.gstate('9003') === 'found'
+      && window.gstate('9004') === 'missing' && window.gstate('9005') === 'missing' && window.__inflight === 0, null, 9000);
+    const a2 = await A.page.evaluate(() => ({opacity: getComputedStyle(window.gseg('9004')).opacity, label: window.gseg('9004').title,
+      ids: window.idsLookedUp()}));
+    const resA = await fin(A, {pass: true, detail: ''});
+    const okA = early && JSON.stringify(a1.states) === '["found","found","missingWeak","missingWeak","missingWeak","missingWeak"]'
+      && a1.label === 'Probably not on Danbooru – checking' && a1.aria === a1.label && a1.opacity === '0.5'
+      && /244, 33, 46/.test(a1.ring) && a1.out > 0 && a1.answered === 0 && late && a2.opacity === '1' && a2.label === 'Not on Danbooru'
+      && JSON.stringify(a2.ids) === '["9002","9003","9004","9005"]' && resA.pass;
+
+    const B = await gridSetup(browser, 'Huge', ['9100', '9101'], {tweetDelay: 1200, authorDelay: 200});
+    await B.page.evaluate(() => {
+      for (let i = 0; i < 2000; i++) {
+        window.__db.push(window.post(10000 + i, `https://x.com/huge/status/${700000 + i}`));
+      }
+    });
+    await inject(B.page, v);
+    const outB = await waitUntil(B.page, () => window.tweetReqs().length >= 1, null, 8000);
+    const b1 = await B.page.evaluate(() => ({states: ['9100', '9101'].map(window.gstate),
+      pages: window.authorReqs().map((x) => [x.t, Number(x.url.match(/[?&]page=(\d+)/)[1])])}));
+    const doneB = await waitUntil(B.page, () => window.gstate('9100') === 'missing' && window.gstate('9101') === 'missing', null, 6000);
+    const resB = await fin(B, {pass: true, detail: ''});
+    // Pages sent within 40 ms of one another went out together.
+    const waves = [];
+    b1.pages.forEach(([t, page]) => {
+      const last = waves[waves.length - 1];
+      if (last && t - last.t < 40) {
+        last.pages.push(page);
+      } else {
+        waves.push({t, pages: [page]});
+      }
+    });
+    const wavesB = JSON.stringify(waves.map((w) => w.pages.sort((x, y) => x - y)));
+    const okB = outB && JSON.stringify(b1.states) === '["searching","searching"]' && wavesB === '[[1],[2,3],[4,5,6,7],[8,9,10]]'
+      && doneB && resB.pass;
+
+    const C = await gridSetup(browser, 'Down', ['9150', '9151'], {tweetDelay: 1200});
+    await C.page.evaluate(() => {
+      window.__authorFail = true;
+    });
+    await inject(C.page, v);
+    const outC = await waitUntil(C.page, () => window.tweetReqs().length >= 1, null, 6000);
+    const c1 = await C.page.evaluate(() => ['9150', '9151'].map(window.gstate));
+    const doneC = await waitUntil(C.page, () => window.gstate('9150') === 'missing' && window.gstate('9151') === 'missing', null, 6000);
+    const resC = await fin(C, {pass: true, detail: ''});
+    const okC = outC && JSON.stringify(c1) === '["searching","searching"]' && doneC && resC.pass;
+
+    return {pass: okA && okB && okC,
+      detail: `A after the author search, own lookups out (${a1.out} in flight, ${a1.answered} answered): ${JSON.stringify(a1.states)}`
+        + ` label "${a1.label}" opacity ${a1.opacity} ring ${a1.ring}; in the end right=${late}, opacity ${a2.opacity}, "${a2.label}",`
+        + ` tweets looked up=[${a2.ids}]${okA ? '' : ' <-- A wrong'}${resA.detail} | B 2000 posts: pages together ${wavesB}`
+        + ` (want [[1],[2,3],[4,5,6,7],[8,9,10]]), open tiles ${JSON.stringify(b1.states)} (want searching), then missing=${doneB}`
+        + `${okB ? '' : ' <-- B wrong'}${resB.detail} | C author search failed: ${JSON.stringify(c1)} (want searching), then missing=${doneC}`
+        + `${okC ? '' : ' <-- C wrong'}${resC.detail}`};
+  },
+
+  // 2.4.0: an author who changed the user name. All 24 tiles are posted under the old name, so the
+  // author search finds none. The first tile lookups (4 requests of 3) find posts whose source
+  // names the old name; one author search for that name then turns the other tiles green, and
+  // their own lookups are not sent.
+  async d30_grid_alias(browser, v) {
+    const ids = range(9200, 24);
+    const r = await gridSetup(browser, 'NewName', ids, {tweetDelay: 400});
+    await r.page.evaluate((ids) => {
+      ids.forEach((id, i) => window.__db.push(window.post(2200 + i, `https://twitter.com/OldName/status/${id}`)));
+    }, ids);
+    await inject(r.page, v);
+    const done = await waitUntil(r.page, (ids) => ids.every((id) => window.gstate(id) === 'found') && window.__inflight === 0, ids, 8000);
+    await sleep(800);
+    const e = await r.page.evaluate(() => ({authors: window.authorReqs().map((x) => x.url.match(/source:\*\/([^/*]+)\/status/)[1]),
+      ids: window.idsLookedUp().length, label: window.gseg('9223').title, idle: window.__inflight === 0}));
+    const res = await fin(r, {pass: true, detail: ''});
+    const pass = done && JSON.stringify(e.authors) === '["newname","oldname"]' && e.ids === 12 && e.idle
+      && /^On Danbooru: post #22/.test(e.label) && res.pass;
+    return {pass, detail: `all 24 green=${done}, author searches=${JSON.stringify(e.authors)} (want newname, oldname),`
+      + ` tweets looked up=${e.ids} of 24 (want 12), last tile "${e.label}"${res.detail}`};
+  },
+
+  // 2.4.0: no tile lookup is started while a photo grid scrolls fast (more than 2.5 screens a
+  // second); the lookups go to the tiles the scroll stops at. A slow scroll is looked up as it
+  // goes. 300 tiles, none posted: every tile is "probably not posted" from the author search.
+  async d31_grid_scroll_hold(browser, v) {
+    const ids = range(9300, 300);
+    const r = await gridSetup(browser, 'Scr', ids, {tweetDelay: 150});
+    await inject(r.page, v);
+    const first = await waitUntil(r.page, () => window.gstate('9300') === 'missing', null, 6000);
+    await sleep(2500);
+    const scroll = (page, screens, ms) => page.evaluate(async ([screens, ms]) => {
+      const steps = Math.round(ms / 16);
+      for (let i = 0; i < steps; i++) {
+        window.scrollBy(0, innerHeight * screens / steps);
+        await new Promise((res) => setTimeout(res, 16));
+      }
+    }, [screens, ms]);
+    const count = () => r.page.evaluate(() => window.tweetReqs().length);
+    const rowOf = (id) => Math.floor((Number(id) - 9300) / 6);
+    const n0 = await count();
+    await scroll(r.page, 8, 1600);
+    const n1 = await count();
+    const weak = await r.page.evaluate(() => [...document.querySelectorAll('#grid .xdsu-bar-seg')].filter((s) => {
+      const b = s.getBoundingClientRect();
+      return b.bottom > 0 && b.top < innerHeight;
+    }).map((s) => s.dataset.state));
+    const stopped = await waitUntil(r.page, () => [...document.querySelectorAll('#grid .xdsu-bar-seg')].filter((s) => {
+      const b = s.getBoundingClientRect();
+      return b.bottom > 0 && b.top < innerHeight;
+    }).every((s) => s.dataset.state === 'missing'), null, 5000);
+    await sleep(1500);
+    const after = await r.page.evaluate((n0) => ({top: Math.floor(window.scrollY / 198), bottom: Math.floor((window.scrollY + innerHeight) / 198),
+      ids: [...new Set(window.tweetReqs().slice(n0).flatMap((x) => [...x.url.matchAll(/status\/(\d+)\*/g)].map((m) => m[1])))]}), n0);
+    const rows = [...new Set(after.ids.map(rowOf))].sort((x, y) => x - y);
+    // One screen is 4 rows; lookups reach one screen beyond the viewport.
+    const near = rows.length > 0 && rows.every((row) => row >= after.top - 5 && row <= after.bottom + 5);
+    const n2 = await count();
+    await scroll(r.page, 2, 2500);
+    const n3 = await count();
+    const res = await fin(r, {pass: true, detail: ''});
+    const pass = first && n1 === n0 && weak.length > 0 && weak.every((x) => x === 'missingWeak') && stopped && near && n3 > n2 && res.pass;
+    return {pass, detail: `fast scroll (8 screens in 1.6 s): lookups sent during it=${n1 - n0} (want 0), tiles on screen at the stop=`
+      + `${JSON.stringify([...new Set(weak)])} (want missingWeak), confirmed after the stop=${stopped}, rows looked up after it=`
+      + `[${rows}] with rows ${after.top}-${after.bottom} on screen (near=${near}) | slow scroll (2 screens in 2.5 s): lookups sent during it=`
+      + `${n3 - n2} (want >0)${res.detail}`};
   },
 };
 

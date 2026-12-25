@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.3.0
+// @version      2.4.0
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.3.0';
+  const VERSION = '2.4.0';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -353,6 +353,8 @@
       'Solid green: on Danbooru',
       'Green stripes: the tweet is only partly on Danbooru',
       'Red outline: not on Danbooru',
+      'Faint red outline (photo grid): probably not on Danbooru, ' +
+          'still checking',
       'Blue dashes: lookup failed',
       'Thin grey line: checking',
     ].join('\n'));
@@ -466,16 +468,30 @@
   // A profile's photo grid shows one author's tweets, so one search for every
   // post whose source names a tweet of that author (one search term) answers
   // most of its tiles at once. Danbooru returns at most AUTHOR_PAGE_SIZE posts
-  // per page; an author with more is read up to AUTHOR_MAX_PAGES pages. Any
+  // per page; an author with more is read up to AUTHOR_MAX_PAGES pages, the
+  // pages after the first several at once (readAuthorPosts). Any
   // other photo grid (search results) mixes authors and gets no such search
   // (gridAuthor).
+  // A search that reached the author's last post is complete: a tile it has
+  // no post for is shown as probably not posted at once, and its own lookup
+  // then confirms that or finds the post (resolveState).
   const AUTHOR_PAGE_SIZE = 200;
-  const AUTHOR_MAX_PAGES = 5;
+  const AUTHOR_MAX_PAGES = 10;
+  // A post found by a tile's own lookup may name the tweet under another user
+  // name: the author's earlier one. Up to this many such names per author get
+  // an author search of their own (learnAliases).
+  const AUTHOR_MAX_ALIASES = 3;
   // Lookups sent at once while a photo grid is in the page (one at a time
   // everywhere else): a grid shows a screenful of tweets at once. Danbooru
   // sets no rate limit on reads; after a 429 or a block the tab goes back to
   // one at a time.
   const GRID_PARALLEL = 4;
+  // While a photo grid scrolls faster than this many viewport heights per
+  // second, no tile lookup is started: the tiles that pass would only hold up
+  // the lookups of the tiles the scroll stops at. A scroll counts as fast
+  // until SCROLL_FAST_HOLD_MS after its last fast step.
+  const SCROLL_FAST_SCREENS_PER_S = 2.5;
+  const SCROLL_FAST_HOLD_MS = 150;
 
   // -------------- styles --------------
 
@@ -546,6 +562,13 @@
     .xdsu-bar-seg[data-state="missing"] {
       background: transparent;
       box-shadow: inset 0 0 0 2px var(--xdsu-missing);
+    }
+    /* A photo-grid tile its author's search has no post for, until its own
+       lookup confirms it: the missing outline, fainter. */
+    .xdsu-bar-seg[data-state="missingWeak"] {
+      background: transparent;
+      box-shadow: inset 0 0 0 2px var(--xdsu-missing);
+      opacity: 0.5;
     }
     .xdsu-bar-seg[data-state="error"] {
       background: repeating-linear-gradient(
@@ -835,7 +858,8 @@
    * Reads what a post's source says about its tweet.
    * @param {?string} source
    * @return {{tweetId: (string|undefined), photoIndex: (number|undefined),
-   *     imageHash: (string|undefined)}}
+   *     imageHash: (string|undefined), user: (string|undefined)}} user is the
+   *     tweet's user name in lower case, where the source names one.
    */
   function parseDanbooruSource(source) {
     const out = {};
@@ -845,6 +869,11 @@
     const tweet = source.match(/status(?:es)?\/(\d+)/);
     if (tweet) {
       out.tweetId = tweet[1];
+    }
+    const user =
+        source.match(/(?:twitter|x)\.com\/(\w+)\/status(?:es)?\/\d/i);
+    if (user && user[1].toLowerCase() !== 'i') {
+      out.user = user[1].toLowerCase();
     }
     const photo = source.match(/\/photo\/(\d+)/);
     if (photo) {
@@ -1177,6 +1206,7 @@
    *   imageHash: (string|undefined),
    *   isDeleted: boolean,
    *   isBanned: boolean,
+   *   user: (string|undefined),
    * }} Post
    */
 
@@ -1236,11 +1266,15 @@
    * The posts found for one author's tweets (see runAuthorLookup). state is
    * 'pending', 'done' or 'error'; posts maps a tweet id to its posts and is
    * kept while a later lookup of the same author runs; checkedAt is when the
-   * last lookup ended.
+   * last lookup ended; complete says that posts holds every post of the
+   * author, so a tweet without one is probably not posted; aliases are other
+   * user names the author's tweets were posted under (learnAliases).
    * @typedef {{
    *   state: string,
    *   posts: !Map<string, !Array<!Post>>,
    *   checkedAt: number,
+   *   complete: boolean,
+   *   aliases: !Array<string>,
    * }} AuthorEntry
    */
 
@@ -1251,6 +1285,11 @@
   const authorCache = Object.create(null);
   /** @const {!Array<string>} User names waiting for an author lookup. */
   const pendingAuthors = [];
+  /**
+   * @const {!Array<{user: string, alias: string}>} Earlier user names of an
+   * author waiting for their search.
+   */
+  const pendingAliases = [];
 
   /** @const {!Array<!ImageRef>} Every tracked tile. */
   const imageRefs = [];
@@ -1831,8 +1870,13 @@
         Date.now() - a.checkedAt <= RESULT_MAX_AGE_MS)) {
       return;
     }
-    authorCache[user] =
-        {state: 'pending', posts: a ? a.posts : new Map(), checkedAt: 0};
+    authorCache[user] = {
+      state: 'pending',
+      posts: a ? a.posts : new Map(),
+      checkedAt: 0,
+      complete: !!a && a.complete,
+      aliases: a ? a.aliases : [],
+    };
     if (!pendingAuthors.includes(user)) {
       pendingAuthors.push(user);
     }
@@ -1868,11 +1912,68 @@
   }
 
   /**
+   * @param {!ImageRef} ref
+   * @return {boolean} Whether a complete author search has no post for a
+   *     photo-grid tile's tweet: the tile is probably not posted, which its
+   *     own lookup confirms. Not after a failed search, whose tiles are judged
+   *     by their own lookups alone.
+   */
+  function authorSaysMissing(ref) {
+    const a = ref.grid && ref.user ? authorCache[ref.user] : null;
+    return !!a && a.complete && a.state !== 'error' &&
+        !a.posts.has(ref.tweetId);
+  }
+
+  /**
+   * Notes the user names, other than the author's present one, under which the
+   * tweets just looked up were posted, and queues a search for each: an author
+   * who changed the name has the earlier posts under the old one, which the
+   * author search does not find.
+   * @param {!Array<string>} ids The tweet ids of a lookup that has answered.
+   */
+  function learnAliases(ids) {
+    for (const ref of imageRefs) {
+      const a = ref.grid && ref.user ? authorCache[ref.user] : null;
+      const tc = tweetCache[ref.tweetId];
+      if (!a || !ids.includes(ref.tweetId) || !tc || tc.state !== 'done') {
+        continue;
+      }
+      for (const post of tc.posts) {
+        if (post.user && post.user !== ref.user &&
+            !a.aliases.includes(post.user) &&
+            a.aliases.length < AUTHOR_MAX_ALIASES) {
+          a.aliases.push(post.user);
+          pendingAliases.push({user: ref.user, alias: post.user});
+        }
+      }
+    }
+  }
+
+  /**
+   * Drops the queued tweet lookups that an author search has answered
+   * meanwhile: those of photo-grid tiles it found a post for.
+   */
+  function dropAnsweredLookups() {
+    const open = pendingTweetIds.filter((id) => {
+      const refs = imageRefs.filter(
+          (ref) => ref.tweetId === id && ref.bar.isConnected);
+      const answered =
+          refs.length > 0 && refs.every((ref) => authorPosts(ref).length);
+      if (answered) {
+        delete tweetCache[id];
+      }
+      return !answered;
+    });
+    pendingTweetIds.splice(0, pendingTweetIds.length, ...open);
+  }
+
+  /**
    * Queues the lookups a ref needs. A tweet's tile: its tweet, then its image
    * (ensureHashLookup). A photo-grid tile waits for its author's lookup, and
    * needs none of its own when that found a post for its tweet; what the
    * author lookup did not find is looked up tweet by tweet, since a post may
-   * name the tweet without the author's present name.
+   * name the tweet without the author's present name. Until that answers the
+   * tile shows what the author lookup says (resolveState).
    * @param {!ImageRef} ref
    */
   function queueRefLookups(ref) {
@@ -2005,7 +2106,8 @@
   const ownsAuthor = (ref, k) => !!ref.grid && ref.user === k;
   /** @return {boolean} Whether any lookup is queued. */
   const anyQueued = () => pendingAuthors.length > 0 ||
-      pendingTweetIds.length > 0 || pendingHashes.length > 0;
+      pendingAliases.length > 0 || pendingTweetIds.length > 0 ||
+      pendingHashes.length > 0;
 
   /**
    * @param {string} k A tweet id, media hash or author name.
@@ -2035,6 +2137,7 @@
   /** @return {boolean} Whether a queued key is in range of the viewport. */
   function hasDueKeys() {
     return hasDue(pendingAuthors, ownsAuthor) ||
+        hasDue(pendingAliases.map((a) => a.user), ownsAuthor) ||
         hasDue(pendingTweetIds, ownsTweet) ||
         hasDue(pendingHashes, ownsHash);
   }
@@ -2062,13 +2165,44 @@
     return batch;
   }
 
+  /** @return {boolean} Whether a photo-grid tile is in the page. */
+  function gridInPage() {
+    return imageRefs.some((ref) => ref.grid && ref.bar.isConnected);
+  }
+
   /**
    * @return {number} How many lookups may run at once: gridParallel while a
    *     photo-grid tile is in the page, else 1.
    */
   function lanes() {
-    const grid = imageRefs.some((ref) => ref.grid && ref.bar.isConnected);
-    return grid ? gridParallel : 1;
+    return gridInPage() ? gridParallel : 1;
+  }
+
+  // Where the page was at the last speed sample, and until when the scroll
+  // counts as fast (see SCROLL_FAST_SCREENS_PER_S).
+  let scrollSample = {y: window.scrollY, at: performance.now()};
+  let scrollFastUntil = 0;
+
+  /** Measures the scroll speed; called on every scroll of the page. */
+  function sampleScroll() {
+    const now = performance.now();
+    const dt = now - scrollSample.at;
+    // Several events of one frame count as one step.
+    if (dt < 40) {
+      return;
+    }
+    const screens =
+        Math.abs(window.scrollY - scrollSample.y) / window.innerHeight;
+    scrollSample = {y: window.scrollY, at: now};
+    // A step after a rest says nothing about the speed.
+    if (dt < 300 && screens / dt * 1000 > SCROLL_FAST_SCREENS_PER_S) {
+      scrollFastUntil = now + SCROLL_FAST_HOLD_MS;
+    }
+  }
+
+  /** @return {boolean} Whether a photo grid is being scrolled through fast. */
+  function gridScrollingFast() {
+    return performance.now() < scrollFastUntil && gridInPage();
   }
 
   /**
@@ -2080,6 +2214,7 @@
     const ids = takeBatch(pendingTweetIds, tweetCache, ownsTweet);
     if (ids.length) {
       return runTweetIdBatch(ids).then(() => {
+        learnAliases(ids);
         imageRefs.filter((ref) => ref.bar.isConnected)
             .forEach(ensureHashLookup);
         applyColors();
@@ -2092,9 +2227,9 @@
   /**
    * Runs tweet and hash lookups, up to lanes() at once: a lookup that answers
    * frees its place for the next one, chosen by where the viewport is then.
-   * No lookup is started while the queue is stopped or an account check or an
-   * author lookup is due (flushPending runs those alone); the ones in flight
-   * are waited for.
+   * No lookup is started while the queue is stopped, an account check or an
+   * author lookup is due (flushPending runs those alone) or a photo grid
+   * scrolls fast; the ones in flight are waited for.
    * @return {!Promise<boolean>} Whether a lookup ran.
    */
   async function runLookups() {
@@ -2102,7 +2237,8 @@
     let ran = false;
     const mayStart = () => running.size < lanes() && !isOffline() &&
         Date.now() >= pausedUntil && !profileWanted && !profileCheck &&
-        !hasDue(pendingAuthors, ownsAuthor);
+        !hasDue(pendingAuthors, ownsAuthor) && !pendingAliases.length &&
+        !gridScrollingFast();
     for (;;) {
       while (mayStart()) {
         const lookup = startLookup();
@@ -2121,9 +2257,10 @@
   }
 
   /**
-   * Runs the queue: author lookups (photo grids) before tweet lookups before
-   * hash lookups, one request at a time, or up to lanes() at once for a photo
-   * grid (runLookups). The profile check never overlaps a lookup.
+   * Runs the queue: author lookups (photo grids, then an author's earlier
+   * names) before tweet lookups before hash lookups, one request at a time,
+   * or up to lanes() at once for a photo grid (runLookups). The profile check
+   * never overlaps a lookup.
    * @return {!Promise<void>}
    */
   async function flushPending() {
@@ -2149,6 +2286,13 @@
         applyColors();
         continue;
       }
+      const alias = pendingAliases.shift();
+      if (alias) {
+        await runAliasLookup(alias.user, alias.alias);
+        dropAnsweredLookups();
+        applyColors();
+        continue;
+      }
       // Whatever stopped the lookups (an account check, an author) runs in the
       // next turn; a turn that finds nothing in range ends the flush.
       if (!await runLookups()) {
@@ -2158,44 +2302,32 @@
   }
 
   /**
-   * Looks up every post whose source names a tweet of one author (a source:
-   * search for /<user>/status/ with a wildcard on either side, which Danbooru
-   * matches without regard to case), page by page, and files the posts by
-   * tweet id. A first lookup shows its posts page by page; a repeated one
-   * keeps the earlier posts in use until it is complete. What it finds is
-   * certain; what it does not find is not known to be
-   * missing (see queueRefLookups). On a failure the author's tiles fall back
-   * to their own lookups, and the author is tried again once the entry is
-   * stale. When the author's tiles have left the page (another profile was
-   * opened), no further page is read; the entry is left stale, so the author
-   * is looked up again on a return.
-   * @param {string} user Lower-case user name.
-   * @return {!Promise<void>}
+   * Reads every post whose source names a tweet under one user name (a
+   * source: search for /<name>/status/ with a wildcard on either side, which
+   * Danbooru matches without regard to case) and files the posts by tweet id.
+   * The first page says whether there are more; those are read several at
+   * once (two, then up to gridParallel: few pages are asked for in vain, and
+   * a long list still takes few turns), up to AUTHOR_MAX_PAGES, and painted
+   * as they arrive. When the author's tiles have left the page (another
+   * profile was opened), no further page is read.
+   * @param {string} user The author whose tiles the posts are for.
+   * @param {string} name The user name to search for: the author's, or an
+   *     earlier one.
+   * @param {!Map<string, !Array<!Post>>} posts Where the posts are filed.
+   * @return {!Promise<{complete: (boolean|undefined),
+   *     gone: (boolean|undefined), reason: (string|undefined)}>} complete:
+   *     whether the last post was reached; gone: the tiles left; reason: why
+   *     a page failed.
    */
-  async function runAuthorLookup(user) {
-    const entry = authorCache[user];
-    // An earlier lookup's posts stay in use until this one is complete.
-    const posts = entry.posts.size ? new Map() : entry.posts;
-    const tags = `status:any source:*/${user}/status/*`;
-    for (let page = 1; page <= AUTHOR_MAX_PAGES; page++) {
-      if (page > 1 && keyDistance(user, ownsAuthor) === Infinity) {
-        // checkedAt stays 0: stale.
-        entry.state = 'done';
-        return;
-      }
+  async function readAuthorPosts(user, name, posts) {
+    const tags = `status:any source:*/${name}/status/*`;
+    const fetchPage = async (page) => {
       const url = `${DANBOORU_URL}posts.json?limit=${AUTHOR_PAGE_SIZE}` +
           `&page=${page}&only=id,source,is_deleted,is_banned` +
           `&tags=${encodeURIComponent(tags)}`;
-      const res = classifyResponse(await gmFetch(url).catch(() => null));
-      if (!res.posts) {
-        entry.state = 'error';
-        entry.checkedAt = Date.now();
-        if (res.reason === 'blocked' || res.reason === 'rateLimited') {
-          pausedUntil = Date.now() + PAUSE_MS;
-          gridParallel = 1;
-        }
-        return;
-      }
+      return classifyResponse(await gmFetch(url).catch(() => null));
+    };
+    const file = (res) => {
       for (const post of res.posts) {
         const info = parseDanbooruSource(post.source);
         if (!info.tweetId) {
@@ -2204,22 +2336,117 @@
         if (!posts.has(info.tweetId)) {
           posts.set(info.tweetId, []);
         }
+        if (posts.get(info.tweetId).some((p) => p.id === post.id)) {
+          continue;
+        }
         posts.get(info.tweetId).push({
           id: post.id,
           photoIndex: info.photoIndex,
           imageHash: info.imageHash,
           isDeleted: !!post.is_deleted,
           isBanned: !!post.is_banned,
+          user: info.user,
         });
       }
+    };
+    let page = 1;
+    let full = true;
+    while (full && page <= AUTHOR_MAX_PAGES) {
+      if (page > 1 && keyDistance(user, ownsAuthor) === Infinity) {
+        return {gone: true};
+      }
+      const count = page === 1 ? 1 :
+          Math.min(gridParallel, page, AUTHOR_MAX_PAGES - page + 1);
+      const results = await Promise.all(
+          Array.from({length: count}, (_, i) => fetchPage(page + i)));
+      const refused = (res) =>
+        res.reason === 'blocked' || res.reason === 'rateLimited';
+      const failed =
+          results.find(refused) || results.find((res) => !res.posts);
+      if (failed) {
+        return {reason: failed.reason};
+      }
+      results.forEach(file);
       applyColors();
-      if (res.posts.length < AUTHOR_PAGE_SIZE) {
+      full = results[count - 1].posts.length >= AUTHOR_PAGE_SIZE;
+      page += count;
+    }
+    return {complete: !full};
+  }
+
+  /**
+   * Stops the queue after Danbooru refused an author search, as after a
+   * refused lookup.
+   * @param {string|undefined} reason Why the search failed.
+   */
+  function pauseIfRefused(reason) {
+    if (reason === 'blocked' || reason === 'rateLimited') {
+      pausedUntil = Date.now() + PAUSE_MS;
+      gridParallel = 1;
+    }
+  }
+
+  /**
+   * Looks up every post of one author: the posts under the author's name and
+   * under each earlier name learnt (readAuthorPosts). A first lookup shows
+   * its posts page by page; a repeated one keeps the earlier posts in use
+   * until it is complete. What it finds is certain. What it does not find is
+   * probably not posted when the search reached the author's last post
+   * (complete), and unknown otherwise; either way the tile's own lookup
+   * decides (see queueRefLookups), since a post may name the tweet without
+   * any of these names. On a failure the author's tiles fall back to their
+   * own lookups, and the author is tried again once the entry is stale. When
+   * the author's tiles have left the page, the entry is left stale, so the
+   * author is looked up again on a return.
+   * @param {string} user Lower-case user name.
+   * @return {!Promise<void>}
+   */
+  async function runAuthorLookup(user) {
+    const entry = authorCache[user];
+    // An earlier lookup's posts stay in use until this one is complete.
+    const posts = entry.posts.size ? new Map() : entry.posts;
+    let complete = false;
+    for (const name of [user, ...entry.aliases]) {
+      const res = await readAuthorPosts(user, name, posts);
+      if (res.gone) {
+        // checkedAt stays 0: stale.
+        entry.state = 'done';
+        return;
+      }
+      pauseIfRefused(res.reason);
+      if (name === user) {
+        if (res.reason) {
+          entry.state = 'error';
+          entry.checkedAt = Date.now();
+          return;
+        }
+        complete = !!res.complete;
+      } else if (res.reason) {
+        // The posts read so far stand; the earlier names are read again with
+        // the next lookup.
         break;
       }
     }
     entry.posts = posts;
     entry.state = 'done';
+    entry.complete = complete;
     entry.checkedAt = Date.now();
+  }
+
+  /**
+   * Adds the posts under an earlier user name of an author to the author's
+   * posts, unless the author's tiles have left the page.
+   * @param {string} user Lower-case user name of the author.
+   * @param {string} alias The earlier name.
+   * @return {!Promise<void>}
+   */
+  async function runAliasLookup(user, alias) {
+    const entry = authorCache[user];
+    if (!entry || keyDistance(user, ownsAuthor) === Infinity) {
+      return;
+    }
+    const res = await readAuthorPosts(user, alias, entry.posts);
+    pauseIfRefused(res.reason);
   }
 
   /**
@@ -2349,6 +2576,7 @@
             imageHash: info.imageHash,
             isDeleted: !!post.is_deleted,
             isBanned: !!post.is_banned,
+            user: info.user,
           });
         }
       }
@@ -2619,7 +2847,9 @@
 
   /**
    * @param {!ImageRef} ref
-   * @return {string} 'searching', 'found', 'foundWeak', 'missing' or 'error'.
+   * @return {string} 'searching', 'found', 'foundWeak', 'missing',
+   *     'missingWeak' (a photo-grid tile its author's complete search has no
+   *     post for, until its own lookup answers) or 'error'.
    */
   function resolveState(ref) {
     const tc = tweetCache[ref.tweetId];
@@ -2630,7 +2860,9 @@
       return 'found';
     }
     if (!tc || tc.state === 'pending') {
-      return 'searching';
+      // A re-check holds the old state instead (applyColors).
+      return !ref.rechecking && authorSaysMissing(ref) ? 'missingWeak' :
+                                                         'searching';
     }
     // Video/GIF refs have no hash and are judged on the tweet result alone.
     const hc = ref.imageHash ? hashCache[ref.imageHash] : null;
@@ -2724,6 +2956,9 @@
     }
     if (state === 'missing') {
       return 'Not on Danbooru';
+    }
+    if (state === 'missingWeak') {
+      return 'Probably not on Danbooru – checking';
     }
     if (state === 'error') {
       const failed = failedEntry(ref);
@@ -3622,6 +3857,7 @@
   // scrolling.
   let scrollTimer = null;
   window.addEventListener('scroll', () => {
+    sampleScroll();
     if (scrollTimer) {
       return;
     }
