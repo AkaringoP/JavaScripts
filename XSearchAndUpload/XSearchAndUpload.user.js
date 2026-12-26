@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.4.0
+// @version      2.4.1
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.4.0';
+  const VERSION = '2.4.1';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -370,6 +370,14 @@
   // 2, Member 3, Gold+ unlimited), capped at MAX_QUERY_BATCH. The last detected
   // value is stored for when the check fails.
   const MAX_QUERY_BATCH = 6;
+  // A tweet id at least this long is asked for by itself (source:*<id>*), a
+  // shorter one with its word in front (source:*status/<id>*). On the live
+  // site a term with the word took 0.73 s and one without 0.17 s (2026-12-26).
+  // A short number is in other sites' addresses too, and the posts those bring
+  // could fill the answer; every tweet id since late 2010 has 15 digits or
+  // more. A media hash costs the same with and without "media/" in front
+  // (measured the same day), so it keeps the word.
+  const BARE_ID_MIN_DIGITS = 15;
   const BATCH_STORE_KEY = 'detectedBatch';
   // The result of the last successful account check, shared by every X tab, so
   // that a tab that starts or comes back soon after needs no check of its own.
@@ -2533,8 +2541,11 @@
    * @return {!Promise<void>}
    */
   async function runTweetIdBatch(ids) {
-    const tagStr = 'status:any ' +
-        ids.map((id) => `~source:*status/${id}*`).join(' ');
+    // A post some other number brings along is left out by its source, which
+    // is read exactly (readPost).
+    const tagStr = 'status:any ' + ids.map(
+        (id) => id.length >= BARE_ID_MIN_DIGITS ?
+            `~source:*${id}*` : `~source:*status/${id}*`).join(' ');
     const parts = await runBatch(
         ids, tweetCache, pendingTweetIds, tagStr, (read) => read.tweetId);
     for (const part of parts) {
