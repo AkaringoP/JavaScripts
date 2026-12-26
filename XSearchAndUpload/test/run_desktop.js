@@ -2614,12 +2614,12 @@ const S = {
   // 2.4.1: what a lookup asks Danbooru for. Measured on the live site (2026-12-26): a term
   // "source:*status/<id>*" costs about 0.73 s, "source:*<id>*" about 0.17 s, the word "status"
   // being in every tweet's source. So a tweet id of 15 digits or more (every tweet since late
-  // 2010) and a media hash of 10 characters or more are asked for by themselves; shorter ones
-  // keep the word in front, since a short number is also in other sites' addresses. The mock
-  // answers as Danbooru does, with every post whose source holds the term's text.
+  // 2010) is asked for by itself; a shorter one keeps the word in front, since a short number
+  // is also in other sites' addresses. A media hash keeps "media/" (measured: no difference).
+  // The mock answers as Danbooru does, with every post whose source holds the term's text.
   // L1: posted with a "statuses/" source, which the old term did not find. L2: only a longer
   // number of another site holds its id (returned, and rightly ignored); its image is posted by
-  // its address. 8601: a short id and a short hash, asked for as before.
+  // its address. 8601: a short id, asked for as before.
   async d34_bare_terms(browser, v) {
     const L1 = '1871234567890123456';
     const L2 = '1871234567890123457';
@@ -2650,7 +2650,7 @@ const S = {
       terms: [...new Set(window.lookups('source:').flatMap((x) => [...decodeURIComponent(x.url).matchAll(/source:\*([^*\s]+)\*/g)].map((m) => m[1])))].sort(),
     }), want.map((w) => w[0]));
     // L1's image is not asked for: its tweet was found.
-    const wantTerms = [L1, L2, 'status/8601', 'status/8602', H2, 'media/OT8'].sort();
+    const wantTerms = [L1, L2, 'status/8601', 'status/8602', 'media/' + H2, 'media/OT8'].sort();
     const res = await fin(r, {pass: true, detail: ''});
     const pass = done && JSON.stringify(e.terms) === JSON.stringify(wantTerms) && /#871/.test(e.labels[0]) && /#873/.test(e.labels[1])
       && res.pass;
