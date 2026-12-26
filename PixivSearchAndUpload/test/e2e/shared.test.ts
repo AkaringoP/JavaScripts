@@ -1,11 +1,11 @@
 import type {Browser, Page} from 'playwright-core';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
 
-import {pixivPost, pixivSource} from './danbooru-stub';
+import {answerDanbooru, pixivPost, pixivSource} from './danbooru-stub';
 import type {StubPost} from './danbooru-stub';
 import {dateOf, excerpt, thumbnails} from './fixtures';
 import {launch} from './harness';
-import type {Session} from './harness';
+import type {Session, StubReply, StubRequest} from './harness';
 import {freshAccount, reload, run, setShown, touchList} from './pages';
 
 let browser: Browser;
@@ -40,6 +40,19 @@ async function states(page: Page): Promise<(string | null)[]> {
     '[data-pdsu-artwork] > .pdsu-bar > .pdsu-bar-seg',
     segments => segments.map(segment => segment.getAttribute('data-state')),
   );
+}
+
+/** What each thumbnail's bar says, in page order. */
+async function labels(page: Page): Promise<(string | null)[]> {
+  return page.$$eval('[data-pdsu-artwork] > .pdsu-bar', bars =>
+    bars.map(bar => bar.getAttribute('aria-label')),
+  );
+}
+
+/** The artworks a request asks for. */
+function idsOf(request: StubRequest | undefined): Set<string> {
+  const tags = new URL(request?.url ?? 'about:blank').searchParams.get('tags');
+  return new Set(/pixiv:([\d,]+)/.exec(tags ?? '')?.[1]?.split(',') ?? []);
 }
 
 /** What the manager's storage holds now. */
@@ -80,26 +93,77 @@ function aged(
 }
 
 describe('the answers every tab shares', () => {
-  it('are shown at once on a page loaded again, which asks nothing', async () => {
+  it('are shown at once on a page loaded again, which asks only for the works not found', async () => {
     const {session} = await answered(9100);
+    const {ids} = thumbnails(ONE, 9100, 3);
     expect(await states(session.page)).toEqual(['missing', 'found', 'missing']);
     expect(session.requests).toHaveLength(1);
     await reload(session);
     expect(await states(session.page)).toEqual(['missing', 'found', 'missing']);
-    expect(session.requests).toHaveLength(1);
+    expect(session.requests).toHaveLength(2);
+    expect(idsOf(session.requests[1])).toEqual(
+      new Set([ids[0] ?? '', ids[2] ?? '']),
+    );
     expect(session.errors).toEqual([]);
     await session.close();
   });
 
-  it('are shown at once in another tab, which asks nothing', async () => {
+  it('are shown in another tab before Danbooru answers it', async () => {
     const first = await answered(9200);
     await first.session.close();
     expect(typeof first.store['answers']).toBe('string');
-    const {body, posts} = list(9200);
-    const second = await run(browser, body, {posts, store: first.store});
+    const {body} = list(9200);
+    const second = await run(browser, body, {
+      store: first.store,
+      // Danbooru never answers.
+      responder: async () => new Promise<StubReply>(() => undefined),
+    });
     expect(await states(second.page)).toEqual(['missing', 'found', 'missing']);
-    expect(second.requests).toHaveLength(0);
     await second.close();
+  });
+
+  it('ask nothing for a page whose works were all found', async () => {
+    const {html, ids} = thumbnails(ONE, 9250, 2);
+    const posts = ids.map((id, i) =>
+      pixivPost(i + 1, Number(id), 0, {
+        source: pixivSource(Number(id), 0, dateOf(ONE) ?? ''),
+      }),
+    );
+    const session = await run(browser, touchList(html), {posts});
+    await session.page.waitForTimeout(2_000);
+    await reload(session);
+    expect(await states(session.page)).toEqual(['found', 'found']);
+    expect(session.requests).toHaveLength(1);
+    await session.close();
+  });
+
+  it('do not hide the pages posted since, on a page loaded again soon after', async () => {
+    // A work of several pages, looked up between the posts of its pages.
+    const several = excerpt('touch-list', 'R-18, several pages');
+    const {html, ids} = thumbnails(several, 9270, 1);
+    const id = Number(ids[0] ?? '');
+    const post = (page: number): StubPost =>
+      pixivPost(page + 1, id, page, {
+        source: pixivSource(id, page, dateOf(several) ?? ''),
+      });
+    const posts = [post(1)];
+    const session = await run(browser, touchList(html), {
+      responder: request => ({
+        kind: 'reply',
+        ...answerDanbooru(request.url, {posts}),
+      }),
+    });
+    await session.page.waitForTimeout(2_000);
+    expect(await labels(session.page)).toEqual([
+      expect.stringMatching(/^1 of \d+ pages on Danbooru: 2/),
+    ]);
+    posts.push(post(2));
+    await reload(session);
+    expect(await labels(session.page)).toEqual([
+      expect.stringMatching(/^2 of \d+ pages on Danbooru: 2, 3/),
+    ]);
+    expect(session.requests).toHaveLength(2);
+    await session.close();
   });
 
   it('are written before the tab is hidden, without waiting', async () => {
@@ -121,26 +185,6 @@ describe('the answers every tab shares', () => {
     });
     expect(second.requests).toHaveLength(1);
     expect(await states(second.page)).toEqual(['missing', 'found', 'missing']);
-    await second.close();
-  });
-
-  it('show a work missing ten minutes ago at once, and it is looked up again; one found is not', async () => {
-    const first = await answered(9500);
-    await first.session.close();
-    const {body, posts} = list(9500);
-    const {ids} = thumbnails(ONE, 9500, 3);
-    const second = await run(browser, body, {
-      posts,
-      store: aged(first.store, 11 * 60_000),
-    });
-    expect(await states(second.page)).toEqual(['missing', 'found', 'missing']);
-    const asked = second.requests.map(request =>
-      new URL(request.url).searchParams.get('tags'),
-    );
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain(ids[0] ?? 'none');
-    expect(asked[0]).toContain(ids[2] ?? 'none');
-    expect(asked[0]).not.toContain(ids[1] ?? 'none');
     await second.close();
   });
 

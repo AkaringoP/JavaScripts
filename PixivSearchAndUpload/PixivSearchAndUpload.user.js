@@ -492,7 +492,8 @@
 			checkedAt: 0,
 			tries: 0,
 			reason: null,
-			small: false
+			small: false,
+			remembered: false
 		};
 	}
 	function backoffAfter(tries) {
@@ -535,7 +536,8 @@
 				this.cache.set(id, known === void 0 ? newEntry() : {
 					...newEntry(),
 					...known,
-					state: "done"
+					state: "done",
+					remembered: true
 				});
 			}
 			this.trim();
@@ -700,6 +702,7 @@
 				entry.state = "done";
 				entry.posts = found.get(id) ?? [];
 				entry.complete = complete;
+				entry.remembered = false;
 				entry.checkedAt = now;
 				entry.tries = 0;
 				entry.reason = null;
@@ -719,6 +722,7 @@
 					state: "done",
 					posts,
 					complete: false,
+					remembered: false,
 					checkedAt: now,
 					tries: 0,
 					reason: null
@@ -2545,7 +2549,7 @@
 		}
 	};
 	function isStale(entry, judgement, now) {
-		return entry?.state === "done" && now - entry.checkedAt > 6e5 && (judgement.verdict === "missing" || judgement.verdict === "partial" || judgement.verdict === "revised");
+		return entry?.state === "done" && (entry.remembered || now - entry.checkedAt > 6e5) && (judgement.verdict === "missing" || judgement.verdict === "partial" || judgement.verdict === "revised");
 	}
 	var ZOOM = ".illust-details-big";
 	var ZOOMED_PICTURE = `${ZOOM} img.scaled-image`;
@@ -3355,7 +3359,10 @@
 			else buttons.show(tile, uploadUrl(base, artworkId, tile.picture), whole.verdict === "found", tile.kind === "viewed" ? whole : null);
 		};
 		const awaited = new Set();
-		const answered = (tile) => (lookup?.get(tile.artworkId)?.checkedAt ?? 0) > 0;
+		const answered = (tile) => {
+			const entry = lookup?.get(tile.artworkId);
+			return entry !== void 0 && entry.checkedAt > 0 && !(entry.remembered && (entry.state === "pending" || entry.state === "loading"));
+		};
 		const show = (tile) => {
 			awaited.delete(tile);
 			painted.add(tile);
@@ -3386,27 +3393,30 @@
 				if (ids.some((id) => lookup?.get(id)?.reason === "blocked")) toaster.show("blocked");
 			}
 		}, base);
+		const want = (tiles) => {
+			lookup.want(tiles.map((tile) => tile.artworkId));
+			const now = Date.now();
+			tiles.filter((tile) => {
+				const entry = lookup.get(tile.artworkId);
+				return isStale(entry, judge(entry, subjectOf(tile)), now);
+			}).forEach((tile) => lookup.refresh(tile.artworkId));
+		};
 		scanner = new Scanner({
 			near: (tiles, close) => {
-				lookup.want(tiles.map((tile) => tile.artworkId));
+				want(tiles);
 				if (!accountWanted) {
 					accountWanted = true;
 					account.returned();
 				}
-				const now = Date.now();
-				tiles.filter((tile) => {
-					const entry = lookup.get(tile.artworkId);
-					return isStale(entry, judge(entry, subjectOf(tile)), now);
-				}).forEach((tile) => lookup.refresh(tile.artworkId));
 				for (const tile of tiles) if (tile.kind !== "thumbnail" || close.has(tile) || answered(tile)) show(tile);
 				else awaited.add(tile);
 			},
 			replaced: (previous, next) => {
 				if (painted.delete(previous)) {
-					lookup.want([next.artworkId]);
+					want([next]);
 					show(next);
 				} else if (awaited.delete(previous)) {
-					lookup.want([next.artworkId]);
+					want([next]);
 					if (next.kind !== "thumbnail" || answered(next)) show(next);
 					else awaited.add(next);
 				}

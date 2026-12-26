@@ -18,6 +18,7 @@ import {
   freshAccount,
   nextGrid,
   postsOf,
+  reload,
   run,
   setShown,
   touchList,
@@ -181,6 +182,29 @@ describe('a long list', () => {
     expect(now).toBeGreaterThanOrEqual(await closeBy(session.page));
     expect(now).toBeLessThan(await withinReach(session.page));
     expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('pulses on a page loaded again only where the thumbnails are close to the screen', async () => {
+    let answers = true;
+    const session = await run(browser, longList(2900, 120), {
+      responder: async request =>
+        answers
+          ? {kind: 'reply', ...answerDanbooru(request.url, {posts: []})}
+          : // Never answers.
+            new Promise<StubReply>(() => undefined),
+    });
+    await session.page.waitForTimeout(2_000);
+    answers = false;
+    await reload(session);
+    const close = await closeBy(session.page);
+    expect(close).toBeLessThan(await withinReach(session.page));
+    expect(
+      await session.page
+        .locator('.pdsu-bar[data-rechecking][data-state="missing"]')
+        .count(),
+    ).toBe(close);
+    expect(await session.page.locator('.pdsu-bar').count()).toBe(close);
     await session.close();
   });
 

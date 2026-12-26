@@ -97,6 +97,7 @@ function done(posts: readonly PostSummary[]): Entry {
     tries: 0,
     reason: null,
     small: false,
+    remembered: false,
   };
 }
 

@@ -163,7 +163,9 @@ export function mergeShared(
 /**
  * The answers every pixiv tab shares, in the manager's storage: a tab
  * opened from a list, or a page loaded again, shows at once what was
- * answered in the last SHARED_MAX_AGE_MS, and asks Danbooru nothing for it.
+ * answered in the last SHARED_MAX_AGE_MS. It asks Danbooru nothing for a
+ * work found; the others are asked again at once (`isStale`), since they
+ * may have been posted meanwhile.
  *
  * What the other tabs kept is read at the start and when `read` is called
  * (a return to the tab). This tab's answers are written together, a while
