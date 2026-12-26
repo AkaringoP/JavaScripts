@@ -233,8 +233,10 @@ export class Rechecker {
 /**
  * Whether a thumbnail shown again should have its artwork asked again: its
  * answer says missing, partly posted or revised, and is older than
- * RESULT_MAX_AGE_MS. A work found is not asked again, nor one being looked
- * up or failed (failures have their own retries).
+ * RESULT_MAX_AGE_MS or was taken over from another tab or from before a
+ * reload, however new: who loads a page again wants to see what was posted
+ * since. A work found is not asked again, nor one being looked up or failed
+ * (failures have their own retries).
  */
 export function isStale(
   entry: Readonly<Entry> | undefined,
@@ -243,7 +245,7 @@ export function isStale(
 ): boolean {
   return (
     entry?.state === 'done' &&
-    now - entry.checkedAt > RESULT_MAX_AGE_MS &&
+    (entry.remembered || now - entry.checkedAt > RESULT_MAX_AGE_MS) &&
     (judgement.verdict === 'missing' ||
       judgement.verdict === 'partial' ||
       judgement.verdict === 'revised')

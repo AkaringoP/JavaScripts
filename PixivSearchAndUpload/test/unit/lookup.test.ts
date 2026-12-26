@@ -735,6 +735,17 @@ describe('Lookup: what the tabs remember', () => {
     expect(r.asked.map(a => a.ids)).toEqual([['111']]);
   });
 
+  it('tells an answer taken over from one Danbooru gave this tab', async () => {
+    const r = rig();
+    r.remembered.set('111', {posts: [], checkedAt: Date.now()});
+    r.lookup.want(['111', '222']);
+    expect(r.lookup.get('111')?.remembered).toBe(true);
+    r.lookup.refresh('111');
+    await wait(1000);
+    expect(r.lookup.get('111')?.remembered).toBe(false);
+    expect(r.lookup.get('222')?.remembered).toBe(false);
+  });
+
   it('gives each answer of Danbooru to be remembered, and not what it only took over', async () => {
     const r = rig();
     r.remembered.set('111', {posts: [], checkedAt: Date.now()});

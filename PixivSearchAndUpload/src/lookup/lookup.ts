@@ -73,6 +73,11 @@ export interface Entry {
   reason: FailureReason | null;
   /** Looked up in a small batch, after a batch with too many posts. */
   small: boolean;
+  /**
+   * Taken over from what the tabs remember, and not answered by Danbooru in
+   * this tab yet.
+   */
+  remembered: boolean;
 }
 
 /** What the lookup needs from the page it runs in. */
@@ -117,6 +122,7 @@ function newEntry(): Entry {
     tries: 0,
     reason: null,
     small: false,
+    remembered: false,
   };
 }
 
@@ -213,7 +219,7 @@ export class Lookup {
           id,
           known === undefined
             ? newEntry()
-            : {...newEntry(), ...known, state: 'done'},
+            : {...newEntry(), ...known, state: 'done', remembered: true},
         );
       }
     }
@@ -519,6 +525,7 @@ export class Lookup {
       entry.state = 'done';
       entry.posts = found.get(id) ?? [];
       entry.complete = complete;
+      entry.remembered = false;
       entry.checkedAt = now;
       entry.tries = 0;
       entry.reason = null;
@@ -548,6 +555,7 @@ export class Lookup {
           state: 'done',
           posts,
           complete: false,
+          remembered: false,
           checkedAt: now,
           tries: 0,
           reason: null,
