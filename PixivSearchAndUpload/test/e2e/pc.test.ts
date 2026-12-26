@@ -437,6 +437,43 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await session.close();
   });
 
+  it('get a line more than half a screen away only with its answer, or once it comes close', async () => {
+    const layout = PC_LAYOUTS[0];
+    // The list starts 1,500px down a screen of 911: within the screen
+    // height at which it is looked up, and more than half a screen away.
+    const body = `<div style="height:1500px"></div>${layout?.body ?? ''}`;
+    const waiting = await run(browser, body, {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+      responder: async () => new Promise<StubReply>(() => undefined),
+    });
+    expect(waiting.requests).toHaveLength(1);
+    /** The words of every line in the page. */
+    const words = async (session: Session): Promise<(string | null)[]> =>
+      session.page.$$eval('.pdsu-line', all =>
+        all.map(line => line.textContent),
+      );
+    const count = layout?.ids.length ?? 0;
+    expect(await words(waiting)).toEqual([]);
+    expect(await waiting.page.locator('.pdsu-upload').count()).toBe(0);
+    await waiting.page.evaluate(() => {
+      window.scrollBy(0, 400);
+    });
+    await waiting.page.waitForTimeout(500);
+    expect(await words(waiting)).toEqual(Array(count).fill('Searching...'));
+    await waiting.close();
+    // Answered: the lines are there without a scroll.
+    const answered = await run(browser, body, {
+      path: '/bookmark_new_illust.php',
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+    });
+    expect(await words(answered)).toEqual(Array(count).fill('(no sources)'));
+    expect(answered.errors).toEqual([]);
+    await answered.close();
+  });
+
   it('put the line between a picture and its title, moving the title down by its height at most', async () => {
     for (const layout of PC_LAYOUTS) {
       const tops = async (session: Session): Promise<[boolean, number][]> =>

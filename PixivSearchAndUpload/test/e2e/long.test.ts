@@ -54,6 +54,22 @@ async function withinReach(page: Page): Promise<number> {
   );
 }
 
+/**
+ * How many cells are on the screen or within half a screen of it: those
+ * drawn on at once, before their answer.
+ */
+async function closeBy(page: Page): Promise<number> {
+  return page.evaluate(
+    () =>
+      [...document.querySelectorAll('[data-pdsu-artwork]')].filter(cell => {
+        const {top, bottom} = cell.getBoundingClientRect();
+        return (
+          bottom >= -0.5 * window.innerHeight && top <= 1.5 * window.innerHeight
+        );
+      }).length,
+  );
+}
+
 /** How many cells are marked, and how many of them have a bar. */
 async function drawn(page: Page): Promise<{cells: number; bars: number}> {
   return page.evaluate(() => ({
@@ -107,8 +123,81 @@ describe('a long list', () => {
       ).length,
       animations: document.getAnimations().length,
     }));
-    expect(waiting.checking).toBe(await withinReach(session.page));
+    // Only those close to the screen are drawn on before their answer.
+    expect(waiting.checking).toBe(await closeBy(session.page));
     expect(waiting.animations).toBe(0);
+    await session.close();
+  });
+
+  it('draws on a thumbnail far from the screen only once its answer is there', async () => {
+    let release: (reply: StubReply) => void = () => undefined;
+    const held = new Promise<StubReply>(resolve => {
+      release = resolve;
+    });
+    const session = await run(browser, longList(2400, 180), {
+      responder: async () => held,
+    });
+    const close = await closeBy(session.page);
+    const reach = await withinReach(session.page);
+    expect(close).toBeLessThan(reach);
+    // Asked for all within reach; drawn on those close by only.
+    expect(askedIds(session)).toHaveLength(reach);
+    expect((await drawn(session.page)).bars).toBe(close);
+    expect(await session.page.locator('.pdsu-upload').count()).toBe(close);
+    release({
+      kind: 'reply',
+      ...answerDanbooru('https://danbooru.donmai.us/posts.json?tags=pixiv:1', {
+        posts: [],
+      }),
+    });
+    await session.page.waitForTimeout(400);
+    const states = await session.page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '[data-pdsu-artwork] > .pdsu-bar > .pdsu-bar-seg',
+        ),
+      ].map(segment => segment.getAttribute('data-state')),
+    );
+    expect(states).toHaveLength(reach);
+    expect(new Set(states)).toEqual(new Set(['missing']));
+    expect(await session.page.locator('.pdsu-upload').count()).toBe(reach);
+    await session.close();
+  });
+
+  it('draws on a thumbnail whose answer is late once it comes close to the screen', async () => {
+    const session = await run(browser, longList(2600, 180), {
+      responder: async () => new Promise<StubReply>(() => undefined),
+    });
+    const atFirst = (await drawn(session.page)).bars;
+    expect(atFirst).toBe(await closeBy(session.page));
+    // Two rows on: the next rows come within half a screen.
+    await session.page.evaluate(() => {
+      window.scrollBy(0, 262);
+    });
+    await session.page.waitForTimeout(500);
+    const now = (await drawn(session.page)).bars;
+    expect(now).toBeGreaterThan(atFirst);
+    // Those passed keep their bars.
+    expect(now).toBeGreaterThanOrEqual(await closeBy(session.page));
+    expect(now).toBeLessThan(await withinReach(session.page));
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('draws on the thumbnails far from the screen when their lookup fails, as failed', async () => {
+    const session = await run(browser, longList(2800, 180), {
+      responder: () => ({kind: 'reply', status: 404, body: ''}),
+    });
+    await session.page.waitForTimeout(300);
+    const states = await session.page.evaluate(() =>
+      [
+        ...document.querySelectorAll(
+          '[data-pdsu-artwork] > .pdsu-bar > .pdsu-bar-seg',
+        ),
+      ].map(segment => segment.getAttribute('data-state')),
+    );
+    expect(states).toHaveLength(await withinReach(session.page));
+    expect(new Set(states)).toEqual(new Set(['failed']));
     await session.close();
   });
 
@@ -574,13 +663,14 @@ describe('a long session', () => {
       window.pdsuTimers = () => [running.timeouts.size, running.intervals.size];
     })()`);
     await runUserscript(session);
-    await session.page.waitForTimeout(1500);
+    // Past the one write of the answers for the other tabs, 2 s after them.
+    await session.page.waitForTimeout(2800);
     expect(await session.page.evaluate('window.pdsuTimers()')).toEqual([0, 1]);
     // Scrolling by itself starts none that stays.
     await session.page.evaluate(() => {
       window.scrollBy(0, 300);
     });
-    await session.page.waitForTimeout(1500);
+    await session.page.waitForTimeout(2800);
     expect(await session.page.evaluate('window.pdsuTimers()')).toEqual([0, 1]);
     await session.close();
   });
