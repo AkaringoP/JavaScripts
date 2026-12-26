@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.4.0
+// @version      2.4.1
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,7 +35,7 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.4.0';
+  const VERSION = '2.4.1';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
@@ -370,6 +370,16 @@
   // 2, Member 3, Gold+ unlimited), capped at MAX_QUERY_BATCH. The last detected
   // value is stored for when the check fails.
   const MAX_QUERY_BATCH = 6;
+  // A tweet id or media hash at least this long is asked for by itself
+  // (source:*<id>*), a shorter one with its word in front
+  // (source:*status/<id>*). Danbooru matches a source through its three-letter
+  // pieces, and those of "status" and "media" are in millions of sources: on
+  // the live site a term with the word took 0.73 s and one without 0.17 s
+  // (2026-12-26). A short number is in other sites' addresses too, and the
+  // posts those bring could fill the answer; every tweet id since late 2010
+  // has 15 digits or more, a media hash 15 characters.
+  const BARE_ID_MIN_DIGITS = 15;
+  const BARE_HASH_MIN_CHARS = 10;
   const BATCH_STORE_KEY = 'detectedBatch';
   // The result of the last successful account check, shared by every X tab, so
   // that a tab that starts or comes back soon after needs no check of its own.
@@ -2533,8 +2543,11 @@
    * @return {!Promise<void>}
    */
   async function runTweetIdBatch(ids) {
-    const tagStr = 'status:any ' +
-        ids.map((id) => `~source:*status/${id}*`).join(' ');
+    // A post some other number brings along is left out by its source, which
+    // is read exactly (readPost).
+    const tagStr = 'status:any ' + ids.map(
+        (id) => id.length >= BARE_ID_MIN_DIGITS ?
+            `~source:*${id}*` : `~source:*status/${id}*`).join(' ');
     const parts = await runBatch(
         ids, tweetCache, pendingTweetIds, tagStr, (read) => read.tweetId);
     for (const part of parts) {
@@ -2552,8 +2565,9 @@
    * @return {!Promise<void>}
    */
   async function runHashBatch(hashes) {
-    const tagStr = 'status:any ' +
-        hashes.map((h) => `~source:*media/${h}*`).join(' ');
+    const tagStr = 'status:any ' + hashes.map(
+        (h) => h.length >= BARE_HASH_MIN_CHARS ?
+            `~source:*${h}*` : `~source:*media/${h}*`).join(' ');
     const parts = await runBatch(
         hashes, hashCache, pendingHashes, tagStr,
         (read) => read.post.imageHash);

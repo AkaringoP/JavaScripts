@@ -2610,6 +2610,54 @@ const S = {
         + `return: looked up and still red=${still}, green at the next=${greenC}, lookups ${afterC[0] - beforeC[0]} (want 2), stored `
         + `${JSON.stringify(storedC)}${okC ? '' : ' <-- C wrong'}${resC.detail}`};
   },
+
+  // 2.4.1: what a lookup asks Danbooru for. Measured on the live site (2026-12-26): a term
+  // "source:*status/<id>*" costs about 0.73 s, "source:*<id>*" about 0.17 s, the word "status"
+  // being in every tweet's source. So a tweet id of 15 digits or more (every tweet since late
+  // 2010) and a media hash of 10 characters or more are asked for by themselves; shorter ones
+  // keep the word in front, since a short number is also in other sites' addresses. The mock
+  // answers as Danbooru does, with every post whose source holds the term's text.
+  // L1: posted with a "statuses/" source, which the old term did not find. L2: only a longer
+  // number of another site holds its id (returned, and rightly ignored); its image is posted by
+  // its address. 8601: a short id and a short hash, asked for as before.
+  async d34_bare_terms(browser, v) {
+    const L1 = '1871234567890123456';
+    const L2 = '1871234567890123457';
+    const H1 = 'GbCdEfGhIjKlMnO';
+    const H2 = 'Gz9_yXwVu-TsRqP';
+    const r = await setup(browser, {profile: {id: 1, name: 't', level: 35, tag_query_limit: null, enable_safe_mode: false}});
+    await r.page.evaluate(([L1, L2, H1, H2]) => {
+      window.__db.push(window.post(871, `https://twitter.com/u/statuses/${L1}`),
+          window.post(872, `https://example.com/item/${L2}9`),
+          window.post(873, `https://pbs.twimg.com/media/${H2}.jpg`),
+          window.post(874, 'https://x.com/u/status/8601/photo/1'));
+      window.__responder = (u) => {
+        const terms = [...u.matchAll(/source:\*([^*\s]+)\*/g)].map((x) => x[1].toLowerCase());
+        return {body: JSON.stringify(window.__db.filter((p) => terms.some((t) => p.source.toLowerCase().includes(t))))};
+      };
+      window.addBig(L1, H1);
+      window.addBig(L2, H2);
+      window.addBig('8601', 'OT9');
+      window.addBig('8602', 'OT8');
+    }, [L1, L2, H1, H2]);
+    await inject(r.page, v);
+    const want = [[L1, 'found'], [L2, 'found'], ['8601', 'found'], ['8602', 'missing']];
+    const done = await waitUntil(r.page, (want) => want.every(([id, st]) => window.seg(id) && window.seg(id).dataset.state === st)
+      && window.__inflight === 0, want, 6000);
+    const e = await r.page.evaluate((ids) => ({
+      states: ids.map((id) => window.seg(id) && window.seg(id).dataset.state),
+      labels: ids.map((id) => window.seg(id) && window.seg(id).title),
+      terms: [...new Set(window.lookups('source:').flatMap((x) => [...decodeURIComponent(x.url).matchAll(/source:\*([^*\s]+)\*/g)].map((m) => m[1])))].sort(),
+    }), want.map((w) => w[0]));
+    // L1's image is not asked for: its tweet was found.
+    const wantTerms = [L1, L2, 'status/8601', 'status/8602', H2, 'media/OT8'].sort();
+    const res = await fin(r, {pass: true, detail: ''});
+    const pass = done && JSON.stringify(e.terms) === JSON.stringify(wantTerms) && /#871/.test(e.labels[0]) && /#873/.test(e.labels[1])
+      && res.pass;
+    return {pass, detail: `states ${JSON.stringify(e.states)} (want ${JSON.stringify(want.map((w) => w[1]))}), labels ${JSON.stringify(e.labels)}`
+      + ` | terms asked for ${JSON.stringify(e.terms)}${JSON.stringify(e.terms) === JSON.stringify(wantTerms) ? '' : ' <-- want ' + JSON.stringify(wantTerms)}`
+      + `${res.detail}`};
+  },
 };
 
 // Injects an in-memory copy of the variant that publishes its caches as window.__tc (tweet ids),
