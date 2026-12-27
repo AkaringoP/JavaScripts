@@ -6,6 +6,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-27 | Checked for Danbooru-Insights v10.5.3: the count of `user:X` is kept 5 minutes like any exact count, while the profile's "Posts" (`post_upload_count`, a counter cache) has an upload at once; the profile's row is named "Posts" (the script still looked for "Uploads") | `app/logical/post_query.rb`, `app/models/post.rb`, `f7128f8` | [counts-and-reports](counts-and-reports.md) |
 | 2026-12-25 | Checked for Danbooru-Insights' pie pictures: a post's page takes its search as `q` (`/posts/<id>?q=`), which fills the search box and steers prev / next | `app/views/posts/show.html.erb`, `app/logical/post_search_context.rb`, `f7128f8` | [posts-api](posts-api.md) |
 | 2026-12-25 | Checked for Danbooru-Insights' Uploader Type: `/dmails/new` fills its form from `dmail[to_id]`, `dmail[title]` and `dmail[body]` in the address | `app/controllers/dmails_controller.rb`, `app/policies/dmail_policy.rb`, `f7128f8` | [session-and-csp](session-and-csp.md) |
 | 2026-12-22 | Every page brought up to `f3daafd` (2026-12-21), the commit the live site runs (`status.json` read 2026-12-22, image built 00:17 UTC): the changes of `dcf6114..f3daafd` listed below, each checked against the source at that commit, and the cited files' diffs read | live, `status.json` | [README](README.md) |
