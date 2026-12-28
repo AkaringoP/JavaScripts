@@ -1,6 +1,6 @@
 # Session, CSRF and the Content Security Policy
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -45,7 +45,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/session_loader.rb` (`load_session_for_api`), `app/controllers/application_controller.rb` (`SessionLoader::AuthenticationFailure` → 401)
 - A key can be limited to IP addresses and to controller actions; a request outside them is a 403.
   Source: `app/logical/session_loader.rb` (`authenticate_api_key`, `api_key.has_permission?`)
-- The XML API is to be turned off on 2027-01-15; from then on JSON is the only API format. Announced, not yet in the code: `f3daafd` (2026-12-21), the live commit, still answers `.xml`. Whether Atom feeds go with it is not said. None of the userscripts here asks for XML; a saved page whose address ends in `.xml` will stop opening.
+- The XML API is to be turned off on 2027-01-15; from then on JSON is the only API format. Announced, not yet in the code: `957c3be` (2026-12-27), the live commit, still answers `.xml`. Whether Atom feeds go with it is not said. None of the userscripts here asks for XML; a saved page whose address ends in `.xml` will stop opening.
   Live: forum topic #39152 "Notice to Developers: XML API removal" (2026-12-16, locked, by nonamethanks), read 2026-12-18
 
 ### The session cookie
@@ -83,6 +83,12 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/controllers/application_controller.rb` (`check_model_params`, `pundit_params_for`, `rescue_exception`, `show_votes?`, `preview_size`), `app/controllers/posts_controller.rb` (`post_set`), `app/logical/concerns/array_attribute.rb`, `app/controllers/counts_controller.rb`, `app/logical/session_loader.rb`, `app/components/media_asset_preview_component.rb` (`SIZES`), `app/controllers/autocomplete_controller.rb`; `6601d2e1e`, `6a8995b9a`, `6580e9c69`, `7208e7f66`, `6b499a713`, `49e067696`, `292a567e3`
 - An Atom feed exists only for lists: `/comments/<id>.atom` answers 406.
   Source: `app/controllers/comments_controller.rb` (`respond_to :atom, only: [:index]`); `c38cd60`
+- A HEAD request answers with the status GET would give.
+  Source: `app/logical/application_responder.rb` (`get?`); `f548df897`
+- A request without an extension whose `Accept` holds `*/*` is answered as HTML, also when the list starts with an image type.
+  Source: `app/controllers/application_controller.rb` (`set_variant`); `e2b226041`
+- `/uploads/<id>.js`, `/upload_media_assets/<id>.js`, `/media_assets/<id>.js` and `/pools/gallery.js` answer 406.
+  Source: `respond_to :js, except:` in `uploads_controller.rb`, `upload_media_assets_controller.rb`, `media_assets_controller.rb`, `pools_controller.rb` in `app/controllers/`; `737548618`
 
 ### DMail to yourself
 - Sending a DMail creates the recipient's copy and the sender's copy; when sender and recipient are the same user only the sender's copy is saved, already marked read. It is still emailed when the user has DMail emails turned on.
@@ -102,6 +108,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - **"Danbooru's CSP allows only same-origin requests".** Danbooru-Personal-Favorite-Pages (`CLAUDE.md`, `src/features/sync/github.ts`) says so. `connect-src` also allows the image server, reportbooru and cloudflareinsights.com; for GitHub the conclusion (use `GM_xmlhttpRequest`) holds.
 
 ## Superseded
+- Until `f548df897` (2026-12-23) a HEAD request for a JSON page answered 204, and one for an HTML page a redirect to the same address.
 - Until `1c5695acf` (2026-12-22, live 2026-12-24) the settings page was `users#edit` (`c-users a-edit`), a user's own at `/settings` and any at `/users/<id>/edit`; an API key limited to endpoints needed `users:settings` / `users:update` for it, `settings:show` / `settings:update` now.
 - Until `2249e39c3` (2026-12-20, live 2026-12-22) the API key pages were under `/users/<id>/api_keys`. Until `b9bf6edf0` (2026-12-20, live 2026-12-22) opening the emailed link `/login?signed_login_event=…` verified the login by itself (and was refused when already logged in).
 - Until 2026-12-18 these malformed parameters answered 500: a model-named parameter that is not a hash on a GET, a `tags` that is not a string, an id parameter that is an array or a hash, a number too large for its column (`6580e9c69`, `7208e7f66`, `6a8995b9a`, `49e067696`).

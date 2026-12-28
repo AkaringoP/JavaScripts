@@ -1,6 +1,6 @@
 # Who may open which page
 
-Checked against danbooru `2ba6c60` (2026-12-23), the commit the live site ran on 2026-12-24: every GET route in `config/routes.rb` against its policy in `app/policies/`.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28 (read whole at `2ba6c60`, 2026-12-23, then by the changes since): every GET route in `config/routes.rb` against its policy in `app/policies/`.
 
 ## Facts
 
@@ -39,6 +39,8 @@ Checked against danbooru `2ba6c60` (2026-12-23), the commit the live site ran on
   Source: the `visible` method of `upload_policy.rb`, `user_event_policy.rb`, `forum_topic_visit_policy.rb`, `user_upgrade_policy.rb`, `rate_limit_policy.rb`, `moderation_report_policy.rb`, `favorite_policy.rb`, `forum_post_vote_policy.rb`, `reaction_policy.rb`, `user_feedback_policy.rb`
 - A search by a field the viewer may not see gives the viewer's own rows or none, not an error (`visible_for_search`): flags by flagger, disapprovals by user, post events by creator, users by `updated_at` or `favorite_count`, jobs by their parameters.
   Source: `post_flag_policy.rb`, `post_disapproval_policy.rb`, `post_event_policy.rb`, `user_policy.rb`, `background_job_policy.rb`
+- The vote tooltips check the record they are of: `/comment_votes?variant=tooltip&search[comment_id]=<id>` of a deleted comment opens for Moderators only (403 otherwise), and `/post_votes?variant=tooltip` without `search[post_id]` is a 404.
+  Source: `comment_policy.rb` (`can_see_score?`), `app/controllers/comment_votes_controller.rb`, `app/controllers/post_votes_controller.rb` (`index`); `892cfddb8`, `e2b226041`
 - A post's page opens for everyone; its image is withheld when the post is hidden from the viewer (see [posts-api.md](posts-api.md), `Post#visible?`).
 
 ### Secrets carried in an address

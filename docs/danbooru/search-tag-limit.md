@@ -1,6 +1,6 @@
 # Search tag limit
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -16,11 +16,15 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/post_query/parser.rb` (`MAX_TERMS`, `term`), `app/logical/post_query.rb` (`ast`, `is_null_search?`)
 
 ### How terms are counted
-- Terms = tag names + wildcards + metatags whose name is not in `UNLIMITED_METATAGS`, counted on the search after aliases are replaced. Whether a tag typed twice counts once is not settled: `AST#tags` calls `uniq`, but the nodes define only `<=>`, so `uniq` compares them by identity.
-  Source: `app/logical/post_query.rb` (`PostQuery#term_count`, `PostQuery.normalize`), `app/logical/post_query/ast.rb` (`tags`, `metatags`, `wildcards`, `<=>`)
-- Free metatags (`UNLIMITED_METATAGS`): `status rating limit is id date age filesize filetype parent child md5 width height duration mpixels ratio score upvote downvotes favcount embedded tagcount pixiv_id pixiv`.
-  Source: `app/logical/post_query.rb` (`UNLIMITED_METATAGS`)
-- The list is literal: `upvote:` (a user's upvotes) and `downvotes:` (a count) are free; `upvotes:` and `downvote:` are not.
+- Terms = tag names + wildcards + metatags that are not free, counted on the search after aliases are replaced. A term typed twice counts twice: `AST#tags` calls `uniq`, but the nodes define only `<=>`, so `uniq` compares them by identity.
+  Source: `app/logical/post_query.rb` (`PostQuery#term_count`, `#is_free_metatag?`, `PostQuery.normalize`), `app/logical/post_query/ast.rb` (`tags`, `metatags`, `wildcards`, `<=>`)
+  Live: 2026-12-29 (Danbooru change report), anonymous: `1girl 1girl solo` 422
+- Free whatever the value (`UNLIMITED_METATAGS`): `rating limit id date age filesize filetype md5 width height duration mpixels ratio score upvotes downvotes favcount embedded tagcount pixiv_id pixiv`.
+  Source: `app/logical/post_query.rb` (`UNLIMITED_METATAGS`); `d44425870`, `984422c8`
+- `status:`, `is:`, `parent:` and `child:` are free but for the values that need a subquery, which cost one term each (the value is read without regard to case): `status:` and `is:` with `appealed`, `modqueue` or `unmoderated`; `is:wiki_image`; `parent:` and `child:` with a post's status (`active deleted pending flagged appealed banned modqueue unmoderated`). `parent:none`, `parent:any` and a post id stay free.
+  Source: `app/logical/post_query.rb` (`is_free_metatag?`), `app/logical/autocomplete_service.rb` (`POST_STATUSES`); `540eeb8c`
+  Live: 2026-12-29 (Danbooru change report), anonymous: `1girl solo` with `upvotes:>5`, `status:deleted` or `parent:none` 200; with `upvote:<name>`, `status:appealed`, `is:wiki_image` or `parent:deleted` 422
+- `upvotes:` and `downvotes:` (a number) are free; `upvote:` and `downvote:` (a user's votes) cost one.
   Source: `app/logical/post_query.rb` (`UNLIMITED_METATAGS`), `app/logical/post_query_builder.rb` (`METATAGS`)
 - Every other metatag costs one term: `user:`, `order:`, `has:`, `fav:`, `ordfav:`, `favgroup:`, `pool:`, `source:`, `random:`, `commenter:`, `approver:`, the count metatags (`comments:`, `notes:`…) and the category counts `gentags: arttags: copytags: chartags: metatags:`.
   Source: `app/logical/post_query_builder.rb` (`METATAGS`, `CATEGORY_COUNT_METATAGS`), `app/logical/post_query.rb` (`UNLIMITED_METATAGS`)
@@ -59,6 +63,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Insights notes write "anonymous 2, Member 3"; the code gives 3 to every logged-in level below Gold, Restricted (10) included. The code holds; no project handles Restricted separately.
 
 ## Superseded
+- Until `d44425870`, `984422c8` and `540eeb8c` (2026-12-26 and 27, live 2026-12-28): `status:`, `is:`, `parent:` and `child:` were free with any value, `upvote:` was free and `upvotes:` was not.
 - Until 2026-11-10 (`1b08dd4`, `918d8f9`, `a7bf75e`): anonymous and Member 2, Gold 6, Platinum and above unlimited. Then Member 3, anonymous 2, Gold unlimited like Platinum.
 - Until 2026-11-05 (`830210f`): `/counts/posts.json` did not apply the limit at all, so over-limit count queries still answered.
 - Until 2026-12-14 (`cd9b4a9`): while `Danbooru.config.is_promotion?` was true (a seasonal sale), every level from Member up was unlimited. The default config said false; the live site's own config is not in the source.

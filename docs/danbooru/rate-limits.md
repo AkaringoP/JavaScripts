@@ -1,6 +1,6 @@
 # Rate limits
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -55,6 +55,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/policies/comment_policy.rb` (`rate_limit_for_create`)
 - Others: favorites 60/min burst 20 (8/min burst 10 for new voters), post votes 60/min up and 30/min down, burst 20 (new voters 8/min up, 1/min down), comment votes, wiki pages, artists, artist commentaries, favorite groups, user feedback each have their own tiers.
   Source: `favorite_policy.rb`, `post_vote_policy.rb`, `comment_vote_policy.rb`, `wiki_page_policy.rb`, `artist_policy.rb`, `artist_commentary_policy.rb`, `favorite_group_policy.rb`, `user_feedback_policy.rb` in `app/policies/`
+- Changing the email address: 1 per 10 min burst 3 (2 per 10 min burst 5 for an Admin changing the address of a lower account, below Moderator); 1/s burst 5 only for an address that is malformed, not for one already taken.
+  Source: `app/policies/email_address_policy.rb` (`rate_limit_for_update`); `1e96938c1`
 
 ### What a response says
 - A limited action's response carries `X-Rate-Limit`, set before the decision, so a 200 and a 429 both have it. It is the `RateLimiter` as JSON: `action`, `cost`, `rate`, `burst`, `minimum_points`, `enabled`, and `limits`, `{"<key>": <points after this request>}` per key. The keys hold the user id, the IP subnet and the session id.

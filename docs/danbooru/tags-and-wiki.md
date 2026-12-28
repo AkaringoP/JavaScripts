@@ -1,6 +1,6 @@
 # Tags, aliases, wiki pages and artists
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -35,6 +35,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/controllers/tags_controller.rb` (`index`, `defaults: { hide_empty: true }` for HTML only)
 - A category change through `char:foo` and the like is made only when the editor may: Admin, Builder on a small tag, or anyone below 50 posts; never for an artist tag that has an artist entry.
   Source: `app/policies/tag_policy.rb` (`can_change_category?`), `app/models/tag.rb` (`find_or_create_by_name`)
+- Updating a tag with a `tag[category]` that is not a whole number fails validation; before, `abc` made it general.
+  Source: `app/models/tag.rb` (`validates :category, numericality:`); `c8005f1f6`
 
 ### Wildcards
 - A wildcard term in a post search expands to the 100 non-empty tags with the most posts.
@@ -65,10 +67,14 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/wiki_page.rb` (`normalize_title`)
 - A title of digits is addressed and linked as `~<title>` (`/wiki_pages/~300`).
   Source: `app/models/wiki_page.rb` (`to_param`), `app/helpers/application_helper.rb` (`link_to_wiki`)
-- A missing title answers HTML 404 with "This wiki page does not exist"; JSON answers 404.
+- A missing title answers HTML 404 with "This wiki page does not exist"; JSON answers 404. A title that is empty once normalized (`/wiki_pages/_`) is a 404 too.
   Source: `app/controllers/wiki_pages_controller.rb` (`show`)
 - An aliased tag's wiki page holds, inside `#wiki-page-body`, `p.fineprint` "This tag has been aliased to" + a link `a.wiki-link.tag-type-N` whose text is the new tag's name; for an artist tag the link goes to `/artists/show_or_new?name=<name>`, otherwise to the wiki.
   Source: `app/components/tag_relationships_component/tag_relationships_component.html.erb`, `app/helpers/application_helper.rb` (`link_to_wiki_or_artist`), `test/functional/wiki_pages_controller_test.rb`
+- A wiki page holds at most 2,500 links (wiki, external, forum and embeds together), each at most 2,048 bytes. Text already over a limit can still be edited as long as no link is added, and an old version can be restored.
+  Source: `app/models/wiki_page.rb` (`MAX_LINKS`, `has_dtext_links`), `app/logical/dtext_validator.rb`, `app/models/dtext_link.rb` (`MAX_LINK_LENGTH`); `9116f0b1e`, `2d43eb098`, `a0aafe3e6`
+- The post previews on wiki and artist pages show deleted posts when the account's "Show deleted posts" is on, as the galleries do.
+  Source: `app/views/wiki_pages/_posts.html.erb`, `app/views/artists/show.html.erb` (`show_deleted:`); `a8107e47e`
 
 ### Artists
 - An artist's name is its tag's name and its wiki page's title (`has_one :wiki_page` by title = name; the wiki's `has_one :artist`, active only).
@@ -77,6 +83,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/artist.rb` (`Artist.normalize_name`)
 - `/artists/show_or_new?name=` redirects to `/artists/<id>` when an artist has exactly that (unnormalized) name, else shows the new-artist form.
   Source: `app/controllers/artists_controller.rb` (`show_or_new`)
+- A `name` given there as an array is a 400.
+  Source: `app/controllers/artists_controller.rb` (`show_or_new`); `5b096b8d3`
+  Live: 2026-12-28 (Danbooru change report)
 - `/artists.json` takes `search[id]` (numeric, `1,2` lists), `search[name]` with `_comma`/`_space`, `search[is_deleted]`, `search[is_banned]`, `search[any_name_matches]`, `search[url_matches]` (≤ 10 URLs); includes `tag_alias`, `wiki_page`, `tag`, `urls`, `members`.
   Source: `app/models/artist.rb` (`search`, `available_includes`)
 - `search[url_matches]` with an http(s) address finds the artists through the site's extractor, which sends no request to a site Danbooru does not know: an address on a custom domain matches only an artist that lists that domain among its URLs.

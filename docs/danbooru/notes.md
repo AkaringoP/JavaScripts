@@ -1,6 +1,6 @@
 # Notes
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -55,8 +55,13 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/note_sanitizer.rb` (`ALLOWED_PROPERTIES`, `ALLOWED_FUNCTIONS` `filter_function`, `LENGTH_UNITS`, `allowed_css_value?`)
 - Gradients: `linear-gradient`, `radial-gradient`, `conic-gradient` and their `repeating-` forms are allowed in `background`, `background-image`, `border-image` and `-webkit-mask`, with colors, lengths, percentages, numbers, angles, math functions and the keywords `to top bottom left right center circle ellipse … at from`. `background-image: linear-gradient(to bottom, #fd999b, #ff3338)` is kept; a gradient holding `attr()` is dropped.
   Source: `app/logical/note_sanitizer.rb` (`ALLOWED_PROPERTIES`, `ALLOWED_FUNCTIONS` `gradient_function`), `test/unit/note_sanitizer_test.rb`
-- HTML nested deeper than 40 or CSS functions deeper than 5: the whole sanitized body is empty.
-  Source: `app/logical/note_sanitizer.rb` (`sanitize`, `sanitize!`)
+- A body whose HTML cannot be parsed is refused, on create and when the body changes, and by the preview: 422 "Body HTML is nested too deeply" (deeper than 40), "… HTML has too many unclosed tags" or "… HTML element has too many attributes". Such a note saved earlier shows its HTML as text (escaped, line breaks as `<br>`).
+  Source: `app/models/note.rb` (`validate_body_html`, `sanitized_body`), `app/logical/danbooru/html.rb` (`translate_errors`), `app/logical/note_sanitizer.rb` (`sanitize`, `sanitize!`: `max_html_nesting_depth`); `012a8fd21`, `331e77ef8`, `e92f037dc`
+- CSS functions are read to a depth of 5 (`max_css_nesting_depth`).
+  Source: `app/logical/note_sanitizer.rb` (`sanitize_style`)
+- A line break in the text becomes `<br>` in the sanitizer, so `sanitized_body` and `#notes article` hold it already; one inside an attribute's value stays (between two declarations of a `style` it is dropped). U+FDD0, which the sanitizer uses as its marker, is removed.
+  Source: `app/logical/note_sanitizer.rb` (`mark_newlines!`, `NEWLINE_MARKER`, `sanitize_style`); `7353964`
+  Live: 2026-12-28 (Danbooru change report), anonymous, note #4576710
 - On the post page each active note is a `#notes article` (section hidden) with `data-id`, `data-x`, `data-y`, `data-width`, `data-height`, `data-body` (the raw body; an HTML parser reads its CRLF as LF) and the sanitized body as content.
   Source: `app/views/posts/show.html.erb`
 
@@ -65,20 +70,20 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/post.rb` (`has_bit_flags`, `embedded_matches`, `saved_change_to_watched_attributes?`), `app/policies/post_policy.rb` (`permitted_attributes_for_update`), `app/views/posts/partials/show/_edit.html.erb`
 - The post page has `<meta name="post-has-embedded-notes" content="true|false">`; an embedded post also has `div.embedded-notes` in `section.note-container`. notes.js reads the meta tag.
   Source: `app/views/posts/show.html.erb`, `notes.js` (`Note` constructor)
-- Embedded boxes go into `div.embedded-notes` (absolute, `inset: 0`, `overflow: hidden`, `contain: paint`, `z-index: 100`), so they are clipped to the image. A box gets `.embedded` and a `div.note-box-inner-border` holding the sanitized body, `\n` made `<br>`.
-  Source: `app/javascript/src/styles/specific/notes.scss`, `notes.js` (`Box` constructor, `Body#set_text`)
+- Embedded boxes go into `div.embedded-notes` (absolute, `inset: 0`, `overflow: hidden`, `contain: paint`, `z-index: 100`), so they are clipped to the image. A box gets `.embedded` and a `div.note-box-inner-border` holding the sanitized body as it comes.
+  Source: `app/javascript/src/styles/specific/notes.css`, `notes.js` (`Box` constructor, `Body#set_text`)
 - Text scales with the image: `--note-font-size` on `.note-container` is its width over `data-large-width`, in %. Before reading the box settings, `normalize_sizes` rewrites every element's font size in % and its margins, paddings, `letter-spacing` and `line-height` in em through `element.style`, so the browser re-serializes each `style` attribute first.
   Source: `notes.js` (`Box.scale_all`, `Body#display_text`, `Note#normalize_sizes`)
 - Only those are rewritten (`letter-spacing`, `line-height`, the four margins and paddings, and the font size). A length anywhere else (`filter: blur()`, `box-shadow`, `text-shadow`, `-webkit-text-stroke`) stays as written, so it grows and shrinks with the image only when it is in `em`; a `px` length is the same on a phone and on a large screen.
   Source: `notes.js` (`Note.NORMALIZE_ATTRIBUTES`, `Note#normalize_sizes`)
 - An embedded box does not clip its body: `div.note-box.embedded` sets no `overflow`, so what the body draws past the box (a shadow, a blur, an element placed outside) shows, clipped only by `div.embedded-notes` at the image's edge. `div.note-box-inner-border` is not positioned, so an element of the body with `position: absolute` is placed against the box itself (`div.note-box` is `position: absolute`). The box has a `z-index`, so it is a stacking context: a child at `z-index: -1` paints over the box's background and under the text.
-  Source: `notes.scss` (`div.embedded-notes`: "Embedded notes may overflow their note box, but not the image"; `div.note-box`, `&.embedded`, `div.note-box.embedded div.note-box-inner-border`), `notes.js` (`Box` constructor)
+  Source: `notes.css` (`div.embedded-notes`: "Embedded notes may overflow their note box, but not the image"; `div.note-box`, `&.embedded`, `div.note-box.embedded div.note-box-inner-border`), `notes.js` (`Box` constructor)
 - An embedded box has a 1 px border, transparent until hovered (then `--note-box-border-color`), outside the note's rectangle (`box-sizing: content-box`), and its background paints under that border too. So a body element at `inset: 0` leaves a 1 px ring of the box's background color around it; to cover the whole box it needs `inset: -1px`. A child at `z-index: -1` paints over the box's border as well as its background (a stacking context paints its own background and borders first), so where it is opaque it hides the hover border.
-  Source: `notes.scss` (`div.note-box`, `&.embedded`, `&.embedded:hover`)
+  Source: `notes.css` (`div.note-box`, `&.embedded`, `&.embedded:hover`)
 - Box settings: from the first `.note-box-attributes` element, five properties are copied onto the box: `background-color`, `border-radius`, `transform`, `justify-content`, `align-items`. Each is the first `;`-separated declaration matching `(^| )<name>:` (case-sensitive; a `background` or `place-*` shorthand does not count). A background whose computed color is `rgba(…)` (translucent) is dropped; of `transform` only the first `rotate(…)` is kept. The element's first `level-1`…`level-5` class goes onto the box.
   Source: `notes.js` (`COPY_ATTRIBUTES`, `Box#copy_style_attributes`, `Box#permitted_style_values`)
 - Stacking inside the layer: an unhovered box with `level-N` has `z-index: 100 + N`, plain ones 100, a hovered one 200. Boxes are added in the order of the `#notes` articles (`post.notes.active`, no explicit order).
-  Source: `notes.scss` (`&.embedded`), `notes.js` (`Note.load_all`), `app/views/posts/show.html.erb`
+  Source: `notes.css` (`&.embedded`), `notes.js` (`Note.load_all`), `app/views/posts/show.html.erb`
 - A box with a copied `rotate()` (0° too) is kept inside the image: its turned corners must fit, and stop 2 displayed px short of the right and bottom edges; the image size is read with `parseInt` (rounded down). A box found elsewhere is moved there and gets `out-of-bounds` (the unsaved border colour). A turned box larger than the image: "Box too large to be rotated!" and the box is shown unturned.
   Source: `notes.js` (`Box#copy_style_attributes`, `get_min_max_position`, `get_bounding_box`)
 - On an embedded post a rotated note that is dragged or resized is saved at that clamped place; arrow-key nudges are not clamped.
@@ -86,9 +91,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ### Boxes and stacking
 - `div.note-box` is `content-box` with a 1 px border outside the note's rectangle; `left`, `top`, `width`, `height` are % of the image.
-  Source: `notes.scss` (`div.note-box`), `notes.js` (`Box#place_note`)
+  Source: `notes.css` (`div.note-box`), `notes.js` (`Box#place_note`)
 - `div.note-box` z-index 100, hovered 200; `div.note-body` 150; `div#note-preview` (the box drawn while creating) 250.
-  Source: `app/javascript/src/styles/specific/notes.scss`
+  Source: `app/javascript/src/styles/specific/notes.css`
 - On a touch screen a box drags only in translation mode and a tap toggles its text (`.viewing`); a mouse drags at any time. A click on `#image` toggles `.hide-notes` on `.note-container`.
   Source: `notes.js` (`Box` constructor, `Box#on_click`, `Note.initialize_all`)
 
@@ -109,9 +114,11 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/note_sanitizer.rb`
 
 ## Conflicts
-- Danbooru-Mobile-Note-Assist `CLAUDE.md` ("On-image layers stack like Danbooru's notes") gives Danbooru's notes as `div.note-box` 100, hovered 200, `#note-preview` 250. That holds for a post without embedded notes. On an embedded post the native boxes sit inside `div.embedded-notes`, its own stacking context at z-index 100, so their 101–105 and 200 order them only among themselves (`notes.scss`). The script's layers outside it compare against 100.
+- Danbooru-Mobile-Note-Assist `CLAUDE.md` ("On-image layers stack like Danbooru's notes") gives Danbooru's notes as `div.note-box` 100, hovered 200, `#note-preview` 250. That holds for a post without embedded notes. On an embedded post the native boxes sit inside `div.embedded-notes`, its own stacking context at z-index 100, so their 101–105 and 200 order them only among themselves (`notes.css`). The script's layers outside it compare against 100.
 
 ## Superseded
+- Until `7353964` (2026-12-25, live 2026-12-27) the sanitized body kept its `\n`, and notes.js (`Body#set_text`) made each one a `<br>`.
+- Until `012a8fd21` (2026-12-27) a note whose HTML was nested deeper than 40 was saved and its sanitized body was empty.
 - Until `4665215ae` and `da06944e4` (2026-12-20, live 2026-12-22) the note form drew the image inside the SVG (an `<image>` and the `<rect>`), whatever the viewer's blacklist.
 - Until `7be4f95eb` (2026-12-18) the edit window was a jQuery UI dialog (`classes: {"ui-dialog": "note-edit-dialog"}`, so `.ui-dialog.note-edit-dialog`), built in the page with no request, and a click on another note while it was open did nothing.
 - Until `d47b7ec82` (2026-12-19) notes had no HTML pages of their own (`resources :notes, except: [:new, :edit]`) and "Add note" was `href="#"`. Until `8a5a1bd44` (2026-12-19) a note saved without a position answered 500.

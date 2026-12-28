@@ -1,6 +1,6 @@
 # Forum topics, forum posts and bulk update requests
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -28,7 +28,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - A topic created without `forum_topic[original_post_attributes]`, or with an empty body in it, fails validation; it is not a 400.
   Source: `app/controllers/forum_topics_controller.rb` (`create`, `original_post_params`); `53aedcddd`, `188c0d783`
 - A forum post and a comment hold at most 1,000 lines, `[expand]` blocks included ("can't be more than 1000 lines long"), and are shown whole. A ban without a reason, a feedback without a body, a BUR without a script and a pool whose name is set to null fail validation instead of a 500.
-  Source: `app/models/forum_post.rb`, `app/models/comment.rb` (`dtext_attribute :body, media_embeds: { max_lines: 1000, … }`), `app/logical/media_embed_validator.rb`; `bdd4581e3`, `f7002dbe7`, `79064cd6e`
+  Source: `app/models/forum_post.rb`, `app/models/comment.rb` (`dtext_attribute :body, media_embeds: { max_lines: 1000, … }`), `app/logical/dtext_validator.rb`; `bdd4581e3`, `f7002dbe7`, `79064cd6e`
+- Forum posts, comments, dmails, pool descriptions and BUR reasons hold at most 1,000 links (wiki, external, forum and embeds together; a forum post at most 25 to forum posts or topics), each at most 2,048 bytes. Text already over a limit can still be edited as long as no link is added.
+  Source: `app/logical/dtext_validator.rb` (`validate_links_and_mentions`), `MAX_LINKS` in `app/models/{forum_post,comment,dmail,pool}.rb`, `app/models/forum_post.rb` (`MAX_FORUM_LINKS`), `app/models/bulk_update_request.rb`, `app/models/dtext_link.rb` (`MAX_LINK_LENGTH`); `9116f0b1e`, `2d43eb098`, `a0aafe3e6`, `4c145ad57`, `0b9900d4e`
 
 ### Who sees what
 - A topic has a `min_level` (`None` or a user level name); a viewer sees it only when their level is at least that. This holds for every level, Moderators included (an Admin topic is hidden from a Moderator).
@@ -64,6 +66,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/forum_post.rb`, `app/models/bulk_update_request.rb` (`belongs_to :forum_topic/:forum_post, optional`)
 - A BUR is listed only when its forum post is visible to the viewer; one with no post, only when its topic is visible and, below Moderator, not deleted. So below Moderator a BUR whose post or topic was deleted is left out.
   Source: `app/policies/bulk_update_request_policy.rb` (`visible`, `show?`)
+- A BUR cannot be approved while another one that is being processed changes one of its tags, or the `_(cosplay)` or `_(style)` tag of one it aliases or renames.
+  Source: `app/models/bulk_update_request.rb` (`validate_approval`); `f53ea2e9e`
 
 ## Conflicts
 - Danbooru-Personal-Favorite-Pages `CLAUDE.md` and `src/features/page-status.ts`: "a deleted forum post, a topic above the account's level and a BUR whose post was deleted are left out for accounts below Moderator". The first and third hold; a topic above the account's level is left out for every level (`ForumTopicPolicy#visible`), not only below Moderator. Also left out below Moderator: a BUR with no post whose topic was deleted. Behaviour of the script is unaffected (an answer that leaves a row out reads as `missing`).
@@ -78,4 +82,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ## Used by
 - Danbooru-Personal-Favorite-Pages: `boot/document-start.ts` (latest forum page from `only=response_count`, `FORUM_LIMIT_MAX`), `features/page-status.ts` (topics `is_deleted`, `is_locked`; pending BURs by `forum_topic_id`; forum posts and their BUR by `forum_post_id`; `BUR_STATUSES`; `missing`), `features/watch-check.ts` (unread topics, `search[is_read]=false`, `claimTopicCheck`), reading a topic on a visit (`mark_as_read!`), `features/danbooru-api.ts` (`pageFetch`).
 - UploadBountyHelper: `scripts/build-bounty.mjs` (`/forum_posts.json?search[topic_id]=`, `limit=1000`, numbered pages), the forum popover on `/forum_topics/24186`.
-- Danbooru-Insights: the activity feed's `forum` type (`/forum_posts.json` by `search[creator_id]`), `core/analytics-data-manager.ts` (`search[body_matches]`); the update notice, `core/update-check.ts` (the first post of the script's topic by id, `/forum_posts/<id>.json?only=id,creator_id,body`, once a day: the versions under its "Latest edits" heading).
+- Danbooru-Insights: the activity feed's `forum` type (`/forum_posts.json` by `search[creator_id]`), `core/analytics-data-manager.ts` (`search[body_matches]`); the update notice, `core/update-check.ts` (the first post of the script's topic by id, `/forum_posts/<id>.json?only=id,creator_id,body`, every five minutes at most: the versions under its "Latest edits" heading).

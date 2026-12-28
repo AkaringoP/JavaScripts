@@ -1,6 +1,6 @@
 # Uploads
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -41,14 +41,18 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `upload_post_component.js` (`initializeSimilar`), `app/views/iqdb_queries/show.js.erb`, `app/components/similar_images_component.rb` (`DUPLICATE_THRESHOLD`)
 - `/iqdb_queries` (also `.json`, and `/posts/<id>/similar`) takes `url`, `image_url`, `file_url`, `post_id`, `media_asset_id`, `hash`, `limit`, `similarity`, bare or under `search[…]`. It needs an account; 1 search a second, burst 20.
   Source: `app/controllers/iqdb_queries_controller.rb` (`show`), `app/policies/iqdb_client_policy.rb`, `config/routes.rb`
+- A search IQDB cannot do is a 422 with the reason (an address that is not one, has no image or several; a file it cannot read), and one it is down for a 503 ("IQDB is unavailable. Try again later."). The HTML page shows the same words as a notice over no matches.
+  Source: `app/logical/iqdb_client.rb` (`Error`, `UnavailableError`), `app/controllers/iqdb_queries_controller.rb` (`show`), `app/controllers/application_controller.rb` (`rescue_exception`); `cd20ad48d`, `37ff966df`
 
 ### Media assets and posts
 - A post belongs to its file by MD5: a media asset `has_one :post` (deleted posts too), and a post's MD5 is unique on create.
   Source: `app/models/media_asset.rb` (`has_one :post`), `app/models/post.rb` (`validates :md5`)
 - `/media_assets/<id>.json?only=id,post[id]` tells whether the file has a post, for anyone; `md5`, `pixel_hash`, `file_key` and `variants` are left out when the viewer may not see the image.
   Source: `app/policies/media_asset_policy.rb` (`index?`, `api_attributes`), `app/models/media_asset.rb` (`available_includes`)
-- Posting a file that already has a post makes no second post. If the user may edit that post, the form's tags are added to it, its rating replaced by the form's and its parent set when the form gives one ("Duplicate of post #N; merging tags"); otherwise only "Duplicate of post #N". Either way the user lands on that post.
-  Source: `app/controllers/posts_controller.rb` (`create`)
+- Posting a file that already has a post makes no second post. If the user may edit that post, the form's tags are added to it, its rating replaced by the form's and its parent set when the form gives one ("Duplicate of post #N; merging tags", followed by the edit's warnings, or "Duplicate of post #N; couldn't merge tags: …" when the post refuses the edit); otherwise only "Duplicate of post #N". Either way the user lands on that post.
+  Source: `app/controllers/posts_controller.rb` (`create`); `e2f3727a1`
+- Posting an upload whose file failed or was deleted is a 422 ("The file isn't available. It may have failed to upload or been deleted. Try uploading it again"); its `/uploads/<id>` page opens.
+  Source: `app/models/post.rb` (`validate_media_asset_is_active`), `app/components/upload_post_component/upload_post_component.html.erb`; `5c1d6b5`, `74a7046`
 
 ### Sources
 - A post's source is `UploadMediaAsset#canonical_url`: the image address when a page address can be derived from it (pixiv), else the extractor's page address, else the stored page address, else the image address.
@@ -76,6 +80,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ### Post versions
 - `/post_versions.json?search[is_new]=true` is version 1 of each post (the upload), `false` every later one. Searchable: `updater_id`, `post_id`, `version`, `added_tags`, `removed_tags`, `rating`, `source`, `parent_id`, also `changed_tags` / `any_changed_tags` (at most 100 tags).
   Source: `app/models/post_version.rb` (`search`, `MAX_CHANGED_TAGS`), `app/policies/post_version_policy.rb`
+- `/post_versions` can also be searched by its post, the post's uploader and the updater, with those records' own search params: `search[post_tags_match]`, `search[post][…]`, `search[uploader][level]`, `search[updater][level]`; `/pool_versions` by its updater. `search[uploader_name]`, `search[updater_id]`, `search[updater_name]` and `search[post_id]` work as before. A search by uploader can run out of time (500).
+  Source: `app/policies/post_version_policy.rb`, `app/policies/pool_version_policy.rb` (`searchable_attributes`), `app/models/post_version.rb` (`has_one :uploader, through: :post`); `3bdd3dc7`, `c9d9f118`
+  Live: 2026-12-29 (Danbooru change report): `search[uploader_name]` of an account with many uploads → 500
 - A version records only rating, parent, source and tags (`added_tags`, `removed_tags` arrays). It is queued to the archive service after the save, with the saving user as updater: the upload's version 1 names the uploader.
   Source: `db/structure.sql` (`post_versions`), `app/models/post.rb` (`create_version`), `app/models/post_version.rb` (`queue`)
 - A search by one `post_id` without `order` is sorted by version, newest first.
@@ -93,6 +100,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - ExternalScripts `CLAUDE.md` (upload-to-danbooru) says polling `/uploads/<id>.json` or `/upload_media_assets/<id>.json` makes Danbooru build the post form and look up the artist each time. At 75a7dcc only the HTML pages do that; the JSON answers serialize the record. They are still the wrong thing to poll: only the uploader and moderators may read them.
 
 ## Superseded
+- Until `5c1d6b5` and `74a7046` (2026-12-24, live 2026-12-27) posting an upload whose file had failed was a 500, and so was its page.
+- Until `cd20ad48d` and `37ff966df` (2026-12-22, live 2026-12-23) a failed IQDB search answered an empty list.
 - Until 2026-12-15 `/post_versions?search[post_id]=N` without `order` was sorted by id, which put some old versions out of order; now by version (`842808605`, merged in `34de3590f`).
 
 - Until 2026-12-15 the upload page asked `/uploads/<id>.json` every `FileUploadComponent.POLL_DELAY` (250 ms) with no retry: one failed request left it stuck or checking for ever (`f96ec32`, `683b689`).

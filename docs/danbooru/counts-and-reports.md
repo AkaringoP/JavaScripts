@@ -1,6 +1,6 @@
 # Counts, reports and related tags
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -13,8 +13,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/logical/post_query.rb` (`PostQuery#fast_count`, `#estimated_count`)
 - An exact count runs under the viewer's statement timeout: 3 s below Gold (anonymous, Restricted, Member), 9 s for Gold and above. A count that times out is `null`, answered with HTTP 200.
   Source: `app/controllers/counts_controller.rb`, `app/models/user.rb` (`User.statement_timeout`), `app/models/application_record.rb` (`.with_timeout`: default value nil)
-- Exact counts, `null` included, are cached server-side for 5 minutes, keyed by the normalized search; searches that depend on the viewer (`date:`, `fav:`, `ordfav:`, `upvote:`, `commenter:`, `search:`, `status:unmoderated` and others) are keyed per user.
-  Source: `app/logical/post_query.rb` (`#cached_count`, `#count_cache_key`, `#is_user_dependent_search?`), `app/logical/cache.rb` (`Cache.get` → `Rails.cache.fetch`, no `skip_nil`)
+- Exact counts, `null` included, are cached server-side for 5 minutes, keyed by the normalized search; searches that depend on the viewer (`date:`, `fav:`, `ordfav:`, `upvote:`, `commenter:`, `search:`, `status:`, `parent:` or `child:unmoderated` and others) are keyed per user. `parent:unmoderated` and `child:unmoderated` leave out the posts the viewer disapproved, as `status:unmoderated` does.
+  Source: `app/logical/post_query.rb` (`#cached_count`, `#count_cache_key`, `#is_user_dependent_search?`), `app/logical/cache.rb` (`Cache.get` → `Rails.cache.fetch`, no `skip_nil`), `app/models/post.rb` (`parent_matches`, `child_matches`); `6d38062c3`
 - So the count of `user:X` is behind for up to 5 minutes after an upload (`user:` is none of the estimated searches). The profile page's "Posts" and `/users/<id>.json` `post_upload_count` are the account's counter, a Rails counter cache moved in the upload's own transaction: it has the upload at once. Both count posts by `uploader_id`, deleted ones included. The counter is not recounted by itself; an account can have its own recounted at `/maintenance/user/count_fixes/new` (`User#refresh_counts!`), so a counter that disagrees with the posts is possible. (Checked at `f7128f8`.)
   Source: `app/models/post.rb` (`belongs_to :uploader, counter_cache: "post_upload_count"`, `user:` → `uploader_matches`), `app/components/user_profile_component/user_profile_component.html.erb` (the row "Posts"), `app/controllers/maintenance/user/count_fixes_controller.rb`, `app/models/user.rb` (`#refresh_counts!`)
 - Only Builders and above may send `estimate_count=false` or `skip_cache=true`; for anyone else they are ignored.

@@ -1,6 +1,6 @@
 # Posts API
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28.
 
 ## Facts
 
@@ -17,6 +17,11 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/post.rb` (`Post.random`, `order_matches`: `when "random"`), `app/logical/post_query_builder.rb` (`find_metatag(:random)`), `app/models/user.rb` (`statement_timeout`); checked at `f7128f8`
 - `/posts/random.json` and `/posts.json` add no status filter: deleted and banned posts can come back. The only implicit terms are safe mode's `rating:g` and its tags.
   Source: `app/logical/post_query.rb` (`PostQuery#with_implicit_metatags`, `#implicit_metatags`)
+- `tags` must be a string: an array (`tags[]=…`) is a 400 on `/posts`, `/posts/random`, `/counts/posts` and `/comments`. So is one for `url` and `ref` on `/source` and `title` on `/wiki_pages/show_or_new`.
+  Source: `app/controllers/posts_controller.rb` (`tags_param`), `counts_controller.rb`, `comments_controller.rb`, `sources_controller.rb`, `wiki_pages_controller.rb` in `app/controllers/`; `119cc64e`, `32fd1ac7`, `35477ce1`
+  Live: 2026-12-29 (Danbooru change report), `/posts/random.json?tags[]=1girl` → 400
+- `/explore/posts/popular` counts a day, week or month from midnight in the viewer's account time zone, and the midnight that ends it is not in it.
+  Source: `app/controllers/explore/posts_controller.rb` (`parse_date`, `popular_posts`); `803111e`
 
 - How long a `pixiv:` lookup takes does not grow with the artworks it names. Live, 2026-12-25, logged out, 24 requests of `/posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<ids>`: 0.14 to 0.26 s for 1 to 60 artworks, 0.20 to 0.23 s for 100 of which a fifth are posted (about 1 KB compressed), 0.31 to 0.47 s when all 100 are (about 4 KB). So gathering artworks into one request saves requests but no time, and waiting to gather them costs more than it saves.
   Source: live requests from a cloud machine, 2026-12-25 (times include the network; not in the source)
@@ -86,26 +91,31 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - With `date:` or `age:`, no order or `order:id_desc` sorts by `created_at DESC` and `order:id` by `created_at ASC`. `ordfav:`, `ordfavgroup:`, `ordpool:` and `ordvote:` filter as well as sort.
   Source: `app/logical/post_query_builder.rb` (`PostQueryBuilder#posts`), `app/models/post.rb` (`.ordfav_matches`, `.ordpool_matches`, `.ordfavgroup_matches`, `.ordvote_matches`)
 - `id:>N` is `id > N`; `id:` takes `A..B`, `A...B` (end excluded), `<`, `>=` and comma lists of at most 1,000 items. A longer list, or a value that is not a number, is a 422 (see [pagination.md](pagination.md), "Lists inside a search"), for every range metatag (`score:`, `date:`, `age:`, `filesize:`, `md5:` …).
-  Source: `app/logical/range_parser.rb` (`RangeParser#parse`, `MAX_ITEMS`), `app/models/post.rb` (`.metatag_matches` "id"), `app/logical/concerns/searchable.rb` (`attribute_matches`); `4948f7c2c`
+  Source: `app/logical/concerns/searchable/value_parser.rb` (`Searchable::ValueParser#parse`, `MAX_ITEMS`), `app/models/post.rb` (`.metatag_matches` "id"), `app/logical/concerns/searchable.rb` (`attribute_matches`); `4948f7c2c`
 - In a tag edit, a metatag with a value that cannot be read (`-child:foo`) is skipped and the rest of the edit applies. A saved search and a BUR's mass update with such a value fail validation.
   Source: `app/models/post.rb` (the metatags applied on save: `rescue Searchable::SearchError`), `app/logical/post_query.rb` (`error`), `app/models/saved_search.rb`, `app/logical/bulk_update_request/command/mass_update.rb`; `4948f7c2c`, `282c622f2`
 - `or` binds loosest: `cat or dog id:>N` is `cat or (dog id:>N)`.
   Source: `app/logical/post_query/parser.rb` (grammar comment, `or_clause`)
+- `pool:none`, `pool:any`, `pool:series` and `pool:collection` leave deleted pools out; `pool:<name or id>` finds a deleted pool's posts as well.
+  Source: `app/models/post.rb` (`pool_matches`); `f7b5fc9b0`
 - `date:` reads a value with `Time.zone.parse` in the viewer's zone; a value with `Z` or an offset is read in that zone. A bare date is a whole day: `date:D` is that day, `date:>D` starts at the next midnight, `date:<=D` and `date:A..D` end at the next midnight. A value with a time is exact, and `A...B` never includes `B`. `date:` searches are counted and cached per user.
-  Source: `app/logical/range_parser.rb` (`#parse`, `#whole_day?`, `#end_value`, `#parse_value`), `app/logical/post_query.rb` (`#is_user_dependent_search?`)
+  Source: `app/logical/concerns/searchable/value_parser.rb` (`#parse`, `#whole_day?`, `#end_value`, `#parse_value`), `app/logical/post_query.rb` (`#is_user_dependent_search?`)
+- A date is written `2021-11-05`, `2021/11/5`, `2021.11.05`, `20211105` (in `date:` only, not in `search[created_at]`), or day first with a four-digit year (`5/11/2021`); a time and a zone may follow (`2021-11-05T15:00`, `2021-11-05 15:00 -0500`, `Z`, `UTC`). Anything else (`date:2026-12`, `date:monday`) is a 422: "'2026-12' is not a valid date. Use the format YYYY-MM-DD".
+  Source: `app/logical/concerns/searchable/value_parser.rb` (`DATE_FORMAT`, `parse_value`); `9bf3ecb`, `fe8879f`, `3f76441`
+  Live: 2026-12-28, anonymous, `/counts/posts.json?tags=date:2026-12`
 - `age:<1d` means newer than one day (the comparison is reversed); a month is 365.25/12 days, a year 365.25 days. It does not depend on the zone.
-  Source: `app/logical/range_parser.rb` (`#reverse_range`), `app/logical/duration_parser.rb` (`.parse_duration`)
+  Source: `app/logical/concerns/searchable/value_parser.rb` (`#reverse_range`), `app/logical/concerns/searchable/duration_parser.rb` (`.parse_duration`)
 - `ratio:` takes `16:9`, `16/9` or a decimal (`1.78`, `.5`, `178e-2`), rounded to two places. Any other value, numbers of more than 20 digits included, is a 422 ("'x' is not a valid ratio"). An asset with no height is skipped (the division is by `NULLIF(image_height, 0)`).
-  Source: `app/logical/range_parser.rb` (`#parse_value`, `:ratio`), `app/models/post.rb` (`.metatag_matches` "ratio"), `app/logical/media_asset_query.rb`; `97e6781dd`, `4948f7c2c`
+  Source: `app/logical/concerns/searchable/value_parser.rb` (`#parse_value`, `:ratio`), `app/models/post.rb` (`.metatag_matches` "ratio"), `app/logical/media_asset_query.rb`; `97e6781dd`, `4948f7c2c`
 - A `date:` or `age:` time outside what Postgres holds is clamped to it (year −4711 to 294275), so `age:<99999y` is a search, not an error; a `filesize:` too large for a float is a 422 like any value that cannot be read.
-  Source: `app/logical/range_parser.rb` (`clamp_time`, `parse_value`: `FloatDomainError`); `65989b6e0`, `4948f7c2c`
+  Source: `app/logical/concerns/searchable.rb` (`clamp_to_column_range`), `app/logical/concerns/searchable/value_parser.rb` (`parse_value`: `FloatDomainError`); `65989b6e0`, `4948f7c2c`
 - `user:X order:id id:>0` for an account whose posts start millions of ids in took 3.4 s and answered 500 (`QueryCanceled`) logged out, 7–8 s logged in; `date:` from the join day took 0.35 s and `id:>` the first post 0.66 s.
   Live: 2026-11-16 (Danbooru-Insights), anonymous and logged in
 - A post's page takes the search it was reached from as `q`, not `tags`: `/posts/<id>?q=<search>` fills the page's search box with it and makes "‹ prev" / "next ›" walk that search (`show_seq`, which reads `q`, else `tags`, else `status:any`). A search result's thumbnails link that way, and `/posts/random?tags=` redirects to it.
   Source: `app/views/posts/show.html.erb` (`:tags => params[:q]`), `app/components/post_navbar_component/post_navbar_component.html.erb`, `app/logical/post_search_context.rb`, `app/controllers/posts_controller.rb` (`#show_seq`, `#random`); `f7128f8`
 
 ### Post history
-- `/post_versions.json` fields include `post_id`, `updater_id`, `version`, `tags`, `added_tags`, `removed_tags` (arrays), `rating`, `source`, `parent_id`, `*_changed`, `created_at`, `updated_at`. `search[is_new]=true` is `version = 1`, `false` is the other versions. `search[post_id]=<one id>` is ordered by `version DESC`, as old versions' ids and times are out of order.
+- `/post_versions.json` fields include `post_id`, `updater_id`, `version`, `tags`, `added_tags`, `removed_tags` (arrays), `rating`, `source`, `parent_id`, `*_changed`, `created_at`, `updated_at`. `search[is_new]=true` is `version = 1`, `false` is the other versions. `search[post_id]=<one id>` is ordered by `version DESC`, as old versions' ids and times are out of order. Searches by the post, its uploader or the updater: [uploads.md](uploads.md).
   Source: `db/migrate/20210921164936_recreate_post_versions.rb`, `app/models/post_version.rb` (`.search`), `app/policies/post_version_policy.rb`
 - A version is written only when the tags, rating, source or parent change; `has_embedded_notes` and votes make none. Versions are written through a queue to a separate archive service.
   Source: `app/models/post.rb` (`#create_version`, `#saved_change_to_watched_attributes?`), `app/models/post_version.rb` (`.queue`)
@@ -119,6 +129,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/post.rb` (`#merge_old_changes`), `app/logical/post_edit.rb` (`PostEdit#tag_names`, `#user_added_tag_names`, `#implicit_removed_tag_names`)
 - Added tags that are invalid or deprecated are dropped without an error, and added tags go through aliases. A failed update answers 422 `{errors}`; otherwise 200 with the post's JSON.
   Source: `app/logical/post_edit.rb` (`#effective_added_tag_names`, `#user_added_tag_names`), `app/controllers/posts_controller.rb` (`#respond_with_post_after_update`)
+- One edit takes at most 100 metatags that run after the save (`pool:`, `favgroup:`, `child:`, …); more is refused ("You can't use more than 100 metatags like pool: or favgroup: in one edit"). One that fails (no such pool, no permission) leaves a warning, and the rest still apply.
+  Source: `app/models/post.rb` (`MAX_METATAGS`, `validate_metatag_count`, `apply_post_metatags`); `cac93fe67`, `e707f3c3a`, `be725d517`
 
 ## Conflicts
 - Deleted posts in the default search: an earlier Danbooru-Insights note (v9.8.7) said they are excluded. They are included (source above; live checks 2026-10-18 and 2026-10-29); the project corrected its note. Danbooru's own comments on `PostQuery#with_implicit_metatags` and in `RelatedTagQuery#initialize` still say `-status:deleted` is implicit; the code adds only safe-mode terms.
@@ -128,6 +140,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Insights asked `/posts.json` for a top-level `variants` until T-506; Danbooru never had one, and `only=` drops unknown names silently.
 
 ## Superseded
+- Until `9bf3ecb`, `fe8879f` and `3f76441` (2026-12-24, live 2026-12-27) a date was whatever `Time.zone.parse` could guess: `date:2026-12` and `date:monday` were searches.
+- Until `f7b5fc9b0` (2026-12-26, live 2026-12-28): `pool:none` left out, and `pool:any` found, posts that were only in deleted pools.
 - Until `4948f7c2c` (2026-12-20, live 2026-12-22) a range metatag value that could not be read (`score:foo`, a `ratio:` that is no ratio, an `id:` list over 1,000) matched nothing with no error, and everything when negated.
 - `date:>D` with a bare date was `created_at > D 00:00` (D's posts included), and `date:A..B` ended at `B 00:00`. Since a change between danbooru `87898439a` (2026-11-06) and `cf5a8dbdb` (2026-12-12; the commit is not in the fork's history) a bare date means the whole day. Danbooru-Insights' T-304 note described the old behaviour; its milestone search is `date:>=<month start>` since 2026-12-17.
 - Until 2026-12-16 `post[parent_id]` and a `parent:` value were read as their leading digits (`123abc` set post #123 as the parent), and an empty `parent:` removed the parent (`e89107b`, `f7002aa`).

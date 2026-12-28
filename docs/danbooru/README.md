@@ -2,7 +2,7 @@
 
 How Danbooru behaves, as the userscripts in this repository and its sibling repositories (Danbooru-Insights, Danbooru-Mobile-Note-Assist, Danbooru-Personal-Favorite-Pages) rely on it. One page per topic; read this index first and open only the pages a task needs.
 
-Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs (`version.danbooru_version` in `https://danbooru.donmai.us/status.json`). The `AkaringoP/danbooru` fork's `master` may lag behind it; an upstream commit can be fetched through the fork by its full id (`git fetch origin <sha>`).
+Checked against danbooru `957c3be` (2026-12-27), the commit the live site runs since 2026-12-28 (`version.danbooru_version` in `https://danbooru.donmai.us/status.json`). The `AkaringoP/danbooru` fork's `master` may lag behind it; an upstream commit can be fetched through the fork by its full id (`git fetch origin <sha>`).
 
 ## Pages
 
