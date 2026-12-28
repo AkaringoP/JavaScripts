@@ -49,7 +49,13 @@ kinds of card, and a tag gets one only, in this order:
 The box shows three cards at a time (a setting), the rest wait. **–** folds
 it to a pill, **×** on a card closes that card, **Close all** closes them
 all. Closing remembers nothing: the same tag is asked about the next time.
-The questions are about the save you just made, and are shown once.
+
+The questions are about the save you just made. One you did not answer is
+kept for 5 minutes after you leave the post's page: open the page again in
+that time, in the same tab (the back button, a link, a reload), and its
+card is there again. It is let go once its card is closed (**Close all**
+closes them all) or its post is fixed, when the tag is no longer on the
+post, and 5 minutes after you left. Not on post lists.
 
 ### The typo card
 
@@ -201,7 +207,9 @@ closes the card, or when a lookup for it gave no answer (a request
 failed, a count was not known, the requests of the save ran out, or it
 was not done in time): it is looked up again the next time. When you
 leave the page while Danbooru's answers are awaited, the picks that wait
-for none, and that no card would ask about, count at once. A tag
+for none, and that no card would ask about, count at once, and the
+questions that wait for none are kept for the post's page opened again
+(see [Questions after a save](#questions-after-a-save)). A tag
 script's pick
 counts once, however many posts it goes on. Texts shorter
 than 3 letters, patterns (`*`) and abbreviations (`/`) are not counted.
@@ -235,8 +243,8 @@ page, so the cards come on the list itself.
   tag on 1,000 posts or fewer that you do not take by habit.
 - The tag was on the post before your edit.
 - An upload that ended on another post ("Duplicate of post #…").
-- The question was shown once already: it belongs to the page right after
-  the save.
+- The question was answered or its card closed, or the post's page was
+  opened again more than 5 minutes after you left it, or in another tab.
 
 ## The Typo list page
 
@@ -349,6 +357,10 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   Danbooru's pages and other scripts cannot read. They are never synced and
   never sent anywhere. The Typo list page shows how many there are, and
   **Forget typing habits** deletes them all.
+- The questions you have not answered yet (the post, the tag, the tags
+  offered for it and the picks behind it) are kept in the tab's own storage
+  (`sessionStorage`) for 5 minutes after you leave the post's page, and go
+  with the tab. They are never sent.
 - The pairs of tags the slip lookup counted in the last 5 minutes (a
   copyright or character tag and the tag you picked, with the time) are
   kept in the same storage and never sent.

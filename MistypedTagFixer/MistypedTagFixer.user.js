@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mistyped Tag Fixer
 // @namespace    https://github.com/AkaringoP
-// @version      1.1.0
+// @version      1.1.1
 // @description  Catches a tag made by a typo right after you save, fixes it in one click, and remembers the fix so the same typo is corrected silently on later submits.
 // @author       AkaringoP
 // @license      MIT
@@ -36,7 +36,7 @@
   const SCRIPT_NAME = 'Danbooru Mistyped Tag Fixer';
 
   /** @const {string} */
-  const SCRIPT_VERSION = '1.1.0';
+  const SCRIPT_VERSION = '1.1.1';
 
   /**
    * @const {number} A general tag added in this edit is asked about when
@@ -93,6 +93,25 @@
    * page gives the time to the minute.
    */
   const UPLOAD_POST_AGE_MS = 10 * 60 * 1000;
+
+  /**
+   * @const {string} sessionStorage key of the questions that were not
+   * answered yet, by their posts: a post's page opened again in this
+   * tab asks them again.
+   */
+  const HELD_KEY = 'mtf:held';
+
+  /**
+   * @const {number} How long after its page was left a question that
+   * was not answered is asked again when the post's page opens.
+   */
+  const HOLD_MS = 5 * 60 * 1000;
+
+  /** @const {number} How many posts have questions held, at most. */
+  const MAX_HELD_POSTS = 20;
+
+  /** @const {number} How many questions are held about a post. */
+  const MAX_HELD_QUESTIONS = 50;
 
   /** @const {string} localStorage key of this browser's settings. */
   const SETTINGS_KEY = 'mtf:settings';
@@ -4185,19 +4204,29 @@
   }
 
   /**
-   * On a post's page: asks about the tags the last submit added. The
-   * note is taken on every page, so one that is not used here is gone.
+   * On a post's page: asks again what was not answered when the page
+   * was left (askAgain), then asks about the tags the last submit
+   * added. The note is taken on every page, so one that is not used
+   * here is gone.
    * When the typed text of an autocomplete pick may be a tag itself,
    * or a pick may be a slip the habits do not know (startSlipLookups),
    * Danbooru is asked first, and the cards come after its answers.
    */
   function detectOnLoad() {
     const pending = takePending(storageOf('sessionStorage'));
-    const page = pending ? readPostPage() : null;
+    const page = readPostPage();
     if (!page) {
       return;
     }
-    const added = addedTags(pending, page, Date.now());
+    let again = new Set();
+    // Held questions that cannot be read stop no card.
+    try {
+      again = askAgain(page);
+    } catch (error) {
+      console.warn('[MTF] held questions not asked:', error);
+    }
+    const added = addedTags(pending, page, Date.now())
+        .filter(tag => !again.has(tag));
     if (added.length === 0) {
       return;
     }
@@ -4245,16 +4274,17 @@
       return;
     }
     // Left while the answers are awaited: the picks of the tags that
-    // wait for none, and that no card would ask about, count now.
+    // wait for none, and that no card would ask about, count now, and
+    // the questions that wait for none are held.
     const awaited = new Set([
       ...(lookups?.tags ?? []),
       ...picks.filter(pick => names.includes(pick.typed))
           .map(pick => pick.chosen),
     ]);
     const leave = () => {
-      const asked = new Set(
-          questionsAbout(added, page.tags, infoOf, {picks, record})
-              .map(question => question.tag));
+      const questions =
+          questionsAbout(added, page.tags, infoOf, {picks, record});
+      const asked = new Set(questions.map(question => question.tag));
       const counted = habits.filter(pick => !early.has(pick) &&
           !awaited.has(pick.chosen) && !asked.has(pick.chosen));
       for (const pick of counted) {
@@ -4262,6 +4292,12 @@
       }
       recordHabitsSoon(counted);
       flushHabits();
+      holdQuestions(page.postId, questions
+          .filter(question => !awaited.has(question.tag))
+          .map(question => ({
+            ...question,
+            picks: habits.filter(pick => pick.chosen === question.tag),
+          })));
     };
     window.addEventListener('pagehide', leave);
     // A failed lookup of the typed texts leaves the menu's own tags to
@@ -5599,10 +5635,331 @@
   }
 
   /**
+   * A question about a tag a submit added to a post, as its card asks
+   * it and as it is held:
+   *   - `watch`: with `to`, the pair's other tag;
+   *   - `pick`: with `typed` and `candidates`, as a PickQuestion;
+   *   - `typo`: with `postCount`, as a Suspect.
+   * `picks` are the picks of the tag, which the card counts as habits
+   * when it is answered without a fix.
+   *
+   * @typedef {{
+   *   kind: string,
+   *   tag: string,
+   *   picks: !Array<!Pick>,
+   *   to: (string|undefined),
+   *   typed: (string|undefined),
+   *   candidates: (!Array<string>|undefined),
+   *   postCount: (number|undefined),
+   * }}
+   */
+  let Question;
+
+  /**
+   * @param {*} raw
+   * @return {?Question} The question rebuilt from untrusted data; null
+   *     for anything that is none.
+   */
+  function sanitizeQuestion(raw) {
+    if (!isRecord(raw) || !isTagName(raw.tag)) {
+      return null;
+    }
+    const {kind, tag} = raw;
+    const picks =
+        sanitizePicks(raw.picks).filter(pick => pick.chosen === tag);
+    if (kind === 'watch') {
+      return isTagName(raw.to) && raw.to !== tag ?
+        {kind, tag, to: raw.to, picks} : null;
+    }
+    if (kind === 'pick') {
+      const candidates = (Array.isArray(raw.candidates) ?
+        raw.candidates : []).filter(
+          (name, index, all) => isTagName(name) && name !== tag &&
+              all.indexOf(name) === index).slice(0, MAX_SUGGESTIONS);
+      return isTypedText(raw.typed) && candidates.length > 0 ?
+        {kind, tag, typed: raw.typed, candidates, picks} : null;
+    }
+    if (kind === 'typo') {
+      return Number.isSafeInteger(raw.postCount) && raw.postCount >= 0 ?
+        {kind, tag, postCount: raw.postCount, picks} : null;
+    }
+    return null;
+  }
+
+  /**
+   * Rebuilds the held questions from what sessionStorage holds: by
+   * post, when its page was last left (or the questions last changed)
+   * and its questions that are not answered yet, one a tag.
+   *
+   * @param {*} raw
+   * @param {number} now
+   * @param {?number=} own The post this page shows and holds questions
+   *     about: those stay however old, as the time runs from when the
+   *     page is left.
+   * @return {!Map<number, {at: number, questions: !Array<!Question>}>}
+   *     The posts whose time is at most HOLD_MS from now, the newest
+   *     MAX_HELD_POSTS of them.
+   */
+  function sanitizeHeld(raw, now, own = null) {
+    const posts = [];
+    for (const [key, entry] of Object.entries(isRecord(raw) ? raw : {})) {
+      const postId = idOf(key);
+      if (postId === null || !isRecord(entry) ||
+          !Number.isSafeInteger(entry.at) ||
+          !Array.isArray(entry.questions) ||
+          (postId !== own && Math.abs(now - entry.at) > HOLD_MS)) {
+        continue;
+      }
+      const questions = new Map();
+      for (const item of entry.questions) {
+        const question = sanitizeQuestion(item);
+        if (question && !questions.has(question.tag) &&
+            questions.size < MAX_HELD_QUESTIONS) {
+          questions.set(question.tag, question);
+        }
+      }
+      if (questions.size > 0) {
+        posts.push(
+            [postId, {at: entry.at, questions: [...questions.values()]}]);
+      }
+    }
+    // This page's post first: it is not the one to leave out.
+    posts.sort((a, b) => Number(b[0] === own) - Number(a[0] === own) ||
+        b[1].at - a[1].at);
+    return new Map(posts.slice(0, MAX_HELD_POSTS));
+  }
+
+  /**
+   * @param {?number=} own As sanitizeHeld's.
+   * @return {!Map<number, {at: number, questions: !Array<!Question>}>}
+   *     The questions held in this tab; none when they cannot be read.
+   */
+  function readHeld(own = null) {
+    try {
+      const text = storageOf('sessionStorage')?.getItem(HELD_KEY);
+      return sanitizeHeld(text ? JSON.parse(text) : null, Date.now(), own);
+    } catch (error) {
+      return new Map();
+    }
+  }
+
+  /**
+   * @param {!Map<number, {at: number, questions: !Array<!Question>}>}
+   *     held What this tab holds from now on. Storage that is full or
+   *     closed holds nothing: the questions are asked once, as before.
+   */
+  function writeHeld(held) {
+    try {
+      const storage = storageOf('sessionStorage');
+      if (held.size === 0) {
+        storage?.removeItem(HELD_KEY);
+      } else {
+        storage?.setItem(
+            HELD_KEY, JSON.stringify(Object.fromEntries(held)));
+      }
+    } catch (error) {
+      console.debug('[MTF] questions not held:', error);
+    }
+  }
+
+  /**
+   * @type {?number} The post this page shows, once it holds questions
+   * about it: its time is set anew when the page is left (touchHeld).
+   */
+  let heldPost = null;
+
+  /**
+   * @const {!WeakMap<!HTMLElement, string>} The tags of the cards whose
+   * questions are held, until they are answered (answerHeld).
+   */
+  const heldTags = new WeakMap();
+
+  /**
+   * Changes the questions held about the post this page shows, and
+   * sets their time to now. What storage holds are the questions not
+   * answered: a page shown again as it was left (the back/forward
+   * cache) can take from them, never put back what another page
+   * answered.
+   *
+   * @param {number} postId
+   * @param {function(!Array<!Question>): !Array<!Question>} change
+   */
+  function changeHeld(postId, change) {
+    const held = readHeld(postId);
+    const questions = change(held.get(postId)?.questions ?? []);
+    held.delete(postId);
+    if (questions.length > 0) {
+      held.set(postId, {at: Date.now(), questions});
+    }
+    writeHeld(held);
+  }
+
+  /** The page is left: the time of its questions runs from now. */
+  function touchHeld() {
+    changeHeld(heldPost, questions => questions);
+  }
+
+  /**
+   * @param {number} postId The post this page shows; its questions'
+   *     time follows the page from now on.
+   */
+  function followHeld(postId) {
+    if (heldPost === null) {
+      heldPost = postId;
+      window.addEventListener('pagehide', touchHeld);
+    }
+  }
+
+  /**
+   * Holds questions about the post this page shows, until they are
+   * answered: in place of those held about the same tags.
+   *
+   * @param {number} postId
+   * @param {!Array<!Question>} questions
+   */
+  function holdQuestions(postId, questions) {
+    if (questions.length === 0) {
+      return;
+    }
+    const tags = new Set(questions.map(question => question.tag));
+    changeHeld(postId, held => [
+      ...held.filter(question => !tags.has(question.tag)),
+      ...questions,
+    ]);
+    followHeld(postId);
+  }
+
+  /**
+   * A card's question was answered (the card closed, or its post
+   * fixed): it is held no longer.
+   *
+   * @param {!HTMLElement} card
+   */
+  function answerHeld(card) {
+    const tag = heldTags.get(card);
+    if (tag === undefined || heldPost === null) {
+      return;
+    }
+    heldTags.delete(card);
+    changeHeld(heldPost,
+        held => held.filter(question => question.tag !== tag));
+  }
+
+  /**
+   * @param {!Array<!Question>} questions Those held about a post.
+   * @param {!Array<string>} postTags All the post's tags now.
+   * @param {!Dict} dict
+   * @return {!Array<!Question>} Those still to ask: the tag is on the
+   *     post, and the lists did not answer it meanwhile (a watch pair
+   *     removed or changed, or its other tag on the post too; a pick
+   *     kept; a tag ignored). A pick's candidates that are on the post
+   *     by now are left out. A typo whose pair was saved is still
+   *     asked: its post is not fixed.
+   */
+  function heldToAsk(questions, postTags, dict) {
+    const onPost = new Set(postTags);
+    const asks = [];
+    for (const question of questions) {
+      const {kind, tag} = question;
+      if (!onPost.has(tag)) {
+        continue;
+      }
+      if (kind === 'watch') {
+        if (Object.hasOwn(dict.watches, tag) &&
+            dict.watches[tag].to === question.to &&
+            !onPost.has(question.to)) {
+          asks.push(question);
+        }
+      } else if (Object.hasOwn(dict.ignored, tag)) {
+        continue;
+      } else if (kind === 'pick') {
+        const candidates =
+            question.candidates.filter(name => !onPost.has(name));
+        if (candidates.length > 0 &&
+            keptPickFor(dict.picks, question.typed)?.chosen !== tag) {
+          asks.push({...question, candidates});
+        }
+      } else {
+        asks.push(question);
+      }
+    }
+    return asks;
+  }
+
+  /**
+   * On a post's page: asks again the questions about the post that
+   * were not answered when its page was left, at most HOLD_MS ago, in
+   * this tab. Nothing is sent or counted for it: the cards are those
+   * drawn before (a typo's card looks its similar tags up again).
+   *
+   * @param {!PostPage} page
+   * @return {!Set<string>} The tags asked about again.
+   */
+  function askAgain(page) {
+    const held = readHeld();
+    const before = held.get(page.postId);
+    if (held.size === 0) {
+      // Nothing in time: what storage has left is too old.
+      writeHeld(held);
+      return new Set();
+    }
+    const questions = before ? heldToAsk(before.questions, page.tags,
+        loadDict(storageOf('localStorage'))) : [];
+    held.delete(page.postId);
+    if (questions.length > 0) {
+      held.set(page.postId, {at: Date.now(), questions});
+      followHeld(page.postId);
+    }
+    // Also lets go of the posts whose time is up, this one's too: a
+    // question held later must not bring them back.
+    writeHeld(held);
+    putQuestions(page.postId, questions, true);
+    return new Set(questions.map(question => question.tag));
+  }
+
+  /**
+   * @param {!Question} question
+   * @param {!CardTarget} target
+   * @param {boolean=} again Whether the question is asked again.
+   * @return {!HTMLElement} The question's card.
+   */
+  function makeQuestionCard(question, target, again = false) {
+    switch (question.kind) {
+      case 'watch':
+        return makeWatchCard(question, target);
+      case 'pick':
+        return makePickCard(question, target);
+      default:
+        return makeTypoCard(question, target, again);
+    }
+  }
+
+  /**
+   * Puts questions about the post this page shows in the box, each
+   * card counting its picks once it is answered without a fix.
+   *
+   * @param {number} postId
+   * @param {!Array<!Question>} questions
+   * @param {boolean=} again Whether they are asked again.
+   */
+  function putQuestions(postId, questions, again = false) {
+    for (const question of questions) {
+      waiting.push(withHabits(() => {
+        const card =
+            makeQuestionCard(question, makeTarget([postId]), again);
+        heldTags.set(card, question.tag);
+        return card;
+      }, question.picks));
+    }
+    showWaiting();
+  }
+
+  /**
    * Asks about the tags a submit added: a card for each watched tag,
    * then one for each tag the autocomplete may have put in by mistake,
    * then one for each tag that may be a typo. The one way in for
-   * detection, wherever the tags come from.
+   * detection, wherever the tags come from. The questions are held
+   * until they are answered (holdQuestions).
    *
    * @param {number} postId The post the tags were added to.
    * @param {!Array<string>} added
@@ -5624,14 +5981,13 @@
    *       trust.
    */
   function askAbout(postId, added, postTags, infoOf, how = {}) {
-    const questions = questionsAbout(added, postTags, infoOf, how);
+    const asked = questionsAbout(added, postTags, infoOf, how);
     const picksOf = countUnasked(how.habits ?? [],
-        new Set(questions.map(question => question.tag)));
-    for (const {tag, make} of questions) {
-      waiting.push(
-          withHabits(() => make(makeTarget([postId])), picksOf(tag)));
-    }
-    showWaiting();
+        new Set(asked.map(question => question.tag)));
+    const questions = asked.map(
+        question => ({...question, picks: picksOf(question.tag)}));
+    holdQuestions(postId, questions);
+    putQuestions(postId, questions);
   }
 
   /**
@@ -5644,10 +6000,9 @@
    *     record: (?Habits|undefined),
    *     slips: (!Map<string, !Array<string>>|undefined)}=} how As
    *     askAbout's.
-   * @return {!Array<{tag: string,
-   *     make: function(!CardTarget): !HTMLElement}>} The questions about
-   *     the added tags, in the order of their cards, each with its
-   *     card's maker. Nothing is drawn or sent.
+   * @return {!Array<!Question>} The questions about the added tags, in
+   *     the order of their cards, with no picks yet. Nothing is drawn
+   *     or sent.
    */
   function questionsAbout(added, postTags, infoOf, how = {}) {
     const {picks = [], largeTags = new Set(), record = null,
@@ -5657,21 +6012,21 @@
     // A tag has one question: a watched tag its pair's, a picked tag
     // its pick's.
     const asked = new Set();
-    const add = (tag, make) => {
-      questions.push({tag, make});
-      asked.add(tag);
+    const add = (kind, about) => {
+      questions.push({kind, ...about, picks: []});
+      asked.add(about.tag);
     };
     for (const watch of findWatched(added, postTags, dict)) {
-      add(watch.tag, target => makeWatchCard(watch, target));
+      add('watch', watch);
     }
     const picked = findPicked(
         added, postTags, picks, dict, largeTags, record, infoOf, slips);
     for (const question of picked.filter(({tag}) => !asked.has(tag))) {
-      add(question.tag, target => makePickCard(question, target));
+      add('pick', question);
     }
     const rest = added.filter(tag => !asked.has(tag));
     for (const suspect of findSuspects(rest, infoOf, dict)) {
-      add(suspect.tag, target => makeTypoCard(suspect, target));
+      add('typo', suspect);
     }
     return questions;
   }
@@ -5916,11 +6271,17 @@
     menuLayer = null;
   }
 
-  /** Closes every question, shown or waiting: nothing is remembered. */
+  /**
+   * Closes every question, shown or waiting: nothing is remembered,
+   * and none is held.
+   */
   function closeAllCards() {
     // Unread: their picks are not counted.
     cardHabits.clear();
     waiting.length = 0;
+    if (heldPost !== null) {
+      changeHeld(heldPost, () => []);
+    }
     if (toasts) {
       removeToasts();
     }
@@ -5938,6 +6299,7 @@
     const hadFocus = card.contains(document.activeElement);
     detachAutocomplete(card);
     card.remove();
+    answerHeld(card);
     // Now, not later: the page may reload below.
     const habits = cardHabits.get(card);
     cardHabits.delete(card);
@@ -6206,8 +6568,9 @@
   /**
    * After a post was fixed: reloads its page, which shows the new tag
    * list. The page stays while other questions are open, as a reload
-   * would lose them (the submit's note is read once), and with unsaved
-   * changes in the edit form; the form is given the fix instead. A form
+   * would draw their cards anew (askAgain) and lose what was typed in
+   * them, and with unsaved changes in the edit form; the form is given
+   * the fix instead. A form
    * that had no changes is given the post's new tags too, so that it
    * still has none, and the page reloads when the last question is gone
    * (reloadIfDone).
@@ -6689,6 +7052,8 @@
       } else {
         target.fixed.add(postId);
         target.done = true;
+        // Before the page reloads.
+        answerHeld(frame.card);
         showFixedCard(
             frame, showFixed(postId, wrong, put, tagString, frame.card));
       }
@@ -6897,11 +7262,14 @@
   /**
    * @param {!Suspect} suspect
    * @param {!CardTarget} target The posts the tag was added to.
+   * @param {boolean=} again Whether the question is asked again
+   *     (askAgain): when the pair was saved before the page was left,
+   *     the card starts at its last step.
    * @return {!HTMLElement} The card that asks whether the tag is a typo,
    *     takes the correct tag, remembers the pair and offers to fix the
    *     posts.
    */
-  function makeTypoCard(suspect, target) {
+  function makeTypoCard(suspect, target, again = false) {
     const {tag, postCount} = suspect;
     // With more posts than one, their count says enough.
     const about = () =>
@@ -7090,6 +7458,12 @@
       ]);
     };
 
+    const saved = again ?
+      loadDict(storageOf('localStorage')).typos : Object.create(null);
+    if (Object.hasOwn(saved, tag)) {
+      showConfirm(saved[tag].to);
+      return card;
+    }
     showAsk();
     fetchSuggestions(tag).then(names => {
       similar = names;
@@ -9541,6 +9915,10 @@
       GITHUB_CLIENT_ID,
       GitHubError,
       EDIT_WINDOW_MS,
+      HELD_KEY,
+      HOLD_MS,
+      MAX_HELD_POSTS,
+      MAX_HELD_QUESTIONS,
       LOW_COUNT_MAX,
       SCRIPT_NAME,
       SCRIPT_VERSION,
@@ -9680,6 +10058,8 @@
       sameTags,
       sanitizeDict,
       sanitizePending,
+      sanitizeHeld,
+      heldToAsk,
       syncErrorText,
       saveDict,
       scanTerms,
