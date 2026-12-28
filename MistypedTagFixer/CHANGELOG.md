@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **A card that was missed comes back.** The questions after a save were shown once, on the page right after it: leave that page without answering (a link clicked too soon, the next upload started) and the cards were gone when you came back. A question not answered is now kept in the tab (`sessionStorage`, `mtf:held`) for 5 minutes after the post's page is left, and asked again when the page opens again in that time, by the back button, a link or a reload. The card is the one shown before; a card that counts a pick as a habit counts it when answered, as before, and nothing is looked up again but a typo card's similar tags. A typo card left after its pair was saved comes back at "Fix this post now?".
-- A question is let go when its card is closed (Close all included) or its post fixed, when its tag is no longer on the post, when the lists answered it meanwhile (the tag ignored, the pick kept, the watch pair removed or its other tag on the post too), and 5 minutes after the page was left. Up to 20 posts are kept at a time.
+- A question is let go when its card is closed (Close all included) or its post fixed, when its tag is no longer on the post, when the lists answered it meanwhile (the tag ignored, the pick kept, the watch pair removed or its other tag on the post too), and 5 minutes after the page was left or its tab last hidden. Up to 20 posts are kept at a time.
+- A page the browser shows again as it was left (the back/forward cache) follows the same rule: the cards answered meanwhile on the post's page opened anew, and all of them after the 5 minutes, are taken away, their picks not counted.
 - When the page is left while Danbooru's answers are still awaited (1.1.0: up to 4 seconds), the questions that wait for none are kept the same way.
 
 ### Changed
@@ -17,7 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known limits
 - Not on post lists (quick edit, the tag script): their cards are shown once, as before.
-- The questions are kept for the tab: the post's page opened in another tab does not ask again.
+- The questions are kept for the tab: the post's page opened in a new tab does not ask again.
+- A card asked again is the one drawn before: a pick that became a habit since, by other saves, is still asked about.
 - A question that waited for Danbooru's answer when the page was left (a pick being looked up) is not kept; its pick is looked up again at the next save, as in 1.1.0.
 
 ## [1.1.0] - 2026-12-16

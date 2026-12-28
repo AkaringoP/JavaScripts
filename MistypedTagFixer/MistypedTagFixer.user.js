@@ -4261,14 +4261,26 @@
         typedToCheck(picks.filter(pick => !isTrusted(pick, record)));
     // The picks counted already, the page left before the answers.
     const early = new Set();
+    // The tags whose questions were held when the page was left before
+    // the answers.
+    const heldOnLeave = new Set();
     // A pick whose lookup gave no answer is no habit yet: it is looked
-    // up again the next time.
-    const ask = (largeTags, counted, slips = NO_SLIPS) => askAbout(
-        page.postId, added, page.tags, infoOf, {
-          picks, largeTags, record, slips: slips.asks,
-          habits: counted.filter(pick => !early.has(pick) &&
-              !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
-        });
+    // up again the next time. A question held on leaving that is held
+    // no longer was answered on another copy of the page, while this
+    // one waited in the back/forward cache: it is not asked here.
+    const ask = (largeTags, counted, slips = NO_SLIPS) => {
+      const still = heldOnLeave.size > 0 ? heldTagsOf(page.postId) : null;
+      const gone = new Set(
+          [...heldOnLeave].filter(tag => !still.has(tag)));
+      askAbout(
+          page.postId, added.filter(tag => !gone.has(tag)), page.tags,
+          infoOf, {
+            picks, largeTags, record, slips: slips.asks,
+            habits: counted.filter(pick => !early.has(pick) &&
+                !gone.has(pick.chosen) &&
+                !slips.unanswered.has(pickKey(pick.typed, pick.chosen))),
+          });
+    };
     if (names.length === 0 && !lookups) {
       ask(new Set(), habits);
       return;
@@ -4292,12 +4304,16 @@
       }
       recordHabitsSoon(counted);
       flushHabits();
-      holdQuestions(page.postId, questions
+      const held = questions
           .filter(question => !awaited.has(question.tag))
           .map(question => ({
             ...question,
             picks: habits.filter(pick => pick.chosen === question.tag),
-          })));
+          }));
+      holdQuestions(page.postId, held);
+      for (const {tag} of held) {
+        heldOnLeave.add(tag);
+      }
     };
     window.addEventListener('pagehide', leave);
     // A failed lookup of the typed texts leaves the menu's own tags to
@@ -5775,6 +5791,12 @@
   const heldTags = new WeakMap();
 
   /**
+   * @const {!WeakMap<function(): !HTMLElement, string>} The same for
+   * the cards that are not shown yet, by their makers.
+   */
+  const heldMakers = new WeakMap();
+
+  /**
    * Changes the questions held about the post this page shows, and
    * sets their time to now. What storage holds are the questions not
    * answered: a page shown again as it was left (the back/forward
@@ -5794,9 +5816,64 @@
     writeHeld(held);
   }
 
-  /** The page is left: the time of its questions runs from now. */
+  /**
+   * The page is left, or its tab hidden (a phone may close a hidden
+   * tab without a word): the time of its questions runs from now.
+   */
   function touchHeld() {
     changeHeld(heldPost, questions => questions);
+  }
+
+  /**
+   * @param {number} postId
+   * @param {boolean=} inTime Whether only those whose time is not up.
+   * @return {!Set<string>} The tags of the questions held about the
+   *     post.
+   */
+  function heldTagsOf(postId, inTime = false) {
+    const held = readHeld(inTime ? null : postId).get(postId);
+    return new Set((held?.questions ?? []).map(question => question.tag));
+  }
+
+  /**
+   * The page is shown again as it was left (the back/forward cache),
+   * its cards still drawn: those whose questions are held no longer,
+   * answered on another copy of the page or their time up, are taken
+   * away as the page opened anew would not draw them. Their picks are
+   * not counted. A card in the middle of a fix stays.
+   */
+  function dropUnheldCards() {
+    const held = heldTagsOf(heldPost, true);
+    // The time of what is left runs anew; the rest is let go for good.
+    changeHeld(heldPost,
+        questions => questions.filter(question => held.has(question.tag)));
+    for (let index = waiting.length - 1; index >= 0; index--) {
+      const tag = heldMakers.get(waiting[index]);
+      if (tag !== undefined && !held.has(tag)) {
+        waiting.splice(index, 1);
+      }
+    }
+    for (const card of toasts ? [...toasts.list.children] : []) {
+      const tag = heldTags.get(card);
+      if (tag === undefined || held.has(tag) ||
+          card.classList.contains('mtf-busy')) {
+        continue;
+      }
+      heldTags.delete(card);
+      cardHabits.delete(card);
+      fixedViews.delete(card);
+      detachAutocomplete(card);
+      card.remove();
+    }
+    showWaiting();
+    if (toasts && toasts.list.childElementCount === 0) {
+      removeToasts();
+    }
+    if (openQuestions(null) === 0) {
+      for (const view of fixedViews.values()) {
+        view();
+      }
+    }
   }
 
   /**
@@ -5804,10 +5881,25 @@
    *     time follows the page from now on.
    */
   function followHeld(postId) {
-    if (heldPost === null) {
-      heldPost = postId;
-      window.addEventListener('pagehide', touchHeld);
+    if (heldPost !== null) {
+      return;
     }
+    heldPost = postId;
+    window.addEventListener('pagehide', touchHeld);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        touchHeld();
+      }
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) {
+        try {
+          dropUnheldCards();
+        } catch (error) {
+          console.warn('[MTF] held questions not checked:', error);
+        }
+      }
+    });
   }
 
   /**
@@ -5944,12 +6036,14 @@
    */
   function putQuestions(postId, questions, again = false) {
     for (const question of questions) {
-      waiting.push(withHabits(() => {
+      const make = withHabits(() => {
         const card =
             makeQuestionCard(question, makeTarget([postId]), again);
         heldTags.set(card, question.tag);
         return card;
-      }, question.picks));
+      }, question.picks);
+      heldMakers.set(make, question.tag);
+      waiting.push(make);
     }
     showWaiting();
   }

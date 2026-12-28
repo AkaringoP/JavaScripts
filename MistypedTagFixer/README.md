@@ -55,7 +55,9 @@ kept for 5 minutes after you leave the post's page: open the page again in
 that time, in the same tab (the back button, a link, a reload), and its
 card is there again. It is let go once its card is closed (**Close all**
 closes them all) or its post is fixed, when the tag is no longer on the
-post, and 5 minutes after you left. Not on post lists.
+post, and 5 minutes after you left the page or its tab was last hidden: a
+page the browser shows again as you left it has no cards either by then.
+Not on post lists.
 
 ### The typo card
 
@@ -244,7 +246,7 @@ page, so the cards come on the list itself.
 - The tag was on the post before your edit.
 - An upload that ended on another post ("Duplicate of post #…").
 - The question was answered or its card closed, or the post's page was
-  opened again more than 5 minutes after you left it, or in another tab.
+  opened again more than 5 minutes after you left it, or in a new tab.
 
 ## The Typo list page
 
@@ -359,8 +361,10 @@ GitHub's settings (Applications → Authorized OAuth Apps).
   **Forget typing habits** deletes them all.
 - The questions you have not answered yet (the post, the tag, the tags
   offered for it and the picks behind it) are kept in the tab's own storage
-  (`sessionStorage`) for 5 minutes after you leave the post's page, and go
-  with the tab. They are never sent.
+  (`sessionStorage`), which Danbooru's pages can read. They are asked for 5
+  minutes after you leave the post's page; the note itself is cleared when
+  a post's page next opens in the tab, and goes with the tab. They are
+  never sent.
 - The pairs of tags the slip lookup counted in the last 5 minutes (a
   copyright or character tag and the tag you picked, with the time) are
   kept in the same storage and never sent.
