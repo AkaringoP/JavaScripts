@@ -1,0 +1,59 @@
+name: Sync Mobile Note Assist
+
+# MobileNoteAssist moved to AkaringoP/Danbooru-Mobile-Note-Assist, but older
+# links still point at MobileNoteAssist/ here. This keeps the file there equal,
+# byte for byte, to the release on that repository's `build` branch.
+
+on:
+  schedule:
+    - cron: '37 18 * * *'
+  # Run by hand right after a release.
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - '.github/workflows/sync-mobilenoteassist.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-mobilenoteassist
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the released script
+        uses: actions/checkout@v4
+        with:
+          repository: AkaringoP/Danbooru-Mobile-Note-Assist
+          ref: build
+          path: released
+          persist-credentials: false
+
+      - name: Copy, commit and push if changed
+        run: |
+          src=released/MobileNoteAssist.user.js
+          dest=MobileNoteAssist/MobileNoteAssist.user.js
+          # A development build has another @name and update URL.
+          grep -qxE '// @name +Danbooru Mobile Note Assist' "$src"
+          grep -qxE '// @updateURL +https://github\.com/AkaringoP/Danbooru-Mobile-Note-Assist/raw/build/MobileNoteAssist\.user\.js' "$src"
+          version=$(sed -nE 's|^// @version +([0-9]+\.[0-9]+\.[0-9]+)$|\1|p' "$src")
+          [ -n "$version" ]
+          node --check "$src"
+
+          if cmp -s "$src" "$dest"; then
+            echo "already v$version — skipping commit"
+            exit 0
+          fi
+          cp "$src" "$dest"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$dest"
+          git commit -m "chore(mobilenoteassist): copy of the v$version release"
+          git pull --rebase
+          git push
