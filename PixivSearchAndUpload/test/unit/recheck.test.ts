@@ -274,6 +274,7 @@ describe('isStale', () => {
       tries: 0,
       reason: null,
       small: false,
+      remembered: false,
     };
   }
 
@@ -293,6 +294,15 @@ describe('isStale', () => {
       ).toBe(false);
     },
   );
+
+  it('asks again for an answer taken over, however new, unless the work was found', () => {
+    const taken = {...answered(0), remembered: true};
+    expect(
+      (['missing', 'partial', 'revised', 'found'] as const).map(verdict =>
+        isStale(taken, judged(verdict), 1_000_000),
+      ),
+    ).toEqual([true, true, true, false]);
+  });
 
   it('keeps a work found, an answer being renewed, and a failure', () => {
     const old = answered(RESULT_MAX_AGE_MS + 1);

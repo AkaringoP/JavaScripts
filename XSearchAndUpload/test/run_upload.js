@@ -190,7 +190,8 @@ const S = {
     return fin(r, pass, `after tap: total=${s.total} whileHidden=${s.hidden} tweetLookups=${s.tweet} colours=${c} pulseLeft=${s.pulse}`);
   },
   // (d) 4 images, image 1 already on Danbooru (found at registration). Upload another, return:
-  // the display updates and the entry is dropped (post count rose), so the ladder stops.
+  // the display updates and this tab is done with the entry (post count rose), so the ladder
+  // stops. The stored entry stays, for the other X tabs (2.4.0).
   async t16d_partial(browser, v) {
     const r = await setup(browser);
     await r.page.evaluate((body) => {
@@ -215,7 +216,7 @@ const S = {
     await sleep(6000); // past the 5 s ladder step
     const n2 = await r.page.evaluate(() => window.countReq('status/1204'));
     const store = await r.page.evaluate(() => window.__store.watch);
-    const pass = before === 'GREEN,LGREEN,LGREEN,LGREEN' && mid === 'GREEN,LGREEN,GREEN,LGREEN' && n2 === n1 && store === '[]';
+    const pass = before === 'GREEN,LGREEN,LGREEN,LGREEN' && mid === 'GREEN,LGREEN,GREEN,LGREEN' && n2 === n1 && store.includes('"1204"');
     return fin(r, pass, `before=${before} after=${mid} tweetLookups@2s=${n1} @8s=${n2} stored watch=${store}`);
   },
   // Default Like trigger still re-checks a tweet with a connected ref, without going grey.
@@ -358,9 +359,9 @@ const S = {
     return fin(r, pass, `before=${before} ladder lookups (until 5 s after its end)=${mid.n - n0} stored watch then=${mid.watch}`
       + ` | return after the post: lookups ${mid.n}->${s.n} seq=${s.seq.join(' > ')} foundAfter=${s.firstFound}ms`);
   },
-  // (f) T2: a watched tweet that never gets a post is dropped, from memory and from the store, once
-  // the re-checks have queued WATCH_MAX_CHECKS (12) lookups for it; a return after that sends
-  // nothing. Returns that cannot look it up (X unmounted the tweet) do not use up the 12. Date.now
+  // (f) T2: a watched tweet that never gets a post is dropped from memory once the re-checks have
+  // queued WATCH_MAX_CHECKS (12) lookups for it; a return after that sends nothing. Its stored
+  // entry stays for the other X tabs until it runs out (2.4.0). Returns that cannot look it up (X unmounted the tweet) do not use up the 12. Date.now
   // is stepped (+2 s a return) past the 1.5 s refresh debounce instead of waiting.
   async t16f_check_cap(browser, v) {
     const r = await setup(browser);
@@ -419,24 +420,20 @@ const S = {
     await sleep(300);
     await r.page.evaluate(() => window.setVis(true));
     const off = (await count()) - n0;
-    // Returns until the entry has left the store. Each ends long before the ladder's 5 s step; were
-    // one to come, it would be a counted lookup as well.
+    // 14 returns: the lookups stop at the twelfth. Each ends long before the ladder's 5 s step;
+    // were one to come, it would be a counted lookup as well.
     const per = [];
-    let leftAt = null;
-    for (let i = 0; i < 16 && leftAt === null; i++) {
+    let storedEnd = null;
+    for (let i = 0; i < 14; i++) {
       const b = await count();
       await r.page.evaluate(() => {
         window.__dnOff += 2000;
         window.setVis(false);
       });
       await r.page.waitForFunction((b) => window.countReq('status/1261') > b && window.settled(), b,
-          {timeout: 3000, polling: 20}).catch(() => {});
-      const n = (await count()) - n0;
-      const stored = await r.page.evaluate(() => window.storedIds());
-      per.push(n);
-      if (stored && !stored.includes('1261')) {
-        leftAt = n;
-      }
+          {timeout: i < 12 ? 3000 : 1500, polling: 20}).catch(() => {});
+      per.push((await count()) - n0);
+      storedEnd = await r.page.evaluate(() => window.storedIds());
       await r.page.evaluate(() => window.setVis(true));
     }
     // One more return. Fixed: 1.5 s for a lookup that must not come.
@@ -448,9 +445,10 @@ const S = {
     await sleep(1500);
     const extra = (await count()) - b;
     const c = (await colors(r.page))[0].join();
-    const pass = before === 'RED' && off === 0 && back && leftAt === 12 && extra === 0 && c === 'RED';
+    const pass = before === 'RED' && off === 0 && back && per.join() === '1,2,3,4,5,6,7,8,9,10,11,12,12,12' && extra === 0 && c === 'RED'
+      && !!storedEnd && storedEnd.includes('1261');
     return fin(r, pass, `before=${before} lookups during 4 returns while unmounted=${off} remounted=${back}`
-      + ` | lookups after each later return=${JSON.stringify(per)} left the store at lookup ${leftAt} (want 12)`
+      + ` | lookups after each later return=${JSON.stringify(per)} (want 12 from the twelfth on), still stored=${JSON.stringify(storedEnd)}`
       + ` | a return after that: lookups ${extra} colours=${c}`);
   },
 

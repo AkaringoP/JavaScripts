@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.1
+// @version      1.0.2
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -84,7 +84,8 @@
       --hit-press: rgb(0 0 0 / 10%);
     }
     body[data-current-user-theme="dark"],
-    body[data-current-user-theme="halloween_night"] {
+    body[data-current-user-theme="halloween_night"],
+    body[data-current-user-theme="christmas_night"] {
       --hit-star-bg: #3d3400;
       --hit-star-ink: var(--yellow-2, #ead084);
       --hit-lock-bg: var(--purple-8, #421765);

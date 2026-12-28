@@ -12,6 +12,7 @@ import {judge, judgeSegments} from './judge';
 import type {Subject} from './judge';
 import {gmFetch} from './lookup/gm-fetch';
 import {Lookup} from './lookup/lookup';
+import {SharedAnswers} from './lookup/shared';
 import {managerXhr} from './lookup/manager-xhr';
 import type {FetchResult, PostSummary} from './lookup/response';
 import {Painter} from './paint/bar';
@@ -46,6 +47,8 @@ const PIXIV_HOST = 'www.pixiv.net';
 const WATCH_KEY = 'watch';
 /** Where the last check of the account is stored, for every pixiv tab. */
 const ACCOUNT_KEY = 'account';
+/** Where the answers of the last half hour are stored, for every pixiv tab. */
+const ANSWERS_KEY = 'answers';
 
 /** The manager's storage under a key, which every pixiv tab shares. */
 function storeOf(key: string): {
@@ -388,9 +391,60 @@ function main(): void {
       );
     }
   };
+  // Thumbnails handed on that are drawn on only with their answer: those
+  // not close to the screen, so that the page changes once for them, not
+  // once for "checking" and once more for the answer. The pictures of the
+  // artwork the page shows are few, and are drawn on at once.
+  const awaited = new Set<Tile>();
+  // Whether there is something to show for a tile: an answer or a failure,
+  // now or before. An answer taken over that is being asked again does not
+  // count yet: Danbooru's own is on its way.
+  const answered = (tile: Tile): boolean => {
+    const entry = lookup?.get(tile.artworkId);
+    return (
+      entry !== undefined &&
+      entry.checkedAt > 0 &&
+      !(
+        entry.remembered &&
+        (entry.state === 'pending' || entry.state === 'loading')
+      )
+    );
+  };
+  // Draws on a tile from now on.
+  const show = (tile: Tile): void => {
+    awaited.delete(tile);
+    painted.add(tile);
+    paint(tile);
+  };
+  // Draws on the awaited tiles that came close to the screen meanwhile:
+  // their answer is late.
+  const showClose = (): void => {
+    for (const tile of awaited) {
+      if (scanner?.isClose(tile) === true) {
+        show(tile);
+      }
+    }
+  };
+  // What Danbooru answered in the last half hour, shared by every pixiv
+  // tab: a work opened in a new tab, or a page loaded again, shows it at
+  // once, and asks again unless the work was found. Written a while after
+  // an answer, and before the tab is left.
+  const shared = new SharedAnswers(storeOf(ANSWERS_KEY), base);
+  document.addEventListener('visibilitychange', () => {
+    if (!isShown()) {
+      shared.flush();
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    shared.flush();
+  });
   lookup = new Lookup(
     {
       fetch,
+      remembered: id => shared.get(id),
+      remember: (id, answer) => {
+        shared.put(id, answer);
+      },
       distance: id => scanner?.distance(id) ?? null,
       isVisible: isShown,
       isOnline,
@@ -399,6 +453,8 @@ function main(): void {
           for (const tile of scanner?.tilesOf(id) ?? []) {
             if (painted.has(tile)) {
               paint(tile);
+            } else if (awaited.has(tile) && answered(tile)) {
+              show(tile);
             }
           }
         }
@@ -411,36 +467,49 @@ function main(): void {
     },
     base,
   );
-  // Draws on a tile from now on, and looks its artwork up.
-  const show = (tile: Tile): void => {
-    painted.add(tile);
-    paint(tile);
+  // Looks up the artworks of these tiles, and those again whose answer is
+  // too old or taken over, and may have changed by now.
+  const want = (tiles: readonly Tile[]): void => {
+    lookup.want(tiles.map(tile => tile.artworkId));
+    const now = Date.now();
+    tiles
+      .filter(tile => {
+        const entry = lookup.get(tile.artworkId);
+        return isStale(entry, judge(entry, subjectOf(tile)), now);
+      })
+      .forEach(tile => lookup.refresh(tile.artworkId));
   };
   scanner = new Scanner({
-    near: tiles => {
-      lookup.want(tiles.map(tile => tile.artworkId));
+    near: (tiles, close) => {
+      want(tiles);
       if (!accountWanted) {
         accountWanted = true;
         account.returned();
       }
-      // A work missing or partly posted long ago may be posted by now.
-      const now = Date.now();
-      tiles
-        .filter(tile => {
-          const entry = lookup.get(tile.artworkId);
-          return isStale(entry, judge(entry, subjectOf(tile)), now);
-        })
-        .forEach(tile => lookup.refresh(tile.artworkId));
-      tiles.forEach(show);
+      for (const tile of tiles) {
+        if (tile.kind !== 'thumbnail' || close.has(tile) || answered(tile)) {
+          show(tile);
+        } else {
+          awaited.add(tile);
+        }
+      }
     },
     replaced: (previous, next) => {
       // Drawn in place: the cell is the same.
       if (painted.delete(previous)) {
-        lookup.want([next.artworkId]);
+        want([next]);
         show(next);
+      } else if (awaited.delete(previous)) {
+        want([next]);
+        if (next.kind !== 'thumbnail' || answered(next)) {
+          show(next);
+        } else {
+          awaited.add(next);
+        }
       }
     },
     lost: tile => {
+      awaited.delete(tile);
       painted.delete(tile);
       painter.hide(tile);
       lines.hide(tile);
@@ -459,12 +528,15 @@ function main(): void {
           paint(tile);
         }
       }
+      showClose();
       hoverTip.settle();
     },
     moved: () => {
       lookup.wake();
+      showClose();
     },
     returned: () => {
+      shared.read();
       lookup.resume();
       rechecker.returned();
       if (accountWanted) {

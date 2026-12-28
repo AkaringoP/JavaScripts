@@ -101,7 +101,7 @@ UploadBountyHelper.user.js
 - **`bounty.json` is cron-only** — Never hand-edit. The cron's no-op-skip will misbehave (or worse, manual changes get blown away on the next run). If you need to test a new shape, modify the cron output deterministically and let the next run commit it.
 - **SVG asset sync** — `BOUNTY_MARK_SVG` / `SCROLL_ICON_SVG` constants in user.js are manually kept in sync with `assets/*.svg`. Update both together when the design changes (Resolved 31, 35).
 - **SPA hooks survive cleanup intentionally** — `installSpaNavHooks` patches `history.pushState` once per page lifetime; cleanup does NOT restore the original. Pixiv/X SPAs only leave the userscript scope on full page unload, so leaving the patch installed avoids restore-order bugs with other extensions.
-- **CSS prefix `--ubm-*` / `--ubm-bt-*`** — Isolated from BUTR's `--butr-*` and DanbooruInsights' `--di-*`. Container-scoped variable pattern, dark mode override on `body[data-current-user-theme="dark"] .ubm-bt-popover`.
+- **CSS prefix `--ubm-*` / `--ubm-bt-*`** — Isolated from BUTR's `--butr-*` and DanbooruInsights' `--di-*`. Container-scoped variable pattern, dark mode override on `body:is(…) .ubm-bt-popover`, where the list names each of Danbooru's dark themes (`dark`, `halloween_night`, `christmas_night`); a new one goes in all five rules.
 - **JSDoc on shared-layer + per-site mount functions** — Especially document the *why* (Resolved decision id when applicable). PLAN.md `Resolved 14~46` is the design source-of-truth.
 
 ## Working Principles (extends root [/CLAUDE.md])

@@ -885,17 +885,24 @@ describe('detection', {skip: SKIP}, () => {
         await close();
       });
 
-  test('a reload does not ask again', async () => {
-    const {page, asked, reload, close} = await open('/posts/123', {
-      html: postPage({tags: TAGS}),
-      pending: editNote(),
-    });
-    await page.waitForSelector('.mtf-card');
-    await reload();
-    assert.deepEqual(await cardTexts(page), []);
-    assert.equal(asked.length, 1);
-    await close();
-  });
+  test('a reload asks again what was not answered, and only that',
+      async () => {
+        const {page, asked, reload, close} = await open('/posts/123', {
+          html: postPage({tags: TAGS}),
+          pending: editNote(),
+          dict: {...DICT, typos: {}},
+        });
+        await page.waitForSelector('.mtf-card');
+        await reload();
+        assert.deepEqual(await cardTexts(page), [PLAIN_CARD]);
+        // The submit's note is read once: the card is the one held.
+        assert.equal(asked.length, 2);
+        await page.click('.mtf-close');
+        await reload();
+        assert.deepEqual(await cardTexts(page), []);
+        assert.equal(asked.length, 2);
+        await close();
+      });
 
   test('only added general tags on few posts are asked about',
       async () => {
@@ -2145,7 +2152,7 @@ describe('typo list', {skip: SKIP}, () => {
     ]);
     // The script's name and version, at the foot of the page.
     assert.equal(await page.locator('.mtf-page-foot').textContent(),
-        'Danbooru Mistyped Tag Fixer v1.1.0');
+        'Danbooru Mistyped Tag Fixer v1.1.1');
     assert.equal(await page.locator('.mtf-page > :last-child')
         .getAttribute('class'), 'mtf-page-foot mtf-muted');
     // Remove is Danbooru's trash can, a round icon with no border,
@@ -5011,6 +5018,105 @@ describe('autocomplete picks', {skip: SKIP}, () => {
         await close();
       });
 
+  // --- Questions held for the post's page opened again ---
+
+  const AWAY = '/posts?page=2';
+
+  test('a pick\'s card asked again counts its pick when dismissed, once',
+      async () => {
+        const {page, visit, asked, problems, close} =
+            await openPost(withManager());
+        await page.waitForSelector('.mtf-card');
+        const texts = await cardTexts(page);
+        assert.match(texts[0], /^tatara_kogasa · typed kog×→kogal/);
+        const requests = asked.length;
+        await visit(AWAY);
+        await visit('/posts/123');
+        assert.deepEqual(await cardTexts(page), texts);
+        // Nothing is looked up for it again, and no habit counted yet.
+        assert.equal(asked.length, requests);
+        assert.equal(await storedHabits(page), null);
+        await press(page, 'Dismiss');
+        await habitsWritten(page);
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [1, today(), 1]});
+        await visit(AWAY);
+        await visit('/posts/123');
+        assert.deepEqual(await cardTexts(page), []);
+        assert.deepEqual(await storedHabits(page),
+            {'kog tatara_kogasa': [1, today(), 1]});
+        assert.deepEqual(problems, []);
+        await close();
+      });
+
+  test('left before the lookup\'s answer, the questions that wait for ' +
+      'none are held', async () => {
+    const {page, visit, nearby, problems, close} = await openPost({
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+      nearbyDelay: 1500,
+    }, [placed('batsub', 'batsubyou'), SOLO],
+    [...TRIAL_TAGS, ['sollo', 0, 1]], ['batsubyou', 'solo', 'sollo']);
+    assert.deepEqual(await cardTexts(page), []);
+    // Held as the page is left, whether or not the browser lets the
+    // page hear that its requests were cut off.
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    assert.deepEqual(
+        await page.evaluate(() => Object.values(JSON.parse(
+            sessionStorage.getItem('mtf:held')))[0].questions),
+        [{kind: 'typo', tag: 'sollo', postCount: 1, picks: []}]);
+    await visit(AWAY);
+    await visit('/posts/123');
+    // The typo waits for no answer. The pick's lookup is not run again:
+    // its pick is no habit, so the next save looks it up.
+    assert.deepEqual(await cardTexts(page),
+        ['sollo · new tag, 1 post×Typo?Fix…Don\'t ask again']);
+    assert.equal(
+        nearby.filter(path => path.includes('atsub')).length, 1);
+    assert.deepEqual(await storedHabits(page),
+        {'solo solo': [1, today(), 1]});
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('answers that come after the page was left ask nothing another ' +
+      'copy of the page answered meanwhile', async () => {
+    const {page, problems, close} = await openPost({
+      ...withManager(),
+      ...trialApi({[`gakuen_idolmaster ${UNIFORM}`]: 5348}),
+      nearbyDelay: 1500,
+    // A text too short to look up: its question waits for no answer.
+    }, [placed('batsub', 'batsubyou'), placed('sol', 'sollo')],
+    [...TRIAL_TAGS, ['sollo', 0, 1], ['smlie', 0, 1]],
+    ['batsubyou', 'sollo', 'smlie']);
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    const heldNow = () => page.evaluate(() => JSON.parse(
+        sessionStorage.getItem('mtf:held'))['123'].questions
+        .map(question => question.tag));
+    assert.deepEqual(await heldNow(), ['sollo', 'smlie']);
+    // The page went to the back/forward cache; the post's page opened
+    // anew asked the two again, and sollo's card was closed there.
+    await page.evaluate(() => {
+      const held = JSON.parse(sessionStorage.getItem('mtf:held'));
+      held['123'].questions = held['123'].questions.filter(
+          question => question.tag !== 'sollo');
+      sessionStorage.setItem('mtf:held', JSON.stringify(held));
+    });
+    // Shown again and left again before the answers: not put back.
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    assert.deepEqual(await heldNow(), ['smlie']);
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(
+        (await cardTexts(page)).map(text => text.split(' ')[0]),
+        ['batsubyou', 'smlie']);
+    assert.deepEqual(await heldNow(), ['batsubyou', 'smlie']);
+    // Its pick was counted where the card was closed, not here.
+    await page.waitForTimeout(1500);
+    assert.equal(await storedHabits(page), null);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
   test('the typo list says when habits cannot be kept', async () => {
     const {page, close} = await open('/typo_list', {dict: NO_LISTS});
     assert.match(await page.textContent('#mtf-habit-count'),
@@ -5489,6 +5595,10 @@ describe('post lists', {skip: SKIP}, () => {
         await page.waitForSelector('.mtf-chip');
         assert.equal(await page.locator('.mtf-card').count(), 1);
         assert.match(await cardText(page), /^smlie · new tag, 1 post×/);
+        // A post list's questions are not held.
+        assert.equal(
+            await page.evaluate(() => sessionStorage.getItem('mtf:held')),
+            null);
         await page.click('.mtf-chip:text-is("smile")');
         await page.click('.mtf-card button:text-is("Fix now")');
         await page.waitForSelector('.mtf-toasts', {state: 'detached'});
@@ -5499,5 +5609,500 @@ describe('post lists', {skip: SKIP}, () => {
         assert.equal((await previewTags(page))[0], '1girl smile solo');
         await close();
       });
+});
+
+describe('held questions', {skip: SKIP}, () => {
+  const HELD_KEY = 'mtf:held';
+  const HOLD_MS = 5 * 60 * 1000;
+  const AWAY = '/posts?page=2';
+  const TAGS = [
+    ['1girl', 0, 7000000],
+    ['logn_hair', 0, 1],
+    ['solo', 0, 5000000],
+  ];
+  const TYPO_CARD = 'logn_hair · new tag, 1 post×Typo?Fix…Don\'t ask again';
+  const NO_LISTS = {version: 1, typos: {}, watches: {}, ignored: {},
+    picks: {}, removed: NO_REMOVALS};
+  const TYPO = {kind: 'typo', tag: 'logn_hair', postCount: 1, picks: []};
+
+  /**
+   * @param {!Object=} options open's, over a post an edit just added
+   *     tags to.
+   * @param {!Array=} tags
+   * @param {!Array<string>=} oldTags The post's tags before the edit.
+   * @return {!Promise<!Object>} What open gives.
+   */
+  const openPost = (options = {}, tags = TAGS, oldTags = ['1girl', 'solo']) =>
+    open('/posts/123', {
+      html: postPage({tags}),
+      pending: {kind: 'edit', postId: 123, oldTags, explicit: [],
+        at: Date.now()},
+      dict: NO_LISTS,
+      ...options,
+    });
+  const cardTexts = page => page.locator('.mtf-card').evaluateAll(
+      cards => cards.map(card => card.textContent.replace(/\s+/g, ' ')));
+  /**
+   * @param {!Object} page
+   * @return {!Promise<?Object>} What the tab holds, as it is stored.
+   */
+  const held = page => page.evaluate(
+      key => JSON.parse(sessionStorage.getItem(key)), HELD_KEY);
+  /**
+   * @param {!Object} page
+   * @param {?Object} value What the tab holds from now on.
+   */
+  const hold = (page, value) => page.evaluate(([key, value]) => {
+    sessionStorage.setItem(key, JSON.stringify(value));
+  }, [HELD_KEY, value]);
+  /** @param {!Object} opened Leaves the post's page and opens it again. */
+  const comeBack = async ({visit}) => {
+    await visit(AWAY);
+    await visit('/posts/123');
+  };
+
+  test('a question not answered is asked again when the post\'s page ' +
+      'opens again', async () => {
+    const opened = await openPost();
+    const {page, visit, asked, problems, close} = opened;
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    const started = Date.now();
+    assert.deepEqual((await held(page))['123'].questions, [TYPO]);
+    await visit(AWAY);
+    assert.deepEqual(await cardTexts(page), []);
+    // The time runs from when the page was left.
+    assert.ok((await held(page))['123'].at >= started);
+    await visit('/posts/123');
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    // The card looks its similar tags up, as the first did.
+    assert.equal(asked.length, 2);
+    // And again, each time within the 5 minutes.
+    await comeBack(opened);
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('an answered question is held no longer, and Close all holds none',
+      async () => {
+        const tags = [...TAGS, ['sollo', 0, 1], ['smlie', 0, 1]];
+        const opened = await openPost({}, tags);
+        const {page, close} = opened;
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 3);
+        await page.click('.mtf-card[aria-label="Typo? sollo"] .mtf-close');
+        assert.deepEqual(
+            (await held(page))['123'].questions.map(({tag}) => tag),
+            ['logn_hair', 'smlie']);
+        await comeBack(opened);
+        assert.deepEqual(
+            (await cardTexts(page)).map(text => text.split(' ')[0]),
+            ['logn_hair', 'smlie']);
+        await page.click('.mtf-close-all');
+        assert.equal(await held(page), null);
+        await comeBack(opened);
+        assert.deepEqual(await cardTexts(page), []);
+        await close();
+      });
+
+  test('the questions of a page open for long are held from when it is ' +
+      'left, 5 minutes', async () => {
+    const opened = await openPost();
+    const {page, visit, close} = opened;
+    await page.waitForSelector('.mtf-card');
+    const age = async ms => {
+      const value = await held(page);
+      value['123'].at = Date.now() - ms;
+      await hold(page, value);
+    };
+    // Shown for 10 minutes, then left.
+    await age(2 * HOLD_MS);
+    await comeBack(opened);
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    await visit(AWAY);
+    await age(HOLD_MS - 30 * 1000);
+    await visit('/posts/123');
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    // Away for more than 5 minutes: let go for good.
+    await visit(AWAY);
+    await age(HOLD_MS + 1000);
+    await visit('/posts/123');
+    assert.deepEqual(await cardTexts(page), []);
+    assert.equal(await held(page), null);
+    await close();
+  });
+
+  test('each kind of card is asked again; what the post or the lists ' +
+      'answered meanwhile is not', async () => {
+    const uniform = 'hatsuboshi_gakuen_school_uniform';
+    const pick = {typed: 'batsub', chosen: 'batsubyou', position: 1,
+      blind: false, meant: '', others: []};
+    const questions = [
+      {kind: 'watch', tag: 'tatara_kogasa', to: 'kogal', picks: []},
+      // The pair is watched no longer.
+      {kind: 'watch', tag: 'solo', to: 'duo', picks: []},
+      // One of its tags is on the post by now.
+      {kind: 'pick', tag: 'batsubyou', typed: 'batsub',
+        candidates: [uniform, '1girl'], picks: [pick]},
+      TYPO,
+      // Taken off the post.
+      {kind: 'typo', tag: 'sollo', postCount: 1, picks: []},
+      // Ignored on the Typo list page.
+      {kind: 'typo', tag: 'smlie', postCount: 1, picks: []},
+      // No question.
+      {kind: 'other', tag: '1girl', picks: []},
+    ];
+    const {page, reload, asked, problems, close} = await open('/posts/123', {
+      html: postPage({tags: [
+        ...TAGS, ['tatara_kogasa', 4, 30000], ['batsubyou', 4, 432],
+        ['smlie', 0, 1],
+      ]}),
+      dict: {
+        ...NO_LISTS,
+        watches: {tatara_kogasa: {to: 'kogal', addedAt: 1, at: 1}},
+        ignored: {smlie: {addedAt: 1}},
+      },
+    });
+    assert.deepEqual(await cardTexts(page), []);
+    await hold(page, {
+      '123': {at: Date.now(), questions},
+      // Another post's: kept as they are.
+      '124': {at: Date.now(), questions: [TYPO]},
+      // Too old.
+      '125': {at: Date.now() - HOLD_MS - 1000, questions: [TYPO]},
+    });
+    await reload();
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [
+      'tatara_kogasa · watch pair×→kogalKeepStop watching',
+      `batsubyou · typed batsub×→${uniform}DismissDon't ask again`,
+      TYPO_CARD,
+    ]);
+    const stored = await held(page);
+    assert.deepEqual(Object.keys(stored), ['123', '124']);
+    assert.deepEqual(stored['123'].questions, [
+      questions[0],
+      {...questions[2], candidates: [uniform]},
+      TYPO,
+    ]);
+    assert.deepEqual(stored['124'].questions, [TYPO]);
+    // Only the typo's similar tags are asked for.
+    assert.equal(asked.length, 1);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a typo whose pair was saved is asked again at its last step',
+      async () => {
+        const saved = 'logn_hair · new tag, 1 post×Saved: logn_hair → ' +
+            'long_hairFix this post now?Fix nowNot now';
+        const opened = await openPost({similar: [
+          {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+        ]});
+        const {page, asked, close} = opened;
+        await page.click('.mtf-chip:text-is("long_hair")');
+        assert.deepEqual(await cardTexts(page), [saved]);
+        await comeBack(opened);
+        assert.deepEqual(await cardTexts(page), [saved]);
+        // Nothing to look up at that step.
+        assert.equal(asked.length, 1);
+        await page.click('.mtf-card button:text-is("Not now")');
+        assert.equal(await held(page), null);
+        await comeBack(opened);
+        assert.deepEqual(await cardTexts(page), []);
+        await close();
+      });
+
+  test('a fixed post holds its question no longer', async () => {
+    const {page, close} = await openPost({
+      similar: [
+        {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      ],
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: '1girl long_hair solo'} : undefined,
+    });
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await page.evaluate(() => {
+      window.notReloaded = true;
+    });
+    await page.click('.mtf-card button:text-is("Fix now")');
+    await page.waitForFunction(() => !window.notReloaded);
+    assert.equal(await held(page), null);
+    await close();
+  });
+
+  test('a new save\'s cards come after those asked again, one a tag',
+      async () => {
+        const tags = [...TAGS, ['sollo', 0, 1]];
+        const {page, reload, close} = await open('/posts/123', {
+          html: postPage({tags}),
+          dict: NO_LISTS,
+        });
+        await hold(page, {'123': {at: Date.now(), questions: [
+          {kind: 'typo', tag: 'sollo', postCount: 1, picks: []},
+        ]}});
+        // A note that takes every tag for added, as an upload's does.
+        await reload({kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+          explicit: [], at: Date.now()});
+        await page.waitForFunction(
+            () => document.querySelectorAll('.mtf-card').length === 2);
+        assert.deepEqual(
+            (await cardTexts(page)).map(text => text.split(' ')[0]),
+            ['sollo', 'logn_hair']);
+        assert.deepEqual(
+            (await held(page))['123'].questions.map(({tag}) => tag),
+            ['sollo', 'logn_hair']);
+        await close();
+      });
+
+  test('held questions that cannot be read stop nothing', async () => {
+    // A page that holds nothing writes nothing when it is left: the
+    // next one reads this.
+    const {page, reload, problems, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      dict: NO_LISTS,
+    });
+    await page.evaluate(key => {
+      sessionStorage.setItem(key, '{"123": {"at": "now"');
+    }, HELD_KEY);
+    await reload({kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+      explicit: [], at: Date.now()});
+    await page.waitForSelector('.mtf-card');
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    assert.deepEqual((await held(page))['123'].questions, [TYPO]);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+  test('cards that wait their turn are held too', async () => {
+    const tags = [...TAGS, ['sollo', 0, 1], ['smlie', 0, 1]];
+    const opened = await openPost({}, tags);
+    const {page, reload, close} = opened;
+    await page.evaluate(key => {
+      localStorage.setItem(key, JSON.stringify({questionsShown: 1}));
+    }, SETTINGS_KEY);
+    await reload({kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+      explicit: [], at: Date.now()});
+    await page.waitForSelector('.mtf-card');
+    const title = () => page.textContent('.mtf-toasts-title');
+    assert.equal(await page.locator('.mtf-card').count(), 1);
+    assert.equal(await title(), '3 tags to check');
+    await comeBack(opened);
+    assert.equal(await page.locator('.mtf-card').count(), 1);
+    assert.equal(await title(), '3 tags to check');
+    await page.click('.mtf-card .mtf-close');
+    await comeBack(opened);
+    assert.equal(await title(), '2 tags to check');
+    assert.deepEqual(await cardTexts(page),
+        ['sollo · new tag, 1 post×Typo?Fix…Don\'t ask again']);
+    await close();
+  });
+
+  test('a fix that failed keeps its question', async () => {
+    const opened = await openPost({
+      similar: [
+        {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      ],
+      api: method => method === 'PUT' ? 500 : undefined,
+    });
+    const {page, close} = opened;
+    await page.click('.mtf-chip:text-is("long_hair")');
+    await page.click('.mtf-card button:text-is("Fix now")');
+    await page.waitForSelector('.mtf-card button:text-is("Retry")');
+    assert.deepEqual((await held(page))['123'].questions, [TYPO]);
+    await comeBack(opened);
+    assert.deepEqual(await cardTexts(page), [
+      'logn_hair · new tag, 1 post×Saved: logn_hair → long_hair' +
+          'Fix this post now?Fix nowNot now',
+    ]);
+    await close();
+  });
+
+  test('another post\'s page asks none of them', async () => {
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: TAGS}),
+      dict: NO_LISTS,
+    });
+    await hold(page, {'124': {at: Date.now(), questions: [TYPO]}});
+    await reload();
+    await page.waitForTimeout(100);
+    assert.deepEqual(await cardTexts(page), []);
+    assert.deepEqual((await held(page))['124'].questions, [TYPO]);
+    await close();
+  });
+
+  // The back/forward cache shows a page as it was left: its cards are
+  // still drawn, and its script is told with `pageshow`.
+  const shownAgain = (page, persisted = true) => page.evaluate(persisted => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted}));
+  }, persisted);
+
+  test('a page shown again as it was left drops the cards answered on ' +
+      'another copy of it', async () => {
+    const tags = [...TAGS, ['sollo', 0, 1], ['smlie', 0, 1]];
+    const {page, reload, problems, close} = await openPost({}, tags);
+    await page.evaluate(key => {
+      localStorage.setItem(key, JSON.stringify({questionsShown: 2}));
+    }, SETTINGS_KEY);
+    await reload({kind: 'edit', postId: 123, oldTags: ['1girl', 'solo'],
+      explicit: [], at: Date.now()});
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 2);
+    const names = async () =>
+      (await cardTexts(page)).map(text => text.split(' ')[0]);
+    assert.deepEqual(await names(), ['logn_hair', 'sollo']);
+    await shownAgain(page);
+    assert.deepEqual(await names(), ['logn_hair', 'sollo']);
+    // Another copy answered the first, and the one that waits here.
+    const value = await held(page);
+    value['123'].questions = value['123'].questions.filter(
+        ({tag}) => tag === 'sollo');
+    await hold(page, value);
+    // A page shown for the first time is not one shown again.
+    await shownAgain(page, false);
+    assert.deepEqual(await names(), ['logn_hair', 'sollo']);
+    await shownAgain(page);
+    assert.deepEqual(await names(), ['sollo']);
+    assert.equal(
+        await page.textContent('.mtf-toasts-title'), '1 tag to check');
+    assert.deepEqual(
+        (await held(page))['123'].questions.map(({tag}) => tag), ['sollo']);
+    // And the last: the box goes.
+    await hold(page, {});
+    await shownAgain(page);
+    assert.equal(await page.locator('.mtf-toasts').count(), 0);
+    assert.equal(await held(page), null);
+    assert.deepEqual(problems, []);
+    await close();
+  });
+
+  test('a page shown again more than 5 minutes after it was left has ' +
+      'no cards', async () => {
+    const {page, visit, close} = await openPost();
+    await page.waitForSelector('.mtf-card');
+    const age = async ms => {
+      const value = await held(page);
+      value['123'].at = Date.now() - ms;
+      await hold(page, value);
+    };
+    await age(HOLD_MS - 30 * 1000);
+    await shownAgain(page);
+    assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+    await age(HOLD_MS + 1000);
+    await shownAgain(page);
+    assert.deepEqual(await cardTexts(page), []);
+    assert.equal(await held(page), null);
+    // And none when the page opens anew.
+    await visit(AWAY);
+    await visit('/posts/123');
+    assert.deepEqual(await cardTexts(page), []);
+    await close();
+  });
+
+  test('the time also runs from when the tab is hidden', async () => {
+    const {page, close} = await openPost();
+    await page.waitForSelector('.mtf-card');
+    const value = await held(page);
+    value['123'].at = Date.now() - 2 * HOLD_MS;
+    await hold(page, value);
+    const started = Date.now();
+    const turn = state => page.evaluate(state => {
+      Object.defineProperty(document, 'visibilityState',
+          {value: state, configurable: true});
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, state);
+    await turn('visible');
+    assert.ok((await held(page))['123'].at < started);
+    await turn('hidden');
+    assert.ok((await held(page))['123'].at >= started);
+    await close();
+  });
+  test('cards whose questions storage did not take stay on a page shown ' +
+      'again', async () => {
+    const names = ['typo_a', 'typo_b', 'typo_c', 'typo_d', 'typo_e'];
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: ['sollo', ...names].map(name => [name, 0, 1])}),
+      dict: NO_LISTS,
+    });
+    await page.evaluate(key => {
+      localStorage.setItem(key, JSON.stringify({questionsShown: 0}));
+    }, SETTINGS_KEY);
+    // One question is held already: the page follows what is held.
+    const before = {kind: 'typo', tag: 'sollo', postCount: 1, picks: []};
+    await hold(page, {'123': {at: Date.now(), questions: [before]}});
+    // Room for the submit's note, not for five questions more.
+    await page.evaluate(() => {
+      let size = 16 * 1024 * 1024;
+      let fits = 0;
+      const set = length => {
+        try {
+          sessionStorage.setItem('filler', 'x'.repeat(length));
+          return true;
+        } catch (error) {
+          return false;
+        }
+      };
+      while (size - fits > 1) {
+        const middle = Math.floor((fits + size) / 2);
+        if (set(middle)) {
+          fits = middle;
+        } else {
+          size = middle;
+        }
+      }
+      set(fits - 120);
+    });
+    await reload({kind: 'edit', postId: 123, oldTags: [], explicit: [],
+      at: Date.now()});
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 6);
+    assert.deepEqual((await held(page))['123'].questions, [before]);
+    // Not found in storage, yet not answered: they stay.
+    await shownAgain(page);
+    assert.equal(await page.locator('.mtf-card').count(), 6);
+    await close();
+  });
+
+  test('held questions that cannot be read take no card away',
+      async () => {
+        const {page, problems, close} = await openPost();
+        await page.waitForSelector('.mtf-card');
+        await page.evaluate(key => {
+          sessionStorage.setItem(key, '{"123": {"at": "now"');
+        }, HELD_KEY);
+        await shownAgain(page);
+        assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+        assert.equal(problems.length, 1);
+        assert.match(problems[0], /held questions not checked/);
+        await close();
+      });
+
+  test('the page reloads when the last question goes that way after a ' +
+      'fix', async () => {
+    const {page, close} = await openPost({
+      similar: [
+        {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      ],
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: '1girl long_hair solo sollo'} : undefined,
+    }, [...TAGS, ['sollo', 0, 1]]);
+    await page.evaluate(() => {
+      window.notReloaded = true;
+    });
+    const first = '.mtf-card[aria-label="Typo? logn_hair"]';
+    await page.click(`${first} .mtf-chip:text-is("long_hair")`);
+    await page.click(`${first} button:text-is("Fix now")`);
+    // The page stays for the other question.
+    await page.waitForSelector(first, {state: 'detached'});
+    assert.equal(await page.evaluate(() => window.notReloaded), true);
+    assert.deepEqual(
+        (await held(page))['123'].questions.map(({tag}) => tag), ['sollo']);
+    await hold(page, {});
+    await shownAgain(page);
+    await page.waitForFunction(() => !window.notReloaded);
+    await close();
+  });
 });
 

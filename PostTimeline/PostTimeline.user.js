@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Post Timeline
 // @namespace    https://github.com/AkaringoP
-// @version      1.4
+// @version      1.4.1
 // @description  Shows when an illustration was published on its source platform (Pixiv, X/Twitter, Bluesky, Fanbox, Fantia, Nico Seiga, Pawoo, ArtStation, DeviantArt, plus Tumblr, Weibo, Patreon and more via Danbooru's source data) and when it was first uploaded to Danbooru as a media asset.
 // @author       AkaringoP
 // @license      MIT
@@ -1630,11 +1630,12 @@
 
     const overlay = document.createElement('div');
     overlay.className = 'pt-overlay';
-    // Mirror Danbooru's current theme so the popover blends in. The body
-    // attribute is maintained by Danbooru itself; we just read it once at
-    // open time. (No live-toggle support — closing and reopening picks up
-    // theme changes.)
-    if (document.body.getAttribute('data-current-user-theme') === 'dark') {
+    // Mirror Danbooru's current theme so the popover blends in. Every
+    // Danbooru theme sets --theme-background on <body> to light or dark; we
+    // just read it once at open time. (No live-toggle support — closing and
+    // reopening picks up theme changes.)
+    if (getComputedStyle(document.body)
+        .getPropertyValue('--theme-background').trim() === 'dark') {
       overlay.setAttribute('data-pt-theme', 'dark');
     }
 

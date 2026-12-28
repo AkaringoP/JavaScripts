@@ -40,6 +40,7 @@ function done(posts: readonly PostSummary[], more: Partial<Entry> = {}): Entry {
     tries: 0,
     reason: null,
     small: false,
+    remembered: false,
     ...more,
   };
 }

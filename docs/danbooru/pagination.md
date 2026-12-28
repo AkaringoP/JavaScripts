@@ -59,7 +59,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Live: 2026-11-30 (PixivSearchAndUpload), anonymous
 
 ## Conflicts
-- **"More than 1000 ids gives an empty list".** Danbooru-Personal-Favorite-Pages (`src/config.ts`, the `QUERY_LIMIT` comment: "more gives an empty list, not an error"; `src/features/danbooru-api.ts`) describes the behaviour before `4948f7c2c`; it is a 422 now. The code holds: `batches` never sends more than 1000 ids, and a 422 would be treated as a failed check. The script lines are as the 2026-12-22 change report gives them, not read here.
+- **"More than 1000 ids gives an empty list".** Danbooru-Personal-Favorite-Pages (`src/config.ts`, the `QUERY_LIMIT` comment: "more gives an empty list, not an error"; `src/features/danbooru-api.ts`) describes the behaviour before `4948f7c2c`; it is a 422 now. The code holds: `batches` never sends more than 1000 ids, and a 422 would be treated as a failed check. Fixed in Danbooru-Personal-Favorite-Pages 2.9.2 (2026-12-22): both comments now say a 422.
 - LocateInGallery `CLAUDE.md` gives `MAX_SCAN_LIMIT = 1000` "for Gold users, falls back to 200" and "adaptive limit detection (Gold 1000 / Basic 200)". `/posts.json` takes at most 200 for every level; the script's own source already uses 200 (`MAX_SCAN_LIMIT = 200`). The code holds; the note is out of date.
 
 ## Superseded

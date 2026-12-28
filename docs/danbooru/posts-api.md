@@ -18,6 +18,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - `/posts/random.json` and `/posts.json` add no status filter: deleted and banned posts can come back. The only implicit terms are safe mode's `rating:g` and its tags.
   Source: `app/logical/post_query.rb` (`PostQuery#with_implicit_metatags`, `#implicit_metatags`)
 
+- How long a `pixiv:` lookup takes does not grow with the artworks it names. Live, 2026-12-25, logged out, 24 requests of `/posts.json?limit=200&only=id,pixiv_id,source,is_deleted,is_banned,tag_string_meta&tags=status:any pixiv:<ids>`: 0.14 to 0.26 s for 1 to 60 artworks, 0.20 to 0.23 s for 100 of which a fifth are posted (about 1 KB compressed), 0.31 to 0.47 s when all 100 are (about 4 KB). So gathering artworks into one request saves requests but no time, and waiting to gather them costs more than it saves.
+  Source: live requests from a cloud machine, 2026-12-25 (times include the network; not in the source)
+
 ### `only=`
 - `only=` names fields separated by commas; an association takes nested fields in brackets (`media_asset[variants]`). Names that are not API fields of the record are left out without an error. At most 1,000 characters and 8 levels; a malformed or too long value is a 422.
   Source: `app/logical/parameter_builder.rb` (`ParameterBuilder#only_array`, `MAX_LENGTH`, `MAX_DEPTH`, `#build_only_hash`), `app/controllers/application_controller.rb` (`ParameterBuilder::Error` → 422)
@@ -58,8 +61,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ### Hidden, deleted and banned posts
 - A post is hidden from a viewer (`Post#visible?`) when it is banned and the viewer is below Approver, when it has a restricted tag and the viewer is below Gold and not its uploader, or in safe mode when it is not rated `g`. The restricted tags are `Danbooru.config.restricted_tags` (empty in the default config; the site's list is not in the source).
   Source: `app/models/post.rb` (`#visible?`, `#banblocked?`, `#levelblocked?`, `#safeblocked?`), `config/danbooru_default_config.rb` (`#restricted_tags`)
-- A hidden post stays in search results. Its JSON lacks `md5`, `file_url`, `large_file_url` and `preview_file_url`, and its `media_asset` lacks `md5`, `pixel_hash`, `file_key` and `variants`; tags, rating and status flags still come.
-  Source: `app/policies/post_policy.rb` (`#api_attributes`), `app/policies/media_asset_policy.rb` (`#api_attributes`, `#can_see_image?`)
+- A hidden post stays in search results. Its JSON lacks `md5`, `file_url`, `large_file_url` and `preview_file_url`, and its `media_asset` lacks `md5`, `pixel_hash`, `file_key` and `variants`; `id`, `source`, tags, rating and status flags still come. So a page of a search is as long as for any viewer, and a page shorter than `limit` is the last one.
+  Source: `app/policies/post_policy.rb` (`#api_attributes`), `app/policies/media_asset_policy.rb` (`#api_attributes`, `#can_see_image?`); `id` and `source` checked at `b63e8c6`
 - `user:X status:banned` with `only=…,preview_file_url` returned the banned posts with tags and rating and without `preview_file_url`.
   Live: 2026-11-15 (Danbooru-Insights), login state not recorded
 - A search without a `status:` term includes deleted posts in JSON and in the count (`user:X` counts the same as `user:X status:any`).
@@ -70,6 +73,12 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Live: 2026-12-04 (Danbooru-Personal-Favorite-Pages), logged in
 
 ### Search terms scripts use
+- `source:<text>` matches a source that starts with the text, without regard to case; a `*` in the text stands for anything (`source:*/name/status/*`). The match is an `ILIKE` on `posts.source`, served by a trigram index, and runs under the viewer's statement timeout. An empty value, or an unquoted `none`, matches posts without a source. The term costs one against the search-term limit.
+  Source: `app/models/post.rb` (`source_matches`), `app/logical/concerns/searchable.rb` (`where_ilike`), `db/structure.sql` (`index_posts_on_source_trgm`), `app/logical/post_query.rb` (`UNLIMITED_METATAGS`); checked at `b63e8c6`
+- What a `source:*…*` term costs depends on its text, and not in a way the source explains. `/posts.json?limit=100&tags=status:any source:*status/<tweet id>*` took 0.94 s, `source:*/<id>*` 0.57 s and `source:*<id>*` 0.39 s (19-digit ids of posted tweets; a request without a search 0.2 s). Several terms joined by `~` add up: 2 / 6 terms 1.7 s / 4.5 s with `status/`, 0.5 s / 1.2 s with the id alone; 12 terms with `status/` 7 s, 24 and 48 a 500 after 11 s (the 9 s statement timeout). Requests sent at once do not slow each other: eight single-term requests at once 1.2 s with `status/`, 0.5 s with the id alone; four 6-term requests at once 4.7–5.1 s.
+  Live: 2026-12-26 (XSearchAndUpload), Contributor, from a browser console on the site; each figure from two or three requests
+- Not every word in a term costs: `source:*media/<hash>*` (a 15-character media hash of pbs.twimg.com) took 0.23–0.27 s and `source:*<hash>*` 0.23–0.24 s; six such terms in one request 0.26–0.35 s either way. `source:*/<name>/status/*` with `limit=200` took 0.31–0.72 s and `source:*/<name>/*` 0.25–0.37 s (six user names, 5 to 112 posts; the shorter form also returned two posts of other addresses for one name). `source:https://pbs.twimg.com/media/` with `limit=60` took 1.5 s.
+  Live: 2026-12-26 (XSearchAndUpload), Contributor, from a browser console on the site
 - `user:NAME` matches the uploader by current name (lower case, spaces as underscores; past names do not match); an unknown name matches nothing, without an error. `user:any` / `user:none` exist.
   Source: `app/models/post.rb` (`.uploader_matches`), `app/models/user.rb` (`.find_by_name`, `.name_matches`, `.normalize_name`)
 - No `order:` is `id DESC`. `order:id` / `order:id_asc` is oldest first, `order:id_desc` newest first, `order:change` is `updated_at DESC, id DESC`, `order:score` is `score DESC, id DESC`, `order:created_at` is `created_at DESC`.
@@ -131,3 +140,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - MistypedTagFixer: `fixPost` (`old_tag_string=''` delta edit, read back with `only=id,tag_string`).
 - NextRandomPost: `/posts/random.json`, `buildApiQuery` (`-status:deleted`, `-is:banned`, `DELETED_VISIBLE_STATUSES`), `detectHiddenPost` (451, `only=id,is_banned`).
 - LocateInGallery: limit detection, the `order:id` calculation.
+- XSearchAndUpload: lookups by `source:` (`runBatch`: a tweet id or a media hash per term, a tweet id by itself since 2.4.1: `BARE_ID_MIN_DIGITS`, `MAX_QUERY_BATCH`); the author lookup of a profile's photo grid (`readAuthorPosts`: `status:any source:*/<name>/status/*`, `limit=200`, `only=id,source,is_deleted,is_banned`, a short page taken as the last one).

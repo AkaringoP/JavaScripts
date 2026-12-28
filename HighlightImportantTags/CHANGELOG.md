@@ -5,6 +5,13 @@ All notable changes to **Danbooru Highlight Important Tags** will be documented 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-12-24
+
+Script only; the server is unchanged.
+
+### Fixed
+- Marked tags stay readable on the dark Christmas theme Danbooru is about to add. An account whose Danbooru theme is Auto gets it on December 24 and 25.
+
 ## [1.0.1] - 2026-12-03
 
 Script only; the server is unchanged.

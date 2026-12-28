@@ -949,6 +949,154 @@ describe('detection', () => {
   });
 });
 
+describe('held questions', () => {
+  const NOW = 10 * mtf.HOLD_MS;
+  const pick = {typed: 'kog', chosen: 'tatara_kogasa', position: 1,
+    blind: true, meant: '', others: ['kogal']};
+  const watch = {kind: 'watch', tag: 'tatara_kogasa', to: 'kogal', picks: []};
+  const picked = {kind: 'pick', tag: 'tatara_kogasa', typed: 'kog',
+    candidates: ['kogal', 'koga_mitsuki'], picks: [pick]};
+  const typo = {kind: 'typo', tag: 'logn_hair', postCount: 1, picks: []};
+  const plain = held => Object.fromEntries(held);
+
+  test('the constants are those decided', () => {
+    assert.equal(mtf.HELD_KEY, 'mtf:held');
+    assert.equal(mtf.HOLD_MS, 5 * 60 * 1000);
+    assert.equal(mtf.MAX_HELD_POSTS, 20);
+    assert.equal(mtf.MAX_HELD_QUESTIONS, 50);
+  });
+
+  test('sanitizeHeld keeps questions of the right shape', () => {
+    const raw = {
+      5: {at: NOW, questions: [watch]},
+      6: {at: NOW - 1, questions: [picked, typo]},
+    };
+    assert.deepEqual(plain(mtf.sanitizeHeld(raw, NOW)), raw);
+    // Through storage and back.
+    assert.deepEqual(
+        plain(mtf.sanitizeHeld(JSON.parse(JSON.stringify(raw)), NOW)), raw);
+  });
+
+  test('sanitizeHeld leaves out anything else', () => {
+    for (const raw of [null, 'x', [], 5, {}, {x: {at: NOW, questions: [typo]}},
+      {0: {at: NOW, questions: [typo]}}, {5: [typo]},
+      {5: {at: '1', questions: [typo]}}, {5: {at: NOW, questions: typo}},
+      {5: {at: NOW, questions: []}}]) {
+      assert.equal(
+          mtf.sanitizeHeld(raw, NOW).size, 0, JSON.stringify(raw));
+    }
+    const questions = [
+      null, 'typo', {kind: 'typo'}, {kind: 'typo', tag: 'a b', postCount: 1},
+      {kind: 'typo', tag: 'no_count'}, {kind: 'typo', tag: 'x', postCount: -1},
+      {kind: 'watch', tag: 'solo'}, {kind: 'watch', tag: 'solo', to: 'solo'},
+      {kind: 'pick', tag: 'solo', typed: 'sol', candidates: []},
+      {kind: 'pick', tag: 'solo', typed: 'sol', candidates: ['solo', 5]},
+      {kind: 'pick', tag: 'solo', candidates: ['duo']},
+      {kind: 'other', tag: 'solo'},
+      typo,
+      // One question a tag: the first.
+      {...typo, postCount: 2},
+      // A question keeps the picks of its tag only, and at most 3
+      // candidates, each once.
+      {...picked, extra: true,
+        candidates: ['a', 'a', 'b', 'tatara_kogasa', 'c', 'd'],
+        picks: [pick, {...pick, chosen: 'solo'}, 'x']},
+    ];
+    assert.deepEqual(
+        plain(mtf.sanitizeHeld({5: {at: NOW, questions, more: 1}}, NOW)),
+        {5: {at: NOW, questions: [
+          typo, {...picked, candidates: ['a', 'b', 'c']},
+        ]}});
+    assert.deepEqual(plain(mtf.sanitizeHeld(
+        {5: {at: NOW, questions: [{...typo, picks: 'none'}]}}, NOW)),
+    {5: {at: NOW, questions: [typo]}});
+  });
+
+  test('sanitizeHeld lets go 5 minutes after the page was left, but not ' +
+      'of this page\'s post', () => {
+    const raw = {
+      5: {at: NOW - mtf.HOLD_MS, questions: [typo]},
+      6: {at: NOW - mtf.HOLD_MS - 1, questions: [typo]},
+      // A clock set back.
+      7: {at: NOW + mtf.HOLD_MS, questions: [typo]},
+      8: {at: NOW + mtf.HOLD_MS + 1, questions: [typo]},
+    };
+    assert.deepEqual([...mtf.sanitizeHeld(raw, NOW).keys()], [7, 5]);
+    assert.deepEqual([...mtf.sanitizeHeld(raw, NOW, 6).keys()], [6, 7, 5]);
+  });
+
+  test('sanitizeHeld keeps the posts left last, and this page\'s', () => {
+    const raw = {};
+    for (let id = 1; id <= mtf.MAX_HELD_POSTS + 5; id++) {
+      raw[id] = {at: NOW - id, questions: [typo]};
+    }
+    const last = mtf.MAX_HELD_POSTS + 5;
+    const ids = held => [...held.keys()];
+    assert.deepEqual(ids(mtf.sanitizeHeld(raw, NOW)),
+        Array.from({length: mtf.MAX_HELD_POSTS}, (unused, n) => n + 1));
+    assert.deepEqual(ids(mtf.sanitizeHeld(raw, NOW, last)), [
+      last,
+      ...Array.from({length: mtf.MAX_HELD_POSTS - 1}, (unused, n) => n + 1),
+    ]);
+    const many = Array.from({length: mtf.MAX_HELD_QUESTIONS + 5},
+        (unused, n) => ({...typo, tag: `typo_${n}`}));
+    assert.equal(
+        mtf.sanitizeHeld({5: {at: NOW, questions: many}}, NOW)
+            .get(5).questions.length,
+        mtf.MAX_HELD_QUESTIONS);
+  });
+
+  test('heldToAsk: the tag is still on the post', () => {
+    const dict = mtf.emptyDict();
+    mtf.addWatch(dict, 'tatara_kogasa', 'kogal', 1);
+    const tags = ['1girl', 'tatara_kogasa', 'logn_hair'];
+    assert.deepEqual(
+        mtf.heldToAsk([watch, typo], tags, dict), [watch, typo]);
+    assert.deepEqual(mtf.heldToAsk([watch, typo], ['1girl'], dict), []);
+    assert.deepEqual(
+        mtf.heldToAsk([picked, typo], ['logn_hair'], dict), [typo]);
+  });
+
+  test('heldToAsk: a watch pair as it is watched now', () => {
+    const tags = ['1girl', 'tatara_kogasa'];
+    const dict = mtf.emptyDict();
+    assert.deepEqual(mtf.heldToAsk([watch], tags, dict), []);
+    mtf.addWatch(dict, 'tatara_kogasa', 'kogal', 1);
+    assert.deepEqual(mtf.heldToAsk([watch], tags, dict), [watch]);
+    // Both on the post: both were meant.
+    assert.deepEqual(mtf.heldToAsk([watch], [...tags, 'kogal'], dict), []);
+    const other = mtf.emptyDict();
+    mtf.addWatch(other, 'tatara_kogasa', 'koga_mitsuki', 1);
+    assert.deepEqual(mtf.heldToAsk([watch], tags, other), []);
+  });
+
+  test('heldToAsk: a pick not kept, with the tags not on the post', () => {
+    const tags = ['1girl', 'tatara_kogasa'];
+    const dict = mtf.emptyDict();
+    assert.deepEqual(mtf.heldToAsk([picked], tags, dict), [picked]);
+    assert.deepEqual(mtf.heldToAsk([picked], [...tags, 'kogal'], dict),
+        [{...picked, candidates: ['koga_mitsuki']}]);
+    assert.deepEqual(
+        mtf.heldToAsk([picked], [...tags, 'kogal', 'koga_mitsuki'], dict),
+        []);
+    mtf.keepPick(dict, 'kog', 'tatara_kogasa', 1);
+    assert.deepEqual(mtf.heldToAsk([picked], tags, dict), []);
+    const ignoring = mtf.emptyDict();
+    mtf.ignoreTag(ignoring, 'tatara_kogasa', 1);
+    assert.deepEqual(mtf.heldToAsk([picked], tags, ignoring), []);
+  });
+
+  test('heldToAsk: a typo not ignored, its pair saved or not', () => {
+    const tags = ['1girl', 'logn_hair'];
+    const dict = mtf.emptyDict();
+    mtf.addTypo(dict, 'logn_hair', 'long_hair', 1, 1);
+    assert.deepEqual(mtf.heldToAsk([typo], tags, dict), [typo]);
+    const ignoring = mtf.emptyDict();
+    mtf.ignoreTag(ignoring, 'logn_hair', 1);
+    assert.deepEqual(mtf.heldToAsk([typo], tags, ignoring), []);
+  });
+});
+
 describe('fixing a post', () => {
   test('tagCheckPath asks for the tag of that name', () => {
     const [path, query] = mtf.tagCheckPath('k-on!_(x)&a').split('?');
