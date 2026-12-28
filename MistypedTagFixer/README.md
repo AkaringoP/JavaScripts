@@ -362,9 +362,9 @@ GitHub's settings (Applications → Authorized OAuth Apps).
 - The questions you have not answered yet (the post, the tag, the tags
   offered for it and the picks behind it) are kept in the tab's own storage
   (`sessionStorage`), which Danbooru's pages can read. They are asked for 5
-  minutes after you leave the post's page; the note itself is cleared when
-  a post's page next opens in the tab, and goes with the tab. They are
-  never sent.
+  minutes after you leave the post's page; a note older than that is
+  cleared when a post's page next opens in the tab, and all go with the
+  tab. They are never sent.
 - The pairs of tags the slip lookup counted in the last 5 minutes (a
   copyright or character tag and the tag you picked, with the time) are
   kept in the same storage and never sent.

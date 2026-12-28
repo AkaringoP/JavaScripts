@@ -5102,6 +5102,9 @@ describe('autocomplete picks', {skip: SKIP}, () => {
           question => question.tag !== 'sollo');
       sessionStorage.setItem('mtf:held', JSON.stringify(held));
     });
+    // Shown again and left again before the answers: not put back.
+    await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+    assert.deepEqual(await heldNow(), ['smlie']);
     await page.waitForSelector('.mtf-card');
     assert.deepEqual(
         (await cardTexts(page)).map(text => text.split(' ')[0]),
@@ -6013,6 +6016,92 @@ describe('held questions', {skip: SKIP}, () => {
     assert.ok((await held(page))['123'].at < started);
     await turn('hidden');
     assert.ok((await held(page))['123'].at >= started);
+    await close();
+  });
+  test('cards whose questions storage did not take stay on a page shown ' +
+      'again', async () => {
+    const names = ['typo_a', 'typo_b', 'typo_c', 'typo_d', 'typo_e'];
+    const {page, reload, close} = await open('/posts/123', {
+      html: postPage({tags: ['sollo', ...names].map(name => [name, 0, 1])}),
+      dict: NO_LISTS,
+    });
+    await page.evaluate(key => {
+      localStorage.setItem(key, JSON.stringify({questionsShown: 0}));
+    }, SETTINGS_KEY);
+    // One question is held already: the page follows what is held.
+    const before = {kind: 'typo', tag: 'sollo', postCount: 1, picks: []};
+    await hold(page, {'123': {at: Date.now(), questions: [before]}});
+    // Room for the submit's note, not for five questions more.
+    await page.evaluate(() => {
+      let size = 16 * 1024 * 1024;
+      let fits = 0;
+      const set = length => {
+        try {
+          sessionStorage.setItem('filler', 'x'.repeat(length));
+          return true;
+        } catch (error) {
+          return false;
+        }
+      };
+      while (size - fits > 1) {
+        const middle = Math.floor((fits + size) / 2);
+        if (set(middle)) {
+          fits = middle;
+        } else {
+          size = middle;
+        }
+      }
+      set(fits - 120);
+    });
+    await reload({kind: 'edit', postId: 123, oldTags: [], explicit: [],
+      at: Date.now()});
+    await page.waitForFunction(
+        () => document.querySelectorAll('.mtf-card').length === 6);
+    assert.deepEqual((await held(page))['123'].questions, [before]);
+    // Not found in storage, yet not answered: they stay.
+    await shownAgain(page);
+    assert.equal(await page.locator('.mtf-card').count(), 6);
+    await close();
+  });
+
+  test('held questions that cannot be read take no card away',
+      async () => {
+        const {page, problems, close} = await openPost();
+        await page.waitForSelector('.mtf-card');
+        await page.evaluate(key => {
+          sessionStorage.setItem(key, '{"123": {"at": "now"');
+        }, HELD_KEY);
+        await shownAgain(page);
+        assert.deepEqual(await cardTexts(page), [TYPO_CARD]);
+        assert.equal(problems.length, 1);
+        assert.match(problems[0], /held questions not checked/);
+        await close();
+      });
+
+  test('the page reloads when the last question goes that way after a ' +
+      'fix', async () => {
+    const {page, close} = await openPost({
+      similar: [
+        {name: 'long_hair', post_count: 6481879, is_deprecated: false},
+      ],
+      api: (method, url) => method === 'PUT' ? {} :
+        url.pathname === '/posts/123.json' ?
+          {id: 123, tag_string: '1girl long_hair solo sollo'} : undefined,
+    }, [...TAGS, ['sollo', 0, 1]]);
+    await page.evaluate(() => {
+      window.notReloaded = true;
+    });
+    const first = '.mtf-card[aria-label="Typo? logn_hair"]';
+    await page.click(`${first} .mtf-chip:text-is("long_hair")`);
+    await page.click(`${first} button:text-is("Fix now")`);
+    // The page stays for the other question.
+    await page.waitForSelector(first, {state: 'detached'});
+    assert.equal(await page.evaluate(() => window.notReloaded), true);
+    assert.deepEqual(
+        (await held(page))['123'].questions.map(({tag}) => tag), ['sollo']);
+    await hold(page, {});
+    await shownAgain(page);
+    await page.waitForFunction(() => !window.notReloaded);
     await close();
   });
 });

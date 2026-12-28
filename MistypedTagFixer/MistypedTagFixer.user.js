@@ -4304,15 +4304,19 @@
       }
       recordHabitsSoon(counted);
       flushHabits();
+      // Once: a page left again must not put back what another copy
+      // of it answered meanwhile.
       const held = questions
-          .filter(question => !awaited.has(question.tag))
+          .filter(question => !awaited.has(question.tag) &&
+              !heldOnLeave.has(question.tag))
           .map(question => ({
             ...question,
             picks: habits.filter(pick => pick.chosen === question.tag),
           }));
-      holdQuestions(page.postId, held);
-      for (const {tag} of held) {
-        heldOnLeave.add(tag);
+      if (holdQuestions(page.postId, held)) {
+        for (const {tag} of held) {
+          heldOnLeave.add(tag);
+        }
       }
     };
     window.addEventListener('pagehide', leave);
@@ -5747,14 +5751,24 @@
 
   /**
    * @param {?number=} own As sanitizeHeld's.
+   * @param {boolean=} strict Whether to throw when they cannot be read
+   *     (no storage, or what it holds is no JSON), for the caller that
+   *     must tell that from none held.
    * @return {!Map<number, {at: number, questions: !Array<!Question>}>}
    *     The questions held in this tab; none when they cannot be read.
    */
-  function readHeld(own = null) {
+  function readHeld(own = null, strict = false) {
     try {
-      const text = storageOf('sessionStorage')?.getItem(HELD_KEY);
+      const storage = storageOf('sessionStorage');
+      if (!storage) {
+        throw new Error('no sessionStorage');
+      }
+      const text = storage.getItem(HELD_KEY);
       return sanitizeHeld(text ? JSON.parse(text) : null, Date.now(), own);
     } catch (error) {
+      if (strict) {
+        throw error;
+      }
       return new Map();
     }
   }
@@ -5763,18 +5777,24 @@
    * @param {!Map<number, {at: number, questions: !Array<!Question>}>}
    *     held What this tab holds from now on. Storage that is full or
    *     closed holds nothing: the questions are asked once, as before.
+   * @return {boolean} Whether it was written.
    */
   function writeHeld(held) {
     try {
       const storage = storageOf('sessionStorage');
+      if (!storage) {
+        return false;
+      }
       if (held.size === 0) {
-        storage?.removeItem(HELD_KEY);
+        storage.removeItem(HELD_KEY);
       } else {
-        storage?.setItem(
+        storage.setItem(
             HELD_KEY, JSON.stringify(Object.fromEntries(held)));
       }
+      return true;
     } catch (error) {
       console.debug('[MTF] questions not held:', error);
+      return false;
     }
   }
 
@@ -5805,6 +5825,7 @@
    *
    * @param {number} postId
    * @param {function(!Array<!Question>): !Array<!Question>} change
+   * @return {boolean} Whether the change was written.
    */
   function changeHeld(postId, change) {
     const held = readHeld(postId);
@@ -5813,7 +5834,7 @@
     if (questions.length > 0) {
       held.set(postId, {at: Date.now(), questions});
     }
-    writeHeld(held);
+    return writeHeld(held);
   }
 
   /**
@@ -5826,12 +5847,13 @@
 
   /**
    * @param {number} postId
-   * @param {boolean=} inTime Whether only those whose time is not up.
+   * @param {boolean=} strict Whether only those whose time is not up,
+   *     throwing when storage cannot be read (readHeld).
    * @return {!Set<string>} The tags of the questions held about the
    *     post.
    */
-  function heldTagsOf(postId, inTime = false) {
-    const held = readHeld(inTime ? null : postId).get(postId);
+  function heldTagsOf(postId, strict = false) {
+    const held = readHeld(strict ? null : postId, strict).get(postId);
     return new Set((held?.questions ?? []).map(question => question.tag));
   }
 
@@ -5840,7 +5862,9 @@
    * its cards still drawn: those whose questions are held no longer,
    * answered on another copy of the page or their time up, are taken
    * away as the page opened anew would not draw them. Their picks are
-   * not counted. A card in the middle of a fix stays.
+   * not counted. A card in the middle of a fix stays, and so do all
+   * when storage cannot be read (heldTagsOf throws): none is known to
+   * be answered. The page reloads as after a card closed (reloadIfDone).
    */
   function dropUnheldCards() {
     const held = heldTagsOf(heldPost, true);
@@ -5868,6 +5892,9 @@
     showWaiting();
     if (toasts && toasts.list.childElementCount === 0) {
       removeToasts();
+    }
+    if (reloadIfDone()) {
+      return;
     }
     if (openQuestions(null) === 0) {
       for (const view of fixedViews.values()) {
@@ -5908,17 +5935,22 @@
    *
    * @param {number} postId
    * @param {!Array<!Question>} questions
+   * @return {boolean} Whether they are held: not when there are none,
+   *     or storage did not take them.
    */
   function holdQuestions(postId, questions) {
     if (questions.length === 0) {
-      return;
+      return false;
     }
     const tags = new Set(questions.map(question => question.tag));
-    changeHeld(postId, held => [
-      ...held.filter(question => !tags.has(question.tag)),
+    const held = changeHeld(postId, before => [
+      ...before.filter(question => !tags.has(question.tag)),
       ...questions,
     ]);
-    followHeld(postId);
+    if (held) {
+      followHeld(postId);
+    }
+    return held;
   }
 
   /**
@@ -6000,12 +6032,14 @@
     held.delete(page.postId);
     if (questions.length > 0) {
       held.set(page.postId, {at: Date.now(), questions});
-      followHeld(page.postId);
     }
     // Also lets go of the posts whose time is up, this one's too: a
     // question held later must not bring them back.
-    writeHeld(held);
-    putQuestions(page.postId, questions, true);
+    const written = writeHeld(held);
+    if (written && questions.length > 0) {
+      followHeld(page.postId);
+    }
+    putQuestions(page.postId, questions, written, true);
     return new Set(questions.map(question => question.tag));
   }
 
@@ -6032,17 +6066,24 @@
    *
    * @param {number} postId
    * @param {!Array<!Question>} questions
+   * @param {boolean} held Whether the questions are held. A card whose
+   *     question storage did not take is no held one: it is not taken
+   *     away for not being found there (dropUnheldCards).
    * @param {boolean=} again Whether they are asked again.
    */
-  function putQuestions(postId, questions, again = false) {
+  function putQuestions(postId, questions, held, again = false) {
     for (const question of questions) {
       const make = withHabits(() => {
         const card =
             makeQuestionCard(question, makeTarget([postId]), again);
-        heldTags.set(card, question.tag);
+        if (held) {
+          heldTags.set(card, question.tag);
+        }
         return card;
       }, question.picks);
-      heldMakers.set(make, question.tag);
+      if (held) {
+        heldMakers.set(make, question.tag);
+      }
       waiting.push(make);
     }
     showWaiting();
@@ -6080,8 +6121,7 @@
         new Set(asked.map(question => question.tag)));
     const questions = asked.map(
         question => ({...question, picks: picksOf(question.tag)}));
-    holdQuestions(postId, questions);
-    putQuestions(postId, questions);
+    putQuestions(postId, questions, holdQuestions(postId, questions));
   }
 
   /**
