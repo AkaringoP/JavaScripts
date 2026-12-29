@@ -6,10 +6,16 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-28 | A note refused for its tags says `div inside p` when a block tag inside a `<p>` is what broke them (not live on 2026-12-29) | `f357e90f6` | [notes](notes.md) |
+| 2026-12-27 | A new or changed note body with a tag left open or closed in the wrong order is refused (422); `p`, `li`, `rt`, `rp` may stay open, a preview does not check, an unchanged old body passes (not live on 2026-12-29) | `edad6ab24` | [notes](notes.md) |
+| 2026-12-27 | A note holds at most 250 HTML tags, a post's active notes at most 100,000 characters in total; a note refused for its HTML counts in the normal write limit; previews work on a post with 1200 notes (not live on 2026-12-29) | `46b528c33`, `7195862f3`, `784672586` | [notes](notes.md) |
+| 2026-12-27 | Copying notes to another post copies nothing and shows an error when they would go over the note limits, instead of leaving some out (not live on 2026-12-29) | `2e497121e` | [notes](notes.md) |
+| 2026-12-27 | A note whose HTML can't be parsed (nested deeper than 40, too many unclosed tags or attributes) is refused; an old one shows its source as text instead of nothing (live by 2026-12-29) | `012a8fd21`, `e92f037dc` | [notes](notes.md) |
 | 2026-12-26 | Measured for XSearchAndUpload 2.4.1 (live, Contributor): what a `source:*…*` term costs by its text and by the number of terms; `status/` before a tweet id makes a term 4 times slower (`media/` before a media hash does not), and 24 terms time out. No change of behaviour | live | [posts-api](posts-api.md) |
 | 2026-12-25 | Measured, no change of behaviour: a `pixiv:` lookup on `/posts.json` takes about 0.2 s whether it names 1 artwork or 100 (0.3 to 0.5 s when all 100 are posted) | live, 24 requests | [posts-api](posts-api.md) |
 | 2026-12-25 | Checked for XSearchAndUpload 2.4.0 at `b63e8c6` (2026-12-23): how `source:` matches (prefix, no case, `*`, a trigram index), and that a hidden post keeps `id` and `source`, so a short page is the last one. No change of behaviour found | `app/models/post.rb`, `app/policies/post_policy.rb` | [posts-api](posts-api.md) |
 | 2026-12-25 | New page: every GET route against its policy at the live `2ba6c60` — who may open what, lists narrowed by viewer, what a refusal answers, secrets in addresses. No change of behaviour found | `config/routes.rb`, `app/policies/` | [access](access.md) |
+| 2026-12-25 | The note sanitizer turns the text's line breaks into `<br>`; notes.js no longer does, so one inside an attribute stays a line break (live by 2026-12-29) | `735396432` | [notes](notes.md) |
 | 2026-12-22 | The settings page has its own controller: `/users/<id>/edit` redirects to `/users/<id>/settings`, `<body>` is `c-settings a-show` (was `c-users a-edit`), JSON updates go inside `user` (live 2026-12-24) | `1c5695acf` | [session-and-csp](session-and-csp.md) |
 | 2026-12-22 | The colored tag input beta's `div.colored-tag-input` is inside the tag box's `div.input`, not round it; the overlay and the textarea both fill it, with no ResizeObserver (live 2026-12-24) | `80bc0c00c` | [markup](markup.md) |
 | 2026-12-22 | Every page brought up to `f3daafd` (2026-12-21), the commit the live site runs (`status.json` read 2026-12-22, image built 00:17 UTC): the changes of `dcf6114..f3daafd` listed below, each checked against the source at that commit, and the cited files' diffs read | live, `status.json` | [README](README.md) |
@@ -83,6 +89,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Found | Belief | What holds | Where it was believed |
 |---|---|---|---|
+| 2026-12-29 | CSS functions nested deeper than 5 empty the whole sanitized note | Only that declaration is dropped; the HTML nesting limit (40) is the one that concerns the whole note | [notes](notes.md) here (fixed) |
 | 2026-12-22 | `order:random` with `limit=1` is a cheap way to one random post of a tag | It sorts every matching post and times out on a large tag (500 after about 4 s); `random:1` picks by the MD5 index (0.18 s on `1girl`) | Danbooru-Insights (tag dashboard Popular Posts, v10 before release; fixed 2026-12-22) |
 | 2026-12-22 | A range list over 1000 items (`search[id]=…`, `id:…`) gives an empty list, no error | A 422 since `4948f7c2c` (2026-12-20, live 2026-12-22) | Danbooru-Personal-Favorite-Pages `config.ts`, `danbooru-api.ts` comments (fixed in 2.9.2; `batches` never sends more) |
 | 2026-12-22 | The tag edit window is a jQuery UI dialog (`.ui-dialog` round `#edit-dialog`; `.ui-widget-overlay` worth checking) | A `<dialog>` since `8ac39909d`; no jQuery UI dialog on the site since `b34803c30` | Danbooru-Personal-Favorite-Pages `tag-flags.ts`, `shortcuts.ts`, `keys.ts`, `styles.css` (fixed in 2.9.2) |
