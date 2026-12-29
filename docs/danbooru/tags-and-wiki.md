@@ -61,8 +61,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ### Wiki pages
 - `/wiki_pages/<id>`: digits alone are an id, anything else a title; HTML redirects an id to the title address.
   Source: `app/models/wiki_page.rb` (`find_by_id_or_title`), `app/controllers/wiki_pages_controller.rb` (`show`)
-- A title is lower-cased, a leading `~` dropped, white-space runs made `_`, `_` runs squeezed, `_` trimmed at both ends.
-  Source: `app/models/wiki_page.rb` (`normalize_title`)
+- A title is lower-cased, white-space runs made `_`, `_` runs squeezed, every `~` and `_` in front dropped, however mixed, and a `_` at the end: `/wiki_pages/~~touhou` and `/wiki_pages/_~touhou` are touhou.
+  Source: `app/models/wiki_page.rb` (`normalize_title`); `869a95dae`
+  Live: 2026-12-29 (Danbooru-Personal-Favorite-Pages), anonymous: both addresses 200, `~~touhou.json` gives the title `touhou`
 - A title of digits is addressed and linked as `~<title>` (`/wiki_pages/~300`).
   Source: `app/models/wiki_page.rb` (`to_param`), `app/helpers/application_helper.rb` (`link_to_wiki`)
 - A missing title answers HTML 404 with "This wiki page does not exist"; JSON answers 404.
@@ -111,6 +112,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Insights `src/core/related-tag-rerank.ts`: frequency from "at most 5,000" posts. 5,000 is only the default sample; `search[search_sample_size]` raises it to 10,000.
 
 ## Superseded
+- Until `869a95dae` (2026-12-28, live 2026-12-29) a wiki title lost only one `~` in front, before its spaces and underscores were trimmed, so `~~touhou` was read as `~touhou`.
 - Until `c48ecc890` (2026-11-13) `ch:` and `co:` did not add the tag.
 - Until `6b167f9` (2026-11-15) `-<category>:x`, `-rating:`, `-source:`, `-newpool:`, `-newfavgroup:`, `-disapproved:` and an unclosed quote stopped the parser, so every tag after them counted as removed.
 - Until `8f97937` (2026-11-25) list search params had no 500-item cap.

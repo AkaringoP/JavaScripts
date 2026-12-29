@@ -6,6 +6,10 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2026-12-29 | `/login_sessions` lists where the account is logged in and logs other sessions out (live 2026-12-29) | `82111b446` | [access](access.md) |
+| 2026-12-29 | Emails are for Superadmins only (were for Moderators); more staff pages ask for the password again; Approvers can be made to enable 2FA before using the site (live 2026-12-29) | `c20ae868a`, `d89f730a6`, `app/controllers/` | [access](access.md) |
+| 2026-12-28 | A wiki title loses every `~` and `_` in front, not one `~` only (live 2026-12-29) | `869a95dae` | [tags-and-wiki](tags-and-wiki.md) |
+| 2026-12-26 | The "move favorites" feature is gone, with `/moderator/post/posts/<id>/confirm_move_favorites` (live 2026-12-29) | `f50f1971c` | [access](access.md) |
 | 2026-12-28 | A note refused for its tags says `div inside p` when a block tag inside a `<p>` is what broke them (live 2026-12-29) | `f357e90f6` | [notes](notes.md) |
 | 2026-12-27 | A new or changed note body with a tag left open or closed in the wrong order is refused (422); `p`, `li`, `rt`, `rp` may stay open, a preview does not check, an unchanged old body passes (live 2026-12-29) | `edad6ab24` | [notes](notes.md) |
 | 2026-12-27 | A post page lists its notes by id, oldest first (before, in no fixed order), so of overlapping notes on one level the newer is on top; copied notes keep that order (live by 2026-12-29) | `f8a193091` | [notes](notes.md) |
