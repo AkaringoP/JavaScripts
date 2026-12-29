@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mobile Note Assist
 // @namespace    http://tampermonkey.net/
-// @version      6.9.1
+// @version      6.9.2
 // @author       AkaringoP with Claude Code
 // @description  Touch-friendly translation note editor for Danbooru — multi-note batched Confirm.
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -14,7 +14,7 @@
 
 (function() {
 	"use strict";
-	var APP_VERSION = "6.9.1";
+	var APP_VERSION = "6.9.2";
 	function rippledRingMask() {
 		const steps = 160;
 		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#000" fill-rule="evenodd" d="M${Array.from({ length: steps }, (_, i) => {
@@ -8641,6 +8641,97 @@
 			previewHtml.delete(oldest);
 		}
 	}
+	var MAY_STAY_OPEN = new Set([
+		"p",
+		"li",
+		"rb",
+		"rt",
+		"rp",
+		"rtc"
+	]);
+	var MAX_TAGS = 250;
+	var RUBY_PARTS = new Set([
+		"rb",
+		"rt",
+		"rp",
+		"rtc"
+	]);
+	var HEADINGS = new Set([
+		"h1",
+		"h2",
+		"h3",
+		"h4",
+		"h5",
+		"h6"
+	]);
+	var ENDS_P = new Set([...[
+		"blockquote",
+		"center",
+		"div",
+		"hr",
+		"li",
+		"ol",
+		"p",
+		"pre",
+		"ul"
+	], ...HEADINGS]);
+	var FORMATTING = new Set("a b big code em font i s small strong u".split(" "));
+	function readOpenTags(tags) {
+		const open = [];
+		let misplaced = false;
+		const popTo = (at) => {
+			if (open.slice(at + 1).some((name) => !MAY_STAY_OPEN.has(name))) misplaced = true;
+			open.length = at;
+		};
+		for (const { name, kind } of tags) {
+			if (kind === "close") {
+				const at = open.lastIndexOf(name);
+				if (at !== -1) {
+					misplaced ||= FORMATTING.has(name) && at < open.length - 1;
+					popTo(at);
+				}
+				continue;
+			}
+			if (name === "li") {
+				const at = open.lastIndexOf("li");
+				if (at > Math.max(open.lastIndexOf("ul"), open.lastIndexOf("ol"))) popTo(at);
+			}
+			if (ENDS_P.has(name)) {
+				const at = open.lastIndexOf("p");
+				if (at !== -1) popTo(at);
+			}
+			if (RUBY_PARTS.has(name) && open.includes("ruby")) {
+				const keepsRtc = name === "rt" || name === "rp";
+				for (;;) {
+					const top = open[open.length - 1];
+					if (!MAY_STAY_OPEN.has(top) || keepsRtc && top === "rtc") break;
+					open.pop();
+				}
+			}
+			if (HEADINGS.has(name) && HEADINGS.has(open[open.length - 1]) || name === "a" && open.includes("a")) misplaced = true;
+			if (kind === "open") open.push(name);
+		}
+		return {
+			open,
+			misplaced
+		};
+	}
+	function closeNoteTags(text) {
+		const tags = scanTags(text);
+		if (tags.filter((t) => t.kind === "open").length > MAX_TAGS) return text;
+		const { open, misplaced } = readOpenTags(tags);
+		if (!misplaced && open.every((name) => MAY_STAY_OPEN.has(name))) return text;
+		const last = tags[tags.length - 1];
+		const endsInTag = last.name === "" && last.end === text.length;
+		const parsed = parseAndWrite(text);
+		const closed = misplaced || endsInTag ? parsed : text + open.reverse().map((name) => `</${name}>`).join("");
+		return parseAndWrite(closed) === parsed ? closed : text;
+	}
+	function parseAndWrite(html) {
+		const body = document.implementation.createHTMLDocument("").body;
+		body.innerHTML = html;
+		return body.innerHTML;
+	}
 	function hasPendingChanges() {
 		if (pendingEmbedFlag() !== null) return true;
 		for (const note of notes.values()) if (note.isServerNote) {
@@ -8698,11 +8789,11 @@
 		const value = getEmbedSwitch();
 		return value !== null && value !== getServerEmbedded() ? value : null;
 	}
-	function summarizeChanges(c) {
+	function summarizeChanges(c, tagsClosed = 0) {
 		const textChanged = c.puts.filter((p) => p.textChanged);
 		const boxAdded = textChanged.filter((p) => {
 			const base = notes.get(p.noteId)?.initialState.text;
-			return base !== void 0 && isBoxAddedOnly(base, p.state.text);
+			return base !== void 0 && (isBoxAddedOnly(base, p.state.text) || isBoxAddedOnly(closeNoteTags(base), p.state.text));
 		}).length;
 		return {
 			created: c.posts.length,
@@ -8710,6 +8801,7 @@
 			boxAdded,
 			movedOnly: c.puts.length - textChanged.length,
 			deleted: c.deletes.length,
+			tagsClosed,
 			embedWork: hasEmbedWork(c)
 		};
 	}
@@ -8724,6 +8816,20 @@
 		if (c.posts.length > 0) return true;
 		if (c.deletes.length > 0) return true;
 		return c.puts.some((p) => p.textChanged);
+	}
+	function closeTagsToSend() {
+		const { posts, puts } = classifyChanges();
+		const changed = [];
+		for (const { noteId } of [...posts, ...puts.filter((p) => p.textChanged)]) {
+			const note = notes.get(noteId);
+			const text = note.current.text;
+			const closed = closeNoteTags(text);
+			if (closed === text || serverNoteBodyLength(closed) > 5e3) continue;
+			note.current.text = closed;
+			if (note.confirmedState.text === text) note.confirmedState.text = closed;
+			changed.push(noteId);
+		}
+		return changed;
 	}
 	function postUpdateKind(delta) {
 		if (!delta) return null;
@@ -9216,12 +9322,14 @@
 		try {
 			setActiveNote(null);
 			setSelectionLocked(true);
+			const closed = closeTagsToSend();
+			closed.forEach((id) => hooks$3.onNoteVisualsChanged(id));
 			const classified = classifyChanges();
 			if (!classified.hasChanges && getView() !== "embed" && pendingEmbedFlag() === null) {
 				hooks$3.onToast("No changes to send", "info");
 				return;
 			}
-			const tagDelta = await hooks$3.showTagPopover(summarizeChanges(classified), needsTagPopover(classified));
+			const tagDelta = await hooks$3.showTagPopover(summarizeChanges(classified, closed.length), needsTagPopover(classified));
 			if (tagDelta === null) return;
 			if (!classified.hasChanges && postUpdateKind(tagDelta) === null) {
 				hooks$3.onToast("No changes to send", "info");
@@ -18152,6 +18260,18 @@
 		tagPopoverElement.style.visibility = "";
 		document.addEventListener("keydown", tagPopoverKeyHandler, true);
 	}
+	function summaryNotesLine(text, kind, n) {
+		const line = document.createElement("div");
+		line.className = "dmna-tag-popover-summary-flag";
+		const label = document.createElement("span");
+		label.className = `dmna-tag-popover-summary-${kind}`;
+		label.textContent = text;
+		const count = document.createElement("span");
+		count.className = "dmna-tag-popover-summary-count";
+		count.textContent = `${n} ${n === 1 ? "note" : "notes"}`;
+		line.append(label, ": ", count);
+		return line;
+	}
 	function renderSummary(summary) {
 		const el = tagPopoverSummaryElement;
 		if (!el) return;
@@ -18172,19 +18292,8 @@
 			span.append(`${label} `, count);
 			el.append(span);
 		});
-		if (summary.boxAdded > 0) {
-			const n = summary.boxAdded;
-			const line = document.createElement("div");
-			line.className = "dmna-tag-popover-summary-flag";
-			const label = document.createElement("span");
-			label.className = "dmna-tag-popover-summary-box";
-			label.textContent = "Box added";
-			const count = document.createElement("span");
-			count.className = "dmna-tag-popover-summary-count";
-			count.textContent = `${n} ${n === 1 ? "note" : "notes"}`;
-			line.append(label, ": ", count);
-			el.append(line);
-		}
+		if (summary.boxAdded > 0) el.append(summaryNotesLine("Box added", "box", summary.boxAdded));
+		if (summary.tagsClosed > 0) el.append(summaryNotesLine("Tags closed", "edited", summary.tagsClosed));
 		if (!hasNoteChanges(summary)) {
 			const none = document.createElement("span");
 			none.className = "dmna-tag-popover-summary-none";
