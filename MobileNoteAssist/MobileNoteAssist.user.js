@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Mobile Note Assist
 // @namespace    http://tampermonkey.net/
-// @version      6.9.2
+// @version      6.9.4
 // @author       AkaringoP with Claude Code
 // @description  Touch-friendly translation note editor for Danbooru — multi-note batched Confirm.
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -14,7 +14,7 @@
 
 (function() {
 	"use strict";
-	var APP_VERSION = "6.9.2";
+	var APP_VERSION = "6.9.4";
 	function rippledRingMask() {
 		const steps = 160;
 		const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="#000" fill-rule="evenodd" d="M${Array.from({ length: steps }, (_, i) => {
@@ -2629,10 +2629,6 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       font-size: 13px;
-    }
-    #dmna-popover .dmna-order-warn {
-      margin-right: 4px;
-      color: var(--dmna-warn);
     }
     /* ▲ ▼ are one joined pair (the row's 8px gap taken back). */
     #dmna-popover .dmna-order-move {
@@ -7897,49 +7893,68 @@
 		listed.sort((a, b) => paintsOver(a, b) ? -1 : paintsOver(b, a) ? 1 : 0);
 		return listed.map((n) => n.id);
 	}
-	function unfixedIds(all, list) {
-		const listed = list.map((id) => all.find((n) => n.id === id));
-		const out = new Set();
-		for (const a of listed) for (const b of listed) if (a !== b && a.level === b.level && overlaps(a, b)) out.add(a.id);
-		return out;
-	}
-	function moveLayer(all, list, id, step) {
-		const i = list.indexOf(id);
-		const j = i + step;
-		if (i < 0 || j < 0 || j >= list.length) return null;
-		const byId = new Map(all.map((n) => [n.id, n]));
-		const rules = swapRules(all, byId, list, i, j, id);
-		const levels = new Map(all.map((n) => [n.id, n.level]));
-		const found = movedAlone(rules, levels, id, step) ?? settleLevels(rules, levels, true) ?? settleLevels(rules, levels, false) ?? settleBothWays(rules, levels);
-		return found ? new Map([...found].filter(([k, v]) => byId.get(k).level !== v)) : null;
-	}
-	function swapRules(all, byId, list, i, j, id) {
-		const order = [...list];
-		[order[i], order[j]] = [order[j], order[i]];
-		const upper = order[Math.min(i, j)];
-		const lower = order[Math.max(i, j)];
-		const swapped = (a, b) => a === upper && b === lower || a === lower && b === upper;
-		const rules = [{
-			hi: upper,
-			lo: lower,
-			strict: true
-		}];
-		for (let a = 0; a < order.length; a++) for (let b = a + 1; b < order.length; b++) if (!swapped(order[a], order[b])) {
-			const hi = byId.get(order[a]);
-			const lo = byId.get(order[b]);
-			rules.push({
-				hi: hi.id,
-				lo: lo.id,
-				strict: hi.paint < lo.paint
-			});
-		}
-		const group = overlapGroup(all, byId.get(id));
-		for (const a of group) for (const b of group) if (a.level > b.level && overlaps(a, b) && !swapped(a.id, b.id)) rules.push({
+	function above(a, b) {
+		return {
 			hi: a.id,
 			lo: b.id,
-			strict: true
+			strict: a.paint < b.paint
+		};
+	}
+	function moveLayer(all, list, id, to) {
+		const from = list.indexOf(id);
+		if (from < 0 || to < 0 || to >= list.length) return null;
+		if (from === to) return new Map();
+		const byId = new Map(all.map((n) => [n.id, n]));
+		const order = list.map((n) => byId.get(n));
+		order.splice(to, 0, ...order.splice(from, 1));
+		const group = overlapGroup(all, byId.get(id));
+		const rules = orderRules(group, order);
+		const now = new Map(group.map((n) => [n.id, n.level]));
+		const saved = new Map(group.map((n) => [n.id, n.saved]));
+		const ways = [
+			movedAlone(rules, now, id, to < from),
+			settleLevels(rules, now, true),
+			settleLevels(rules, now, false),
+			settleLevels(rules, saved, true),
+			settleLevels(rules, saved, false)
+		].filter((l) => l !== null);
+		if (ways.length === 0) {
+			const l = settleBothWays(rules, now);
+			if (!l) return null;
+			ways.push(l);
+		}
+		let best = ways[0];
+		let least = Infinity;
+		for (const l of ways) {
+			backToward(saved, rules, l);
+			const cost = countOff(l, saved) * (group.length + 1) + countOff(l, now);
+			if (cost < least) [best, least] = [l, cost];
+		}
+		return new Map([...best].filter(([k, v]) => now.get(k) !== v));
+	}
+	function countOff(l, from) {
+		let off = 0;
+		for (const [k, v] of l) off += from.get(k) === v ? 0 : 1;
+		return off;
+	}
+	function orderRules(group, order) {
+		const all = [];
+		order.forEach((hi, i) => {
+			for (const lo of order.slice(i + 1)) all.push(above(hi, lo));
 		});
-		return rules;
+		const listed = new Set(order);
+		group.forEach((a, i) => {
+			for (const b of group.slice(i + 1)) if (!(listed.has(a) && listed.has(b)) && overlaps(a, b)) all.push(paintsOver(a, b) ? above(a, b) : above(b, a));
+		});
+		const of = new Map(group.map((n) => [n.id, []]));
+		for (const r of all) {
+			of.get(r.hi).push(r);
+			of.get(r.lo).push(r);
+		}
+		return {
+			all,
+			of
+		};
 	}
 	function needed(rule, l) {
 		return l.get(rule.lo) + (rule.strict ? 1 : 0);
@@ -7947,12 +7962,12 @@
 	function allHold(rules, l) {
 		return rules.every((r) => l.get(r.hi) >= needed(r, l));
 	}
-	function movedAlone(rules, levels, id, step) {
+	function movedAlone(rules, levels, id, up) {
 		const own = levels.get(id);
-		const tries = [...Array(6).keys()].filter((c) => c !== own).sort((a, b) => Math.abs(a - own) - Math.abs(b - own) || (step < 0 ? b - a : a - b));
+		const tries = [...Array(6).keys()].filter((c) => c !== own).sort((a, b) => Math.abs(a - own) - Math.abs(b - own) || (up ? b - a : a - b));
 		for (const c of tries) {
 			const l = new Map(levels).set(id, c);
-			if (allHold(rules, l)) return l;
+			if (allHold(rules.all, l)) return l;
 		}
 		return null;
 	}
@@ -7960,7 +7975,7 @@
 		const l = new Map(from);
 		for (let changed = true; changed;) {
 			changed = false;
-			for (const r of rules) {
+			for (const r of rules.all) {
 				if (l.get(r.hi) >= needed(r, l)) continue;
 				const to = raise ? needed(r, l) : l.get(r.hi) - (r.strict ? 1 : 0);
 				if (to < 0 || to > 5) return null;
@@ -7971,26 +7986,24 @@
 		return l;
 	}
 	function settleBothWays(rules, levels) {
-		const named = new Set(rules.flatMap((r) => [r.hi, r.lo]));
 		for (let down = 1; down <= 5; down++) {
-			const from = new Map(levels);
-			for (const n of named) from.set(n, Math.max(0, levels.get(n) - down));
-			const l = settleLevels(rules, from, true);
+			const l = settleLevels(rules, new Map([...levels].map(([n, v]) => [n, Math.max(0, v - down)])), true);
 			if (l) {
-				backTowardHome(rules, l, levels, named);
+				backToward(levels, rules, l);
 				return l;
 			}
 		}
 		return null;
 	}
-	function backTowardHome(rules, l, levels, named) {
+	function backToward(home, rules, l) {
+		const away = [...l.keys()].filter((n) => l.get(n) !== home.get(n));
 		for (let changed = true; changed;) {
 			changed = false;
-			for (const n of named) {
+			for (const n of away) {
 				const was = l.get(n);
-				const home = levels.get(n);
-				for (let c = home; c !== was; c += Math.sign(was - home)) {
-					if (allHold(rules, l.set(n, c))) {
+				const to = home.get(n);
+				for (let c = to; c !== was; c += Math.sign(was - to)) {
+					if (allHold(rules.of.get(n), l.set(n, c))) {
 						changed = true;
 						break;
 					}
@@ -7998,26 +8011,6 @@
 				}
 			}
 		}
-	}
-	function moveLayerTo(all, anchor, id, to) {
-		let notes = [...all];
-		let list = layerList(notes, anchor);
-		let i = list.indexOf(id);
-		if (i < 0 || to < 0 || to >= list.length) return null;
-		while (i !== to) {
-			const step = to > i ? 1 : -1;
-			const levels = moveLayer(notes, list, id, step);
-			if (!levels) return null;
-			notes = notes.map((n) => levels.has(n.id) ? {
-				...n,
-				level: levels.get(n.id)
-			} : n);
-			list = layerList(notes, anchor);
-			if (list.indexOf(id) !== i + step) return null;
-			i += step;
-		}
-		const was = new Map(all.map((n) => [n.id, n.level]));
-		return new Map(notes.filter((n) => n.level !== was.get(n.id)).map((n) => [n.id, n.level]));
 	}
 	function overlapGroup(all, start) {
 		const seen = new Set([start]);
@@ -11215,14 +11208,15 @@
 		}
 		return out;
 	}
-	function readArticleOrder() {
-		return Array.from(document.querySelectorAll("#notes article[data-id]"), (a) => a.dataset.id ?? "");
+	function paintRank(id) {
+		const n = Number(id);
+		return Number.isNaN(n) ? Infinity : n;
 	}
-	function previewOrder(ids, articleOrder) {
-		const index = new Map(articleOrder.map((id, i) => [id, i]));
-		const listed = ids.filter((id) => index.has(id));
-		listed.sort((a, b) => index.get(a) - index.get(b));
-		return [...listed, ...ids.filter((id) => !index.has(id))];
+	function previewOrder(ids) {
+		return [...ids].sort((a, b) => {
+			const [ra, rb] = [paintRank(a), paintRank(b)];
+			return ra === rb ? 0 : ra - rb;
+		});
 	}
 	var PREVIEW_ACTIVE_CLASS = "dmna-embed-active";
 	var PREVIEW_DIRTY_CLASS = "dmna-embed-dirty";
@@ -11232,7 +11226,6 @@
 	var IDLE_BUDGET_MS = 8;
 	var drawn = new Map();
 	var pending = new Set();
-	var articleIndex = new Map();
 	var idle = null;
 	var debounced = new Map();
 	var originalId = null;
@@ -11240,12 +11233,10 @@
 	function showEmbedPreview() {
 		if (isEmbedLayerShown() || !showEmbedLayer()) return;
 		readArticles();
-		const order = readArticleOrder();
-		articleIndex = new Map(order.map((id, i) => [id, i]));
 		drawn.clear();
 		pending.clear();
 		updateEmbedFontScale();
-		for (const id of previewOrder([...notes.keys()], order)) {
+		for (const id of previewOrder([...notes.keys()])) {
 			const box = addPreviewBox(id);
 			if (box) {
 				waitForFirstDraw(id, box);
@@ -11269,7 +11260,6 @@
 		hideEmbedLayer();
 		drawn.clear();
 		pending.clear();
-		articleIndex = new Map();
 	}
 	function syncPreviewBox(id) {
 		if (!isEmbedLayerShown()) return;
@@ -11463,13 +11453,10 @@
 		box.classList.toggle(PREVIEW_ORIGINAL_CLASS, originalId === id);
 	}
 	function nextBox(id) {
-		const index = articleIndex.get(id);
+		const rank = paintRank(id);
 		const layer = document.getElementById(EMBED_LAYER_ID);
-		if (index === void 0 || !layer) return null;
-		for (const box of layer.children) {
-			const other = articleIndex.get(box.dataset.noteId ?? "");
-			if (other === void 0 || other > index) return box;
-		}
+		if (!layer) return null;
+		for (const box of layer.children) if (paintRank(box.dataset.noteId ?? "") > rank) return box;
 		return null;
 	}
 	function sameRect$1(a, b) {
@@ -14017,9 +14004,8 @@
 		listElement$1.hidden = list.length <= 1;
 		listElement$1.replaceChildren();
 		if (list.length <= 1) return;
-		const unfixed = unfixedIds(layers, list);
 		list.forEach((rowId, i) => {
-			listElement$1.appendChild(buildRow$1(rowId, rowId === id, unfixed.has(rowId), i, list.length));
+			listElement$1.appendChild(buildRow$1(rowId, rowId === id, i, list.length));
 		});
 		if (pickedId$1 !== null && !list.includes(pickedId$1)) clearOrderPick();
 	}
@@ -14049,12 +14035,13 @@
 				w,
 				h,
 				level: readBoxSettings(text).level,
+				saved: readBoxSettings(note.initialState.text).level,
 				paint: paint.get(id) ?? unplaced++
 			});
 		}
 		return out;
 	}
-	function buildRow$1(id, self, unfixed, index, count) {
+	function buildRow$1(id, self, index, count) {
 		const text = notes.get(id).current.text;
 		const row = document.createElement("div");
 		row.className = "dmna-order-row";
@@ -14071,15 +14058,7 @@
 		row.appendChild(buildThumb(id, text));
 		const label = document.createElement("span");
 		label.className = "dmna-order-text";
-		if (unfixed) {
-			const warn = document.createElement("span");
-			warn.className = "dmna-order-warn";
-			warn.textContent = "⚠";
-			warn.title = "Same level as an overlapping note: Danbooru may draw either on top";
-			warn.setAttribute("aria-label", "Order not fixed");
-			label.appendChild(warn);
-		}
-		label.appendChild(document.createTextNode(noteSnippet(text, "Cover")));
+		label.textContent = noteSnippet(text, "Cover");
 		row.appendChild(label);
 		row.appendChild(moveButton(id, -1, index === 0));
 		row.appendChild(moveButton(id, 1, index === count - 1));
@@ -14133,7 +14112,8 @@
 		const active = activeId ? notes.get(activeId) : void 0;
 		if (!activeId || !active || active.isDeleted || !writeEdits) return;
 		const layers = layerNotes();
-		const levels = moveLayerTo(layers, activeId, id, "to" in where ? where.to : layerList(layers, activeId).indexOf(id) + where.step);
+		const list = layerList(layers, activeId);
+		const levels = moveLayer(layers, list, id, "to" in where ? where.to : list.indexOf(id) + where.step);
 		if (!levels) {
 			showToast(MSG_NO_LEVELS, "warning");
 			return;
@@ -14141,8 +14121,9 @@
 		const others = new Map();
 		for (const [other, level] of levels) {
 			if (other === activeId) continue;
-			const edit = (text) => patchBoxAttrs(text, { level });
-			if (serverNoteBodyLength(edit(notes.get(other).current.text)) > 5e3) {
+			const note = notes.get(other);
+			const edit = (text) => withLevel(note, text, level);
+			if (serverNoteBodyLength(edit(note.current.text)) > 5e3) {
 				showToast(MSG_TOO_LONG, "warning");
 				return;
 			}
@@ -14150,8 +14131,13 @@
 		}
 		const own = levels.get(activeId);
 		const text = active.current.text;
-		writeEdits(own === void 0 ? text : patchBoxAttrs(text, { level: own }), others);
+		writeEdits(own === void 0 ? text : withLevel(active, text, own), others);
 		keepRowInView(id);
+	}
+	function withLevel(note, text, level) {
+		const saved = note.initialState.text;
+		const now = readBoxSettings(text).level;
+		return readBoxSettings(saved).level === level && patchBoxAttrs(saved, { level: now }) === text ? saved : patchBoxAttrs(text, { level });
 	}
 	function keepRowInView(id) {
 		const row = listElement$1?.querySelector(`.dmna-order-row[data-note-id="${id}"]`);
