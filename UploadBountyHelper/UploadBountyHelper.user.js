@@ -2500,12 +2500,28 @@
     .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
     .ubm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
     .ubm-card-foot {
+      position: relative;
       flex: none;
       display: flex;
       justify-content: space-between;
       gap: 12px;
       padding: 8px 14px 10px;
       border-top: 1px solid var(--ubm-bt-border);
+    }
+    /* Over the end of what scrolls, while there is more of it (markMore). */
+    .ubm-card-foot::before {
+      content: "";
+      position: absolute;
+      inset: auto 0 calc(100% + 1px);
+      height: 36px;
+      background: linear-gradient(transparent, var(--ubm-bt-bg));
+      opacity: 0;
+      pointer-events: none;
+    }
+    .ubm-card-more .ubm-card-foot::before { opacity: 1; }
+    .ubm-card-end { height: 1px; }
+    @media (prefers-reduced-motion: no-preference) {
+      .ubm-card-foot::before { transition: opacity 0.2s; }
     }
     .ubm-artist-card .ubm-rank-tabs button { padding: 4px 3px; white-space: normal; }
 
@@ -2775,6 +2791,13 @@
         part('uploaded', activity.uploaded, 'user'));
   }
 
+  /** Marks the card while its end is out of sight, whichever part of it scrolls. */
+  function markMore(card, end) {
+    new IntersectionObserver(entries => {
+      card.classList.toggle('ubm-card-more', !entries[entries.length - 1].isIntersecting);
+    }).observe(end);
+  }
+
   /**
    * Fills the panel with the card.
    * @param {!HTMLElement} panel
@@ -2800,13 +2823,15 @@
       series.push(el('div', { class: 'ubm-muted', text: `and ${artist.seriesCount - series.length} more` }));
     }
     const uploaders = el('div', { text: 'Loading…' });
+    const end = el('div', { class: 'ubm-card-end' });
+    markMore(panel, end);
 
     panel.append(banner, el('div', { class: 'ubm-card-body' },
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
             userLink(approver.name, approver.user), buildActivity(approver, artist.tag))),
         ...artist.notes.map((note, _, notes) => buildNote(note, notes))),
-        section('Top uploaders', uploaders)),
+        section('Top uploaders', uploaders, end)),
     el('div', { class: 'ubm-card-foot' },
         page ? newTabLink(page, { text: 'Artist page' }) : null,
         permalink ? newTabLink(permalink, { text: page ? 'Forum post' : 'Bounty Thread' }) : null,
