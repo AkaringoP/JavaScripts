@@ -1307,7 +1307,9 @@
         // it would move away from the mouse with a tab that is shorter.
         show('All time');
         if (card === own && place()) own.style.minHeight = `${own.offsetHeight}px`;
-        show(period);
+        // Most listed artists have no post in the last days: an empty card
+        // would only cost another tap.
+        show(lists[period].list.length > 0 ? period : 'All time');
       } catch {
         // fetchPosts has logged it.
         body.textContent = 'Could not load the ranking.';
