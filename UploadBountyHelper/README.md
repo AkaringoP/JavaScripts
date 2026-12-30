@@ -88,7 +88,14 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
-- **v1.1.0** (2026-12-30): The bounty list fits phones, has a search box, and shows each artist's main series, the posts since the recommendation, the Approver's activity and an uploader ranking. Artist pages have a bounty card. The list is complete again: most artists had dropped out of it because of Danbooru's rate limit. The script runs on Danbooru only: the marks on Pixiv and X are gone.
+- **v1.1.0** (2026-12-30):
+  - The list is complete again: most artists had dropped out of it because of Danbooru's rate limit.
+  - The list fits phones, and shows each artist's main series, the posts since the recommendation and the Approver's activity.
+  - A search box finds artists by name, series or Approver.
+  - An uploader ranking opens over an artist's name, for 30 days or all time, with the status of the posts.
+  - Approvers see the artists they recommended first, if they like.
+  - Artist pages have a bounty card.
+  - The script runs on Danbooru only: the marks on Pixiv and X are gone.
 - **v1.0.2** (2026-12-24): Labels, warnings and the list use their dark colours on Danbooru's dark Halloween and Christmas themes too.
 - **v1.0.0** (2026-05-28): A review of the code, checks on the data that is read, and a contrast fix of the sort buttons.
 - **v0.3** (2026-05-28): The list on the Bounty Thread.
