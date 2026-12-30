@@ -1374,6 +1374,22 @@
       'rating,score,is_deleted,is_pending,is_flagged,is_banned,media_asset[variants]';
   const livePosts = new Map();
 
+  /**
+   * The fetch that asks as the page does. In Firefox a userscript's own fetch
+   * goes out as the extension: without the session cookie, and Danbooru would
+   * answer as to a visitor. The page's fetch where the manager hands over the
+   * page's window, then `content.fetch`, then the script's own.
+   */
+  function pageFetch() {
+    /* global unsafeWindow, content */
+    if (typeof unsafeWindow === 'object' && unsafeWindow &&
+        unsafeWindow !== window && typeof unsafeWindow.fetch === 'function') {
+      return url => unsafeWindow.fetch(url);
+    }
+    return typeof content === 'object' && content && typeof content.fetch === 'function' ?
+      content.fetch.bind(content) : fetch;
+  }
+
   async function loadPosts(tag, fields) {
     const posts = [];
     let cursor = '';
@@ -1381,9 +1397,14 @@
       const params = new URLSearchParams({
         tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: fields,
       });
-      const response = await fetch(`/posts.json?${params}${cursor}`);
+      // An absolute address: the extension's fetch has no page to resolve a
+      // path against. Parsed here from the text: an object of the page's is
+      // not always readable from a userscript.
+      const response =
+          await pageFetch()(`${location.origin}/posts.json?${params}${cursor}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const page = await response.json();
+      const page = JSON.parse(await response.text());
+      if (!Array.isArray(page)) throw new Error('posts.json returned non-array');
       posts.push(...page);
       if (page.length < POSTS_PAGE_LIMIT) return posts;
       cursor = `&page=b${Math.min(...page.map(p => p.id))}`;
