@@ -21,7 +21,7 @@ before changing a part, and change it with the part.**
 - **The icons exist twice**, as strings in the script and in `assets/*.svg`. Change both.
 - **Danbooru has no Turbo**: every page is a full load.
 - **Danbooru-Insights runs on the artist pages too.** Its needs are in [docs/design.md](docs/design.md#beside-danbooru-insights): no `<h1>` and no class with `post-count` in our elements, among others.
-- **CSS names begin with `ubm-`.** The panels take Danbooru's own colour variables. The upload page's labels and the artist page's button name Danbooru's dark themes one by one (`dark`, `halloween_night`, `christmas_night`): a new one goes into every such rule.
+- **CSS names begin with `ubm-`.** The panels take Danbooru's own colour variables. The artist page's button names Danbooru's dark themes one by one (`dark`, `halloween_night`, `christmas_night`): a new one goes into every such rule.
 - **No backtick in a CSS comment**: the styles are template literals, and it ends them.
 
 Writing rules for code, comments, documents and commits: `docs/shared-standards.md`
@@ -35,7 +35,7 @@ is now, without release or task numbers; no em dash; no counts that go out of da
 | The userscript parses | `node -e "new Function(require('fs').readFileSync('UploadBountyHelper.user.js','utf8'))"` |
 | The build script parses | `node --check scripts/build-bounty.mjs` |
 | The build works and is stable | Run `node scripts/build-bounty.mjs <file outside the repository>` twice and compare. Differences are posts that came in between |
-| The pages | In a browser: an upload page of a listed artist, the thread, an artist page with and without Danbooru-Insights. The thread and the artist page at a phone's width as well |
+| The pages | In a browser: the thread, an artist page with and without Danbooru-Insights. The thread and the artist page at a phone's width as well |
 
 There is no automated test. Only a real device shows Tampermonkey's requests, a
 phone's back gesture and Safari.
