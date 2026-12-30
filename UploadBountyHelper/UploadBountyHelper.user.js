@@ -1491,16 +1491,14 @@
 
   /**
    * What a visitor gets for any panel: only members can upload, and some of the
-   * numbers are for members only. Logging in leads back to the page.
+   * numbers are for members only. Danbooru's own menu has the login link.
    */
   const LOGIN_PANEL = {
     cls: 'ubm-login',
     label: 'Log in to use Upload Bounty',
     build(panel, close) {
-      const back = encodeURIComponent(location.pathname + location.search);
       panel.append(
-          el('div', {}, 'Only members can upload, so the bounty list and the artists\' cards need an account. ',
-              el('a', { href: `/login?url=${back}`, text: 'Log\u00a0in' })),
+          el('div', { text: 'Only members can upload, so log in to use the bounty list and the artists\' cards.' }),
           el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }));
       return { closeInner: () => false };
     },

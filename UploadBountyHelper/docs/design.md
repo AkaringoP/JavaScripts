@@ -88,7 +88,7 @@ The thread's list and the artist's card are one kind of panel (`attachPanel`): a
 popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
-- **Visitors**: any panel only says to log in, with a link that leads back (`LOGIN_PANEL`). Only members can upload, and Danbooru's reports are for them.
+- **Visitors**: any panel only says to log in (`LOGIN_PANEL`), without a link: Danbooru's menu has one. Only members can upload, and Danbooru's reports are for them.
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
 - **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The card of a resting mouse only fades: it changes from name to name.
 - **From tab to tab**: the green mark slides to the tab, sort or page picked (`slideMark`), and what it shows comes in from that side. The mark is a `::before` under the text of all buttons, so it covers none on its way. A checkbox only fades the list, and the search changes it at once: it would blink with each letter.
