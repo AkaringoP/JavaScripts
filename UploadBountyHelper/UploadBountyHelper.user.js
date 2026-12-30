@@ -1991,7 +1991,7 @@
   function seriesLine({ series, seriesCount, statsPosts }) {
     if (series.length === 0) return null;
     const [name, posts] = series[0];
-    const more = seriesCount > 1 ? ` +${seriesCount - 1}` : '';
+    const more = seriesCount > 1 ? ` and\u00a0${seriesCount - 1}\u00a0more` : '';
     return el('div', {
       class: 'ubm-bt-sub',
       title: series.map(([other, n]) => `${tagLabel(other)}: ${counted(n, 'post')}`).join('\n'),

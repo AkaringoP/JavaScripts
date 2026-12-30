@@ -101,6 +101,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
   - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
   - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
+  - The list says `and 13 more` for an artist's other series, where it said `+13`.
   - Artists struck out in another way of writing are `Completed` too.
 - **v1.1.2** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
