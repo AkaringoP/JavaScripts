@@ -1123,7 +1123,6 @@
       --ubm-bt-text-muted: var(--muted-text-color, #6b7280);
       --ubm-bt-border: var(--divider-border-color, #d1d5db);
       --ubm-bt-row-hover: var(--table-row-hover-background, #f3f4f6);
-      --ubm-bt-link: var(--link-color, #2563eb);
       --ubm-bt-btn-bg: var(--subnav-menu-background-color, #f3f4f6);
       --ubm-bt-accent: #16a34a;
       position: absolute;
@@ -1145,6 +1144,8 @@
     .ubm-panel *, .ubm-rank-card * { box-sizing: border-box; }
     .ubm-panel a { text-decoration: none; }
     .ubm-panel a:hover { text-decoration: underline; }
+    /* Links take the colour of a tag's category from Danbooru's own classes. */
+    .ubm-copyright { color: var(--copyright-tag-color, #a800aa); }
     .ubm-panel :is(a, button, input):focus-visible {
       outline: 2px solid var(--ubm-bt-accent);
       outline-offset: 1px;
@@ -1908,7 +1909,6 @@
     .ubm-panel a.ubm-bt-tag-link {
       min-width: 0;
       overflow-wrap: anywhere;
-      color: var(--ubm-bt-link);
       font-weight: 500;
     }
     .ubm-panel a.ubm-bt-posts-btn {
@@ -2100,14 +2100,14 @@
     return el('div', {
       class: 'ubm-bt-sub',
       title: series.map(([other, n]) => `${tagLabel(other)}: ${counted(n, 'post')}`).join('\n'),
-      text: `${tagLabel(name)} ${percent(posts, statsPosts)}${more}`,
-    });
+    }, el('span', { class: 'ubm-copyright', text: tagLabel(name) }),
+    ` ${percent(posts, statsPosts)}${more}`);
   }
 
   function buildRow(artist, matches, rankCard) {
     const link = newTabLink(
         `/artists/show_or_new?name=${encodeURIComponent(artist.tag)}`,
-        { class: 'ubm-bt-tag-link', text: artist.label });
+        { class: 'ubm-bt-tag-link tag-type-1', text: artist.label });
     rankCard.attach(link, artist);
     const postsTitle = `View ${artist.label} posts`;
     const name = el('td', { class: 'ubm-bt-col-name' },
@@ -2637,7 +2637,7 @@
 
     const series = artist.series.map(([name, posts], i) => line(
         el('span', { class: `ubm-dot ubm-series-${i + 1}` }),
-        newTabLink(postsUrl(`${artist.tag} ${name}`), { text: tagLabel(name) }),
+        newTabLink(postsUrl(`${artist.tag} ${name}`), { class: 'tag-type-3', text: tagLabel(name) }),
         el('span', { text: `${posts.toLocaleString('en-US')} · ${percent(posts, artist.statsPosts)}` })));
     if (artist.seriesCount > series.length) {
       series.push(el('div', { class: 'ubm-muted', text: `and ${artist.seriesCount - series.length} more` }));
