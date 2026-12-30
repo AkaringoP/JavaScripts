@@ -70,11 +70,12 @@ older cache, or one from before the file had `works`, is:
 - waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
 
 An artist's posts are asked from Danbooru when a card is opened, once
-a page, at most 1,000 posts. Beyond that the ranking comes from Danbooru's own
-report (`loadReport`), which allows a request every three seconds
-after the first fifteen, and is therefore asked for one tab at a time. The ranking
-before stays in sight meanwhile. It has the
-uploaders' names only: `/users.json` adds the colours of their levels. It counts by
+a page, at most 1,000 posts. An artist with more has no tab for all time, for the
+link to the full ranking shows the same, and each of the others is asked for when
+it is looked at (`periodOf`): the posts of that time, or beyond 1,000 of them
+Danbooru's own report (`loadReport`), which allows a request every three seconds
+after the first fifteen. The ranking before stays in sight meanwhile. The report
+tells no status, and has the uploaders' names only: `/users.json` adds the colours of their levels. It counts by
 whole days in the viewer's time zone, and the numbers on the tabs are those of
 the build. All requests go through the page's own `fetch`
 (`pageFetch`): in Firefox a userscript's own one goes out as the extension,
@@ -117,9 +118,9 @@ Danbooru-Insights does, divided by the status of the posts in its colours, and
 marks the viewer's own row. The status comes with the posts that the card asks for
 anyway. A post counts once: a deleted one that is flagged or banned too is deleted.
 
-Its tabs are the last 30 days, the time since the registration and all time.
-Without a post in the chosen time it opens with all. All are cut from the same
-posts, so a tab asks for nothing. The period picked for one artist of the list
+Its tabs are the last 30 days, the time since the registration and, up to 1,000
+posts, all time. Without a post in the chosen time it opens with the longest that
+has some. Up to 1,000 posts all tabs are cut from the same ones and ask for nothing. The period picked for one artist of the list
 stays for the next.
 
 An Approver's own artists come first in the list, whatever the sort, by the ids

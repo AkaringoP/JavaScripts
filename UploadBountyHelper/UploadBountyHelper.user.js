@@ -1100,12 +1100,12 @@
     return list;
   }
 
-  async function loadPosts(tag) {
+  async function loadPosts(search) {
     const posts = [];
     let cursor = {};
     for (;;) {
       const page = await fetchList('/posts.json', {
-        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: POST_FIELDS, ...cursor,
+        tags: `${search} status:any`, limit: POSTS_PAGE_LIMIT, only: POST_FIELDS, ...cursor,
       });
       posts.push(...page);
       if (page.length < POSTS_PAGE_LIMIT) return posts;
@@ -1114,19 +1114,19 @@
   }
 
   /**
-   * An artist's posts, asked for once a page. A failure is not kept: the next
-   * opening asks again.
+   * The posts of a search, asked for once a page. A failure is not kept: the
+   * next opening asks again.
    */
-  function fetchPosts(tag) {
-    if (!livePosts.has(tag)) {
-      const request = loadPosts(tag);
-      livePosts.set(tag, request);
+  function fetchPosts(search) {
+    if (!livePosts.has(search)) {
+      const request = loadPosts(search);
+      livePosts.set(search, request);
       request.catch(err => {
-        console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
-        livePosts.delete(tag);
+        console.warn(LOG_PREFIX, 'posts not loaded', { search, error: err.message });
+        livePosts.delete(search);
       });
     }
-    return livePosts.get(tag);
+    return livePosts.get(search);
   }
 
   /** Whether the artist's posts are few enough to be read for a ranking. */
@@ -1282,7 +1282,6 @@
   }
 
   // --- Danbooru's own report ------------------------------------------------
-  const FIRST_DAY = '2005-01-01';
   const reports = new Map();
 
   /**
@@ -1323,23 +1322,41 @@
     return reports.get(key);
   }
 
-  /** The tab of a report, which is asked for when the tab is first looked at. */
-  function reportOf(tag, count, from) {
-    const search = from === FIRST_DAY ? tag : `${tag} date:>=${from}`;
-    const draw = () => fetchReport(tag, from).then(rows => {
+  /**
+   * The tab of the time since then, for an artist with too many posts to read
+   * them all. Those of the time are read when they are few enough, for a report
+   * does not tell their status. Either is asked for when the tab is first
+   * looked at.
+   * @param {string} tag
+   * @param {?number} count
+   * @param {number} time
+   */
+  function periodOf(tag, count, time) {
+    const dayOf = ms => new Date(ms).toISOString().slice(0, 10);
+    const drawPosts = async () => {
+      // A day more: the site's day may begin later than the one here.
+      const posts = await fetchPosts(`${tag} date:>=${dayOf(time - 24 * 60 * 60 * 1000)}`);
+      const { count: found, draw } = postsSince(posts, tag, time);
+      return found > 0 ? draw() : noPosts();
+    };
+    const drawReport = async () => {
+      const from = dayOf(time);
+      const rows = await fetchReport(tag, from);
       // The count is some hours old, and the report is not.
       const total = Math.max(count ?? 0, rows.reduce((sum, row) => sum + row.count, 0));
-      return rows.length > 0 ? buildRanking(rows, total, search) : noPosts();
-    }, () => {
-      // fetchReport has logged it.
-      return el('div', { text: 'Could not load the ranking.' });
-    });
-    return { count, draw };
+      return rows.length > 0 ? buildRanking(rows, total, `${tag} date:>=${from}`) : noPosts();
+    };
+    const draw = count !== null && count <= LIVE_MAX_POSTS ? drawPosts : drawReport;
+    return {
+      count,
+      // What failed has been logged where it was asked for.
+      draw: () => draw().catch(() => el('div', { text: 'Could not load the ranking.' })),
+    };
   }
 
   function fullRankingLink(tag) {
     const params = new URLSearchParams({
-      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': FIRST_DAY,
+      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': '2005-01-01',
     });
     return newTabLink(`/reports/posts?${params}`, { text: 'Full ranking' });
   }
@@ -2850,20 +2867,25 @@
   }
 
   // --- Card -----------------------------------------------------------------
-  /** @param {?Array<!Object>} posts null for more than can be read. */
+  /**
+   * @param {?Array<!Object>} posts null for more than can be read. All of them
+   *     have no tab then: the link to the full ranking shows the same.
+   */
   function buildUploaders(posts, artist, period, onPeriod) {
     const { tag, registeredAt } = artist;
     const recent = Date.now() - RANK_RECENT_MS;
+    const registered = new Date(registeredAt).getTime();
     const lists = posts ? {
       '30 days': postsSince(posts, tag, recent),
-      'Since registered': postsSince(posts, tag, new Date(registeredAt).getTime()),
+      'Since registered': postsSince(posts, tag, registered),
       'All': rankingOf(posts, tag),
     } : {
-      '30 days': reportOf(tag, artist.growth, new Date(recent).toISOString().slice(0, 10)),
-      'Since registered': reportOf(tag, artist.since, artist.registeredOn),
-      'All': reportOf(tag, artist.statsPosts ?? artist.posts, FIRST_DAY),
+      '30 days': periodOf(tag, artist.growth, recent),
+      'Since registered': periodOf(tag, artist.since, registered),
     };
-    return buildRankingTabs(lists, lists[period].count === 0 ? 'All' : period, onPeriod);
+    const first = [period, 'All', 'Since registered', '30 days']
+        .find(name => lists[name] && lists[name].count !== 0);
+    return buildRankingTabs(lists, first ?? 'Since registered', onPeriod);
   }
 
   // --- What the Approvers wrote ---------------------------------------------
