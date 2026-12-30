@@ -6,7 +6,7 @@
 | How the script gets it | [Fetching](#fetching) |
 | The thread's list and the artist page's card | [Panels](#panels) |
 | The two scripts on one page | [Beside Danbooru-Insights](#beside-danbooru-insights) |
-| Upload page, Pixiv, X | [Marks](#marks) |
+| The upload page's label and warnings | [Upload page](#upload-page) |
 | Why it is this way | [Decisions](#decisions) |
 
 ## The data
@@ -45,11 +45,11 @@ of a series shows the series. `original` counts as a work.
 
 ## Fetching
 
-`GM_xmlhttpRequest` and not `fetch`, because X's content security policy keeps
-its page from `raw.githubusercontent.com`. The data is cached for two hours. An
+`GM_xmlhttpRequest` and not `fetch`, because Danbooru's content security policy
+keeps its pages from `raw.githubusercontent.com`. The data is cached for two hours. An
 older cache is:
 
-- used at once on Pixiv, X and the upload page, and renewed behind it;
+- used at once on the upload page, and renewed behind it;
 - waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
 
 An artist's posts are asked from Danbooru when a ranking or card is opened, once
@@ -123,11 +123,12 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 | Its windows and popovers have history entries (`diModalOpen`, `diPopoverOpen`) | Ours has a mark of its own (`ubmPanelOpen`) and never goes back over theirs |
 | Its windows lie at `z-index` 10000 and above | Ours lie below, and below Danbooru's own tooltips (9999) |
 
-## Marks
+## Upload page
 
-- **Upload page**: Alpine.js puts the tags and badges in after the load, so the page is watched for a few seconds. The label waits for the duplicate check to settle its colour. A pixel-perfect duplicate blocks the Post button.
-- **Pixiv**: runs again after every change of the history. React removes the marks with the elements around them.
-- **X**: the timeline changes all the time, so it is looked at in steps and not after it has settled. X uses the elements of a post again for another one, so a mark carries the handle it is for.
+Alpine.js puts the tags and badges in after the load, so the page is watched for
+a few seconds. The artist is found by the tag, or else by the Pixiv or X address
+in the source. The label waits for the duplicate check to settle its colour. A
+pixel-perfect duplicate blocks the Post button.
 
 ## Decisions
 
@@ -143,4 +144,5 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 | 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
 | 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
 | 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
+| 2026-12-30 | The script runs on Danbooru only | The mark on Pixiv and X was not worth running on every page of two more sites |
 | 2026-12-30 | No sort by the new numbers | The four columns are enough |

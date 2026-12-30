@@ -2,14 +2,11 @@
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
 // @version      1.1.0
-// @description  Marks the artists of Danbooru's Upload Bounty Thread on upload pages, Pixiv and X, lists them on the thread, and adds a bounty card to their artist pages
+// @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
 // @match        https://danbooru.donmai.us/forum_topics/24186*
 // @match        https://danbooru.donmai.us/artists/*
-// @match        https://www.pixiv.net/*
-// @match        https://x.com/*
-// @match        https://twitter.com/*
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @grant        GM_xmlhttpRequest
 // @connect      raw.githubusercontent.com
@@ -24,7 +21,7 @@
   // ==========================================================================
   // === Shared layer =========================================================
   // ==========================================================================
-  // What every page uses: the data, its cache, the marks and links.
+  // What every page uses: the data, its cache, the icons and links.
 
   // Built from the thread by .github/workflows/update-bounty.yml.
   const BOUNTY_DATA_URL = 'https://raw.githubusercontent.com/AkaringoP/JavaScripts/main/UploadBountyHelper/data/bounty.json';
@@ -74,8 +71,8 @@
   }
 
   /**
-   * Fetches bounty.json. GM_xmlhttpRequest and not `fetch`: X's content
-   * security policy does not let its page reach raw.githubusercontent.com.
+   * Fetches bounty.json. GM_xmlhttpRequest and not `fetch`: Danbooru's content
+   * security policy does not let its pages reach raw.githubusercontent.com.
    * @return {!Promise<!Object>}
    */
   function fetchRemote() {
@@ -170,29 +167,6 @@
     document.head.appendChild(style);
   }
 
-  // --- Page changes inside Pixiv and X --------------------------------------
-  // Both change pages without loading one, so `schedule` runs after every change
-  // of the history. The patch stays for the life of the page: taking it back
-  // could undo that of another extension made after it.
-  let spaHooksInstalled = false;
-  function installSpaNavHooks(schedule) {
-    if (spaHooksInstalled) return;
-    spaHooksInstalled = true;
-    const origPush = history.pushState;
-    history.pushState = function(...args) {
-      const ret = origPush.apply(this, args);
-      schedule();
-      return ret;
-    };
-    const origReplace = history.replaceState;
-    history.replaceState = function(...args) {
-      const ret = origReplace.apply(this, args);
-      schedule();
-      return ret;
-    };
-    window.addEventListener('popstate', schedule);
-  }
-
   // --- Icons and forum links ------------------------------------------------
   // The same drawing as assets/bounty-mark.svg: change both together.
   const BOUNTY_MARK_SVG =
@@ -234,7 +208,7 @@
   }
 
   /**
-   * What a screen reader says of a mark: who recommended the artist.
+   * What a screen reader says of the label: who recommended the artist.
    * @param {Array<string>} approvers
    * @return {string}
    */
@@ -246,83 +220,6 @@
     const others = approvers.length - 1;
     const plural = others > 1 ? 's' : '';
     return `Bounty recommended by ${first} and ${others} other${plural}, open forum comment`;
-  }
-
-  // --- The mark on Pixiv and X ----------------------------------------------
-
-  const MARK_BASE_CLASS = 'ubm-mark';
-  const MARK_PIXIV_CLASS = 'ubm-mark-pixiv';
-  const MARK_X_CLASS = 'ubm-mark-x';
-  const MARK_DISABLED_CLASS = 'ubm-mark-disabled';
-  const MARK_TAG_ATTR = 'data-ubm-marked';
-  const MARK_HANDLE_ATTR = 'data-ubm-handle';
-  const MARK_STYLE_TAG_ID = 'ubm-mark-styles';
-  const MARK_TITLE_TEXT = 'Danbooru upload bounty, click to open forum';
-  const MARK_DISABLED_TITLE = 'Bounty (no forum link available)';
-
-  const MARK_CSS = `
-    .${MARK_BASE_CLASS} {
-      display: inline-block;
-      width: 18px;
-      height: 18px;
-      margin-left: 6px;
-      vertical-align: middle;
-      text-decoration: none;
-      line-height: 0;
-      /* "middle" is the middle of the small letters, which lies under that of
-         a bold name. */
-      transform: translateY(-2px);
-    }
-    .${MARK_BASE_CLASS} svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-    a.${MARK_BASE_CLASS}:hover { opacity: 0.85; }
-    a.${MARK_BASE_CLASS}:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: 2px;
-      border-radius: 3px;
-    }
-    .${MARK_BASE_CLASS}.${MARK_DISABLED_CLASS} {
-      cursor: default;
-      opacity: 0.7;
-    }
-  `;
-
-  /**
-   * The mark: a link to the forum post, or a plain icon without one.
-   * @param {string} tag
-   * @param {!Object} entry the artist in bounty.json
-   * @param {string} variantClass MARK_PIXIV_CLASS or MARK_X_CLASS
-   * @param {{handle: string}=} opts the X handle that the mark belongs to
-   * @return {!HTMLElement}
-   */
-  function buildMark(tag, entry, variantClass, opts) {
-    const postIds = entry.post_ids || [];
-    const approvers = entry.approvers || [];
-    const href = forumPermalink(postIds);
-    const aria = buildAriaLabel(approvers);
-
-    const el = href
-        ? document.createElement('a')
-        : document.createElement('span');
-    el.className = href
-        ? `${MARK_BASE_CLASS} ${variantClass}`
-        : `${MARK_BASE_CLASS} ${variantClass} ${MARK_DISABLED_CLASS}`;
-    el.setAttribute(MARK_TAG_ATTR, tag);
-    if (opts && opts.handle) el.setAttribute(MARK_HANDLE_ATTR, opts.handle);
-    if (href) {
-      el.href = href;
-      el.target = '_blank';
-      el.rel = 'noopener noreferrer';
-      el.title = MARK_TITLE_TEXT;
-    } else {
-      el.title = MARK_DISABLED_TITLE;
-    }
-    el.setAttribute('aria-label', aria);
-    el.innerHTML = BOUNTY_MARK_SVG;
-    return el;
   }
 
   // ==========================================================================
@@ -854,254 +751,6 @@
     });
     activeObserver.observe(document.body, { childList: true, subtree: true });
     observerTimeoutId = setTimeout(stopObserver, OBSERVER_TIMEOUT_MS);
-  }
-
-  // ==========================================================================
-  // === Pixiv (www.pixiv.net) ================================================
-  // ==========================================================================
-  // React takes our marks away with the elements they are in, so nothing here
-  // removes them.
-
-  // --- Pixiv constants ------------------------------------------------------
-  const PIXIV_PROFILE_URL_RE = /^\/(?:en\/)?users\/(\d+)/;
-  const PIXIV_ARTWORK_URL_RE = /^\/(?:en\/)?artworks\/\d+/;
-  const PIXIV_FOLLOW_BTN_SELECTOR = '.gtm-profile-follow-button-follow';
-  // The English pages have /en before the path.
-  const PIXIV_AUTHOR_LINK_SELECTOR =
-      'a[data-gtm-value][href^="/users/"], a[data-gtm-value][href^="/en/users/"]';
-  const PIXIV_NAV_DEBOUNCE_MS = 300;
-  const PIXIV_RETRY_DELAY_MS = 500;
-
-  // --- Pixiv module state ---------------------------------------------------
-  let pixivData = null;
-  let pixivNavTimer = null;
-
-  // --- Pixiv mount logic ----------------------------------------------------
-
-  /**
-   * Marks the name on a profile. The id is that of the URL, and the name is
-   * found from the follow button, since every class around it is a hash.
-   * @param {!Object} data
-   * @return {boolean} whether the mark is there
-   */
-  function mountPixivProfileMark(data) {
-    const m = location.pathname.match(PIXIV_PROFILE_URL_RE);
-    if (!m) return false;
-    const userId = m[1];
-    const tag = data.by_pixiv && data.by_pixiv[userId];
-    if (!tag || !data.artists[tag]) return false;
-
-    const followBtn = document.querySelector(PIXIV_FOLLOW_BTN_SELECTOR);
-    const header = followBtn?.parentElement?.parentElement;
-    const h1 = header?.querySelector('h1');
-    if (!h1) return false;
-    if (h1.querySelector(`.${MARK_BASE_CLASS}`)) return true;
-    h1.appendChild(buildMark(tag, data.artists[tag], MARK_PIXIV_CLASS));
-    console.info(LOG_PREFIX, '[pixiv] profile mark mounted', { userId, tag });
-    return true;
-  }
-
-  /**
-   * Marks the author on an artwork page, beside it and below it.
-   * @param {!Object} data
-   * @return {boolean}
-   */
-  function mountPixivArtworkMarks(data) {
-    if (!PIXIV_ARTWORK_URL_RE.test(location.pathname)) return false;
-    const links = document.querySelectorAll(PIXIV_AUTHOR_LINK_SELECTOR);
-    if (!links.length) return false;
-    let inserted = 0;
-    for (const a of links) {
-      const userId = a.dataset.gtmValue;
-      if (!userId) continue;
-      const tag = data.by_pixiv && data.by_pixiv[userId];
-      if (!tag || !data.artists[tag]) continue;
-      if (a.querySelector(`.${MARK_BASE_CLASS}`)) continue;
-      const nameDiv = a.querySelector(':scope > div');
-      if (!nameDiv) continue;
-      nameDiv.appendChild(buildMark(tag, data.artists[tag], MARK_PIXIV_CLASS));
-      inserted++;
-    }
-    if (inserted) {
-      console.info(LOG_PREFIX, '[pixiv] artwork mark(s) mounted', { count: inserted });
-    }
-    return true;
-  }
-
-  function runPixiv() {
-    if (!pixivData) return;
-    mountPixivProfileMark(pixivData);
-    mountPixivArtworkMarks(pixivData);
-  }
-
-  function schedulePixivRun() {
-    if (pixivNavTimer !== null) clearTimeout(pixivNavTimer);
-    pixivNavTimer = setTimeout(() => {
-      pixivNavTimer = null;
-      runPixiv();
-    }, PIXIV_NAV_DEBOUNCE_MS);
-  }
-
-  async function initPixiv() {
-    injectStyles(MARK_STYLE_TAG_ID, MARK_CSS);
-    pixivData = await getBountyData();
-    if (!pixivData) {
-      console.info(LOG_PREFIX, '[pixiv] no bounty data, mark skipped');
-      return;
-    }
-    installSpaNavHooks(schedulePixivRun);
-    runPixiv();
-    // For what React puts in late.
-    setTimeout(runPixiv, PIXIV_RETRY_DELAY_MS);
-  }
-
-  // ==========================================================================
-  // === X (x.com, twitter.com) ===============================================
-  // ==========================================================================
-  // --- X constants ----------------------------------------------------------
-  // Paths of X itself that look like a handle.
-  const X_RESERVED_HANDLES = new Set([
-    'i', 'home', 'explore', 'notifications', 'messages', 'compose',
-    'settings', 'bookmarks', 'lists', 'search', 'topics', 'tos',
-    'privacy', 'intent', 'share', 'account', 'login', 'signup',
-    'following', 'followers', 'communities', 'jobs', 'verified-choose',
-  ]);
-  // `/<handle>` and `/<handle>/status/<id>`.
-  const X_HANDLE_PATH_RE = /^\/([A-Za-z0-9_]{1,15})(?:\/|$|\?)/;
-  const X_PROFILE_TESTID = 'UserName';
-  const X_TIMELINE_TESTID = 'User-Name';  // not the profile's: a dash
-  const X_TIMELINE_ROOT = '[role="main"]';
-  const X_NAV_DEBOUNCE_MS = 250;
-  const X_OBSERVER_THROTTLE_MS = 250;
-  const X_RETRY_DELAY_MS = 500;
-
-  // --- X module state -------------------------------------------------------
-  let xData = null;
-  let xNavTimer = null;
-  let xObserverTimer = null;
-  let xObserver = null;
-
-  // --- X helpers ------------------------------------------------------------
-  /**
-   * The X handle in a path, null for a page of X itself.
-   * @param {?string} pathOrHref
-   * @return {?string}
-   */
-  function extractXHandle(pathOrHref) {
-    if (!pathOrHref) return null;
-    const m = pathOrHref.match(X_HANDLE_PATH_RE);
-    if (!m) return null;
-    const candidate = m[1];
-    if (X_RESERVED_HANDLES.has(candidate)) return null;
-    return candidate;
-  }
-
-  // --- X mount logic --------------------------------------------------------
-
-  /**
-   * Marks the name on a profile, and on the page of a single post, whose author
-   * is in the same element.
-   * @param {!Object} data
-   * @return {boolean}
-   */
-  function mountXProfileMark(data) {
-    const handle = extractXHandle(location.pathname);
-    if (!handle) return false;
-    const tag = data.by_x && data.by_x[handle.toLowerCase()];
-    if (!tag || !data.artists[tag]) return false;
-
-    const block = document.querySelector(`[data-testid="${X_PROFILE_TESTID}"]`);
-    if (!block) return false;
-    const row = block.querySelector('div[dir="ltr"]');
-    if (!row) return false;
-    if (row.querySelector(`.${MARK_BASE_CLASS}`)) return true;
-    row.appendChild(buildMark(tag, data.artists[tag], MARK_X_CLASS, { handle }));
-    console.info(LOG_PREFIX, '[x] profile mark mounted', { handle, tag });
-    return true;
-  }
-
-  /**
-   * Marks the authors in a timeline. X uses the elements of a post again for
-   * another one while scrolling, so a mark carries the handle it is for and
-   * goes when that is no longer the author's.
-   * @param {!Object} data
-   * @return {number}
-   */
-  function mountXTimelineMarks(data) {
-    const blocks = document.querySelectorAll(`[data-testid="${X_TIMELINE_TESTID}"]`);
-    if (!blocks.length) return 0;
-    let inserted = 0;
-    for (const block of blocks) {
-      const link = block.querySelector('a[href^="/"]');
-      if (!link) continue;
-      const handle = extractXHandle(link.getAttribute('href'));
-      if (!handle) continue;
-
-      const existing = block.querySelector(`.${MARK_BASE_CLASS}`);
-      if (existing) {
-        if (existing.getAttribute(MARK_HANDLE_ATTR) === handle) continue;
-        existing.remove();
-      }
-
-      const tag = data.by_x && data.by_x[handle.toLowerCase()];
-      if (!tag || !data.artists[tag]) continue;
-      const row = block.querySelector('div[dir="ltr"]');
-      if (!row) continue;
-      row.appendChild(buildMark(tag, data.artists[tag], MARK_X_CLASS, { handle }));
-      inserted++;
-    }
-    if (inserted) {
-      console.info(LOG_PREFIX, '[x] timeline mark(s) mounted', { count: inserted });
-    }
-    return inserted;
-  }
-
-  function runX() {
-    if (!xData) return;
-    mountXProfileMark(xData);
-    mountXTimelineMarks(xData);
-  }
-
-  function scheduleXRun() {
-    if (xNavTimer !== null) clearTimeout(xNavTimer);
-    xNavTimer = setTimeout(() => {
-      xNavTimer = null;
-      runX();
-    }, X_NAV_DEBOUNCE_MS);
-  }
-
-  /**
-   * Looks at the timeline again after its changes, at most once in the delay.
-   * Not when they have ended: a timeline never stops changing.
-   */
-  function setupXTimelineObserver() {
-    if (xObserver) return;
-    const root = document.querySelector(X_TIMELINE_ROOT);
-    if (!root) {
-      setTimeout(setupXTimelineObserver, X_RETRY_DELAY_MS);
-      return;
-    }
-    xObserver = new MutationObserver(() => {
-      if (xObserverTimer !== null) return;
-      xObserverTimer = setTimeout(() => {
-        xObserverTimer = null;
-        runX();
-      }, X_OBSERVER_THROTTLE_MS);
-    });
-    xObserver.observe(root, { childList: true, subtree: true });
-  }
-
-  async function initX() {
-    injectStyles(MARK_STYLE_TAG_ID, MARK_CSS);
-    xData = await getBountyData();
-    if (!xData) {
-      console.info(LOG_PREFIX, '[x] no bounty data, mark skipped');
-      return;
-    }
-    installSpaNavHooks(scheduleXRun);
-    setupXTimelineObserver();
-    runX();
-    setTimeout(runX, X_RETRY_DELAY_MS);
   }
 
   // ==========================================================================
@@ -2793,13 +2442,10 @@
   // ==========================================================================
   // === Dispatch by page =====================================================
   // ==========================================================================
-  // Danbooru loads every page in full, so one start is enough there. Pixiv and
-  // X change pages by themselves, and their modules follow that.
+  // Danbooru loads every page in full, so one start is enough.
 
   function pageModule() {
-    const { hostname, pathname } = location;
-    if (hostname === 'www.pixiv.net') return initPixiv;
-    if (hostname === 'x.com' || hostname === 'twitter.com') return initX;
+    const { pathname } = location;
     if (pathname.startsWith('/uploads/')) return initDanbooru;
     if (THREAD_PATH_RE.test(pathname)) return initThread;
     if (ARTIST_PATH_RE.test(pathname)) return initArtist;

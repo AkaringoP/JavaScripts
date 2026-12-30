@@ -1,6 +1,6 @@
 # Danbooru Upload Bounty Helper
 
-Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** is where Approvers recommend artists worth uploading. It is a long forum thread, and nothing on Pixiv, on X or on the upload form tells you that the artist in front of you is in it. This UserScript does.
+Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** is where Approvers recommend artists worth uploading. It is a long forum thread, and nothing on the upload form or on an artist's page tells you that the artist in front of you is in it. This UserScript does.
 
 ## What you see
 
@@ -9,7 +9,6 @@ Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/2418
 | Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post |
 | Danbooru artist page | A green box button beside the artist's name, which opens the bounty card |
 | The Bounty Thread | A button beside the title, which opens the list of every bounty artist |
-| Pixiv profile and artwork, X profile and timeline | A green box beside the artist's name. It opens the forum post |
 
 The upload page also warns you when the image is a duplicate of an existing post, and switches the Post button off when it is a pixel-perfect one.
 
@@ -89,7 +88,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
-- **v1.1.0** (2026-12-30): The bounty list fits phones, has a search box, and shows each artist's main series, the posts since the recommendation, the Approver's activity and an uploader ranking. Artist pages have a bounty card. The list is complete again: most artists had dropped out of it because of Danbooru's rate limit.
+- **v1.1.0** (2026-12-30): The bounty list fits phones, has a search box, and shows each artist's main series, the posts since the recommendation, the Approver's activity and an uploader ranking. Artist pages have a bounty card. The list is complete again: most artists had dropped out of it because of Danbooru's rate limit. The script runs on Danbooru only: the marks on Pixiv and X are gone.
 - **v1.0.2** (2026-12-24): Labels, warnings and the list use their dark colours on Danbooru's dark Halloween and Christmas themes too.
 - **v1.0.0** (2026-05-28): A review of the code, checks on the data that is read, and a contrast fix of the sort buttons.
 - **v0.3** (2026-05-28): The list on the Bounty Thread.
