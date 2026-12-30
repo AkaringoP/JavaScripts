@@ -54,7 +54,12 @@ older cache is:
 
 An artist's posts are asked from Danbooru when a ranking or card is opened, once
 a page, at most 1,000 posts. Beyond that the panel offers Danbooru's own report,
-which needs an account.
+which needs an account. The request goes through the page's own `fetch`
+(`pageFetch`): in Firefox a userscript's own one goes out as the extension,
+without the login.
+
+The build asks for names 100 a request, fewer when they are long (`nameQueries`):
+Danbooru refuses an address over 8 KB.
 
 ## Panels
 
