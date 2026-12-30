@@ -929,6 +929,8 @@
     }
     .ubm-artist-card .ubm-rank { grid-template-columns: auto minmax(0, 1fr) 35% auto auto; }
     .ubm-rank li { display: contents; }
+    /* Only for a wait that is long enough to notice. */
+    .ubm-ranking[aria-busy] { opacity: 0.5; transition: opacity 200ms 150ms; }
     .ubm-rank li > :not(.ubm-rank-name, .ubm-rank-bar) { text-align: right; }
     .ubm-rank-name { display: flex; min-width: 0; }
     .ubm-rank-name > .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1228,23 +1230,36 @@
   const noPosts = () => el('div', { class: 'ubm-muted', text: 'No posts in this time.' });
 
   /**
-   * Rankings behind tabs.
-   * @param {!Object<string, {count: ?number, draw: function(): !HTMLElement}>}
-   *     lists By the name of their tab. `count` is the number of posts, null
-   *     when unknown.
+   * Rankings behind tabs. The one before stays until the next is there, and the
+   * room for the longest is kept: with less of it the card would scroll back,
+   * and the tabs would move away under the finger.
+   * @param {!Object<string, {count: ?number,
+   *     draw: function(): (!HTMLElement|!Promise<!HTMLElement>)}>} lists By the
+   *     name of their tab. `count` is the number of posts, null when unknown.
    * @param {string} selected
    * @param {function(string)=} onSelect Called for a tab the viewer picks.
    * @return {!Array<!HTMLElement>}
    */
   function buildRankingTabs(lists, selected, onSelect = () => {}) {
-    const ranking = el('div');
+    const ranking = el('div', { class: 'ubm-ranking', text: 'Loading…' });
+    let shown;
     const tabs = el('div', { class: 'ubm-segments ubm-rank-tabs', role: 'group', 'aria-label': 'Uploads to rank' });
-    const show = name => {
-      const { count, draw } = lists[name];
-      ranking.replaceChildren(count === 0 ? noPosts() : draw());
+    const show = async (name, step = 0) => {
+      shown = name;
       for (const tab of tabs.children) {
         tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
       }
+      const { count, draw } = lists[name];
+      ranking.setAttribute('aria-busy', 'true');
+      const next = count === 0 ? noPosts() : await draw();
+      // Another tab was picked meanwhile.
+      if (shown !== name) return;
+      ranking.removeAttribute('aria-busy');
+      const height = ranking.offsetHeight;
+      ranking.style.minHeight = `${height}px`;
+      ranking.replaceChildren(next);
+      enter(next, sideways(step));
+      easeHeight(ranking, height);
     };
     tabs.append(...Object.entries(lists).map(([name, { count }]) => el('button', {
       type: 'button', 'data-list': name,
@@ -1260,11 +1275,8 @@
       const step = names.indexOf(name) - names.indexOf(chosen().dataset.list);
       if (step === 0) return;
       const mark = measureMark(chosen());
-      const height = ranking.offsetHeight;
-      show(name);
+      show(name, step);
       slideMark(mark, chosen());
-      enter(ranking.firstElementChild, sideways(step));
-      easeHeight(ranking, height);
       onSelect(name);
     }
   }
@@ -1314,21 +1326,14 @@
   /** The tab of a report, which is asked for when the tab is first looked at. */
   function reportOf(tag, count, from) {
     const search = from === FIRST_DAY ? tag : `${tag} date:>=${from}`;
-    const draw = () => {
-      const box = el('div', { text: 'Loading…' });
-      fetchReport(tag, from).then(rows => {
-        const before = box.offsetHeight;
-        // The count is some hours old, and the report is not.
-        const total = Math.max(count ?? 0, rows.reduce((sum, row) => sum + row.count, 0));
-        box.replaceChildren(rows.length > 0 ? buildRanking(rows, total, search) : noPosts());
-        enter(box.firstElementChild, FADE);
-        easeHeight(box, before);
-      }, () => {
-        // fetchReport has logged it.
-        box.textContent = 'Could not load the ranking.';
-      });
-      return box;
-    };
+    const draw = () => fetchReport(tag, from).then(rows => {
+      // The count is some hours old, and the report is not.
+      const total = Math.max(count ?? 0, rows.reduce((sum, row) => sum + row.count, 0));
+      return rows.length > 0 ? buildRanking(rows, total, search) : noPosts();
+    }, () => {
+      // fetchReport has logged it.
+      return el('div', { text: 'Could not load the ranking.' });
+    });
     return { count, draw };
   }
 

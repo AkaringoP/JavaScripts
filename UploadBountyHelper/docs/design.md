@@ -72,7 +72,8 @@ older cache, or one from before the file had `works`, is:
 An artist's posts are asked from Danbooru when a card is opened, once
 a page, at most 1,000 posts. Beyond that the ranking comes from Danbooru's own
 report (`loadReport`), which allows a request every three seconds
-after the first fifteen, and is therefore asked for one tab at a time. It has the
+after the first fifteen, and is therefore asked for one tab at a time. The ranking
+before stays in sight meanwhile. It has the
 uploaders' names only: `/users.json` adds the colours of their levels. It counts by
 whole days in the viewer's time zone, and the numbers on the tabs are those of
 the build. All requests go through the page's own `fetch`
