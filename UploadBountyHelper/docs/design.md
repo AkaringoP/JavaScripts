@@ -30,6 +30,10 @@ a post about several artists an artist gets the lines from their name to the nex
 one. A note has 600 characters at most, a row of works ten. A post with nothing
 but names and addresses gives none.
 
+The card gives the artist's names in it the colour of an artist tag: the tag, earlier
+tags and the other names, as whole words (`artistNameRe`). `asset #1`, `post #1` and
+the like are links.
+
 `works` lists the Pixiv, X and Danbooru asset ids a post names, but for the
 struck-out ones. Nothing says whether a work is wanted: about ten posts name works
 to approve and about as many works to leave out, each in words of its own.

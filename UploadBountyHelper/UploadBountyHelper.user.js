@@ -1035,6 +1035,7 @@
         activity: stats?.approver_activity?.[name] ?? null,
       })),
       otherNames: e.other_names ?? [],
+      aliases: e.aliased_from ?? [],
       completed: e.completed === true,
       registeredAt: e.registered_at_utc ?? null,
       registeredOn: e.registered_at_utc?.slice(0, 10) ?? UNKNOWN,
@@ -2455,6 +2456,7 @@
       border: none;
       border-left: 3px solid var(--ubm-bt-border);
     }
+    .ubm-artist-name { color: var(--artist-tag-color, #c00004); }
     .ubm-note-text { white-space: pre-line; overflow-wrap: anywhere; }
     .ubm-note-text:not(.ubm-note-open) {
       display: -webkit-box;
@@ -2693,27 +2695,55 @@
   }
 
   // --- What the Approvers wrote ---------------------------------------------
-  const NOTE_TOKEN_RE = /"([^"\n]+)":\[(https?:[^\]\s]+)\]|\b(pixiv|twitter|asset|post|pool|forum|topic|favgroup) #(\d+)|(https?:\/\/[^\s)\]]*[^\s)\].,;:])|(\[\/?s\])/g;
+  const NOTE_TOKEN_RE = /"([^"\n]+)":\[(https?:[^\]\s]+)\]|\b(pixiv|twitter|asset|post|artist|pool|forum|topic|favgroup) #(\d+)|(https?:\/\/[^\s)[\]]*[^\s)[\].,;:])|(\[\/?s\])/g;
   const NOTE_ADDRESSES = {
     pixiv: 'https://www.pixiv.net/artworks/',
     twitter: 'https://x.com/i/web/status/',
     asset: '/media_assets/',
     post: '/posts/',
+    artist: '/artists/',
     pool: '/pools/',
     forum: '/forum_posts/',
     topic: '/forum_topics/',
     favgroup: '/favorite_groups/',
   };
 
-  /** The text of a note, as scripts/notes.mjs leaves it, with its links. */
-  function noteContent(text) {
+  /**
+   * What finds the artist's names in a text, as whole words: the tag, earlier
+   * tags and the other names, the longest first, for one may be part of
+   * another. Two letters are too few to be sure of a name.
+   */
+  function artistNameRe({ tag, aliases, otherNames }) {
+    const names = [tag, ...aliases, ...otherNames]
+        .filter(name => name === tag || name.length > 2)
+        .sort((a, b) => b.length - a.length)
+        .map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[_ ]/g, '[_ ]'));
+    return new RegExp(`(^|[^\\p{L}\\p{N}_])(${names.join('|')})(?![\\p{L}\\p{N}_])`, 'giu');
+  }
+
+  /**
+   * The text of a note, as scripts/notes.mjs leaves it, with its links and the
+   * artist's name in the colour of an artist tag.
+   */
+  function noteContent(text, artist) {
+    const nameRe = artistNameRe(artist);
     const out = [];
     let struck = null;
     let end = 0;
     const add = node => (struck ? struck.append(node) : out.push(node));
+    const addWords = words => {
+      let from = 0;
+      for (const { index, 1: before, 2: name } of words.matchAll(nameRe)) {
+        const at = index + before.length;
+        add(words.slice(from, at));
+        add(el('span', { class: 'ubm-artist-name', text: name }));
+        from = at + name.length;
+      }
+      add(words.slice(from));
+    };
     for (const m of text.matchAll(NOTE_TOKEN_RE)) {
       const [all, label, address, site, id, bare, strike] = m;
-      if (m.index > end) add(text.slice(end, m.index));
+      addWords(text.slice(end, m.index));
       end = m.index + all.length;
       if (label) {
         add(newTabLink(address, { text: label }));
@@ -2728,15 +2758,16 @@
         struck = null;
       }
     }
-    out.push(text.slice(end));
+    addWords(text.slice(end));
     return out;
   }
 
   /** One note, folded to a few lines while it has more. */
-  function buildNote({ postId, approver, text, isCut }, notes) {
+  function buildNote({ postId, approver, text, isCut }, artist) {
+    const { notes } = artist;
     const isOneOfSeveral = notes.length > 1;
     const needsName = notes.some(note => note.approver !== approver);
-    const words = el('div', { class: 'ubm-note-text' }, ...noteContent(text));
+    const words = el('div', { class: 'ubm-note-text' }, ...noteContent(text, artist));
     const more = el('button', {
       type: 'button', class: 'ubm-note-more', 'aria-expanded': 'false', text: 'Show all',
       onclick: () => {
@@ -2914,7 +2945,7 @@
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
             userLink(approver.name, approver.user), buildActivity(approver, artist.tag))),
-        ...artist.notes.map((note, _, notes) => buildNote(note, notes))),
+        ...artist.notes.map(note => buildNote(note, artist))),
         section('Top uploaders', uploaders, end)),
     el('div', { class: 'ubm-card-foot' },
         page ? newTabLink(page, { text: 'Artist page' }) : null,
