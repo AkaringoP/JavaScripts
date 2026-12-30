@@ -6,7 +6,7 @@ Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/2418
 
 | Page | What is added |
 | :--- | :--- |
-| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post |
+| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post. `BOUNTY: read the post` when the post names the very work you are uploading |
 | Danbooru artist page | A green box button beside the artist's name, which opens the bounty card |
 | The Bounty Thread | A button beside the title, which opens the list of every bounty artist |
 
@@ -18,11 +18,11 @@ The upload page also warns you when the image is a duplicate of an existing post
 2. **[Click here to install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js)**.
 3. Confirm. The script asks for a connection to `raw.githubusercontent.com`, where the bounty list is.
 
-There is nothing to set up.
+There is nothing to set up. You need to be logged in to Danbooru, as you do to upload.
 
 ## The list on the Bounty Thread
 
-<img src="https://github.com/user-attachments/assets/b7ea051a-9da5-4a6f-b065-0e0ae5f5a5f6" width="700" alt="The list of bounty artists searched for 'legends', with the uploader ranking of the first one open: green for active posts, grey for deleted ones">
+<img src="https://github.com/user-attachments/assets/20a612c8-b464-4cef-b9cc-138236f4b580" width="700" alt="The list of bounty artists searched for 'legends', with the main series, the posts, the Approver and the date of each">
 
 Each artist has:
 
@@ -32,25 +32,25 @@ Each artist has:
 - the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
 - the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
-
-**On a touch screen** a tap on a name opens the [card of the artist page](#the-card-on-artist-pages) over the list instead, with a link to the artist page.
+**The artist's card.** Rest the mouse on a name and the [card of the artist page](#the-card-on-artist-pages) opens beside it; a click opens the artist page. On a touch screen a tap on the name opens the card over the list, with a link to the artist page. The bars of its uploader ranking are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
 
 **Search.** Type an artist, another name of theirs, a series, or an Approver. Several words must all match. Artists found by their name come first, then those whose largest series matches, then those of a matching Approver, then those who drew the series at all.
 
 **Sort** by name, post count, Approver or date; a second click turns the order around. The order, `Hide completed` and `Mine first` are remembered.
 
+**New posts.** Artists named in a forum post since your last visit are marked `New` and lead the list. The mark opens that post. Opening the list again within 12 hours counts as the same visit, so the marks stay that long. On the very first visit nothing is marked, and a post you wrote yourself never is. A new post shows once the list's data is built again, every eight hours.
+
 **For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
 On a phone the list fills the screen, and the back button closes it, an open card first.
 
-<img src="https://github.com/user-attachments/assets/8286b89e-22ac-4ffe-a723-b98a3586f64b" width="300" alt="The list on a phone, one block for each artist">
+<img src="https://github.com/user-attachments/assets/7d2f21dc-316b-48ba-81c4-baf04e78c5d9" width="300" alt="The list on a phone, one block for each artist">
 
 ## The card on artist pages
 
-<img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
+<img src="https://github.com/user-attachments/assets/8be0ce95-0337-4680-93d4-fc4e0b1ac9b9" width="440" alt="The bounty card of an artist: the links, the recommendation, the status of the posts, the series, what the Approver wrote and the top uploaders">
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the artist's links, the main series, and the top uploaders, of the last 30 days or since the recommendation. `Full ranking` opens Danbooru's own ranking of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
@@ -60,14 +60,14 @@ The button only shows for artists on the list, dimmed when the bounty is complet
 
 A GitHub Actions job reads the thread every few hours, keeps the recommendations of Approvers and above, and writes them with the artists' statistics to one file in this repository. The script fetches that file and keeps it for two hours.
 
-It asks Danbooru itself for one thing only: an artist's posts, when you open a ranking or a card. For an artist with more than 1,000 posts it links to Danbooru's own report instead, which needs an account.
+It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it asks for those of the last 30 days or since the recommendation only. If even that is more than 1,000, it takes the ranking from Danbooru's own report, which does not tell the status of the posts, so its bars have one colour.
 
 More in [docs/design.md](docs/design.md).
 
 ## Privacy
 
 - No tracking and no analytics.
-- Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a ranking or card you open. The latter are made from the Danbooru page you are on, as your own visit is.
+- Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a card you open. The latter are made from the Danbooru page you are on, as your own visit is.
 - Two keys in the browser's storage: `ubm_bounty_artists_v3` holds the list, `ubm_bt_prefs_v1` your sort order and the two checkboxes of the list.
 
 ## FAQ
@@ -79,13 +79,16 @@ The artist tag is probably not selected yet. Without one the script goes by the 
 Danbooru has found a similar image. Look at the Similar tab before you upload.
 
 **How fresh is the list?**
-The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. A ranking is always live.
+The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. The uploader ranking is always live.
 
 **Whose recommendations count?**
 Those of Approvers, Moderators and Admins.
 
-**A ranking or a card counts fewer posts than the list.**
-With Safe mode on in your Danbooru settings, they count only posts rated General.
+**A card counts fewer posts than the list.**
+With Safe mode on in your Danbooru settings, it counts only posts rated General.
+
+**The label says "read the post".**
+The Approver names this very work in the thread. Some lists are of works they will approve, others of works they won't, and the script does not guess which: the label opens the post.
 
 ## Compatibility
 
@@ -93,6 +96,17 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
+- **v1.2.0** (2026-12-30):
+  - Artists named in a forum post since your last visit are marked `New` and come first in the list.
+  - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
+  - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions, with the artist's name in colour and links to the works. Its lower edge fades while there is more to scroll to.
+  - The card ranks the uploaders of artists with more than 1,000 posts too. Its tab for all time is gone: `Full ranking` shows the same.
+  - The list and the cards need you to be logged in. Without an account the buttons say so.
+  - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many, or turn the mouse wheel over them.
+  - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
+  - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
+  - The list says `and 13 more` for an artist's other series, where it said `+13`.
+  - Artists struck out in another way of writing are `Completed` too.
 - **v1.1.2** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
   - On phones the back button closes an open ranking first, and the list after it.
