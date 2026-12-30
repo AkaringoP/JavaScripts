@@ -17,9 +17,9 @@ GitHub repository: `AkaringoP/JavaScripts`
 | MobileNoteAssist | JS | None (copy of a release) | Mobile note assistant *(moved to AkaringoP/Danbooru-Mobile-Note-Assist — the `.user.js` here is a copy of its release for older links, refreshed daily by `sync-mobilenoteassist.yml`; don't edit it, see `MobileNoteAssist/README.md`)* |
 | NextRandomPost | JS | None (single file) | Random post navigation |
 | PersonalFavoritePages | JS | None (transition files only) | Per-account list of saved Danbooru pages *(moved to AkaringoP/Danbooru-Personal-Favorite-Pages in v2.4.1 — the 1.1.1 file at the old install path and the 2.4.1 release in `transition/`, which `build.yml` puts on the `build` branch, are kept for older installs; see `PersonalFavoritePages/README.md`)* |
-| PixivSearchAndUpload | TS | Vite + vite-plugin-monkey | Runs on pixiv's mobile and desktop pages; Danbooru-presence bars (a line of words on a desktop) and an upload button. Also on Danbooru's upload pages, for the notice when an upload from pixiv is sniped. A desktop can switch it off from the menu (`PC pages`); the built `.user.js` is committed (see `PixivSearchAndUpload/CLAUDE.md`) |
+| PixivSearchAndUpload | TS | Vite + vite-plugin-monkey | Runs on pixiv's mobile and desktop pages; Danbooru-presence bars (a line of words on a desktop) and an upload button. Also on Danbooru's upload pages, for the notice when an upload from pixiv is sniped and the block of a pixel-perfect duplicate. A desktop can switch it off from the menu (`PC pages`); the built `.user.js` is committed (see `PixivSearchAndUpload/CLAUDE.md`) |
 | PostTimeline | JS | None (single file) | Post timeline (source publish date, asset upload, post creation) |
-| XSearchAndUpload | JS | None (single file) | Runs on x.com / twitter.com; Danbooru-presence bar under tweet images and one-click upload button. Also on Danbooru's upload pages, for the notice when an upload from X is sniped |
+| XSearchAndUpload | JS | None (single file) | Runs on x.com / twitter.com; Danbooru-presence bar under tweet images and one-click upload button. Also on Danbooru's upload pages, for the notice when an upload from X is sniped and the block of a pixel-perfect duplicate |
 
 ## Common Environment
 - All scripts are Tampermonkey userscripts

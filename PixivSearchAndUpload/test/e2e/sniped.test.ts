@@ -22,17 +22,28 @@ const FROM_PIXIV =
 /** The media asset the page is about to post. */
 const ASSET = 777;
 
+/** The badge of a similar image, hidden until one is found. */
+const SIMILAR =
+  '<a class="upload-duplicate-warning button-danger button-xs hidden" href="#">Duplicate</a>';
+/** The badge of a file whose very pixels are a post already. */
+const IDENTICAL =
+  '<a class="upload-pixel-perfect-duplicate-warning button-danger button-xs" href="/posts/5">Pixel-Perfect Duplicate</a>';
+
 /**
  * Danbooru's page for posting one uploaded file, cut down to what the script
  * reads. The structure is UploadPostComponent's in the Danbooru source
  * (app/components/upload_post_component/upload_post_component.html.erb at
  * bbd9f40): the container names the media asset, and the form, which is
- * the post's, holds its source.
+ * the post's, holds its source. `warning` is the badge drawn with the
+ * page: by default the one Danbooru keeps hidden until it has found a
+ * similar image.
  */
-function uploadPage(source: string): string {
+function uploadPage(source: string, warning = SIMILAR): string {
   return (
     '<div id="c-uploads"><div id="a-show">' +
     `<div class="upload-container" data-media-asset-id="${String(ASSET)}">` +
+    '<div class="upload-image-container">' +
+    `<div class="upload-warning-badges inline-block">${warning}</div></div>` +
     '<div class="upload-edit-container">' +
     '<form id="form" class="upload-form" action="/posts" method="post">' +
     `<input type="hidden" name="media_asset_id" value="${String(ASSET)}">` +
@@ -64,9 +75,14 @@ function danbooru(): {
 async function open(
   source: string,
   site: {readonly answer: () => StubReply},
-  options: {clock?: boolean; desktop?: boolean; desktopOff?: boolean} = {},
+  options: {
+    clock?: boolean;
+    desktop?: boolean;
+    desktopOff?: boolean;
+    warning?: string;
+  } = {},
 ): Promise<Session> {
-  return run(browser, uploadPage(source), {
+  return run(browser, uploadPage(source, options.warning), {
     origin: DANBOORU,
     path: '/uploads/4321',
     responder: site.answer,
@@ -202,6 +218,97 @@ describe("on Danbooru's upload page, for a file from pixiv", () => {
       return getComputedStyle(theirs).display;
     });
     expect(display).toBe('none');
+    await session.close();
+  });
+});
+
+/** Whether the Post button is off, and what the script says of it. */
+async function block(page: Page): Promise<{off: boolean; text: string | null}> {
+  return page.evaluate(() => ({
+    off:
+      document.querySelector<HTMLInputElement>('.upload-form [type="submit"]')
+        ?.disabled ?? false,
+    text: document.querySelector('.pdsu-blocked')?.textContent ?? null,
+  }));
+}
+
+describe('a pixel-perfect duplicate', () => {
+  it('is blocked, with the reason, and not watched', async () => {
+    const session = await open(FROM_PIXIV, danbooru(), {warning: IDENTICAL});
+    expect(await block(session.page)).toEqual({
+      off: true,
+      text: 'An identical post already exists.\nUpload is blocked.',
+    });
+    await session.page.waitForTimeout(2500);
+    expect(session.requests).toEqual([]);
+    expect(session.errors).toEqual([]);
+    await session.close();
+  });
+
+  it('is sent neither by Enter nor by a click on the button', async () => {
+    const session = await open(FROM_PIXIV, danbooru(), {warning: IDENTICAL});
+    await session.page.evaluate(() => {
+      document.addEventListener('submit', event => {
+        event.preventDefault();
+        document.body.dataset['sent'] = '';
+      });
+    });
+    await session.page.locator('#post_source').press('Enter');
+    // As Danbooru's Ctrl+Enter does.
+    await session.page.evaluate(() => {
+      document
+        .querySelector<HTMLInputElement>('.upload-form [type="submit"]')
+        ?.click();
+    });
+    expect(await session.page.locator('body[data-sent]').count()).toBe(0);
+    await session.close();
+  });
+
+  it('is blocked without the badge, by the line under the button', async () => {
+    // Danbooru leaves the badges out where the picture may not be seen.
+    const page = uploadPage(FROM_PIXIV, '')
+      .replace('<div class="upload-warning-badges inline-block"></div>', '')
+      .replace(
+        '</form>',
+        '<div class="upload-warning-details">' +
+          '<div class="upload-pixel-perfect-duplicate-warning">' +
+          'Exact duplicate of <a href="/posts/5">post #5</a></div></div></form>',
+      );
+    const session = await run(browser, page, {
+      origin: DANBOORU,
+      path: '/uploads/4321',
+      responder: danbooru().answer,
+    });
+    expect(await block(session.page)).toEqual({off: true, text: null});
+    await session.close();
+  });
+
+  it.each([
+    {
+      name: 'a file that is only similar',
+      source: FROM_PIXIV,
+      warning: SIMILAR,
+      desktopOff: false,
+    },
+    {
+      name: 'a file from X',
+      source: 'https://x.com/someone/status/123',
+      warning: IDENTICAL,
+      desktopOff: false,
+    },
+    {
+      name: 'any file with the desktop pages switched off',
+      source: FROM_PIXIV,
+      warning: IDENTICAL,
+      desktopOff: true,
+    },
+  ])('leaves $name alone', async ({source, warning, desktopOff}) => {
+    const session = await open(source, danbooru(), {
+      warning,
+      desktop: desktopOff,
+      desktopOff,
+    });
+    expect(await block(session.page)).toEqual({off: false, text: null});
     await session.close();
   });
 });
