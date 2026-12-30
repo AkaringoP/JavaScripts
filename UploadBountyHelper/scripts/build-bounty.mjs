@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// UploadBountyHelper — bounty.json builder
+// UploadBountyHelper: builds bounty.json
 // Node 20+, ES module, zero npm dependencies (uses built-in fetch).
 // Usage: node build-bounty.mjs <output_path>
-// See PLAN.md D1 pipeline (5 steps) and Resolved Decisions 14–19.
 
 import { writeFile, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 
 const TOPIC_ID = 24186;
 const APPROVER_LEVEL_THRESHOLD = 37;
@@ -17,19 +17,26 @@ const TAGS_LIMIT = 1000;
 const ALIAS_CHUNK_SIZE = 100;
 const TAGS_CHUNK_SIZE = 100;
 const SCHEMA_VERSION = 1;
-// Recent-activity window for `post_count_30d_delta` (Resolved 45). Rolling
-// 30 days from build time — meaning drifts slightly per cron slot, accepted
-// trade-off for "active in the last month" signal precision.
+// The window of `post_count_30d_delta`, counted back from the build.
 const POSTS_COUNT_WINDOW_DAYS = 30;
-const POSTS_COUNT_CONCURRENCY = 5;
-const ARTISTS_FETCH_CONCURRENCY = 5;
-// v0.3.6 input-safety caps. Danbooru tag names are spec-limited to ~100 chars
-// and usernames to ~20; the buffers below let normal entries through while
-// rejecting adversarial wikilink targets or malformed API responses that
-// could otherwise bloat bounty.json. Mismatched values are silently dropped
-// (logged once) rather than crashing the build.
+const ARTISTS_CHUNK_SIZE = 100;
+const STATS_FETCH_CONCURRENCY = 5;
+const POSTS_PAGE_LIMIT = 200;  // the most /posts.json gives a page
+// An artist with more posts than this is not read whole: the statistics then
+// come from counts and a related-tag sample.
+const STATS_MAX_POSTS = 2000;
+const IMPLICATIONS_LIMIT = 1000;
+// A narrower work names its series when it holds at least this share of the
+// series' posts (Final Fantasy VII for Final Fantasy, but not Fate/Grand Order
+// for Fate at 72%).
+const SERIES_DESCEND_SHARE = 0.8;
+const SERIES_SHOWN = 3;
+// Anybody may write in the thread, and a wikilink may hold any text: longer
+// names than Danbooru allows are dropped, so that a post cannot bloat the file.
 const MAX_TAG_NAME_LENGTH = 170;
 const MAX_USER_NAME_LENGTH = 50;
+const MAX_OTHER_NAME_LENGTH = 100;
+const MAX_OTHER_NAMES = 50;
 const SOURCE_URL = `https://danbooru.donmai.us/forum_topics/${TOPIC_ID}`;
 const API_BASE = 'https://danbooru.donmai.us';
 const USER_AGENT = 'UploadBountyHelper-build/0.4 (github.com/AkaringoP/JavaScripts)';
@@ -45,9 +52,7 @@ const X_HANDLE_RE_G = /(?:^|[^.\w])(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})
 const X_INTERNAL_HANDLE = 'i';
 const WIKILINK_RE = /\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]/g;
 const QUOTE_BLOCK_RE = /\[quote\][\s\S]*?\[\/quote\]/gi;
-// Capture group used by `preprocessBody` to harvest strikethrough inner text
-// into the `completed` bucket (Resolved 36). Plain `.replace(re, '')` still
-// works because the replacement string ignores capture groups.
+// The group is what was struck out: the completed artists.
 const STRIKE_BLOCK_RE = /\[s\]([\s\S]*?)\[\/s\]/gi;
 
 /**
@@ -109,6 +114,9 @@ function curlGetOnce(url) {
 async function fetchJson(url, { attempt = 0 } = {}) {
   const MAX_ATTEMPTS = 3;
   const BACKOFF_MS = [1000, 2000, 4000];
+  // A refused request is charged as well, so asking again soon only pushes the
+  // end of the limit further away.
+  const RATE_LIMITED_MS = [10000, 30000];
   try {
     const { status, body } = await curlGetOnce(url);
     if (status >= 200 && status < 300) return JSON.parse(body);
@@ -120,7 +128,7 @@ async function fetchJson(url, { attempt = 0 } = {}) {
     if (attempt >= MAX_ATTEMPTS - 1 || err.message.includes('fail-fast')) {
       throw err;
     }
-    const wait = BACKOFF_MS[attempt];
+    const wait = (err.message.startsWith('HTTP 429') ? RATE_LIMITED_MS : BACKOFF_MS)[attempt];
     log('warn', 'retry', {
       url,
       attempt: attempt + 1,
@@ -133,7 +141,7 @@ async function fetchJson(url, { attempt = 0 } = {}) {
 }
 
 /**
- * Step 1 — Paginate `forum_posts.json` for `topicId`. Stops when a page is
+ * Step 1: paginate `forum_posts.json` for `topicId`. Stops when a page is
  * empty or shorter than `FORUM_LIMIT`.
  * @param {number} topicId
  * @return {Promise<!Array<!Object>>}
@@ -152,29 +160,23 @@ async function fetchForumPosts(topicId) {
 }
 
 /**
- * Step 2 helper — batch lookup users by id (comma-separated, exact match).
- * Drops records whose shape disagrees with Danbooru's documented response or
- * whose `name` exceeds MAX_USER_NAME_LENGTH (defensive guard against API
- * regression or maliciously crafted display names — v0.3.6 S5/S6).
+ * Step 2: users by id. A row without the documented fields is dropped.
  * @param {!Array<number>} ids
  * @return {Promise<!Map<number, !Object>>}
  */
 async function fetchUsers(ids) {
   if (ids.length === 0) return new Map();
   const url = `${API_BASE}/users.json?search%5Bid%5D=${ids.join(',')}` +
-      `&only=id,name,level&limit=${USERS_LIMIT}`;
+      `&only=id,name,level,level_string&limit=${USERS_LIMIT}`;
   const users = await fetchJson(url);
-  if (!Array.isArray(users)) {
-    log('warn', 'users.json returned non-array; ignoring', { type: typeof users });
-    return new Map();
-  }
+  if (!Array.isArray(users)) throw new Error('users.json returned non-array');
   let dropped = 0;
   const map = new Map();
   for (const u of users) {
     if (!u || typeof u.id !== 'number' ||
         typeof u.name !== 'string' || u.name.length === 0 ||
         u.name.length > MAX_USER_NAME_LENGTH ||
-        typeof u.level !== 'number') {
+        typeof u.level !== 'number' || typeof u.level_string !== 'string') {
       dropped += 1;
       continue;
     }
@@ -185,8 +187,7 @@ async function fetchUsers(ids) {
 }
 
 /**
- * Step 2 — Keep posts whose creator level >= threshold (Approver+, see
- * Resolved 14).
+ * Step 2: keep the posts whose creator is at the threshold level or above.
  * @param {!Array<!Object>} posts
  * @param {!Map<number, !Object>} userMap
  * @param {number} threshold
@@ -206,9 +207,8 @@ function normalizeName(raw) {
 
 /**
  * Strip `[quote]` blocks, then split remaining text into active (outside any
- * `[s]...[/s]`) and completed (inner of each strike block) buckets — Resolved
- * 36 supersedes Resolved 15 (which dropped strike content entirely). Quote
- * inner content is always discarded.
+ * `[s]...[/s]`) and completed (inner of each strike block) buckets. A quote
+ * repeats somebody else's recommendation, so its content is discarded.
  * @param {string|null|undefined} body
  * @return {{active: string, completed: string}}
  */
@@ -224,10 +224,7 @@ function preprocessBody(body) {
 }
 
 /**
- * Step 3 (extract) — Return normalized wikilink targets in source order.
- * Targets longer than MAX_TAG_NAME_LENGTH are silently dropped — Danbooru's
- * own tag spec caps names well below that threshold, and accepting longer
- * strings would let adversarial forum posts inflate bounty.json (S4).
+ * Step 3: the normalized wikilink targets, in source order.
  * @param {string} cleanedBody
  * @return {!Array<string>}
  */
@@ -241,8 +238,8 @@ function extractWikilinks(cleanedBody) {
 }
 
 /**
- * Step 3 fallback — Return canonical-form ext URLs (Pixiv user, X handle)
- * mentioned in plain text. Internal `x.com/i/user/<id>` redirects are
+ * Step 3, without wikilinks: the Pixiv user and X profile URLs in the text,
+ * in one form. Internal `x.com/i/user/<id>` redirects are
  * skipped (they have no usable handle).
  * @param {string} cleanedBody
  * @return {!Array<string>}
@@ -260,32 +257,25 @@ function extractExtUrls(cleanedBody) {
 }
 
 /**
- * Step 3 fallback (cont.) — Reverse-lookup an artist by Pixiv/X URL.
- * Used only for Approver+ posts that have no wikilinks at all (~7% of
- * sampled posts). Returns normalized canonical names, possibly empty.
+ * The artists of a Pixiv or X URL, possibly none. A failed lookup ends the
+ * build: taken for "none", it would drop the artist from the list.
  * @param {string} url
  * @return {Promise<!Array<string>>}
  */
 async function lookupArtistsByUrl(url) {
   const apiUrl = `${API_BASE}/artists.json?search%5Burl_matches%5D=` +
       `${encodeURIComponent(url)}&only=name&limit=5`;
-  try {
-    const recs = await fetchJson(apiUrl);
-    if (!Array.isArray(recs)) return [];
-    return recs.map(r => r.name).filter(Boolean).map(normalizeName);
-  } catch (err) {
-    log('warn', 'url_matches lookup failed', { url, error: err.message });
-    return [];
-  }
+  const recs = await fetchJson(apiUrl);
+  if (!Array.isArray(recs)) throw new Error('artists.json returned non-array');
+  return recs.map(r => r.name).filter(Boolean).map(normalizeName);
 }
 
 /**
- * Step 3 (combined) — For each Approver+ post, gather artist names from both
+ * Step 3: for each Approver+ post, gather artist names from both
  * the active body and any `[s]...[/s]` strike content. Wikilinks are preferred
  * when present in the active bucket; ext-URL fallback runs only when active
- * wikilinks are absent (so wikilink+URL posts trust the wikilink alone —
- * Approver intent). Completed bucket is wikilink-only (no URL fallback —
- * strike-out is a cleanup signal, not a new recommendation).
+ * wikilinks are absent (a post with both means the wikilink). The completed
+ * bucket has no fallback: a strike-out is a cleanup, not a recommendation.
  * @param {!Array<!Object>} approverPosts
  * @return {Promise<!Array<{post: !Object, activeNames: !Array<string>, completedNames: !Array<string>}>>}
  */
@@ -320,8 +310,7 @@ async function extractArtistMentions(approverPosts) {
 }
 
 /**
- * Step 3 (resolve) — Batch-resolve active aliases using `antecedent_name_array[]`
- * repetition (Resolved 16). Returns Map<antecedent, consequent>.
+ * Step 3: the active aliases among the names, as antecedent to consequent.
  * @param {!Array<string>} names
  * @return {Promise<!Map<string, string>>}
  */
@@ -336,14 +325,8 @@ async function resolveAliases(names) {
         `&search%5Bstatus%5D=active&only=antecedent_name,consequent_name` +
         `&limit=${ALIAS_LIMIT}`;
     const aliases = await fetchJson(url);
-    if (!Array.isArray(aliases)) {
-      log('warn', 'tag_aliases.json returned non-array; skipping chunk',
-          { type: typeof aliases });
-      continue;
-    }
+    if (!Array.isArray(aliases)) throw new Error('tag_aliases.json returned non-array');
     for (const a of aliases) {
-      // v0.3.6 S6 — reject malformed alias rows rather than crashing on
-      // .antecedent_name = undefined entries.
       if (!a || typeof a.antecedent_name !== 'string' ||
           typeof a.consequent_name !== 'string') continue;
       if (a.antecedent_name.length > MAX_TAG_NAME_LENGTH ||
@@ -355,10 +338,8 @@ async function resolveAliases(names) {
 }
 
 /**
- * Step 3 (merge) — Map (post, extracted names) × alias resolution into
- * canonical-keyed entries. Tracks active/completed bucket origin and the
- * earliest post `created_at` per tag for `registered_at_utc` (Resolved 36 +
- * Task v3.1.1).
+ * Step 3: one entry an artist, under the name its aliases lead to, with the
+ * earliest post that mentions it and whether any mention is not struck out.
  * @param {!Array<{post: !Object, activeNames: !Array<string>, completedNames: !Array<string>}>} postsWithNames
  * @param {!Map<number, !Object>} userMap
  * @param {!Map<string, string>} aliasMap
@@ -400,22 +381,45 @@ function buildArtistMap(postsWithNames, userMap, aliasMap) {
 
 /**
  * Resolve a single collision by picking the alphabetically smaller canonical
- * tag — deterministic and stable across runs.
+ * tag, so that the same one wins in every run.
  */
 function pickCanonicalWinner(prev, current) {
   return prev < current ? prev : current;
 }
 
 /**
- * Step 4 — For each canonical tag, fetch `artists.json` to (a) confirm it is
- * an artist tag (non-artist wikilinks like copyright/general tags return
- * empty and are silently dropped per PLAN D1 step 4) and (b) extract Pixiv
- * user IDs and X handles for reverse-index publishing.
- *
- * v0.3.6 — concurrent fetch (ARTISTS_FETCH_CONCURRENCY) for wall-time. The
- * fetch and processing phases are separated so by_pixiv/by_x collision
- * resolution still iterates tags in sorted order, keeping output
- * byte-stable across runs regardless of how fast each request returned.
+ * Artist entries by name, many names a request: `/artists.json` allows one
+ * request a second, so one for each of the thread's hundreds of names loses
+ * most of them to HTTP 429. A request that fails ends the build. The list of
+ * the last build stays, where leaving names out would look like a shorter
+ * thread.
+ * @param {!Array<string>} names
+ * @return {Promise<!Map<string, !Array<!Object>>>}
+ */
+async function fetchArtistRecords(names) {
+  const byName = new Map();
+  for (let i = 0; i < names.length; i += ARTISTS_CHUNK_SIZE) {
+    const params = names.slice(i, i + ARTISTS_CHUNK_SIZE)
+        .map(n => `search%5Bname_array%5D%5B%5D=${encodeURIComponent(n)}`)
+        .join('&');
+    const records = await fetchJson(
+        `${API_BASE}/artists.json?${params}` +
+        `&only=name,other_names,urls&limit=${ARTISTS_LIMIT}`);
+    if (!Array.isArray(records)) throw new Error('artists.json returned non-array');
+    for (const rec of records) {
+      if (typeof rec?.name !== 'string') continue;
+      if (!byName.has(rec.name)) byName.set(rec.name, []);
+      byName.get(rec.name).push(rec);
+    }
+  }
+  return byName;
+}
+
+/**
+ * Step 4: keep the names that are artists (a wikilink may lead to any tag) and
+ * add their other names, Pixiv ids and X handles. The names are gone through
+ * in sorted order, so that a handle two artists share goes to the same one in
+ * every run.
  * @param {!Map<string, !Object>} artistMap
  * @return {Promise<{enriched: !Map, byPixiv: !Map, byX: !Map}>}
  */
@@ -425,38 +429,22 @@ async function enrichWithUrls(artistMap) {
   const byX = new Map();
   const tags = [...artistMap.keys()].sort();
 
-  const recordsByTag = new Map();
-  for (let i = 0; i < tags.length; i += ARTISTS_FETCH_CONCURRENCY) {
-    const chunk = tags.slice(i, i + ARTISTS_FETCH_CONCURRENCY);
-    const results = await Promise.all(chunk.map(async (tag) => {
-      try {
-        const url = `${API_BASE}/artists.json?search%5Bname%5D=${encodeURIComponent(tag)}` +
-            `&only=name,urls&limit=${ARTISTS_LIMIT}`;
-        return [tag, await fetchJson(url)];
-      } catch (err) {
-        log('warn', 'artists.json fetch failed, dropping tag', {
-          tag,
-          error: err.message,
-        });
-        return [tag, null];
-      }
-    }));
-    for (const [tag, recs] of results) recordsByTag.set(tag, recs);
-  }
+  const recordsByTag = await fetchArtistRecords(tags);
 
   for (const tag of tags) {
     const artistRecords = recordsByTag.get(tag);
     if (!Array.isArray(artistRecords) || artistRecords.length === 0) {
-      // Silent drop: non-artist wikilink (e.g. copyright, general tag) or
-      // failed fetch (logged above).
+      // Not an artist: a copyright, a character, a general tag.
       continue;
     }
     const pixivIds = new Set();
     const xHandles = new Set();
+    const otherNames = new Set();
     for (const rec of artistRecords) {
-      // v0.3.6 S6 — defensive: artists.json typically returns objects with
-      // .urls but if the API shape regresses we don't want a TypeError.
-      if (!rec || typeof rec !== 'object') continue;
+      for (const name of Array.isArray(rec.other_names) ? rec.other_names : []) {
+        if (typeof name === 'string' && name &&
+            name.length <= MAX_OTHER_NAME_LENGTH) otherNames.add(name);
+      }
       const urls = Array.isArray(rec.urls) ? rec.urls : [];
       for (const urlObj of urls) {
         const u = typeof urlObj === 'string' ? urlObj : urlObj && urlObj.url;
@@ -477,6 +465,7 @@ async function enrichWithUrls(artistMap) {
           .sort((a, b) => a[0] - b[0])
           .map(([, name]) => name),
       aliased_from: [...entry.aliased_from].sort(),
+      other_names: [...otherNames].sort().slice(0, MAX_OTHER_NAMES),
       pixiv_user_ids: [...pixivIds].sort(),
       x_handles: [...xHandles].sort(),
       registered_at_utc: entry.earliest_created_at !== null
@@ -509,11 +498,8 @@ async function enrichWithUrls(artistMap) {
 }
 
 /**
- * Step 4b — Batch-fetch `post_count` for every enriched tag via
- * `tags.json?search[name_array][]=...` 100 chunks (Resolved 16 pattern,
- * verified for tags.json in Phase v3.0 Task v3.0.4). Tags that fail to
- * appear in the response (e.g. just-deleted or never-existed) default to 0
- * at the call site.
+ * Step 4b: the post count of every artist's tag. A name that is no tag is not
+ * in the answer and has no posts.
  * @param {!Array<string>} tags
  * @return {Promise<!Map<string, number>>}
  */
@@ -527,7 +513,7 @@ async function fetchPostCounts(tags) {
     const url = `${API_BASE}/tags.json?${params}` +
         `&only=name,post_count&limit=${TAGS_LIMIT}`;
     const records = await fetchJson(url);
-    if (!Array.isArray(records)) continue;
+    if (!Array.isArray(records)) throw new Error('tags.json returned non-array');
     for (const r of records) {
       if (typeof r.name === 'string' && Number.isFinite(r.post_count)) {
         counts.set(r.name, r.post_count);
@@ -538,76 +524,228 @@ async function fetchPostCounts(tags) {
 }
 
 /**
- * Step 4c — For each enriched tag, count posts created in the last
- * `POSTS_COUNT_WINDOW_DAYS` days via `counts/posts.json?tags=<tag> date:>=…`.
- * Danbooru lacks a batch endpoint for this — every tag needs its own call —
- * so we run small concurrent chunks (`POSTS_COUNT_CONCURRENCY`) to keep the
- * total wall time bounded without hammering the API. Per-tag failures degrade
- * to "no delta available" rather than aborting the whole build (Resolved 45).
- * @param {!Array<string>} tags
- * @return {Promise<!Map<string, number>>}
+ * Read an artist's posts, newest first, with an id cursor (no page limit).
+ * Deleted posts are included: they were uploaded all the same.
+ * @param {string} tag
+ * @return {Promise<!Array<!Object>>}
  */
-async function fetchPostCount30dDeltas(tags) {
-  const deltas = new Map();
-  const since = new Date(Date.now() - POSTS_COUNT_WINDOW_DAYS * 86400000);
-  const sinceISO = since.toISOString().slice(0, 10);  // YYYY-MM-DD
-  let failures = 0;
-  for (let i = 0; i < tags.length; i += POSTS_COUNT_CONCURRENCY) {
-    const chunk = tags.slice(i, i + POSTS_COUNT_CONCURRENCY);
-    const results = await Promise.all(chunk.map(async (tag) => {
-      const query = `${tag} date:>=${sinceISO}`;
-      const url = `${API_BASE}/counts/posts.json?tags=${encodeURIComponent(query)}`;
-      try {
-        const r = await fetchJson(url);
-        const n = r && r.counts && r.counts.posts;
-        return [tag, Number.isFinite(n) ? n : null];
-      } catch (err) {
-        log('warn', 'count delta fetch failed', { tag, error: err.message });
-        return [tag, null];
-      }
-    }));
-    for (const [tag, n] of results) {
-      if (n === null) {
-        failures += 1;
-        continue;
-      }
-      deltas.set(tag, n);
+async function fetchArtistPosts(tag) {
+  const posts = [];
+  let cursor = '';
+  for (;;) {
+    const page = await fetchJson(
+        `${API_BASE}/posts.json?tags=${encodeURIComponent(`${tag} status:any`)}` +
+        `&limit=${POSTS_PAGE_LIMIT}${cursor}` +
+        '&only=id,created_at,uploader_id,approver_id,tag_string_copyright');
+    if (!Array.isArray(page)) throw new Error('posts.json returned non-array');
+    posts.push(...page);
+    if (page.length < POSTS_PAGE_LIMIT) return posts;
+    cursor = `&page=b${Math.min(...page.map(p => p.id))}`;
+  }
+}
+
+/** Most first, then by name, so that equal counts never swap between runs. */
+function sortCounts(counts) {
+  return [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+}
+
+/** Posts created at `fromMs` or later. */
+const countFrom = (posts, fromMs) =>
+  posts.filter(p => new Date(p.created_at).getTime() >= fromMs).length;
+
+/**
+ * The statistics of an artist whose posts were all read.
+ * `approver_id` is null on an Approver's own upload, which needs no approval,
+ * so what an Approver did for an artist is both numbers.
+ * @param {!Array<!Object>} posts
+ * @param {{approvers: !Map<number, string>, registeredMs: ?number}} entry
+ * @return {!Object}
+ */
+export function computeStats(posts, { approvers, registeredMs }) {
+  const works = new Map();
+  for (const p of posts) {
+    for (const w of String(p.tag_string_copyright ?? '').split(' ')) {
+      if (w) works.set(w, (works.get(w) ?? 0) + 1);
     }
   }
-  log('info', 'post_count delta survey', {
-    tags: tags.length,
-    captured: deltas.size,
-    failures,
-    window_days: POSTS_COUNT_WINDOW_DAYS,
-    since: sinceISO,
-  });
-  return deltas;
+  const activity = {};
+  for (const [id, name] of [...approvers].sort((a, b) => a[0] - b[0])) {
+    activity[name] = {
+      approved: posts.filter(p => p.approver_id === id).length,
+      uploaded: posts.filter(p => p.uploader_id === id).length,
+    };
+  }
+  return {
+    posts: posts.length,
+    since: registeredMs === null ? null : countFrom(posts, registeredMs),
+    approver_activity: activity,
+    works: sortCounts(works),
+  };
 }
 
 /**
- * Step 5 — Serialize to a deterministic schema_version=1 object: every map
- * is sorted by key, lists by content. Output is byte-stable across runs
- * when inputs are unchanged (C7).
- * @param {{enriched: !Map, byPixiv: !Map, byX: !Map}} input
- * @return {!Object}
+ * An artist's works, each post counted under one name of its series. Danbooru
+ * adds a work's series to its posts (`deltarune` implies `utdr_(toby_fox)`),
+ * so the plain counts hold the same posts twice. Starts at the works nothing
+ * else here contains and goes down while one narrower work holds most of it.
+ * @param {!Array<!Array>} works `[tag, count]` pairs.
+ * @param {!Map<string, !Set<string>>} parentsOf Direct implications.
+ * @return {!Array<!Array>}
  */
-function serialize({ enriched, byPixiv, byX }) {
-  const artists = {};
-  for (const tag of [...enriched.keys()].sort()) {
-    artists[tag] = enriched.get(tag);
+export function groupSeries(works, parentsOf) {
+  const counts = new Map(works);
+  const parents = tag => [...parentsOf.get(tag) ?? []].filter(p => counts.has(p));
+  const series = new Map();
+  for (const [root] of works) {
+    if (parents(root).length > 0) continue;
+    let name = root;
+    for (;;) {
+      const child = works.find(([w, n]) =>
+        parents(w).includes(name) && n >= SERIES_DESCEND_SHARE * counts.get(name));
+      if (!child) break;
+      name = child[0];
+    }
+    series.set(name, counts.get(name));
   }
-  const by_pixiv = {};
-  for (const k of [...byPixiv.keys()].sort()) by_pixiv[k] = byPixiv.get(k);
-  const by_x = {};
-  for (const k of [...byX.keys()].sort()) by_x[k] = byX.get(k);
-  return {
-    schema_version: SCHEMA_VERSION,
-    source: SOURCE_URL,
-    approver_level_threshold: APPROVER_LEVEL_THRESHOLD,
-    artists,
-    by_pixiv,
-    by_x,
+  return sortCounts(series);
+}
+
+/** `/counts/posts.json`; a null count (it timed out) is an error, not 0. */
+async function fetchCount(query) {
+  const r = await fetchJson(
+      `${API_BASE}/counts/posts.json?tags=${encodeURIComponent(query)}`);
+  const n = r?.counts?.posts;
+  if (!Number.isFinite(n)) throw new Error(`no count for ${query}`);
+  return n;
+}
+
+/**
+ * The statistics of an artist with too many posts to read them all. `age:` is
+ * exact to the second, where `date:` is a day of the viewer's time zone. One
+ * request after another: counts are limited to one a second.
+ */
+async function fetchLargeStats(tag, postCount, { approvers, registeredMs }) {
+  const seconds = ms => Math.round((Date.now() - ms) / 1000);
+  const since = registeredMs === null ? null :
+      await fetchCount(`${tag} age:<${seconds(registeredMs)}s`);
+  const related = await fetchJson(
+      `${API_BASE}/related_tag.json?query=${encodeURIComponent(tag)}` +
+      '&category=copyright&limit=50');
+  const works = (related?.related_tags ?? [])
+      .map(r => [r.tag?.name, Math.round(r.frequency * postCount)])
+      .filter(([name, n]) => typeof name === 'string' && n > 0);
+  const activity = {};
+  for (const [id, name] of [...approvers].sort((a, b) => a[0] - b[0])) {
+    activity[name] = {
+      approved: await fetchCount(`${tag} approver:${name}`),
+      uploaded: await fetchCount(`${tag} user:${name}`),
+    };
+  }
+  return { posts: postCount, since, approver_activity: activity, works: sortCounts(works) };
+}
+
+/**
+ * Direct implications of the given works, for {@link groupSeries}. A failure
+ * ends the build: without them the series would be wrong, not unknown.
+ * @param {!Array<string>} names
+ * @return {Promise<!Map<string, !Set<string>>>}
+ */
+async function fetchParents(names) {
+  const parentsOf = new Map();
+  for (let i = 0; i < names.length; i += TAGS_CHUNK_SIZE) {
+    const params = names.slice(i, i + TAGS_CHUNK_SIZE)
+        .map(n => `search%5Bantecedent_name_array%5D%5B%5D=${encodeURIComponent(n)}`)
+        .join('&');
+    const rows = await fetchJson(
+        `${API_BASE}/tag_implications.json?${params}&search%5Bstatus%5D=active` +
+        `&only=antecedent_name,consequent_name&limit=${IMPLICATIONS_LIMIT}`);
+    if (!Array.isArray(rows)) throw new Error('tag_implications.json returned non-array');
+    for (const r of rows) {
+      if (!parentsOf.has(r.antecedent_name)) parentsOf.set(r.antecedent_name, new Set());
+      parentsOf.get(r.antecedent_name).add(r.consequent_name);
+    }
+  }
+  return parentsOf;
+}
+
+/**
+ * Step 4c: every artist's `stats` and 30-day growth, both null for one whose
+ * posts could not be read. Fetched in parallel; the order of the answers does
+ * not reach the output.
+ * @param {!Map<string, !Object>} enriched
+ * @param {!Map<string, !Object>} artistMap
+ */
+async function attachStats(enriched, artistMap) {
+  const windowMs = POSTS_COUNT_WINDOW_DAYS * 86400000;
+  const attach = async (tag) => {
+    const entry = enriched.get(tag);
+    const mention = artistMap.get(tag);
+    const context = {
+      approvers: mention.approvers,
+      registeredMs: mention.earliest_created_at,
+    };
+    try {
+      if (entry.post_count_at_build > STATS_MAX_POSTS) {
+        entry.stats = await fetchLargeStats(tag, entry.post_count_at_build, context);
+        entry.post_count_30d_delta =
+            await fetchCount(`${tag} age:<${windowMs / 1000}s`);
+      } else {
+        const posts = await fetchArtistPosts(tag);
+        entry.stats = computeStats(posts, context);
+        entry.post_count_30d_delta = countFrom(posts, Date.now() - windowMs);
+      }
+    } catch (err) {
+      log('warn', 'artist statistics failed', { tag, error: err.message });
+      entry.stats = null;
+      entry.post_count_30d_delta = null;
+    }
   };
+  const tags = [...enriched.keys()].sort();
+  const isLarge = tag => enriched.get(tag).post_count_at_build > STATS_MAX_POSTS;
+  const small = tags.filter(tag => !isLarge(tag));
+  for (let i = 0; i < small.length; i += STATS_FETCH_CONCURRENCY) {
+    await Promise.all(small.slice(i, i + STATS_FETCH_CONCURRENCY).map(attach));
+  }
+  for (const tag of tags.filter(isLarge)) await attach(tag);
+
+  const names = new Set();
+  for (const { stats } of enriched.values()) {
+    for (const [name] of stats?.works ?? []) names.add(name);
+  }
+  const parentsOf = await fetchParents([...names].sort());
+  for (const { stats } of enriched.values()) {
+    if (!stats) continue;
+    const series = groupSeries(stats.works, parentsOf);
+    const shown = series.slice(0, SERIES_SHOWN);
+    stats.series_count = series.length;
+    stats.series = shown;
+    // Only searched, so without their counts: they would double the file.
+    stats.works = stats.works.map(([name]) => name)
+        .filter(name => !shown.some(([other]) => other === name));
+  }
+}
+
+/**
+ * Step 5: the file's text, one artist a line and everything sorted: the same
+ * input gives the same bytes (the workflow commits only a change), and a
+ * change shows as the lines of its artists.
+ * @param {{enriched: !Map, byPixiv: !Map, byX: !Map, approvers: !Map}} input
+ * @return {string}
+ */
+function serialize({ enriched, byPixiv, byX, approvers }) {
+  const lines = map => '{\n' + [...map.keys()].sort()
+      .map(key => `${JSON.stringify(key)}: ${JSON.stringify(map.get(key))}`)
+      .join(',\n') + '\n}';
+  return `{
+"schema_version": ${SCHEMA_VERSION},
+"source": ${JSON.stringify(SOURCE_URL)},
+"approver_level_threshold": ${APPROVER_LEVEL_THRESHOLD},
+"artists": ${lines(enriched)},
+"approver_users": ${lines(approvers)},
+"by_pixiv": ${lines(byPixiv)},
+"by_x": ${lines(byX)}
+}
+`;
 }
 
 async function main() {
@@ -672,24 +810,18 @@ async function main() {
     completed_tags: postCountCompletedCount,
   });
 
-  log('info', 'step 4c: per-tag 30d delta survey');
-  const deltas = await fetchPostCount30dDeltas(enrichedTags);
-  let growthCount = 0;
-  for (const [tag, entry] of enriched) {
-    const d = deltas.get(tag);
-    // Field is always emitted (number) for deterministic output. Renderer
-    // checks `> 0` before showing the `+N` suffix per user spec.
-    entry.post_count_30d_delta = Number.isFinite(d) ? d : 0;
-    if (entry.post_count_30d_delta > 0) growthCount += 1;
-  }
-  log('info', '30d delta attached', {
+  log('info', 'step 4c: artist statistics');
+  await attachStats(enriched, artistMap);
+  log('info', 'statistics attached', {
     tags: enrichedTags.length,
-    growing_tags: growthCount,
+    failed: [...enriched.values()].filter(e => !e.stats).length,
   });
 
   log('info', 'step 5: serialize + write', { output: outputPath });
-  const obj = serialize({ enriched, byPixiv, byX });
-  const json = JSON.stringify(obj, null, 2) + '\n';
+  const named = new Set([...enriched.values()].flatMap(e => e.approvers));
+  const approvers = new Map([...userMap.values()].filter(u => named.has(u.name))
+      .map(u => [u.name, { id: u.id, level: u.level_string.toLowerCase() }]));
+  const json = serialize({ enriched, byPixiv, byX, approvers });
 
   let prevHash = null;
   try {
@@ -702,7 +834,10 @@ async function main() {
   log('info', 'done', { state: prevHash, bytes: json.length });
 }
 
-main().catch(err => {
-  log('error', 'fatal', { error: err.message, stack: err.stack });
-  process.exit(1);
-});
+// Importing the module (to try the pure functions) does not start a build.
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  main().catch(err => {
+    log('error', 'fatal', { error: err.message, stack: err.stack });
+    process.exit(1);
+  });
+}

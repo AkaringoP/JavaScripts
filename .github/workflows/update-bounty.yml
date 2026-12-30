@@ -2,9 +2,7 @@ name: Update Upload Bounty data
 
 on:
   schedule:
-    # 8h cron — post v0.3, `post_count_at_build` fluctuates per run so the
-    # no-op skip (Resolved 13) rarely fires; effective cadence ≈ 3 commits/day
-    # to UploadBountyHelper/data/bounty.json (Resolved 37). See PLAN D9.
+    # The post counts change between most runs, so nearly every run commits.
     - cron: '0 */8 * * *'
   workflow_dispatch:
   push:
@@ -32,7 +30,7 @@ jobs:
       - name: Commit & push if changed
         run: |
           if git diff --quiet UploadBountyHelper/data/bounty.json; then
-            echo "no changes — skipping commit"
+            echo "no changes, nothing to commit"
             exit 0
           fi
           git config user.name "github-actions[bot]"
