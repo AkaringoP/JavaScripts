@@ -33,6 +33,9 @@ const IMPLICATIONS_LIMIT = 1000;
 // for Fate at 72%).
 const SERIES_DESCEND_SHARE = 0.8;
 const SERIES_SHOWN = 3;
+// The list only grows, but for a name corrected now and then. One that lost
+// more than this lost it to answers that were wrong without failing.
+const MIN_ARTISTS_KEPT_SHARE = 0.9;
 // Anybody may write in the thread, and a wikilink may hold any text: longer
 // names than Danbooru allows are dropped, so that a post cannot bloat the file.
 const MAX_TAG_NAME_LENGTH = 170;
@@ -156,7 +159,8 @@ async function fetchJson(url, { attempt = 0 } = {}) {
 
 /**
  * Step 1: paginate `forum_posts.json` for `topicId`. Stops when a page is
- * empty or shorter than `FORUM_LIMIT`.
+ * empty or shorter than `FORUM_LIMIT`. An answer of another form ends the
+ * build: taken for the last page, it would leave out every post after it.
  * @param {number} topicId
  * @return {Promise<!Array<!Object>>}
  */
@@ -166,7 +170,8 @@ async function fetchForumPosts(topicId) {
     const url = `${API_BASE}/forum_posts.json?search%5Btopic_id%5D=${topicId}` +
         `&limit=${FORUM_LIMIT}&page=${page}`;
     const batch = await fetchJson(url);
-    if (!Array.isArray(batch) || batch.length === 0) break;
+    if (!Array.isArray(batch)) throw new Error('forum_posts.json returned non-array');
+    if (batch.length === 0) break;
     posts.push(...batch);
     if (batch.length < FORUM_LIMIT) break;
   }
@@ -804,6 +809,36 @@ function serialize({ enriched, byPixiv, byX, approvers, works }) {
 `;
 }
 
+/**
+ * The file of the last build, null when there is none yet.
+ * @param {string} path
+ * @return {Promise<?string>}
+ */
+async function readPrevious(path) {
+  try {
+    return await readFile(path, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+/**
+ * Ends the build when the list lost too many artists since the last one, so
+ * that the last file stays.
+ * @param {?string} previous The last file's text, null when there is none.
+ * @param {number} count The artists of this build.
+ * @param {{allowShrink: boolean}} options `allowShrink` is for a list that is
+ *     meant to be shorter.
+ */
+export function checkArtistCount(previous, count, { allowShrink }) {
+  const before = previous === null ? 0 : Object.keys(JSON.parse(previous).artists).length;
+  if (count > 0 && count >= before * MIN_ARTISTS_KEPT_SHARE) return;
+  const change = `the list went from ${before} artists to ${count}`;
+  if (!allowShrink) throw new Error(`${change}: not written. ALLOW_SHRINK=true writes it`);
+  log('warn', change);
+}
+
 async function main() {
   const outputPath = process.argv[2];
   if (!outputPath) {
@@ -848,6 +883,8 @@ async function main() {
     by_pixiv_count: byPixiv.size,
     by_x_count: byX.size,
   });
+  const previous = await readPrevious(outputPath);
+  checkArtistCount(previous, enriched.size, { allowShrink: process.env.ALLOW_SHRINK === 'true' });
 
   log('info', 'step 4b: batch-fetch post_count');
   const enrichedTags = [...enriched.keys()];
@@ -886,15 +923,9 @@ async function main() {
       .map(u => [u.name, { id: u.id, level: u.level_string.toLowerCase() }]));
   const json = serialize({ enriched, byPixiv, byX, approvers, works });
 
-  let prevHash = null;
-  try {
-    const prev = await readFile(outputPath, 'utf8');
-    prevHash = prev === json ? 'identical' : 'changed';
-  } catch {
-    prevHash = 'new';
-  }
   await writeFile(outputPath, json, 'utf8');
-  log('info', 'done', { state: prevHash, bytes: json.length });
+  const state = previous === null ? 'new' : previous === json ? 'identical' : 'changed';
+  log('info', 'done', { state, bytes: json.length });
 }
 
 // Importing the module (to try the pure functions) does not start a build.
