@@ -121,6 +121,13 @@ in the data. `Mine first` switches that off, and only shows for a viewer who has
 registered somebody. They are not repeated on each page: some Approvers have more
 of them than a page has rows.
 
+Artists with a forum post since the last visit come before those, with a mark that
+opens the post: a new post about an artist listed long ago leaves the date as it
+was, and the row would stay pages down. Only post ids are kept in the browser
+(`readThread`): the newest seen, and the one the visit before had come to. A visit
+lasts twelve hours, or the marks would be gone after one look. In a search they
+keep the mark but do not lead, for there the best match does.
+
 The links to somebody's posts have `status:any`, so that they show as many as the
 number says, and stay within the two terms a visitor may search for: the artist
 and the user. A tab for a period adds its first post's id, which costs none.

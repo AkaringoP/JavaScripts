@@ -1503,6 +1503,7 @@
   const THREAD_PAGE_SIZE = 20;
   const THREAD_STYLE_TAG_ID = 'ubm-bt-styles';
   const THREAD_PREFS_KEY = 'ubm_bt_prefs_v1';
+  const THREAD_SEEN_KEY = 'ubm_bt_seen_v1';
   /** The sort modes in the order of the columns, each with its first direction. */
   const THREAD_SORTS = {
     name: { label: 'Name', dir: 'asc' },
@@ -1658,6 +1659,16 @@
       color: var(--ubm-bt-text);
       border-color: var(--ubm-bt-border);
     }
+    .ubm-panel a.ubm-bt-new, .ubm-panel a.ubm-bt-new:hover {
+      flex: none;
+      padding: 1px 6px;
+      background: #0969da;
+      color: #ffffff;
+      border-radius: 9px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 16px;
+    }
     .ubm-panel .ubm-bt-col-date a { color: var(--ubm-bt-text-muted); }
     .ubm-bt-phone-only { display: none; }
 
@@ -1770,6 +1781,31 @@
     }
   }
 
+  // --- What came in since the last visit ------------------------------------
+  const VISIT_MS = 12 * 60 * 60 * 1000;
+
+  /**
+   * Takes the thread as read up to its newest post in the data, and returns the
+   * post that the visit before had come to: every later one is new. Opening the
+   * list again within hours is still the same visit, or the marks would be gone
+   * after one look. On the first visit nothing is new.
+   */
+  function readThread(newestId) {
+    const now = Date.now();
+    try {
+      const saved = JSON.parse(localStorage.getItem(THREAD_SEEN_KEY));
+      const isKnown = [saved?.before, saved?.seen, saved?.at].every(Number.isFinite);
+      const { before, seen, at } = isKnown ? saved : { before: newestId, seen: newestId, at: now };
+      const visit = Math.abs(now - at) < VISIT_MS ? { before, at } : { before: seen, at: now };
+      localStorage.setItem(THREAD_SEEN_KEY,
+          JSON.stringify({ ...visit, seen: Math.max(seen, newestId) }));
+      return visit.before;
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'last visit not known, nothing marked as new', err);
+      return newestId;
+    }
+  }
+
   // --- Sort and search ------------------------------------------------------
   /** Unknown counts and dates come below every known one. */
   const THREAD_SORT_KEYS = {
@@ -1853,7 +1889,7 @@
     ` ${percent(posts, statsPosts)}${more}`);
   }
 
-  function buildRow(artist, matches, listCard) {
+  function buildRow(artist, matches, listCard, isNew) {
     const link = newTabLink(
         artistPath(artist.tag),
         { class: 'ubm-bt-tag-link tag-type-1', text: artist.label });
@@ -1861,7 +1897,9 @@
     const name = el('td', { class: 'ubm-bt-col-name' },
         el('div', { class: 'ubm-bt-name' }, link, newTabLink(postsUrl(artist.tag), {
           class: 'ubm-bt-posts-btn', title: postsTitle, 'aria-label': postsTitle, svg: POSTS_ICON_SVG,
-        })),
+        }), isNew ? newTabLink(forumPermalink(artist.postIds), {
+          class: 'ubm-bt-new', title: 'Open the new forum post', text: 'New',
+        }) : null),
         seriesLine(artist),
         matches.length > 0 ?
           el('div', { class: 'ubm-bt-sub', text: `Matches: ${matches.join(', ')}` }) : null);
@@ -2054,6 +2092,11 @@
   }
 
   // --- The list -------------------------------------------------------------
+  const NEW_GROUP = 'New since your last visit';
+  const OWN_GROUP = 'Registered by you';
+  const OTHER_GROUP = 'Others';
+  const THREAD_GROUPS = [NEW_GROUP, OWN_GROUP, OTHER_GROUP];
+
   /**
    * The first and the last page and those beside the current one, null for a
    * gap: all of them would take several rows on a phone.
@@ -2087,12 +2130,22 @@
     const body = el('div', { class: 'ubm-bt-body' });
     const nav = el('nav', { class: 'ubm-bt-pagination', 'aria-label': 'Pagination' });
 
-    const isOwn = artist => artist.approvers.some(({ user }) =>
-      user && `${user.id}` === document.body.dataset.currentUserId);
+    const isViewer = ({ user }) => user && `${user.id}` === document.body.dataset.currentUserId;
+    const isOwn = artist => artist.approvers.some(isViewer);
+
+    const lastPost = artist => Math.max(0, ...artist.postIds);
+    const readUpTo = readThread(Math.max(0, ...artists.map(lastPost)));
+    /** Not for a post that the viewer wrote. */
+    const isNew = artist => lastPost(artist) > readUpTo &&
+        !(isOwn(artist) && artist.approvers.every(isViewer));
+
+    /** A search has its own order, in which new posts do not lead. */
+    const groupOf = artist => (words.length === 0 && isNew(artist) ? NEW_GROUP :
+      prefs.mineFirst && isOwn(artist) ? OWN_GROUP : OTHER_GROUP);
 
     /**
-     * The rows to list, as [artist, matches the row must name]. With Mine first
-     * those that the viewer registered lead, in the same order as the others.
+     * The rows to list, as [artist, matches the row must name]. The groups
+     * follow each other, each in the order of the sort.
      * A search puts the artists found by name first, then those found by their
      * largest series, then by their Approver, and the sort holds within each.
      */
@@ -2102,9 +2155,9 @@
           .map(a => [a, matchArtist(terms.get(a), words)])
           .filter(([, match]) => match !== null);
       const matches = new Map(found);
-      const sorted = sortArtists([...matches.keys()], prefs.sort, prefs.dir)
-          .sort((a, b) => matches.get(a).rank - matches.get(b).rank);
-      return (prefs.mineFirst ? [...sorted.filter(isOwn), ...sorted.filter(a => !isOwn(a))] : sorted)
+      return sortArtists([...matches.keys()], prefs.sort, prefs.dir)
+          .sort((a, b) => THREAD_GROUPS.indexOf(groupOf(a)) - THREAD_GROUPS.indexOf(groupOf(b)) ||
+            matches.get(a).rank - matches.get(b).rank)
           .map(a => [a, matches.get(a).unseen]);
     }
 
@@ -2140,12 +2193,14 @@
       title.textContent = words.length > 0 ?
         `Bounty Artist List (${shown.length} / ${artists.length})` :
         `Bounty Artist List (${shown.length})`;
-      const own = prefs.mineFirst ? shown.filter(([artist]) => isOwn(artist)).length : 0;
+      const groups = shown.map(([artist]) => groupOf(artist));
+      const isGrouped = groups.some(group => group !== OTHER_GROUP);
       const start = page * THREAD_PAGE_SIZE;
       const rows = shown.slice(start, start + THREAD_PAGE_SIZE).flatMap(([artist, matches], i) => {
-        const row = buildRow(artist, matches, listCard);
-        if (own === 0 || (i > 0 && start + i !== own)) return [row];
-        const heading = start + i < own ? `Registered by you (${own})` : `Others (${shown.length - own})`;
+        const row = buildRow(artist, matches, listCard, isNew(artist));
+        const group = groups[start + i];
+        if (!isGrouped || (i > 0 && groups[start + i - 1] === group)) return [row];
+        const heading = `${group} (${groups.filter(other => other === group).length})`;
         return [el('tr', { class: 'ubm-bt-group' }, el('td', { colspan: '5', text: heading })), row];
       });
       const empty = words.length > 0 ? 'No artist, series or Approver matches.' :

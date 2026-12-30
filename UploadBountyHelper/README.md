@@ -38,6 +38,8 @@ Each artist has:
 
 **Sort** by name, post count, Approver or date; a second click turns the order around. The order, `Hide completed` and `Mine first` are remembered.
 
+**New posts.** Artists named in a forum post since your last visit are marked `New` and lead the list. The mark opens that post. Opening the list again within 12 hours counts as the same visit, so the marks stay that long. On the very first visit nothing is marked, and a post you wrote yourself never is. A new post shows once the list's data is built again, every eight hours.
+
 **For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
 On a phone the list fills the screen, and the back button closes it, an open card first.
@@ -95,6 +97,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 ## Changelog
 
 - **v1.2.0** (2026-12-30):
+  - Artists named in a forum post since your last visit are marked `New` and come first in the list.
   - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions, with the artist's name in colour and links to the works. Its lower edge fades while there is more to scroll to.
   - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many, or turn the mouse wheel over them.
