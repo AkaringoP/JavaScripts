@@ -1676,11 +1676,13 @@
 
     function open() {
       panel = el('div', { class: `ubm-panel ${cls}`, role: 'dialog', 'aria-label': label, tabindex: '-1' });
-      // The forum turns its pages on a swipe anywhere in the body.
-      for (const type of ['touchstart', 'touchend']) {
-        panel.addEventListener(type, e => e.stopPropagation(), { passive: true });
-      }
       backdrop = el('div', { class: 'ubm-backdrop' });
+      // The forum turns its pages on a swipe anywhere in the body.
+      for (const node of [panel, backdrop]) {
+        for (const type of ['touchstart', 'touchend']) {
+          node.addEventListener(type, e => e.stopPropagation(), { passive: true });
+        }
+      }
       content = build(panel, close);
       document.body.append(backdrop, panel);
       const at = trigger.getBoundingClientRect();
