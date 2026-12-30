@@ -55,6 +55,7 @@ When you open an image full screen, one button in the bottom-left corner stands 
 On Danbooru's upload page the script keeps asking, every 2 seconds while the tab is shown, whether the image you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap or click it, which opens that post, or close it with its cross.
 
 - Nothing is said of an image that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
+- A file whose pixels are exactly those of a post already (Danbooru's **Pixel-Perfect Duplicate**) cannot be posted: the script switches the Post button off and says so above Danbooru's badge, which leads to the post.
 - Only for uploads from X. Uploads from other sites are left to the scripts for those sites.
 
 ## After you upload
@@ -119,6 +120,7 @@ Single file, no build step: `XSearchAndUpload.user.js`. The sections in the file
 The header also matches `*://*.donmai.us/uploads/*`. On such a page the script runs its first section, `watchUpload()`, and returns before anything of X: no menu, no account check, no styles of the bars.
 
 - The page is read once: the media asset of the form (`.upload-container[data-media-asset-id]`) and the post's source (`#post_source`). Without a form (an upload still being fetched, one of several files), or with a source that is not a tweet or one of its media files (`X_SOURCE_RE`), nothing is asked and nothing is added. Only the asset's number goes into the address asked for.
+- A pixel-perfect duplicate (`.upload-pixel-perfect-duplicate-warning`, drawn with the page as a badge and as a line under the button) is blocked and not watched: `blockUpload()` disables the Post button, which stops Enter and Danbooru's Ctrl+Enter too, and puts the reason (`.xdsu-blocked`) above the badges. Deleted posts count as well, since Danbooru compares with every post.
 - It asks `GET /media_assets/<id>.json?only=id,post[id]` at once and `SNIPE_CHECK_MS` after each answer, one request at a time and none from a hidden tab. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one notice (`.xdsu-sniped`), and no more requests. After the form is submitted the post that appears is the user's own.
 - The notice stays until its link is used (the post opens in a new tab) or its cross. The style added with it hides the notice of Upload To Danbooru (`.ex-utb-posted-toast`), which tells the same.
 - The section is self-contained: it comes before the constants of the rest and uses none of them.
@@ -209,7 +211,7 @@ It needs Playwright with Chromium (`npm i -g playwright && npx playwright instal
 | `run_markers.js` | The observer, bars and buttons restored after re-renders |
 | `run_viewer.js` | The photo viewer button |
 | `run_desktop.js` | Desktop pages: mouse clicks and modifiers, hover and focus, returns by focus and mouse, hidden tabs, long sessions, the photo grid and its lookups (author pages, faint red, earlier user names, fast scrolls), hostile post sources, uploads opened from another X tab, the `L` key, the toast's place. A grid scenario that expects an author lookup must set the page path to that author's profile |
-| `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, and what the script stays out of there |
+| `run_sniped.js` | Danbooru's upload page: the notice when someone else posts the file first, the block of a pixel-perfect duplicate, and what the script stays out of there |
 | `run_markup2026.js` | X's markup without `data-testid` (December 2026): timeline and focal tweets, quoted tweets, videos and GIFs, the upload button, the Like button and the `L` key, the photo grid under the app's Tailwind base styles, and the look of 2.3.0 under X's theme colours |
 | `x-dom-probe.user.js` | Not a test: a userscript for the real site. Its "probe" button records the selectors and an outline of the tweets on the page, to copy or save. Use it when X changes its markup |
 | `compare.js`, `compare_dom.js` | Run two versions on the same page and diff requests and DOM; for changes that must not alter behaviour |
@@ -257,6 +259,8 @@ All of the above was released together as **2.0.0**.
 | `b224839` | The toast's place in a desktop-sized window |
 
 **2.2.0** added the notice on Danbooru's upload page when someone else posts the file first, for uploads from X (`@match *://*.donmai.us/uploads/*`). With it Upload To Danbooru (Mod) is no longer needed for X.
+
+**2.4.2** switches the Post button off on Danbooru's upload page for a pixel-perfect duplicate from X, with the reason above Danbooru's badge. It was a part of UploadBountyHelper before.
 
 **2.4.1** asks Danbooru for a tweet by its id alone (`source:*<id>*`), not by `source:*status/<id>*`. The word in front of the number cost most of the time. Measured on the live site on 2026-12-26 with a Contributor account, each form two or three times: one tweet 0.94 s with the word and 0.39 s without (an empty request took 0.2 s); six tweets in one request 4.5 s and 1.2 s; eight single requests at once 1.2 s and 0.5 s. The same measurement settled the size of a request: 12 tweets in one took 7 s and 24 ran into the 9 s time limit, so it stays at 6. A source written `…/statuses/<id>` is found now too. The two other searches were measured the same day and left as they are. An image by its hash took 0.23–0.27 s with `media/` in front and 0.23–0.24 s without, six in one request 0.26–0.35 s either way: nothing to gain, and no sign that a common word in a term is slow by itself (why `status/` before a long number is, the measurements do not say). A page of the author lookup took 0.31–0.72 s as `source:*/<name>/status/*` and 0.25–0.37 s as `source:*/<name>/*` (six authors, 5 to 112 posts); the shorter form would also bring every post of other sites that has the name between two slashes (`deviantart.com/<name>/art/…`), which could fill the 10 pages before the tweets are read, so 0.2 s a page was not worth it. Scenario `d34_bare_terms` in `test/run_desktop.js`.
 
