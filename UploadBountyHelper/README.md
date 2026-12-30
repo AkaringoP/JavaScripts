@@ -85,7 +85,7 @@ The job is set to every 8 hours, and GitHub often starts it later. The thread an
 Those of Approvers, Moderators and Admins.
 
 **A ranking or a card counts fewer posts than the list.**
-Look whether Safe mode is on in your Danbooru settings. With it Danbooru gives the script only the posts rated General, and the rankings and the status count those alone. The list counts every post, whatever your settings are.
+With Safe mode on in your Danbooru settings, they count only posts rated General.
 
 ## Compatibility
 
