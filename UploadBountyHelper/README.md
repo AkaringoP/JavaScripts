@@ -84,6 +84,9 @@ The job is set to every 8 hours, and GitHub often starts it later. The thread an
 **Whose recommendations count?**
 Those of Approvers, Moderators and Admins.
 
+**A ranking or a card counts fewer posts than the list.**
+With Safe mode on in your Danbooru settings, they count only posts rated General.
+
 ## Compatibility
 
 Written for current versions of Chrome, Firefox and Safari with Tampermonkey. The windows follow Danbooru's theme, the seasonal ones too.
