@@ -2423,6 +2423,8 @@
       font-weight: 700;
       overflow-wrap: anywhere;
     }
+    /* The artist colour of Danbooru's dark themes, for the veil is always dark. */
+    .ubm-banner-artist { color: var(--red-3, #ff8a8b); }
     .ubm-panel .ubm-banner button.ubm-close { margin: -4px -6px 0 0; justify-self: end; color: #ffffff; }
     .ubm-banner .ubm-bt-badge--completed { background: rgba(255, 255, 255, 0.25); color: #ffffff; }
     .ubm-share { display: flex; gap: 2px; height: 6px; }
@@ -2566,7 +2568,7 @@
         art,
         el('div', { class: 'ubm-banner-veil' }),
         el('div', { class: 'ubm-banner-top' },
-            el('div', { class: 'ubm-banner-name' }, el('span', { text: artist.label }), stateBadge(artist.completed)),
+            el('div', { class: 'ubm-banner-name' }, el('span', { class: 'ubm-banner-artist', text: artist.label }), stateBadge(artist.completed)),
             el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }),
             el('div', {},
                 el('div', {}, 'Registered ',
@@ -2637,7 +2639,7 @@
 
     const series = artist.series.map(([name, posts], i) => line(
         el('span', { class: `ubm-dot ubm-series-${i + 1}` }),
-        newTabLink(postsUrl(`${artist.tag} ${name}`), { class: 'tag-type-3', text: tagLabel(name) }),
+        newTabLink(postsUrl(`${artist.tag} ${name}`), { text: tagLabel(name) }),
         el('span', { text: `${posts.toLocaleString('en-US')} · ${percent(posts, artist.statsPosts)}` })));
     if (artist.seriesCount > series.length) {
       series.push(el('div', { class: 'ubm-muted', text: `and ${artist.seriesCount - series.length} more` }));

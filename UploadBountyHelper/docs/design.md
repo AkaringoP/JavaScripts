@@ -85,8 +85,9 @@ The links to somebody's posts have `status:any`, so that they show as many as th
 number says, and stay within the two terms a visitor may search for: the artist
 and the user. "Since registered" adds the first post's id, which costs none.
 
-Artists and series have the colours of their tag categories, users those of their
-levels.
+Artists have the colour of their tag category, and so has the series in the list.
+In the card the dots name the series' colours, so the links there are plain. Users
+have the colour of their level.
 
 The search looks at the name, the other names and every work, and compares in
 one letter form (NFKC) without case, spaces and underscores. Every word must
