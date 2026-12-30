@@ -139,6 +139,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Personal-Favorite-Pages: feature C watches (`watchCheckUrl`, `isShownPost`, `newItemsUrl`, `postQueryOf`, `watchProblem`'s order metatags), feature B daily checks (`is_deleted`, `is_banned` by `id:` list).
 - Danbooru-Mobile-Note-Assist: `api/posts.ts` (`fetchPostMeta`, `fetchPostEditBase`, `apiUpdatePost`: `old_tag_string`, `has_embedded_notes`, `bit_flags`).
 - MistypedTagFixer: `fixPost` (`old_tag_string=''` delta edit, read back with `only=id,tag_string`).
+- UploadBountyHelper: every post of an artist (`<artist> status:any`, `page=b<lowest id>`) in `scripts/build-bounty.mjs` (`approver_id`, `uploader_id`, `tag_string_copyright`) and in the ranking and artist card (`uploader[...]`, `media_asset[variants]`).
 - NextRandomPost: `/posts/random.json`, `buildApiQuery` (`-status:deleted`, `-is:banned`, `DELETED_VISIBLE_STATUSES`), `detectHiddenPost` (451, `only=id,is_banned`).
 - LocateInGallery: limit detection, the `order:id` calculation.
 - XSearchAndUpload: lookups by `source:` (`runBatch`: a tweet id or a media hash per term, a tweet id by itself since 2.4.1: `BARE_ID_MIN_DIGITS`, `MAX_QUERY_BATCH`); the author lookup of a profile's photo grid (`readAuthorPosts`: `status:any source:*/<name>/status/*`, `limit=200`, `only=id,source,is_deleted,is_banned`, a short page taken as the last one).

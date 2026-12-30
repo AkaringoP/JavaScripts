@@ -107,7 +107,6 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Conflicts
 - MistypedTagFixer `CLAUDE.md`: `search[name_or_alias_matches]` "took 1.5–2 s on the site against 0.2 s each" (live 2026-12-07, site at `61ca1b8`). At `75a7dcc` the method looks up the alias first, with a comment that the old `OR` form scanned the whole tags table. The measurement may no longer hold; not re-measured, and the fork's history does not show when it changed.
-- UploadBountyHelper `scripts/build-bounty.mjs` comment: Danbooru "caps names well below" 170. The cap is exactly 170 (`TagNameValidator::MAX_TAG_LENGTH`); the script's limit is equal, which is harmless.
 - Danbooru-Insights `src/core/top-level-tags.ts` comment names "deleted / declined / retired" implications. The status enum (`TagRelationship`, `enum :status`) has no `declined`.
 - Danbooru-Insights `src/core/related-tag-rerank.ts`: frequency from "at most 5,000" posts. 5,000 is only the default sample; `search[search_sample_size]` raises it to 10,000.
 
@@ -125,5 +124,5 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - MistypedTagFixer: `checkTag` (`/tags.json` `search[name]`, `/tag_aliases.json` `search[antecedent_name]`), slip lookup (`search[name_regex]`, `search[name_space]`, `search[fuzzy_name_matches]`), `fixTagString` (delta edit), `explicitNames` / `scanTerms` (prefixes, `-tag`).
 - Danbooru-Insights: `core/top-level-tags.ts` (`antecedent_name_comma` + `status=active`), `core/sub-tag-resolver.ts` (`consequent_name_comma`), `core/related-tag-rerank.ts` and `apps/tag-analytics-data.ts` (`/related_tag.json`; category 1 for the tag dashboard's Top Artists and the user dashboard's remote Artist pie, category 3 with `ordfav:` for Fav_Copy), At a glance's tag cards (`/tags.json` `search[name]`, `post_count`), the `*_text` translation pie (`MAX_WILDCARD_TAGS`), `core/analytics-data-manager.ts` (`/tags.json` `name_comma`, `/tag_aliases.json`).
 - Danbooru-Personal-Favorite-Pages: `features/page-status.ts` (tags `name_space`, `is_deprecated`, `post_count`; artists `search[id]`, `tag_alias[consequent_name]`), `features/wiki-alias.ts` (aliases `antecedent_name_space`, artists `name_space` + `is_deleted=false`), `integrations/alias.ts` (alias notice), `model/target.ts` (`wikiTagOf`, `wikiPathOf`), `features/tag-memo/` (lookups, artist twin, 1,250 tags), `config.ts` (`TAG_CATEGORY`, `SEARCH_LIST_MAX`).
-- UploadBountyHelper: `scripts/build-bounty.mjs` (`MAX_TAG_NAME_LENGTH`, aliases by `antecedent_name_array[]`, `/artists.json`, `/tags.json` `post_count`).
+- UploadBountyHelper: `scripts/build-bounty.mjs` (`MAX_TAG_NAME_LENGTH`, aliases by `antecedent_name_array[]`, `/artists.json` by `name_array[]`, `/tags.json` `post_count`, `/tag_implications.json` between copyrights, `/related_tag.json` category 3).
 - HighlightImportantTags: history links to `/wiki_pages/<tag>` with `~` before a title of digits.

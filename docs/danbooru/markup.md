@@ -195,4 +195,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - HighlightImportantTags: `body` attributes `postId`, `postUploaderId`, `currentUserId`, `currentUserTheme` (`dark`, `halloween_night`); `#tag-list li[data-tag-name]`, `a.search-tag`, `.post-count`, `#tag-list h3`; `#a-not-found`; `meta[name="csrf-token"]`; Danbooru's `<button>` styling.
 - BottomUpTagRemoval, GroupingTags: the tag edit form's submit (`form#form`) and `#post_tag_string`; BottomUpTagRemoval's dark-theme check.
 - NextRandomPost: `data-current-user-show-deleted-posts`; `Danbooru.notice`.
-- UploadBountyHelper: the forum popover's trigger in `div#c-forum-topics div#a-show > h1`; the dark themes by `data-current-user-theme`.
+- UploadBountyHelper: the list's button in `div#c-forum-topics div#a-show > h1`; the artist page's `a.heading` and `.post-count`; user links (`a.user.user-<level>`, `data-user-id`); the theme's colour variables; the dark themes by `data-current-user-theme`.
