@@ -31,11 +31,13 @@ Each artist has:
 - the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
 - the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist. On a touch screen the first tap shows the ranking and the second opens the artist page. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
+**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. On a touch screen the first tap shows the ranking and the second opens the artist page. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
 
 **Search.** Type an artist, another name of theirs, or a series. Several words must all match.
 
-**Sort** by name, post count, Approver or date; a second click turns the order around. The order and `Hide completed` are remembered.
+**Sort** by name, post count, Approver or date; a second click turns the order around. The order, `Hide completed` and `Mine first` are remembered.
+
+**For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
 On a phone the list fills the screen, and the back button closes it.
 
@@ -59,7 +61,7 @@ More in [docs/design.md](docs/design.md).
 
 - No tracking and no analytics.
 - Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a ranking or card you open. The latter are made from the Danbooru page you are on, as your own visit is.
-- Two keys in the browser's storage: `ubm_bounty_artists_v3` holds the list, `ubm_bt_prefs_v1` your sort order and `Hide completed`.
+- Two keys in the browser's storage: `ubm_bounty_artists_v3` holds the list, `ubm_bt_prefs_v1` your sort order and the two checkboxes of the list.
 
 ## FAQ
 

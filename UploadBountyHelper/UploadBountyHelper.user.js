@@ -1244,6 +1244,8 @@
     .ubm-rank-me > * { font-weight: 600; }
     .ubm-rank-me > .ubm-muted { color: var(--ubm-bt-text); }
 
+    .ubm-panel .ubm-rank-tabs { display: flex; margin-bottom: 6px; }
+
     /* The colours of Danbooru-Insights' Status charts. */
     .ubm-status-active { background: #2da44e; }
     .ubm-status-deleted { background: #6e7781; }
@@ -1512,6 +1514,46 @@
     }));
   }
 
+  /**
+   * The posts from a time on, and what finds them. Ids rise with time, and
+   * unlike a date the first one cuts at the very moment.
+   */
+  function postsSince(posts, tag, time) {
+    const list = posts.filter(p => new Date(p.created_at).getTime() >= time);
+    return { list, search: `${tag} id:>=${Math.min(...list.map(p => p.id))}` };
+  }
+
+  /**
+   * Rankings behind tabs.
+   * @param {!Object<string, {list: !Array<!Object>, search: string}>} lists By
+   *     the name of their tab, as {@link buildRanking} takes them.
+   * @param {string} selected
+   * @param {function(string)=} onSelect Called for a tab the viewer picks.
+   * @return {!Array<!HTMLElement>}
+   */
+  function buildRankingTabs(lists, selected, onSelect = () => {}) {
+    const ranking = el('div');
+    const tabs = el('div', { class: 'ubm-segments ubm-rank-tabs', role: 'group', 'aria-label': 'Uploads to rank' });
+    const show = name => {
+      const { list, search } = lists[name];
+      ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
+        el('div', { class: 'ubm-muted', text: 'No posts yet.' }));
+      for (const tab of tabs.children) {
+        tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
+      }
+    };
+    tabs.append(...Object.keys(lists).map(name => el('button', {
+      type: 'button', 'data-list': name,
+      text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
+      onclick: () => {
+        show(name);
+        onSelect(name);
+      },
+    })));
+    show(selected);
+    return [tabs, ranking];
+  }
+
   /** Danbooru's own report. It is for members, so null for a visitor. */
   function fullRankingLink(tag) {
     const { currentUserId } = document.body.dataset;
@@ -1534,6 +1576,7 @@
   // --- The ranking card over an artist's name -------------------------------
   const RANK_OPEN_DELAY_MS = 300;
   const RANK_CLOSE_DELAY_MS = 150;
+  const RANK_RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
   /**
    * One card for every name in the panel. A resting mouse or the keyboard's
@@ -1546,6 +1589,9 @@
     let card = null;
     let link = null;
     let timer = null;
+    let openedBy = null;
+    // Kept from one artist to the next, to compare them by the same period.
+    let period = 'All time';
 
     function close() {
       clearTimeout(timer);
@@ -1555,21 +1601,25 @@
       link = null;
     }
 
+    /** Puts the card under the name, or over it for want of room: true then. */
     function place() {
       const box = panel.getBoundingClientRect();
       const at = link.getBoundingClientRect();
       const below = at.bottom + 4;
       const above = at.top - 4 - card.offsetHeight;
-      const top = below + card.offsetHeight > innerHeight && above >= 0 ? above : below;
+      const isAbove = below + card.offsetHeight > innerHeight && above >= 0;
+      const top = isAbove ? above : below;
       const left = Math.min(at.left - box.left, box.width - card.offsetWidth - 8);
       card.style.top = `${top - box.top - panel.clientTop}px`;
       card.style.left = `${Math.max(8, left)}px`;
+      return isAbove;
     }
 
-    async function open(nextLink, artist, byFinger) {
+    async function open(nextLink, artist, by) {
       if (link === nextLink) return;
       close();
       link = nextLink;
+      openedBy = by;
       const total = el('span', { class: 'ubm-muted' });
       const body = el('div', { text: 'Loading…' });
       const own = card = el('div', {
@@ -1577,14 +1627,14 @@
         onpointerenter: () => clearTimeout(timer),
         onpointerleave: closeSoon,
         onclick: e => {
-          if (isFinger(e) && !e.target.closest('a')) link?.click();
+          if (isFinger(e) && !e.target.closest('a, button')) link?.click();
         },
       },
       el('div', { class: 'ubm-rank-head' },
           el('strong', { text: `Uploaders of ${artist.label}` }), total),
       body,
       el('div', { class: 'ubm-rank-foot' },
-          byFinger ? el('span', { class: 'ubm-muted', text: 'Tap again to open' }) : null,
+          by === 'finger' ? el('span', { class: 'ubm-muted', text: 'Tap again to open' }) : null,
           fullRankingLink(artist.tag)));
       link.setAttribute('aria-describedby', own.id);
       panel.append(own);
@@ -1597,7 +1647,17 @@
         const posts = await fetchPosts(artist.tag);
         const uploaders = new Set(posts.map(p => p.uploader?.id)).size;
         total.textContent = `${counted(posts.length, 'post')}, ${counted(uploaders, 'uploader')}`;
-        body.replaceChildren(buildRanking(posts, artist.tag));
+        const lists = {
+          'Last 30 days': postsSince(posts, artist.tag, Date.now() - RANK_RECENT_MS),
+          'All time': { list: posts, search: artist.tag },
+        };
+        const show = name => body.replaceChildren(
+            ...buildRankingTabs(lists, name, picked => { period = picked; }));
+        // Placed by the longest list. Over the name the card keeps that height:
+        // it would move away from the mouse with a tab that is shorter.
+        show('All time');
+        if (card === own && place()) own.style.minHeight = `${own.offsetHeight}px`;
+        show(period);
       } catch {
         // fetchPosts has logged it.
         body.textContent = 'Could not load the ranking.';
@@ -1616,17 +1676,21 @@
       name.addEventListener('pointerenter', e => {
         if (e.pointerType === 'touch') return;
         clearTimeout(timer);
-        timer = setTimeout(() => open(name, artist, false), RANK_OPEN_DELAY_MS);
+        timer = setTimeout(() => open(name, artist, 'mouse'), RANK_OPEN_DELAY_MS);
       });
       name.addEventListener('pointerleave', closeSoon);
       name.addEventListener('focus', () => {
-        if (name.matches(':focus-visible')) open(name, artist, false);
+        if (name.matches(':focus-visible')) open(name, artist, 'focus');
       });
-      name.addEventListener('blur', closeSoon);
+      // Only what the focus opened: a tap or click on a tab of the card takes
+      // the focus from the name too.
+      name.addEventListener('blur', e => {
+        if (openedBy === 'focus' && !card?.matches(':hover')) closeSoon(e);
+      });
       name.addEventListener('click', e => {
         if (!isFinger(e) || link === name) return;
         e.preventDefault();
-        open(name, artist, true);
+        open(name, artist, 'finger');
       });
     }
 
@@ -1838,7 +1902,7 @@
       border-bottom: 1px solid var(--ubm-bt-border);
     }
     .ubm-bt-title { font-weight: 600; margin-right: auto; }
-    .ubm-bt-hide-completed {
+    .ubm-bt-check {
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -1891,6 +1955,14 @@
     }
     .ubm-bt-table tr:last-child td { border-bottom: none; }
     .ubm-bt-table tbody tr:hover { background: var(--ubm-bt-row-hover); }
+    .ubm-bt-table tbody tr.ubm-bt-group { background: var(--ubm-bt-btn-bg); }
+    .ubm-bt-table .ubm-bt-group td {
+      padding-top: 4px;
+      padding-bottom: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ubm-bt-text-muted);
+    }
     .ubm-bt-table .ubm-bt-col-posts {
       width: 110px;
       text-align: right;
@@ -1978,7 +2050,7 @@
       .ubm-bt-header > .ubm-close { order: 1; }
       .ubm-bt-search { order: 2; }
       .ubm-bt-header > .ubm-segments { order: 3; flex: 1 0 100%; }
-      .ubm-bt-hide-completed { order: 4; min-height: 28px; }
+      .ubm-bt-check { order: 4; min-height: 28px; margin-right: 8px; }
       /* A smaller text makes iOS zoom the page in when the box is tapped. */
       .ubm-panel .ubm-bt-search input { height: 40px; font-size: 16px; }
       .ubm-bt-body { scrollbar-gutter: auto; }
@@ -1992,7 +2064,8 @@
         border-bottom: 1px solid var(--ubm-bt-border);
       }
       .ubm-bt-table tr:last-child { border-bottom: none; }
-      .ubm-bt-table tbody tr:hover { background: none; }
+      .ubm-bt-table tbody tr:not(.ubm-bt-group):hover { background: none; }
+      .ubm-bt-table tr.ubm-bt-group { display: block; padding: 5px 12px; }
       .ubm-bt-table td { display: block; padding: 0; border: none; width: auto !important; }
       .ubm-bt-table td.ubm-bt-col-name { grid-area: 1 / 1 / auto / span 3; padding-right: 84px; }
       .ubm-bt-table td.ubm-bt-col-state { grid-area: 1 / 3; justify-self: end; }
@@ -2012,22 +2085,23 @@
 
   // --- Preferences ----------------------------------------------------------
   function loadThreadPrefs() {
-    const prefs = { sort: 'date', dir: 'desc', hideCompleted: false };
+    const prefs = { sort: 'date', dir: 'desc', hideCompleted: false, mineFirst: true };
     try {
       const saved = JSON.parse(localStorage.getItem(THREAD_PREFS_KEY)) ?? {};
       if (Object.hasOwn(THREAD_SORTS, saved.sortMode)) prefs.sort = saved.sortMode;
       if (['asc', 'desc'].includes(saved.sortDir)) prefs.dir = saved.sortDir;
       prefs.hideCompleted = saved.hideCompleted === true;
+      prefs.mineFirst = saved.mineFirst !== false;
     } catch (err) {
       console.warn(LOG_PREFIX, 'preferences not read, defaults used', err);
     }
     return prefs;
   }
 
-  function saveThreadPrefs({ sort, dir, hideCompleted }) {
+  function saveThreadPrefs({ sort, dir, hideCompleted, mineFirst }) {
     try {
       localStorage.setItem(THREAD_PREFS_KEY,
-          JSON.stringify({ sortMode: sort, sortDir: dir, hideCompleted }));
+          JSON.stringify({ sortMode: sort, sortDir: dir, hideCompleted, mineFirst }));
     } catch (err) {
       console.warn(LOG_PREFIX, 'preferences not saved', err);
     }
@@ -2183,14 +2257,21 @@
     const body = el('div', { class: 'ubm-bt-body' });
     const nav = el('nav', { class: 'ubm-bt-pagination', 'aria-label': 'Pagination' });
 
-    /** The rows to list, as [artist, matches the row must name]. */
+    const isOwn = artist => artist.approvers.some(({ user }) =>
+      user && `${user.id}` === document.body.dataset.currentUserId);
+
+    /**
+     * The rows to list, as [artist, matches the row must name]. With Mine first
+     * those that the viewer registered lead, in the same order as the others.
+     */
     function select() {
       const found = artists
           .filter(a => !(prefs.hideCompleted && a.completed))
           .map(a => [a, matchArtist(terms.get(a), words)])
           .filter(([, matches]) => matches !== null);
       const matches = new Map(found);
-      return sortArtists([...matches.keys()], prefs.sort, prefs.dir)
+      const sorted = sortArtists([...matches.keys()], prefs.sort, prefs.dir);
+      return (prefs.mineFirst ? [...sorted.filter(isOwn), ...sorted.filter(a => !isOwn(a))] : sorted)
           .map(a => [a, matches.get(a)]);
     }
 
@@ -2225,8 +2306,14 @@
       title.textContent = words.length > 0 ?
         `Bounty Artist List (${shown.length} / ${artists.length})` :
         `Bounty Artist List (${shown.length})`;
-      const rows = shown.slice(page * THREAD_PAGE_SIZE, (page + 1) * THREAD_PAGE_SIZE)
-          .map(([artist, matches]) => buildRow(artist, matches, rankCard));
+      const own = prefs.mineFirst ? shown.filter(([artist]) => isOwn(artist)).length : 0;
+      const start = page * THREAD_PAGE_SIZE;
+      const rows = shown.slice(start, start + THREAD_PAGE_SIZE).flatMap(([artist, matches], i) => {
+        const row = buildRow(artist, matches, rankCard);
+        if (own === 0 || (i > 0 && start + i !== own)) return [row];
+        const heading = start + i < own ? `Registered by you (${own})` : `Others (${shown.length - own})`;
+        return [el('tr', { class: 'ubm-bt-group' }, el('td', { colspan: '5', text: heading })), row];
+      });
       const empty = words.length > 0 ? 'No artist or series matches.' :
         prefs.hideCompleted ? 'No active bounty artists.' : 'No bounty artists.';
       body.replaceChildren(rows.length === 0 ? el('div', { class: 'ubm-bt-empty', text: empty }) :
@@ -2270,6 +2357,14 @@
       draw();
     }
 
+    function toggleMine(e) {
+      prefs.mineFirst = e.target.checked;
+      saveThreadPrefs(prefs);
+      page = 0;
+      anchor = null;
+      draw();
+    }
+
     function search() {
       words = input.value.split(/\s+/).map(searchable).filter(Boolean);
       page = 0;
@@ -2292,6 +2387,8 @@
     });
     const hide = el('input', { type: 'checkbox', onchange: toggleCompleted });
     hide.checked = prefs.hideCompleted;
+    const mine = el('input', { type: 'checkbox', onchange: toggleMine });
+    mine.checked = prefs.mineFirst;
     const sorts = el('div', { class: 'ubm-segments', role: 'group', 'aria-label': 'Sort by' },
         ...Object.keys(THREAD_SORTS).map(sort =>
           el('button', { type: 'button', 'data-sort': sort, onclick: () => sortBy(sort) })));
@@ -2299,7 +2396,10 @@
     panel.append(
         el('div', { class: 'ubm-bt-header' },
             title,
-            el('label', { class: 'ubm-bt-hide-completed' }, hide, 'Hide completed'),
+            artists.some(isOwn) ? el('label', {
+              class: 'ubm-bt-check', title: 'The artists you registered come first',
+            }, mine, 'Mine first') : null,
+            el('label', { class: 'ubm-bt-check' }, hide, 'Hide completed'),
             sorts,
             el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }),
             el('div', { class: 'ubm-bt-search' }, input, clear)),
@@ -2475,7 +2575,6 @@
     .ubm-card-line > a { overflow-wrap: anywhere; }
     .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
     .ubm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-    .ubm-card-body .ubm-segments { display: flex; margin-bottom: 6px; }
     .ubm-card-foot { display: flex; justify-content: space-between; gap: 12px; }
   `;
 
@@ -2592,31 +2691,10 @@
 
   // --- Card -----------------------------------------------------------------
   function buildUploaders(posts, artist) {
-    const registered = new Date(artist.registeredAt).getTime();
-    const since = posts.filter(p => new Date(p.created_at).getTime() >= registered);
-    // Ids rise with time, and unlike a date the first one cuts at the moment
-    // of the registration.
-    const firstId = Math.min(...since.map(p => p.id));
-    const lists = {
-      'Since registered': { list: since, search: `${artist.tag} id:>=${firstId}` },
+    return buildRankingTabs({
+      'Since registered': postsSince(posts, artist.tag, new Date(artist.registeredAt).getTime()),
       'All': { list: posts, search: artist.tag },
-    };
-    const ranking = el('div');
-    const tabs = el('div', { class: 'ubm-segments', role: 'group', 'aria-label': 'Uploads to rank' });
-    const show = name => {
-      const { list, search } = lists[name];
-      ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
-        el('div', { class: 'ubm-muted', text: 'No posts yet.' }));
-      for (const tab of tabs.children) {
-        tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
-      }
-    };
-    tabs.append(...Object.keys(lists).map(name => el('button', {
-      type: 'button', 'data-list': name, onclick: () => show(name),
-      text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
-    })));
-    show('Since registered');
-    return [tabs, ranking];
+    }, 'Since registered');
   }
 
   /** {@link activityText} with each count a link to its posts. */

@@ -81,9 +81,18 @@ posts in its colours, and mark the viewer's own row. The status comes with the
 posts that the ranking asks for anyway. A post counts once: a deleted one that is
 flagged or banned too is deleted.
 
+The card over a name has tabs for the last 30 days and all time, the artist card
+for the time since the registration and all. All are cut from the same posts, so a
+tab asks for nothing. The period picked over one name stays for the next.
+
+An Approver's own artists come first in the list, whatever the sort, by the ids
+in the data. `Mine first` switches that off, and only shows for a viewer who has
+registered somebody. They are not repeated on each page: some Approvers have more
+of them than a page has rows.
+
 The links to somebody's posts have `status:any`, so that they show as many as the
 number says, and stay within the two terms a visitor may search for: the artist
-and the user. "Since registered" adds the first post's id, which costs none.
+and the user. A tab for a period adds its first post's id, which costs none.
 
 Artists have the colour of their tag category, and so has the series in the list.
 In the card the dots name the series' colours, so the links there are plain. Users
