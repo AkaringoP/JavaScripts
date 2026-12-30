@@ -1356,7 +1356,8 @@
 
   function fullRankingLink(tag) {
     const params = new URLSearchParams({
-      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': '2005-01-01',
+      'search[tags]': `${tag} status:any`, 'search[group]': 'uploader',
+      'search[from]': '2005-01-01',
     });
     return newTabLink(`/reports/posts?${params}`, { text: 'Full ranking' });
   }
