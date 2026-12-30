@@ -6,7 +6,7 @@ Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/2418
 
 | Page | What is added |
 | :--- | :--- |
-| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post |
+| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post. `BOUNTY: read the post` when the post names the very work you are uploading |
 | Danbooru artist page | A green box button beside the artist's name, which opens the bounty card |
 | The Bounty Thread | A button beside the title, which opens the list of every bounty artist |
 
@@ -50,7 +50,7 @@ On a phone the list fills the screen, and the back button closes it, an open car
 
 <img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
@@ -87,13 +87,20 @@ Those of Approvers, Moderators and Admins.
 **A ranking or a card counts fewer posts than the list.**
 With Safe mode on in your Danbooru settings, they count only posts rated General.
 
+**The label says "read the post".**
+The Approver names this very work in the thread. Some lists are of works they will approve, others of works they won't, and the script does not guess which: the label opens the post.
+
 ## Compatibility
 
 Written for current versions of Chrome, Firefox and Safari with Tampermonkey. The windows follow Danbooru's theme, the seasonal ones too.
 
 ## Changelog
 
-- **v1.1.3** (2026-12-30): The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
+- **v1.2.0** (2026-12-30):
+  - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions.
+  - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
+  - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
+  - Artists struck out in another way of writing are `Completed` too.
 - **v1.1.2** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
   - On phones the back button closes an open ranking first, and the list after it.

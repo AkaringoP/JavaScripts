@@ -17,9 +17,22 @@
 2. Keep those of Approvers and above (level 37; 35 is a Contributor).
 3. Take the names out of them: `[[wikilinks]]`, or the Pixiv and X addresses of a post without any. Quotes are ignored, and struck-out names are the completed ones. Aliases are resolved.
 4. Keep the names that are artists, and add their other names, Pixiv ids, X handles, post counts and statistics.
-5. Write one artist a line, sorted.
+5. Take out of the posts what is said about each artist, and the single works they name (`notes.mjs`).
+6. Write one artist a line, sorted.
 
 It uses the system's `curl`: Cloudflare refuses Node's own client on long addresses.
+
+### The words of the Approvers
+
+`notes.mjs` turns a post into short text: line breaks, struck-out words, works as
+`pixiv #1` and links as `"label":[address]`, which the script makes links of. Of
+a post about several artists an artist gets the lines from their name to the next
+one. A note has 600 characters at most, a row of works ten. A post with nothing
+but names and addresses gives none.
+
+`works` lists the Pixiv, X and Danbooru asset ids a post names, but for the
+struck-out ones. Nothing says whether a work is wanted: about ten posts name works
+to approve and about as many works to leave out, each in words of its own.
 
 ### Statistics of an artist
 
@@ -135,7 +148,8 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 
 Alpine.js puts the tags and badges in after the load, so the page is watched for
 a few seconds. The artist is found by the tag, or else by the Pixiv or X address
-in the source. The label waits for the duplicate check to settle its colour. A
+in the source. A work whose source or asset is in `works` changes the label's words and its link,
+and gives the label even before the artist tag is there. The label waits for the duplicate check to settle its colour. A
 pixel-perfect duplicate blocks the Post button.
 
 ## Decisions
@@ -155,3 +169,5 @@ pixel-perfect duplicate blocks the Post button.
 | 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
 | 2026-12-30 | The script runs on Danbooru only | The mark on Pixiv and X was not worth running on every page of two more sites |
 | 2026-12-30 | No sort by the new numbers | The four columns are enough |
+| 2026-12-30 | The Approver's words are shown, and never sorted into wanted and unwanted works | Everybody words an exception in another way, and a wrong guess turns uploaders away from a welcome work |
+| 2026-12-30 | The words come with the bounty file | Danbooru has the HTML of a post only within the whole thread, and opening that marks the thread as read |

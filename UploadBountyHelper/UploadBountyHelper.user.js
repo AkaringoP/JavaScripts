@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.1.3
+// @version      1.2.0
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -246,6 +246,14 @@
   const X_INTERNAL_HANDLE = 'i';
 
   const LABEL_TEXT = 'BOUNTY';
+  // Not which of the two: the script cannot tell, and the post says it.
+  const LABEL_NAMED_TEXT = 'BOUNTY: read the post';
+  const LABEL_NAMED_TITLE =
+      'The Approver names this very work in the thread, to approve it or to leave it out.';
+  const ASSET_SELECTOR = '#related-tags-container[data-media-asset-id]';
+  /** The id of a work in the source of an upload: its page or its file. */
+  const PIXIV_WORK_RE = /(?:pixiv\.net\/(?:en\/)?artworks\/|illust_id=|(?:pximg|pixiv)\.net\/\S*\/)(\d+)(?=_|[/?#&]|$)/i;
+  const X_WORK_RE = /(?:^|[^.\w])(?:x|twitter)\.com\/\S*?status\/(\d+)/i;
   const LABEL_BASE_CLASS = 'ubm-label';
   const LABEL_BOUNTY_CLASS = 'ubm-label-bounty';
   const LABEL_DISABLED_CLASS = 'ubm-disabled';
@@ -447,8 +455,31 @@
     return null;
   }
 
+  /** For a work that is named, before the upload has its artist tag. */
+  function lookupByPost(data, postId) {
+    if (!postId) return null;
+    const found = Object.entries(data.artists).find(([, { post_ids: ids }]) => ids?.includes(postId));
+    return found ? { tag: found[0], entry: found[1] } : null;
+  }
+
+  /**
+   * The forum post that names the work being uploaded, null for none.
+   * @return {?number}
+   */
+  function findPostNaming(data) {
+    const source = document.querySelector(SOURCE_INPUT_SELECTOR)?.value ?? '';
+    const ids = {
+      pixiv: source.match(PIXIV_WORK_RE)?.[1],
+      x: source.match(X_WORK_RE)?.[1],
+      asset: document.querySelector(ASSET_SELECTOR)?.dataset.mediaAssetId,
+    };
+    const post = Object.entries(data?.works ?? {}).find(([, works]) =>
+      Object.entries(ids).some(([site, id]) => id && works[site]?.includes(id)));
+    return post ? Number(post[0]) : null;
+  }
+
   // --- Label ----------------------------------------------------------------
-  function buildLabel(tag, entry) {
+  function buildLabel(tag, entry, namedIn) {
     const postIds = entry.post_ids || [];
     const approvers = entry.approvers || [];
     // Only the first label waits: one that comes back later has its colour.
@@ -469,11 +500,16 @@
     anchor.className = [
       LABEL_BASE_CLASS, LABEL_BOUNTY_CLASS, pendingClass, dupClass, 'button-xs',
     ].filter(Boolean).join(' ');
-    anchor.href = forumPermalink(postIds);
+    anchor.href = forumPermalink(namedIn ? [namedIn] : postIds);
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
-    anchor.setAttribute('aria-label', buildAriaLabel(approvers));
-    anchor.textContent = LABEL_TEXT;
+    if (namedIn) {
+      anchor.textContent = LABEL_NAMED_TEXT;
+      anchor.title = LABEL_NAMED_TITLE;
+    } else {
+      anchor.textContent = LABEL_TEXT;
+      anchor.setAttribute('aria-label', buildAriaLabel(approvers));
+    }
     return anchor;
   }
 
@@ -635,9 +671,10 @@
   let labelsCommitted = false;
 
   function tryInsertLabel(data) {
-    const match = lookupArtist(data);
+    const namedIn = findPostNaming(data);
+    const match = lookupArtist(data) ?? lookupByPost(data, namedIn);
     if (!match) return false;
-    const label = buildLabel(match.tag, match.entry);
+    const label = buildLabel(match.tag, match.entry, namedIn);
     if (insertLabel(label)) {
       console.info(LOG_PREFIX, 'label inserted', { tag: match.tag });
       // Counted from the label and not from the page, which may be long before.
@@ -1026,6 +1063,8 @@
       series: stats?.series ?? [],
       seriesCount: stats?.series_count ?? 0,
       works: stats?.works ?? [],
+      notes: (e.notes ?? []).map(({ post_id: postId, approver, text, cut }) =>
+        ({ postId, approver, text, isCut: cut === true })),
     };
   }
 
@@ -2432,6 +2471,30 @@
       color: var(--ubm-bt-text-muted);
     }
     .ubm-card-head .ubm-share { flex: 0 1 50%; }
+    .ubm-panel blockquote.ubm-note {
+      margin: 6px 0 0;
+      padding: 0 0 0 10px;
+      background: none;
+      border: none;
+      border-left: 3px solid var(--ubm-bt-border);
+    }
+    .ubm-note-text { white-space: pre-line; overflow-wrap: anywhere; }
+    .ubm-note-text:not(.ubm-note-open) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 5;
+      overflow: hidden;
+    }
+    .ubm-note-foot { display: flex; gap: 14px; margin-top: 2px; font-size: 12px; }
+    .ubm-panel button.ubm-note-more {
+      padding: 0;
+      background: none;
+      border: none;
+      box-shadow: none;
+      color: var(--link-color, #0075f8);
+      font-size: 12px;
+    }
+    .ubm-panel button.ubm-note-more[hidden] { display: none; }
     .ubm-card-line { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; }
     .ubm-card-line > a { overflow-wrap: anywhere; }
     .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -2633,6 +2696,74 @@
     return buildRankingTabs(lists, lists[period].list.length > 0 ? period : 'All', onPeriod);
   }
 
+  // --- What the Approvers wrote ---------------------------------------------
+  const NOTE_TOKEN_RE = /"([^"\n]+)":\[(https?:[^\]\s]+)\]|\b(pixiv|twitter|asset|post|pool|forum|topic|favgroup) #(\d+)|(https?:\/\/[^\s)\]]*[^\s)\].,;:])|(\[\/?s\])/g;
+  const NOTE_ADDRESSES = {
+    pixiv: 'https://www.pixiv.net/artworks/',
+    twitter: 'https://x.com/i/web/status/',
+    asset: '/media_assets/',
+    post: '/posts/',
+    pool: '/pools/',
+    forum: '/forum_posts/',
+    topic: '/forum_topics/',
+    favgroup: '/favorite_groups/',
+  };
+
+  /** The text of a note, as scripts/notes.mjs leaves it, with its links. */
+  function noteContent(text) {
+    const out = [];
+    let struck = null;
+    let end = 0;
+    const add = node => (struck ? struck.append(node) : out.push(node));
+    for (const m of text.matchAll(NOTE_TOKEN_RE)) {
+      const [all, label, address, site, id, bare, strike] = m;
+      if (m.index > end) add(text.slice(end, m.index));
+      end = m.index + all.length;
+      if (label) {
+        add(newTabLink(address, { text: label }));
+      } else if (site) {
+        add(newTabLink(NOTE_ADDRESSES[site] + id, { text: all }));
+      } else if (bare) {
+        add(newTabLink(bare, { text: bare.replace(/^https?:\/\/(?:www\.)?/, '') }));
+      } else if (strike === '[s]') {
+        struck = el('s');
+        out.push(struck);
+      } else {
+        struck = null;
+      }
+    }
+    out.push(text.slice(end));
+    return out;
+  }
+
+  /** One note, folded to a few lines while it has more. */
+  function buildNote({ postId, approver, text, isCut }, notes) {
+    const isOneOfSeveral = notes.length > 1;
+    const needsName = notes.some(note => note.approver !== approver);
+    const words = el('div', { class: 'ubm-note-text' }, ...noteContent(text));
+    const more = el('button', {
+      type: 'button', class: 'ubm-note-more', 'aria-expanded': 'false', text: 'Show all',
+      onclick: () => {
+        const before = words.offsetHeight;
+        const isOpen = words.classList.toggle('ubm-note-open');
+        more.setAttribute('aria-expanded', `${isOpen}`);
+        more.textContent = isOpen ? 'Show less' : 'Show all';
+        easeHeight(words, before);
+      },
+    });
+    more.hidden = true;
+    // How many lines it takes is known only once it is on the page.
+    new ResizeObserver(() => {
+      if (!words.classList.contains('ubm-note-open')) more.hidden = words.scrollHeight <= words.clientHeight + 1;
+    }).observe(words);
+    return el('blockquote', { class: 'ubm-note' },
+        needsName ? el('div', { class: 'ubm-muted', text: `${approver.replace(/_/g, ' ')}:` }) : null,
+        words,
+        el('div', { class: 'ubm-note-foot' }, more,
+            isCut || isOneOfSeveral ?
+              newTabLink(`${FORUM_POST_BASE}/${postId}`, { text: isCut ? 'From a longer post' : 'Forum post' }) : null));
+  }
+
   /** {@link activityText} with each count a link to its posts. */
   function buildActivity({ name, activity }, tag) {
     if (!activity) return el('span', { text: UNKNOWN });
@@ -2673,7 +2804,8 @@
     panel.append(banner, el('div', { class: 'ubm-card-body' },
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
-            userLink(approver.name, approver.user), buildActivity(approver, artist.tag)))),
+            userLink(approver.name, approver.user), buildActivity(approver, artist.tag))),
+        ...artist.notes.map((note, _, notes) => buildNote(note, notes))),
         section('Top uploaders', uploaders)),
     el('div', { class: 'ubm-card-foot' },
         page ? newTabLink(page, { text: 'Artist page' }) : null,
