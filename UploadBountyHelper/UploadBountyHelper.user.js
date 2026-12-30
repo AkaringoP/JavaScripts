@@ -1500,7 +1500,7 @@
           el('span', { class: 'ubm-rank-name' },
               userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
               newTabLink(postsUrl(`${search} user:${row.name} status:any`), {
-                class: 'ubm-rank-posts', title: theirs, 'aria-label': theirs, text: '>',
+                class: 'ubm-rank-posts', title: theirs, 'aria-label': theirs, text: '»',
               })),
           el('span', {
             class: 'ubm-rank-bar', role: 'img',
