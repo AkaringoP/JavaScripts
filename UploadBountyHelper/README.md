@@ -48,7 +48,7 @@ On a phone the list fills the screen, and the back button closes it, an open car
 
 ## The card on artist pages
 
-<img src="https://github.com/user-attachments/assets/65b5fbac-3957-4635-94e7-175b9a49663d" width="440" alt="The bounty card of an artist: the links, the recommendation, the status of the posts, the series, what the Approver wrote and the top uploaders">
+<img src="https://github.com/user-attachments/assets/8be0ce95-0337-4680-93d4-fc4e0b1ac9b9" width="440" alt="The bounty card of an artist: the links, the recommendation, the status of the posts, the series, what the Approver wrote and the top uploaders">
 
 The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the artist's links, the main series, and the top uploaders, of the last 30 days or since the recommendation. `Full ranking` opens Danbooru's own ranking of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
 
