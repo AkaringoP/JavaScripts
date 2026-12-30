@@ -111,6 +111,18 @@ function curlGetOnce(url) {
  * @param {{attempt?: number}} [opts]
  * @return {Promise<*>}
  */
+// Cloudflare refuses a client after about 180 requests in a minute, whatever
+// they ask for. This keeps to 150.
+const REQUEST_GAP_MS = 400;
+let nextRequestAt = 0;
+
+/** Waits for the turn of the next request. */
+async function takeTurn() {
+  const at = Math.max(Date.now(), nextRequestAt);
+  nextRequestAt = at + REQUEST_GAP_MS;
+  await new Promise(resolve => setTimeout(resolve, at - Date.now()));
+}
+
 async function fetchJson(url, { attempt = 0 } = {}) {
   const MAX_ATTEMPTS = 3;
   const BACKOFF_MS = [1000, 2000, 4000];
@@ -118,6 +130,7 @@ async function fetchJson(url, { attempt = 0 } = {}) {
   // end of the limit further away.
   const RATE_LIMITED_MS = [10000, 30000];
   try {
+    await takeTurn();
     const { status, body } = await curlGetOnce(url);
     if (status >= 200 && status < 300) return JSON.parse(body);
     if (status >= 400 && status < 500 && status !== 429) {

@@ -94,4 +94,4 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - PixivSearchAndUpload: the 429 pause; `/iqdb_queries` link (1/s, burst 20).
 - XSearchAndUpload: `classifyResponse()` (429 pauses the queue 60 s).
 - Danbooru-Personal-Favorite-Pages: `features/danbooru-api.ts` (`/artists.json` lookups in the daily checks and tag memo flags, under the artists index limit).
-- UploadBountyHelper: `scripts/build-bounty.mjs` (`ARTISTS_CHUNK_SIZE`: one `/artists.json` request a name lost most of the list to 429; the pause after a 429).
+- UploadBountyHelper: `scripts/build-bounty.mjs` (`ARTISTS_CHUNK_SIZE`: one `/artists.json` request a name lost most of the list to 429; the pause after a 429; `REQUEST_GAP_MS`: 150 requests a minute, under the edge's count. Without the gap a run on GitHub Actions was refused 24 times, 2026-12-30).
