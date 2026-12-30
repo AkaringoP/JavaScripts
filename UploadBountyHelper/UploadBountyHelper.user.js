@@ -2426,6 +2426,26 @@
     }
     /* The artist colour of Danbooru's dark themes, for the veil is always dark. */
     .ubm-banner-artist { color: var(--red-3, #ff8a8b); }
+    /* Next to the name, or on a line of its own when fewer than three icons fit there. */
+    .ubm-links {
+      --ubm-before: 0px;
+      --ubm-after: 0px;
+      display: flex;
+      flex: 1 1 60px;
+      min-width: 60px;
+      min-height: 28px;
+      margin-left: -3px;
+      overflow: auto hidden;
+      overscroll-behavior-x: contain;
+      scrollbar-width: none;
+      mask-image: linear-gradient(90deg, transparent, #000 var(--ubm-before), #000 calc(100% - var(--ubm-after)), transparent);
+    }
+    .ubm-links::-webkit-scrollbar { display: none; }
+    .ubm-links-before { --ubm-before: 16px; }
+    .ubm-links-after { --ubm-after: 16px; }
+    .ubm-links a { flex: none; padding: 7px 3px; }
+    /* The width is set, for the line is measured before the pictures are there. */
+    .ubm-links .icon { display: block; width: 14px; height: 14px; object-fit: contain; }
     .ubm-panel .ubm-banner button.ubm-close { margin: -4px -6px 0 0; justify-self: end; color: #ffffff; }
     .ubm-banner .ubm-bt-badge--completed { background: rgba(255, 255, 255, 0.25); color: #ffffff; }
     .ubm-share { display: flex; gap: 2px; height: 6px; }
@@ -2472,19 +2492,6 @@
       color: var(--ubm-bt-text-muted);
     }
     .ubm-card-head .ubm-share { flex: 0 1 50%; }
-    /* As high as a row of icons before they come, so that nothing moves. */
-    .ubm-links {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: flex-end;
-      gap: 2px;
-      min-height: 26px;
-      margin: -4px -4px -4px 0;
-      text-transform: none;
-    }
-    .ubm-links a { display: flex; padding: 4px; color: var(--ubm-bt-text-muted); }
-    .ubm-links .icon { width: auto; height: 18px; }
     .ubm-panel blockquote.ubm-note {
       margin: 6px 0 0;
       padding: 0 0 0 10px;
@@ -2671,7 +2678,9 @@
         art,
         el('div', { class: 'ubm-banner-veil' }),
         el('div', { class: 'ubm-banner-top' },
-            el('div', { class: 'ubm-banner-name' }, el('span', { class: 'ubm-banner-artist', text: artist.label }), stateBadge(artist.completed)),
+            el('div', { class: 'ubm-banner-name' },
+                el('span', { class: 'ubm-banner-artist', text: artist.label }), stateBadge(artist.completed),
+                buildLinks(artist)),
             el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }),
             el('div', {},
                 el('div', {}, 'Registered ',
@@ -2854,19 +2863,33 @@
     return artistLinks.get(tag);
   }
 
+  /** The icons beside the name: one line, which scrolls sideways when full. */
   function buildLinks(artist) {
     const row = el('div', { class: 'ubm-links' });
+    const markEdges = () => {
+      const left = Math.abs(row.scrollLeft);
+      row.classList.toggle('ubm-links-before', left > 1);
+      row.classList.toggle('ubm-links-after', row.scrollWidth - row.clientWidth - left > 1);
+    };
+    row.addEventListener('scroll', markEdges, { passive: true });
+    new ResizeObserver(markEdges).observe(row);
+    // A mouse has only the wheel for a line without a scroll bar.
+    row.addEventListener('wheel', event => {
+      const from = row.scrollLeft;
+      if (event.deltaX !== 0 || event.ctrlKey) return;
+      row.scrollLeft += event.deltaY;
+      if (row.scrollLeft !== from) event.preventDefault();
+    }, { passive: false });
     fetchLinks(artist.tag).then(links => {
       row.append(...links.map(({ url, icon }) => {
         const link = newTabLink(url, { title: url, 'aria-label': url });
         link.append(document.importNode(icon, true));
         return link;
       }));
-      if (links.length === 0) row.textContent = 'None';
+      markEdges();
       enter(row, FADE);
     }, () => {
-      // fetchLinks has logged it.
-      row.textContent = UNKNOWN;
+      // fetchLinks has logged it. The card is of use without them.
     });
     return row;
   }
@@ -2907,7 +2930,6 @@
     markMore(panel, end);
 
     panel.append(banner, el('div', { class: 'ubm-card-body' },
-        section(['Links', buildLinks(artist)]),
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
             userLink(approver.name, approver.user), buildActivity(approver, artist.tag))),

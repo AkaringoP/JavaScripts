@@ -86,7 +86,8 @@ page. That is the width at which Danbooru changes to its phone layout.
 - **Links**: read from the artist's page on Danbooru when a card opens, one request an
   artist, none on the page itself. Order and icons are Danbooru's, so a new site needs
   no change here. Inactive addresses and the second ones of a profile
-  (`SECONDARY_URL_RE`, after `secondary_url?`) are left out, as in Danbooru's own rows.
+  (`SECONDARY_URL_RE`, after `secondary_url?`) are left out, as in Danbooru's own rows. They are one line beside
+  the name that scrolls sideways, so that many links do not make the banner higher.
 - **More below**: the card's lower edge fades until its end is in sight (`markMore`). An observer of the end tells, since the body scrolls in most cards and the whole card on a low screen.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
