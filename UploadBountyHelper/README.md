@@ -1,16 +1,13 @@
 # Danbooru Upload Bounty Helper
 
-Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** is where Approvers recommend artists worth uploading. It is a long forum thread, and nothing on the upload form or on an artist's page tells you that the artist in front of you is in it. This UserScript does.
+Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** is where Approvers recommend artists worth uploading. It is a long forum thread, and nothing on an artist's page tells you that the artist in front of you is in it. This UserScript does.
 
 ## What you see
 
 | Page | What is added |
 | :--- | :--- |
-| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post. `BOUNTY: read the post` when the post names the very work you are uploading |
 | Danbooru artist page | A green box button beside the artist's name, which opens the bounty card |
 | The Bounty Thread | A button beside the title, which opens the list of every bounty artist |
-
-The upload page also warns you when the image is a duplicate of an existing post, and switches the Post button off when it is a pixel-perfect one.
 
 ## Install
 
@@ -72,12 +69,6 @@ More in [docs/design.md](docs/design.md).
 
 ## FAQ
 
-**The artist is on the list, but the upload page shows no label.**
-The artist tag is probably not selected yet. Without one the script goes by the source, if that is a Pixiv or X address. Messages in the browser's console begin with `[UBM]`.
-
-**The label is amber.**
-Danbooru has found a similar image. Look at the Similar tab before you upload.
-
 **How fresh is the list?**
 The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. The uploader ranking is always live.
 
@@ -87,15 +78,13 @@ Those of Approvers, Moderators and Admins.
 **A card counts fewer posts than the list.**
 With Safe mode on in your Danbooru settings, it counts only posts rated General.
 
-**The label says "read the post".**
-The Approver names this very work in the thread. Some lists are of works they will approve, others of works they won't, and the script does not guess which: the label opens the post.
-
 ## Compatibility
 
 Written for current versions of Chrome, Firefox and Safari with Tampermonkey. The windows follow Danbooru's theme, the seasonal ones too.
 
 ## Changelog
 
+- **v1.2.1** (2026-12-30): The script leaves the upload page alone: the `BOUNTY` label and the warnings on duplicates are gone. [X (Twitter) Danbooru Search and Upload](../XSearchAndUpload) 2.4.2 and [Pixiv Danbooru Search and Upload](../PixivSearchAndUpload) 2.2.2 block pixel-perfect duplicates now, each for uploads from its site.
 - **v1.2.0** (2026-12-30):
   - Artists named in a forum post since your last visit are marked `New` and come first in the list.
   - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.

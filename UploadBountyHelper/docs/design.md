@@ -6,7 +6,6 @@
 | How the script gets it | [Fetching](#fetching) |
 | The thread's list and the artist page's card | [Panels](#panels) |
 | The two scripts on one page | [Beside Danbooru-Insights](#beside-danbooru-insights) |
-| The upload page's label and warnings | [Upload page](#upload-page) |
 | Why it is this way | [Decisions](#decisions) |
 
 ## The data
@@ -37,6 +36,8 @@ the like are links.
 `works` lists the Pixiv, X and Danbooru asset ids a post names, but for the
 struck-out ones. Nothing says whether a work is wanted: about ten posts name works
 to approve and about as many works to leave out, each in words of its own.
+The script itself does not read `works`, `by_pixiv` and `by_x`: copies not yet updated
+mark the upload page with them.
 
 ### Statistics of an artist
 
@@ -64,10 +65,8 @@ of a series shows the series. `original` counts as a work.
 
 `GM_xmlhttpRequest` and not `fetch`, because Danbooru's content security policy
 keeps its pages from `raw.githubusercontent.com`. The data is cached for two hours. An
-older cache, or one from before the file had `works`, is:
-
-- used at once on the upload page, and renewed behind it;
-- waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
+older cache, or one from before the file had `works`, is renewed before a page shows
+its numbers. If nothing comes, the old cache is used.
 
 An artist's posts are asked from Danbooru when a card is opened, once
 a page, at most 1,000 posts. Of an artist with more, each tab is asked for when
@@ -168,14 +167,6 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 | Its windows and popovers have history entries (`diModalOpen`, `diPopoverOpen`) | Ours has a mark of its own (`ubmPanelOpen`) and never goes back over theirs |
 | Its windows lie at `z-index` 10000 and above | Ours lie below, and below Danbooru's own tooltips (9999) |
 
-## Upload page
-
-Alpine.js puts the tags and badges in after the load, so the page is watched for
-a few seconds. The artist is found by the tag, or else by the Pixiv or X address
-in the source. A work whose source or asset is in `works` changes the label's words and its link,
-and gives the label even before the artist tag is there. The label waits for the duplicate check to settle its colour. A
-pixel-perfect duplicate blocks the Post button.
-
 ## Decisions
 
 | Date | Decision | Reason |
@@ -195,3 +186,4 @@ pixel-perfect duplicate blocks the Post button.
 | 2026-12-30 | No sort by the new numbers | The four columns are enough |
 | 2026-12-30 | The Approver's words are shown, and never sorted into wanted and unwanted works | Everybody words an exception in another way, and a wrong guess turns uploaders away from a welcome work |
 | 2026-12-30 | The words come with the bounty file | Danbooru has the HTML of a post only within the whole thread, and opening that marks the thread as read |
+| 2026-12-30 | Nothing on the upload page | The list and the cards are what the script is for. Blocking a pixel-perfect duplicate belongs to the scripts that upload: XSearchAndUpload and PixivSearchAndUpload do it |
