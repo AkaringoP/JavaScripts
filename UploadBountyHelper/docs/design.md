@@ -67,13 +67,15 @@ The thread's list and the artist's card are one kind of panel (`attachPanel`): a
 popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
-- **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close the ranking card before the panel.
+- **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
 - **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
 
 The ranking card opens on a resting mouse or the keyboard's focus, and a click
-follows the link. A finger's first tap opens it, the second follows the link.
+follows the link. A finger cannot hover, so its tap opens the artist page's card
+over the list (`createCardOver`): a small window that scrolls inside, with the
+list in sight around it and a link to the artist page. A tap beside it closes it.
 
 Both rankings, in that card and on the artist page, draw a bar for each uploader
 against the first one, as Danbooru-Insights does, divided by the status of the
@@ -82,7 +84,8 @@ posts that the ranking asks for anyway. A post counts once: a deleted one that i
 flagged or banned too is deleted.
 
 The card over a name has tabs for the last 30 days and all time, the artist card
-for the time since the registration and all. All are cut from the same posts, so a
+for the time since the registration as well. Without a post in the chosen time it
+opens with all. All are cut from the same posts, so a
 tab asks for nothing. The period picked over one name stays for the next.
 
 An Approver's own artists come first in the list, whatever the sort, by the ids
@@ -141,7 +144,8 @@ pixel-perfect duplicate blocks the Post button.
 | 2026-12-30 | Statistics are built by the workflow, the uploader ranking is asked when opened | A ranking for every artist would make the file large, and is seldom looked at |
 | 2026-12-30 | Artists are looked up a hundred at a time, and a failure ends the build | One request a name ran into the rate limit, and most of the list was silently missing |
 | 2026-12-30 | An Approver's approvals and uploads are both shown | Either alone hides what the other says |
-| 2026-12-30 | A phone needs two taps on a name | The ranking has no other place there, and the artist page stays reachable |
+| 2026-12-30 | A tap on a name opens the artist card, not the ranking alone | The card shows the series and the Approver as well, and a second tap that follows the link is a rule nobody can see |
+| 2026-12-30 | A mouse keeps the small ranking card | A large card under every name would be in the way of reading the list |
 | 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
 | 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
 | 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |

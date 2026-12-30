@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.1.1
+// @version      1.2.0
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -1072,19 +1072,19 @@
 
   /**
    * An artist's posts, asked for once a page. A failure is not kept: the next
-   * opening asks again. A page always asks for the same fields, so the tag
-   * alone is the key.
+   * opening asks again. What came with the pictures' fields serves a ranking
+   * too, not the other way round.
    */
   function fetchPosts(tag, fields = RANKING_FIELDS) {
-    if (!livePosts.has(tag)) {
-      const request = loadPosts(tag, fields);
-      livePosts.set(tag, request);
-      request.catch(err => {
-        console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
-        livePosts.delete(tag);
-      });
-    }
-    return livePosts.get(tag);
+    const kept = livePosts.get(tag);
+    if (kept?.fields.startsWith(fields)) return kept.request;
+    const request = loadPosts(tag, fields);
+    livePosts.set(tag, { fields, request });
+    request.catch(err => {
+      console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
+      if (livePosts.get(tag).request === request) livePosts.delete(tag);
+    });
+    return request;
   }
 
   /** Whether the artist's posts are few enough to be read for a ranking. */
@@ -1230,12 +1230,11 @@
   /**
    * One card for every name in the panel. A resting mouse or the keyboard's
    * focus opens it, and a click follows the link as ever. A finger cannot
-   * hover: its first tap opens the card, the second, on the name or on the
-   * card, follows the link.
+   * hover: its tap goes to `onTap`.
    * @param {!HTMLElement} panel
-   * @param {function()} onTapOpen
+   * @param {function(!Object, !HTMLElement)} onTap given the artist and the name
    */
-  function createRankCard(panel, onTapOpen) {
+  function createRankCard(panel, onTap) {
     let card = null;
     let link = null;
     let timer = null;
@@ -1276,16 +1275,11 @@
         class: 'ubm-rank-card', id: 'ubm-rank-card', role: 'tooltip',
         onpointerenter: () => clearTimeout(timer),
         onpointerleave: closeSoon,
-        onclick: e => {
-          if (isFinger(e) && !e.target.closest('a, button')) link?.click();
-        },
       },
       el('div', { class: 'ubm-rank-head' },
           el('strong', { text: `Uploaders of ${artist.label}` }), total),
       body,
-      el('div', { class: 'ubm-rank-foot' },
-          by === 'finger' ? el('span', { class: 'ubm-muted', text: 'Tap again to open' }) : null,
-          fullRankingLink(artist.tag)));
+      el('div', { class: 'ubm-rank-foot' }, fullRankingLink(artist.tag)));
       link.setAttribute('aria-describedby', own.id);
       panel.append(own);
       place();
@@ -1340,10 +1334,10 @@
         if (openedBy === 'focus' && !card?.matches(':hover')) closeSoon(e);
       });
       name.addEventListener('click', e => {
-        if (!isFinger(e) || link === name) return;
+        if (!isFinger(e)) return;
         e.preventDefault();
-        open(name, artist, 'finger');
-        onTapOpen();
+        close();
+        onTap(artist, name);
       });
     }
 
@@ -1899,6 +1893,50 @@
         el('td', { class: 'ubm-bt-col-state' }, stateBadge(artist.completed)));
   }
 
+  // --- An artist's card over the list ---------------------------------------
+  /**
+   * What a tap on a name opens: the card of the artist page in a small window,
+   * so that the list stays in sight around it.
+   * @param {!HTMLElement} panel
+   * @param {function()} onOpen
+   */
+  function createCardOver(panel, onOpen) {
+    let parts = null;
+    let name = null;
+    // Kept from one artist to the next, to compare them by the same period.
+    let period = '30 days';
+
+    function setInert(inert) {
+      for (const node of panel.children) node.inert = inert;
+    }
+
+    function close() {
+      if (!parts) return;
+      for (const node of parts) node.remove();
+      parts = null;
+      setInert(false);
+      name.focus({ preventScroll: true });
+    }
+
+    function open(artist, from) {
+      name = from;
+      const card = el('div', {
+        class: 'ubm-artist-card ubm-card-over', role: 'dialog', tabindex: '-1',
+        'aria-label': `Upload Bounty of ${artist.label}`,
+      });
+      buildArtistCard(card, close, artist, {
+        page: name.href, period, onPeriod: picked => { period = picked; },
+      });
+      setInert(true);
+      parts = [el('div', { class: 'ubm-card-shade', onclick: close }), card];
+      panel.append(...parts);
+      card.focus({ preventScroll: true });
+      onOpen();
+    }
+
+    return { open, close, isOpen: () => parts !== null };
+  }
+
   // --- The list -------------------------------------------------------------
   /**
    * The first and the last page and those beside the current one, null for a
@@ -1919,7 +1957,8 @@
    * typed in would break the input of Korean, Japanese and Chinese.
    */
   function buildThreadList(panel, close, onTapOpen, artists, prefs) {
-    const rankCard = createRankCard(panel, onTapOpen);
+    const cardOver = createCardOver(panel, onTapOpen);
+    const rankCard = createRankCard(panel, cardOver.open);
     const terms = new Map(artists.map(a => [a, searchTerms(a)]));
     let words = [];
     let page = 0;
@@ -2089,8 +2128,9 @@
 
     return {
       closeInner() {
-        const wasOpen = rankCard.isOpen();
+        const wasOpen = rankCard.isOpen() || cardOver.isOpen();
         rankCard.close();
+        cardOver.close();
         return wasOpen;
       },
     };
@@ -2102,6 +2142,7 @@
     const data = await getBountyData({ fresh: true });
     if (!data) return;
     injectStyles(PANEL_STYLE_TAG_ID, PANEL_CSS);
+    injectStyles(ARTIST_STYLE_TAG_ID, ARTIST_CSS);
     injectStyles(THREAD_STYLE_TAG_ID, THREAD_CSS);
     const artists = Object.keys(data.artists).map(tag => artistFrom(data, tag));
     const prefs = loadThreadPrefs();
@@ -2118,7 +2159,7 @@
   }
 
   // ==========================================================================
-  // === Artist page: the Upload Bounty card (/artists/<id>) ==================
+  // === The Upload Bounty card (/artists/<id>, and over the list) ============
   // ==========================================================================
 
   const ARTIST_PATH_RE = /^\/artists\/\d+(?:[/?]|$)/;
@@ -2262,7 +2303,49 @@
     .ubm-card-line > a { overflow-wrap: anywhere; }
     .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
     .ubm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-    .ubm-card-foot { display: flex; justify-content: space-between; gap: 12px; }
+    .ubm-card-foot {
+      flex: none;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 14px 10px;
+      border-top: 1px solid var(--ubm-bt-border);
+    }
+    .ubm-artist-card .ubm-rank-tabs button { padding: 4px 3px; white-space: normal; }
+
+    /* Over the list. Of one height whatever is in it: centred, it would jump
+       when the ranking comes. */
+    .ubm-card-shade {
+      position: fixed;
+      inset: 0;
+      z-index: 3;
+      background: rgba(0, 0, 0, 0.5);
+      touch-action: none;
+    }
+    .ubm-card-over {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      z-index: 4;
+      transform: translate(-50%, -50%);
+      display: flex;
+      flex-direction: column;
+      width: min(360px, calc(100vw - 48px));
+      height: min(480px, 90dvh, max(60dvh, 340px));
+      background: var(--ubm-bt-bg);
+      border: 1px solid var(--ubm-bt-border);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    }
+    .ubm-card-over:focus { outline: none; }
+    .ubm-card-over .ubm-card-body { flex: 1; }
+    /* On a low screen the banner would leave the rest no room, so it scrolls
+       along. */
+    @media (max-height: 650px) {
+      .ubm-card-over { overflow: auto; overscroll-behavior: contain; }
+      .ubm-card-over .ubm-card-body { flex: none; overflow: visible; }
+      .ubm-card-over .ubm-card-foot { position: sticky; bottom: 0; margin-top: auto; background: var(--ubm-bt-bg); }
+    }
   `;
 
   // --- Banner ---------------------------------------------------------------
@@ -2377,11 +2460,13 @@
   }
 
   // --- Card -----------------------------------------------------------------
-  function buildUploaders(posts, artist) {
-    return buildRankingTabs({
+  function buildUploaders(posts, artist, period, onPeriod) {
+    const lists = {
+      '30 days': postsSince(posts, artist.tag, Date.now() - RANK_RECENT_MS),
       'Since registered': postsSince(posts, artist.tag, new Date(artist.registeredAt).getTime()),
       'All': { list: posts, search: artist.tag },
-    }, 'Since registered');
+    };
+    return buildRankingTabs(lists, lists[period].list.length > 0 ? period : 'All', onPeriod);
   }
 
   /** {@link activityText} with each count a link to its posts. */
@@ -2395,7 +2480,17 @@
         part('uploaded', activity.uploaded, 'user'));
   }
 
-  function buildArtistCard(panel, close, artist) {
+  /**
+   * Fills the panel with the card.
+   * @param {!HTMLElement} panel
+   * @param {function()} close
+   * @param {!Object} artist
+   * @param {{page: (string|undefined), period: (string|undefined),
+   *     onPeriod: (function(string)|undefined)}=} options `page` is the address
+   *     of the artist page, for a card that is not on it; `period` the tab of
+   *     the uploaders to begin with
+   */
+  function buildArtistCard(panel, close, artist, { page, period = 'Since registered', onPeriod } = {}) {
     const { banner, show } = buildBanner(artist, close);
     const section = (title, ...children) =>
       el('div', {}, el('div', { class: 'ubm-card-head' }, ...[title].flat()), ...children);
@@ -2415,15 +2510,16 @@
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
             userLink(approver.name, approver.user), buildActivity(approver, artist.tag)))),
-        section('Top uploaders', uploaders),
-        el('div', { class: 'ubm-card-foot' },
-            permalink ? newTabLink(permalink, { text: 'Bounty Thread' }) : null,
-            fullRankingLink(artist.tag))));
+        section('Top uploaders', uploaders)),
+    el('div', { class: 'ubm-card-foot' },
+        page ? newTabLink(page, { text: 'Artist page' }) : null,
+        permalink ? newTabLink(permalink, { text: page ? 'Forum post' : 'Bounty Thread' }) : null,
+        fullRankingLink(artist.tag)));
 
     if (canRank(artist)) {
       fetchPosts(artist.tag, `${RANKING_FIELDS},${PICTURE_FIELDS}`).then(posts => {
         show(posts);
-        uploaders.replaceChildren(...buildUploaders(posts, artist));
+        uploaders.replaceChildren(...buildUploaders(posts, artist, period, onPeriod));
       }, () => {
         // fetchPosts has logged it.
         uploaders.textContent = 'Could not load the ranking.';
