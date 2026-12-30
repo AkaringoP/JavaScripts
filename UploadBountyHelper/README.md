@@ -23,7 +23,7 @@ There is nothing to set up.
 
 ## The list on the Bounty Thread
 
-<img src="assets/thread-list.png" width="700" alt="The list of bounty artists, with the uploader ranking open over an artist's name">
+<img src="assets/thread-list.png" width="700" alt="The list of bounty artists searched for 'legends', with the uploader ranking of the first one open: green for active posts, grey for deleted ones">
 
 Each artist has:
 
