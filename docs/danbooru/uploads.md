@@ -89,7 +89,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Conflicts
 - PixivSearchAndUpload `README.md` and XSearchAndUpload `README.md` ("Danbooru behaviour the script relies on") say a second post of the same file "is refused". It is not made, but when the user may edit the existing post the submitted tags are merged into it, with the rating and parent when given, and the user is sent there (`PostsController#create`). A sniped user who submits anyway edits the other post.
-- UploadBountyHelper `CLAUDE.md` ("Per-site mount") says Danbooru's upload pages follow Turbo (`turbo:load`, `turbo:before-visit`). Danbooru has no Turbo at 75a7dcc: every page is a full load, so those listeners never fire; the script's first-load `init()` is what runs. Its `form[action^="/uploads"] button[type="submit"]` also matches nothing (the form posts to `/posts`, the button is an `input`); `findPostButton`'s later candidates find it.
+- UploadBountyHelper: its `form[action^="/uploads"] button[type="submit"]` matches nothing (the form posts to `/posts`, the button is an `input`); `findPostButton`'s later candidates find it.
 - ExternalScripts `CLAUDE.md` (upload-to-danbooru) says polling `/uploads/<id>.json` or `/upload_media_assets/<id>.json` makes Danbooru build the post form and look up the artist each time. At 75a7dcc only the HTML pages do that; the JSON answers serialize the record. They are still the wrong thing to poll: only the uploader and moderators may read them.
 
 ## Superseded

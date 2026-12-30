@@ -94,6 +94,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Found | Belief | What holds | Where it was believed |
 |---|---|---|---|
+| 2026-12-30 | The artist page's name is in an `<h1>` (`#c-artists #a-show h1`) | No `<h1>` there: the name is `a.heading` beside `span.post-count` | Danbooru-Insights `src/apps/tag-analytics-app.ts` |
 | 2026-12-29 | CSS functions nested deeper than 5 empty the whole sanitized note | Only that declaration is dropped; the HTML nesting limit (40) is the one that concerns the whole note | [notes](notes.md) here (fixed) |
 | 2026-12-22 | `order:random` with `limit=1` is a cheap way to one random post of a tag | It sorts every matching post and times out on a large tag (500 after about 4 s); `random:1` picks by the MD5 index (0.18 s on `1girl`) | Danbooru-Insights (tag dashboard Popular Posts, v10 before release; fixed 2026-12-22) |
 | 2026-12-22 | A range list over 1000 items (`search[id]=…`, `id:…`) gives an empty list, no error | A 422 since `4948f7c2c` (2026-12-20, live 2026-12-22) | Danbooru-Personal-Favorite-Pages `config.ts`, `danbooru-api.ts` comments (fixed in 2.9.2; `batches` never sends more) |
