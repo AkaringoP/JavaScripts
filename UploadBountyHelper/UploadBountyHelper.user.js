@@ -1407,14 +1407,24 @@
   // --- Opening and closing in motion ----------------------------------------
   const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const LEAVING = 'ubm-leaving';
-  const FADE = { opacity: 0 };
-  const GROW = { opacity: 0, transform: 'scale(0.95)' };
-  const DROP = { opacity: 0, transform: 'translateY(-8px)' };
+  const MOVE = 'ubm-move';
+  const FADE = null;
+  const GROW = 'translateY(14px) scale(0.96)';
+  const DROP = 'translateY(-14px)';
   const panelMotion = () => (matchMedia(PHONE_QUERY).matches ? GROW : DROP);
 
+  /**
+   * The node is in full sight before it stands still: a move as short as the
+   * fade would be over while there is little of it to see.
+   * @param {!HTMLElement} node
+   * @param {?string} from Where it comes from, as a `transform`.
+   */
   function enter(node, from) {
     if (stillMotion.matches) return;
-    node.animate([from, {}], { duration: 180, easing: 'ease-out' });
+    node.animate([{ opacity: 0 }, {}], { duration: 260, easing: 'ease-out' });
+    if (from) {
+      node.animate([{ transform: from }, {}], { id: MOVE, duration: 400, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' });
+    }
   }
 
   /**
@@ -1433,7 +1443,8 @@
     node.classList.add(LEAVING);
     node.inert = true;
     const remove = () => node.remove();
-    node.animate([{}, to], { duration: 130, easing: 'ease-in', fill: 'forwards' })
+    node.animate([{}, { opacity: 0, ...to && { transform: to } }],
+        { duration: 240, easing: 'ease-in-out', fill: 'forwards' })
         .finished.then(remove, remove);
   }
 
@@ -1966,7 +1977,7 @@
       });
       setInert(true);
       // The card is fixed: it goes by the window only once the panel stands still.
-      for (const motion of panel.getAnimations()) motion.finish();
+      panel.getAnimations().find(({ id }) => id === MOVE)?.finish();
       parts = [el('div', { class: 'ubm-card-shade', onclick: close }), card];
       panel.append(...parts);
       card.focus({ preventScroll: true });
@@ -2496,14 +2507,37 @@
                 el('div', { text: total === null ? since : `${since} (${total.toLocaleString('en-US')} in all)` })),
             status),
         trend);
+
+    async function showPicture(url) {
+      const image = new Image();
+      image.src = url;
+      try {
+        await image.decode();
+      } catch {
+        // Not to be had: Danbooru's logo stays.
+        return;
+      }
+      const picture = el('div', { class: 'ubm-banner-art' });
+      picture.style.background = `url(${JSON.stringify(url)}) center 25% / cover`;
+      art.after(picture);
+      enter(picture, FADE);
+      leave(art, FADE);
+    }
+
     return {
       banner,
       show(posts) {
         const url = bestPicture(posts);
-        if (url) art.style.background = `url(${JSON.stringify(url)}) center 25% / cover`;
+        if (url) showPicture(url);
         const line = buildTrend(posts, artist);
-        if (line) trend.replaceWith(line);
-        if (posts.length > 0) fillStatus(status, posts);
+        if (line) {
+          trend.replaceWith(line);
+          enter(line, FADE);
+        }
+        if (posts.length > 0) {
+          fillStatus(status, posts);
+          enter(status, FADE);
+        }
       },
     };
   }
@@ -2569,6 +2603,7 @@
       fetchPosts(artist.tag, `${RANKING_FIELDS},${PICTURE_FIELDS}`).then(posts => {
         show(posts);
         uploaders.replaceChildren(...buildUploaders(posts, artist, period, onPeriod));
+        enter(uploaders, FADE);
       }, () => {
         // fetchPosts has logged it.
         uploaders.textContent = 'Could not load the ranking.';
