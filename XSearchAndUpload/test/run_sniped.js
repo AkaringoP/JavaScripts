@@ -1,5 +1,5 @@
-// Danbooru's upload page: the notice when someone else posts the file first, for uploads from X,
-// and everything the script stays out of there.
+// Danbooru's upload page: the notice when someone else posts the file first and the block of a
+// pixel-perfect duplicate, for uploads from X, and everything the script stays out of there.
 // node run_sniped.js [variant,..] [scenario,..]
 const {chromium, newPage, inject, sleep, withTimeout, DESKTOP} = require('./h.js');
 const variants = (process.argv[2] || 'current').split(',');
@@ -14,8 +14,14 @@ const ASSET = 777;
 // is UploadPostComponent's in the Danbooru source
 // (app/components/upload_post_component/upload_post_component.html.erb at bbd9f40): the container
 // names the media asset, and the form, which is the post's, holds its source.
-const uploadPage = (source, asset = String(ASSET)) =>
+// `warning` is the badge drawn with the page: a pixel-perfect duplicate's, or by default the one
+// Danbooru keeps hidden until it has found a similar image.
+const SIMILAR = '<a class="upload-duplicate-warning button-danger button-xs hidden" href="#">Duplicate</a>';
+const IDENTICAL = '<a class="upload-pixel-perfect-duplicate-warning button-danger button-xs" href="/posts/5">'
+  + 'Pixel-Perfect Duplicate</a>';
+const uploadPage = (source, asset = String(ASSET), warning = SIMILAR) =>
   `<div id="c-uploads"><div id="a-show"><div class="upload-container" data-media-asset-id="${asset}">`
+  + `<div class="upload-image-container"><div class="upload-warning-badges inline-block">${warning}</div></div>`
   + '<div class="upload-edit-container"><form id="form" class="upload-form" action="/posts" method="post">'
   + `<input type="hidden" name="media_asset_id" value="${asset}">`
   + `<input type="text" name="post[source]" id="post_source" value="${source}">`
@@ -245,6 +251,52 @@ const S = {
       urls: [...new Set(window.__urls)], toast: document.querySelectorAll('.xdsu-toast, .xdsu-bar, .xdsu-upload-btn').length}));
     return fin(r, s.menus.length === 0 && s.profile === 0 && s.toast === 0
         && s.urls.length === 1 && s.urls[0].includes('/media_assets/777.json'), JSON.stringify(s));
+  },
+  // A pixel-perfect duplicate: the Post button is off and the reason shown, no way of sending the
+  // form is left, and there is nothing to watch.
+  async sn15_identical_is_blocked(browser, v) {
+    const r = await open(browser, v, FROM_X, {body: uploadPage(FROM_X, undefined, IDENTICAL)});
+    await r.page.evaluate(() => {
+      window.__submits = 0;
+      document.addEventListener('submit', (ev) => {
+        ev.preventDefault();
+        window.__submits++;
+      });
+    });
+    await r.page.locator('#post_source').press('Enter');
+    const s = await r.page.evaluate(() => {
+      const button = document.querySelector('.upload-form [type="submit"]');
+      // As Danbooru's Ctrl+Enter does.
+      button.click();
+      const el = document.querySelector('.xdsu-blocked');
+      return {off: button.disabled, submits: window.__submits, asked: window.__urls.length, text: el && el.textContent};
+    });
+    return fin(r, s.off && s.submits === 0 && s.asked === 0
+        && s.text === 'An identical post already exists.\nUpload is blocked.', JSON.stringify(s));
+  },
+  // Blocked without the badge too, which Danbooru leaves out where the image may not be seen: the
+  // line under the button is there still.
+  async sn16_blocked_without_badge(browser, v) {
+    const line = '<div class="upload-warning-details"><div class="upload-pixel-perfect-duplicate-warning">'
+      + 'Exact duplicate of <a href="/posts/5">post #5</a></div></div></form>';
+    const body = uploadPage(FROM_X).replace(/<div class="upload-image-container">.*?<\/div><\/div>/, '')
+        .replace('</form>', line);
+    const r = await open(browser, v, FROM_X, {body});
+    const s = await r.page.evaluate(() => ({off: document.querySelector('.upload-form [type="submit"]').disabled,
+      badges: document.querySelectorAll('.upload-warning-badges').length}));
+    return fin(r, s.off && s.badges === 0, JSON.stringify(s));
+  },
+  // A file that is no pixel-perfect duplicate, or one from elsewhere, keeps its button.
+  async sn17_others_not_blocked(browser, v) {
+    const out = [];
+    const pixiv = 'https://i.pximg.net/img-original/img/2024/05/06/07/08/09/123_p0.png';
+    for (const [source, warning] of [[FROM_X, SIMILAR], [pixiv, IDENTICAL]]) {
+      const r = await open(browser, v, source, {body: uploadPage(source, undefined, warning)});
+      const s = await r.page.evaluate(() => ({off: document.querySelector('.upload-form [type="submit"]').disabled,
+        shown: document.querySelectorAll('.xdsu-blocked').length}));
+      out.push(await fin(r, !s.off && s.shown === 0, `${source}: ${JSON.stringify(s)}`));
+    }
+    return {pass: out.every((f) => f.pass), detail: out.map((f) => f.detail).join(' || ')};
   },
   // Only a number goes into the address asked for.
   async sn12_asset_not_a_number(browser, v) {

@@ -20,7 +20,7 @@
 // @connect      danbooru.donmai.us
 // @connect      donmai.us
 // @noframes
-// @version      2.4.1
+// @version      2.4.2
 // ==/UserScript==
 
 /* Lookups also work logged out, but then a search allows only 2 terms, so they
@@ -35,14 +35,15 @@
    * @const {string} Logged at start-up. Must mirror the @version line in the
    * header above, which is what the userscript manager reads for updates.
    */
-  const VERSION = '2.4.1';
+  const VERSION = '2.4.2';
   console.log(`[XDSU] v${VERSION} loaded`);
 
   // -------------- Danbooru's upload page --------------
 
   // The script also runs on Danbooru's page for posting an uploaded file
-  // (@match *.donmai.us/uploads/*). There it does one thing, for a file from
-  // X: it tells when someone else posts the file while the form is open.
+  // (@match *.donmai.us/uploads/*). There it does two things, for a file from
+  // X: it blocks the upload of a pixel-perfect duplicate, and it tells when
+  // someone else posts the file while the form is open.
   // Everything after this section is for X and does not run there.
 
   /** @const {number} How long after an answer an open form is asked again. */
@@ -136,6 +137,61 @@
   }
 
   /**
+   * Switches the Post button off for a file whose very pixels are a post
+   * already, and says why above Danbooru's own badge of it. Danbooru takes
+   * such a file: it refuses only the same file. Its Ctrl+Enter clicks the
+   * button, and Enter in a field needs one that is on, so no way is left.
+   * @param {!Element} container The upload form's container.
+   */
+  function blockUpload(container) {
+    const button = container.querySelector('.upload-form [type="submit"]');
+    if (!button) {
+      console.warn('[XDSU] Post button not found, upload not blocked');
+      return;
+    }
+    button.disabled = true;
+    // Danbooru draws no badges for a viewer who may not see the image.
+    const badges = container.querySelector('.upload-warning-badges');
+    if (!badges) {
+      return;
+    }
+    GM_addStyle(`
+      .upload-warning-badges { position: relative; }
+      .xdsu-blocked {
+        position: absolute;
+        left: 50%;
+        bottom: calc(100% + 8px);
+        z-index: 10;
+        width: max-content;
+        padding: 6px 10px;
+        border-radius: 5px;
+        background: #b91c1c;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+        color: #fff;
+        font-size: 12px;
+        line-height: 1.4;
+        text-align: center;
+        white-space: pre-line;
+        transform: translateX(-50%);
+      }
+      .xdsu-blocked::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 100%;
+        border: 6px solid transparent;
+        border-top-color: #b91c1c;
+        transform: translateX(-50%);
+      }
+    `);
+    const el = document.createElement('div');
+    el.className = 'xdsu-blocked';
+    el.setAttribute('role', 'alert');
+    el.textContent = 'An identical post already exists.\nUpload is blocked.';
+    badges.appendChild(el);
+  }
+
+  /**
    * Watches the file of Danbooru's upload form. Danbooru makes no two posts
    * of one file, so a post of it that this form did not make is someone
    * else's, and the user is told once.
@@ -143,7 +199,9 @@
    * The form is UploadPostComponent in the Danbooru source: its container
    * names the media asset, and #post_source holds the post's source. Without
    * a form (an upload still being fetched, one of several files), or for a
-   * file that is not from X, nothing is asked and nothing is added.
+   * file that is not from X, nothing is asked and nothing is added. A
+   * pixel-perfect duplicate is blocked instead of watched: nobody can be
+   * faster with a post that is not to be made.
    *
    * A post in the first answer was there before the form opened, and one
    * that appears after the form was submitted is the user's own: neither is
@@ -159,6 +217,10 @@
     // Only the number goes into the address asked for.
     if (!/^\d+$/.test(assetId) || !source ||
         !X_SOURCE_RE.test(source.value || '')) {
+      return;
+    }
+    if (container.querySelector('.upload-pixel-perfect-duplicate-warning')) {
+      blockUpload(container);
       return;
     }
     // Upload To Danbooru tells the same on this page: its notice is hidden.
