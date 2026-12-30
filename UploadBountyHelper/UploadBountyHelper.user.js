@@ -2130,33 +2130,43 @@
    */
   const searchable = text => text.normalize('NFKC').toLowerCase().replace(/[_\s]+/g, '');
 
+  // What a search word was found in, the best first.
+  const IN_NAME = 0;
+  const IN_MAIN_SERIES = 1;
+  const IN_OTHER_WORK = 2;
+
   /** What an artist can be found by, `seen` for what the row shows anyway. */
   function searchTerms(artist) {
-    const term = (name, seen) => ({ label: tagLabel(name), text: searchable(name), seen });
+    const term = (name, rank, seen = false) =>
+      ({ label: tagLabel(name), text: searchable(name), rank, seen });
     return [
-      term(artist.tag, true),
-      ...artist.series.map(([name], i) => term(name, i === 0)),
-      ...artist.works.map(name => term(name, false)),
-      ...artist.otherNames.map(name => term(name, false)),
+      term(artist.tag, IN_NAME, true),
+      ...artist.otherNames.map(name => term(name, IN_NAME)),
+      ...artist.series.map(([name], i) =>
+        term(name, i === 0 ? IN_MAIN_SERIES : IN_OTHER_WORK, i === 0)),
+      ...artist.works.map(name => term(name, IN_OTHER_WORK)),
     ];
   }
 
   /**
-   * Whether every word is in something the artist can be found by, and the
-   * matches the row would not show otherwise, the closest first.
-   * @return {?Array<string>} null when the artist does not match
+   * Whether every word is in something the artist can be found by.
+   * @return {?{rank: number, unseen: !Array<string>}} null when not. `rank` is
+   *     that of the word with the worst one, `unseen` the matches the row would
+   *     not show otherwise, the closest first.
    */
   function matchArtist(terms, words) {
-    const hidden = new Set();
+    const unseen = new Set();
+    let rank = IN_NAME;
     for (const word of words) {
       const hits = terms.filter(term => term.text.includes(word));
       if (hits.length === 0) return null;
+      rank = Math.max(rank, Math.min(...hits.map(term => term.rank)));
       if (hits.some(term => term.seen)) continue;
       const wordsIn = term => words.filter(w => term.text.includes(w)).length;
       hits.sort((a, b) => wordsIn(b) - wordsIn(a) || a.text.length - b.text.length);
-      hidden.add(hits[0].label);
+      unseen.add(hits[0].label);
     }
-    return [...hidden];
+    return { rank, unseen: [...unseen] };
   }
 
   // --- Rows -----------------------------------------------------------------
@@ -2263,16 +2273,19 @@
     /**
      * The rows to list, as [artist, matches the row must name]. With Mine first
      * those that the viewer registered lead, in the same order as the others.
+     * A search puts the artists found by name first, then those found by their
+     * largest series, and the sort holds within each.
      */
     function select() {
       const found = artists
           .filter(a => !(prefs.hideCompleted && a.completed))
           .map(a => [a, matchArtist(terms.get(a), words)])
-          .filter(([, matches]) => matches !== null);
+          .filter(([, match]) => match !== null);
       const matches = new Map(found);
-      const sorted = sortArtists([...matches.keys()], prefs.sort, prefs.dir);
+      const sorted = sortArtists([...matches.keys()], prefs.sort, prefs.dir)
+          .sort((a, b) => matches.get(a).rank - matches.get(b).rank);
       return (prefs.mineFirst ? [...sorted.filter(isOwn), ...sorted.filter(a => !isOwn(a))] : sorted)
-          .map(a => [a, matches.get(a)]);
+          .map(a => [a, matches.get(a).unseen]);
     }
 
     function goTo(nextPage) {
