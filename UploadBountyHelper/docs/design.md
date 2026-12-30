@@ -19,6 +19,12 @@
 5. Take out of the posts what is said about each artist, and the single works they name (`notes.mjs`).
 6. Write one artist a line, sorted.
 
+The build ends without writing when a request fails, when an answer has another
+form than expected, or when the list has less than 90% of the artists of the last
+file (`checkArtistCount`). The last file then stays, and GitHub shows the run as
+failed. For a list that is meant to be shorter, start the workflow by hand with
+`allow_shrink`.
+
 It uses the system's `curl`: Cloudflare refuses Node's own client on long addresses.
 
 ### The words of the Approvers
@@ -176,6 +182,7 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 | 2026-05-28 | Struck-out artists stay in the list as completed | Who was on the list is still worth seeing |
 | 2026-12-30 | Statistics are built by the workflow, the uploader ranking is asked when opened | A ranking for every artist would make the file large, and is seldom looked at |
 | 2026-12-30 | Artists are looked up a hundred at a time, and a failure ends the build | One request a name ran into the rate limit, and most of the list was silently missing |
+| 2026-12-30 | A list that lost more than a tenth is not written | Lookups refused without ending the build once left 8 of 353 artists, and that was published for 48 days before anybody saw it |
 | 2026-12-30 | An Approver's approvals and uploads are both shown | Either alone hides what the other says |
 | 2026-12-30 | A tap on a name opens the artist card, not the ranking alone | The card shows the series and the Approver as well, and a second tap that follows the link is a rule nobody can see |
 | 2026-12-30 | A mouse gets the card too, beside the name and not under it | With the ranking alone the links and the Approver's words were a page away; beside the name's column the card hides no other name |
