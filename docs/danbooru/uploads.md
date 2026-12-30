@@ -35,8 +35,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/policies/upload_policy.rb` (`show?`), `app/policies/upload_media_asset_policy.rb` (`show?`), `app/controllers/upload_media_assets_controller.rb` (`show`)
 
 ### Duplicates and similar images
-- "Pixel-Perfect Duplicate" is drawn with the page: posts whose file has the same `pixel_hash`.
-  Source: `app/components/upload_post_component.rb` (`duplicates`)
+- "Pixel-Perfect Duplicate" is drawn with the page: posts whose file has the same `pixel_hash`, deleted ones too. It is `.upload-pixel-perfect-duplicate-warning`, as a badge and as a line under the Post button; the badge is left out for a viewer who may not see the image. It only warns: the form can be sent.
+  Source: `app/components/upload_post_component.rb` (`duplicates`), `upload_post_component.html.erb` (at `dbde9fb`)
 - After load the page asks `/iqdb_queries.js?limit=5&search[media_asset_id]=…&search[similarity]=25&search[high_similarity]=50`; the answer fills the Similar tab and un-hides `.upload-duplicate-warning` when a match scores 85 or more. A failed request shows an error notice.
   Source: `upload_post_component.js` (`initializeSimilar`), `app/views/iqdb_queries/show.js.erb`, `app/components/similar_images_component.rb` (`DUPLICATE_THRESHOLD`)
 - `/iqdb_queries` (also `.json`, and `/posts/<id>/similar`) takes `url`, `image_url`, `file_url`, `post_id`, `media_asset_id`, `hash`, `limit`, `similarity`, bare or under `search[…]`. It needs an account; 1 search a second, burst 20.
@@ -89,7 +89,6 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Conflicts
 - PixivSearchAndUpload `README.md` and XSearchAndUpload `README.md` ("Danbooru behaviour the script relies on") say a second post of the same file "is refused". It is not made, but when the user may edit the existing post the submitted tags are merged into it, with the rating and parent when given, and the user is sent there (`PostsController#create`). A sniped user who submits anyway edits the other post.
-- UploadBountyHelper: its `form[action^="/uploads"] button[type="submit"]` matches nothing (the form posts to `/posts`, the button is an `input`); `findPostButton`'s later candidates find it.
 - ExternalScripts `CLAUDE.md` (upload-to-danbooru) says polling `/uploads/<id>.json` or `/upload_media_assets/<id>.json` makes Danbooru build the post form and look up the artist each time. At 75a7dcc only the HTML pages do that; the JSON answers serialize the record. They are still the wrong thing to poll: only the uploader and moderators may read them.
 
 ## Superseded
@@ -99,10 +98,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Until 2026-12-16 `/source.json` fetched pages on any site, following any redirect (`4e69f7a`, `63dbeda`), and `/artists/new` took `artist[source]` and fetched it (`ecbd61c`).
 
 ## Used by
-- PixivSearchAndUpload: `src/upload.ts` (upload addresses), `src/pixiv-url.ts` (page and revision from a source), `src/lookup/` (`pixiv:` lookups), `src/snipe.ts` and `src/upload-page.ts` (the sniped notice: `.upload-container[data-media-asset-id]`, `#post_source`, `/media_assets/<id>.json`, `submit` on `.upload-form`), the desktop tip's IQDB link.
-- XSearchAndUpload: the upload button (`uploads/new?url=&ref=`), lookups by `source:`, `watchUpload()` (the sniped notice).
+- PixivSearchAndUpload: `src/upload.ts` (upload addresses), `src/pixiv-url.ts` (page and revision from a source), `src/lookup/` (`pixiv:` lookups), `src/snipe.ts` and `src/upload-page.ts` (the sniped notice: `.upload-container[data-media-asset-id]`, `#post_source`, `/media_assets/<id>.json`, `submit` on `.upload-form`; the block of a pixel-perfect duplicate), the desktop tip's IQDB link.
+- XSearchAndUpload: the upload button (`uploads/new?url=&ref=`), lookups by `source:`, `watchUpload()` (the sniped notice), `blockUpload()` (the block of a pixel-perfect duplicate).
 - ExternalScripts `upload-to-danbooru.user.js`: `initializeDanbooruUpload()`.
-- UploadBountyHelper: the Danbooru upload module (`#post_source`, duplicate and pixel-perfect duplicate badges, the Post button).
 - PostTimeline: `getSourceUrl()` (`#post-info-source`), the `/source.json` fallback.
 - Danbooru-Insights: mintag detection (`buildMintagVersionsUrl`: `is_new`, `added_tags`) and the activity feed's upload and edit types.
 - Danbooru-Personal-Favorite-Pages: `SAVABLE_FORM_PATTERN` and `PREFILLED_FORM_PATTERN` (an Add import drops the query of `/uploads/new`, `/uploads/batch` and `/dmails/new`).
