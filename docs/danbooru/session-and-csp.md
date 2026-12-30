@@ -109,5 +109,6 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Personal-Favorite-Pages: `DATA_EXTENSION_PATTERN` (`.json`, `.xml`, `.atom` addresses are saved as API pages; keep `xml` there after the removal so saved ones still read as such); `pageFetch` in `features/danbooru-api.ts`; sync through `GM_xmlhttpRequest` (`features/sync/github.ts`); the list page over the 404 (`list-page/index.ts`, `boot/document-start.ts`); `sanitizeUrl`'s deny rules for `/.well-known/change-password` and `/maintenance/user/deletion`; `data:` SVG mask on phone cards.
 - Danbooru-Mobile-Note-Assist: `api/csrf.apiCall` (CSRF token for note, tag and post writes).
 - MistypedTagFixer: `pageFetch` / `pageWindow` for edits.
+- UploadBountyHelper: `pageFetch` for the posts of a ranking or an artist card, so that they are read as the viewer.
 - HighlightImportantTags: `danbooruFetch` (`content.fetch`) for the verification DMail to yourself, deleted afterwards; `meta[name="csrf-token"]`; the `/important_tags` admin page over the 404.
 - MistypedTagFixer, HighlightImportantTags: `#a-not-found` (pages of their own drawn over the 404).

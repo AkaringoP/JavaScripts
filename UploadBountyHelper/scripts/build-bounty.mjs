@@ -14,12 +14,13 @@ const USERS_LIMIT = 1000;
 const ALIAS_LIMIT = 1000;
 const ARTISTS_LIMIT = 1000;
 const TAGS_LIMIT = 1000;
-const ALIAS_CHUNK_SIZE = 100;
-const TAGS_CHUNK_SIZE = 100;
+// Names asked for in one request: at most this many, and no more than fit the
+// address. Danbooru's nginx refuses a request line over 8 KB.
+const NAMES_CHUNK_SIZE = 100;
+const NAMES_QUERY_MAX_LENGTH = 6000;
 const SCHEMA_VERSION = 1;
 // The window of `post_count_30d_delta`, counted back from the build.
 const POSTS_COUNT_WINDOW_DAYS = 30;
-const ARTISTS_CHUNK_SIZE = 100;
 const STATS_FETCH_CONCURRENCY = 5;
 const POSTS_PAGE_LIMIT = 200;  // the most /posts.json gives a page
 // An artist with more posts than this is not read whole: the statistics then
@@ -323,17 +324,39 @@ async function extractArtistMentions(approverPosts) {
 }
 
 /**
+ * The names as query strings of one request each, under `key`.
+ * @param {!Array<string>} names
+ * @param {string} key The parameter, e.g. `search[name_array][]`.
+ * @return {!Array<string>}
+ */
+function nameQueries(names, key) {
+  const prefix = `${encodeURIComponent(key)}=`;
+  const queries = [];
+  let parts = [];
+  let length = 0;
+  for (const name of names) {
+    const part = prefix + encodeURIComponent(name);
+    if (parts.length === NAMES_CHUNK_SIZE ||
+        (parts.length && length + part.length + 1 > NAMES_QUERY_MAX_LENGTH)) {
+      queries.push(parts.join('&'));
+      parts = [];
+      length = 0;
+    }
+    parts.push(part);
+    length += part.length + 1;
+  }
+  if (parts.length) queries.push(parts.join('&'));
+  return queries;
+}
+
+/**
  * Step 3: the active aliases among the names, as antecedent to consequent.
  * @param {!Array<string>} names
  * @return {Promise<!Map<string, string>>}
  */
 async function resolveAliases(names) {
   const aliasMap = new Map();
-  for (let i = 0; i < names.length; i += ALIAS_CHUNK_SIZE) {
-    const chunk = names.slice(i, i + ALIAS_CHUNK_SIZE);
-    const params = chunk
-        .map(n => `search%5Bantecedent_name_array%5D%5B%5D=${encodeURIComponent(n)}`)
-        .join('&');
+  for (const params of nameQueries(names, 'search[antecedent_name_array][]')) {
     const url = `${API_BASE}/tag_aliases.json?${params}` +
         `&search%5Bstatus%5D=active&only=antecedent_name,consequent_name` +
         `&limit=${ALIAS_LIMIT}`;
@@ -411,10 +434,7 @@ function pickCanonicalWinner(prev, current) {
  */
 async function fetchArtistRecords(names) {
   const byName = new Map();
-  for (let i = 0; i < names.length; i += ARTISTS_CHUNK_SIZE) {
-    const params = names.slice(i, i + ARTISTS_CHUNK_SIZE)
-        .map(n => `search%5Bname_array%5D%5B%5D=${encodeURIComponent(n)}`)
-        .join('&');
+  for (const params of nameQueries(names, 'search[name_array][]')) {
     const records = await fetchJson(
         `${API_BASE}/artists.json?${params}` +
         `&only=name,other_names,urls&limit=${ARTISTS_LIMIT}`);
@@ -518,11 +538,7 @@ async function enrichWithUrls(artistMap) {
  */
 async function fetchPostCounts(tags) {
   const counts = new Map();
-  for (let i = 0; i < tags.length; i += TAGS_CHUNK_SIZE) {
-    const chunk = tags.slice(i, i + TAGS_CHUNK_SIZE);
-    const params = chunk
-        .map(n => `search%5Bname_array%5D%5B%5D=${encodeURIComponent(n)}`)
-        .join('&');
+  for (const params of nameQueries(tags, 'search[name_array][]')) {
     const url = `${API_BASE}/tags.json?${params}` +
         `&only=name,post_count&limit=${TAGS_LIMIT}`;
     const records = await fetchJson(url);
@@ -665,10 +681,7 @@ async function fetchLargeStats(tag, postCount, { approvers, registeredMs }) {
  */
 async function fetchParents(names) {
   const parentsOf = new Map();
-  for (let i = 0; i < names.length; i += TAGS_CHUNK_SIZE) {
-    const params = names.slice(i, i + TAGS_CHUNK_SIZE)
-        .map(n => `search%5Bantecedent_name_array%5D%5B%5D=${encodeURIComponent(n)}`)
-        .join('&');
+  for (const params of nameQueries(names, 'search[antecedent_name_array][]')) {
     const rows = await fetchJson(
         `${API_BASE}/tag_implications.json?${params}&search%5Bstatus%5D=active` +
         `&only=antecedent_name,consequent_name&limit=${IMPLICATIONS_LIMIT}`);

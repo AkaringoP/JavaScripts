@@ -30,6 +30,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 ### Fields
 - Every `posts` column is a field (`id created_at updated_at score up_score down_score fav_count source md5 rating is_pending is_flagged is_deleted is_banned uploader_id approver_id parent_id tag_string tag_count tag_count_general tag_count_artist tag_count_character tag_count_copyright tag_count_meta file_ext file_size image_width image_height bit_flags …`), plus `has_large`, `has_visible_children`, `media_asset` and `tag_string_general`, `tag_string_character`, `tag_string_copyright`, `tag_string_artist`, `tag_string_meta`.
   Source: `db/structure.sql` (`posts`), `app/policies/post_policy.rb` (`PostPolicy#api_attributes`), `app/logical/tag_category.rb` (`TagCategory#categories`)
+- `approver_id` is null on a post that nobody approved by hand: an upload by a Contributor or above is active at once unless the uploader asks for the queue, and only an approval writes the approver. So an Approver's own uploads do not carry their id, and `approver:<name>` does not find them.
+  Source: `app/models/post.rb` (`Post.new_from_upload`: `pending = !upload.uploader.is_contributor? || is_pending`), `app/models/post_approval.rb` (`post.update(approver: user, …)`); `dbde9fb`
+  Live: 2026-12-30 (UploadBountyHelper), anonymous: `0n1ku56 status:any`, 20 posts, 16 with `approver_id` null, 15 of them uploaded by an Approver
 - `bit_flags` bit 0 is `has_embedded_notes`; the other two bits are unused.
   Source: `app/models/post.rb` (`has_bit_flags %w[has_embedded_notes _unused_has_cropped _unused_is_taken_down]`)
 - There is no top-level `variants`. The image sizes are `media_asset.variants`, each `{type, url, width, height, file_ext}`: `180x180` jpg, `360x360` jpg, `720x720` webp (not for Flash), `sample` (jpg, or webm for ugoira; wide static images and ugoira only), `full` (jpg, webp or avif originals only), `original`. `preview_file_url` is the `180x180` variant.
@@ -136,6 +139,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - Danbooru-Personal-Favorite-Pages: feature C watches (`watchCheckUrl`, `isShownPost`, `newItemsUrl`, `postQueryOf`, `watchProblem`'s order metatags), feature B daily checks (`is_deleted`, `is_banned` by `id:` list).
 - Danbooru-Mobile-Note-Assist: `api/posts.ts` (`fetchPostMeta`, `fetchPostEditBase`, `apiUpdatePost`: `old_tag_string`, `has_embedded_notes`, `bit_flags`).
 - MistypedTagFixer: `fixPost` (`old_tag_string=''` delta edit, read back with `only=id,tag_string`).
+- UploadBountyHelper: every post of an artist (`<artist> status:any`, `page=b<lowest id>`) in `scripts/build-bounty.mjs` (`approver_id`, `uploader_id`, `tag_string_copyright`) and in the ranking and artist card (`uploader[...]`, `media_asset[variants]`).
 - NextRandomPost: `/posts/random.json`, `buildApiQuery` (`-status:deleted`, `-is:banned`, `DELETED_VISIBLE_STATUSES`), `detectHiddenPost` (451, `only=id,is_banned`).
 - LocateInGallery: limit detection, the `order:id` calculation.
 - XSearchAndUpload: lookups by `source:` (`runBatch`: a tweet id or a media hash per term, a tweet id by itself since 2.4.1: `BARE_ID_MIN_DIGITS`, `MAX_QUERY_BATCH`); the author lookup of a profile's photo grid (`readAuthorPosts`: `status:any source:*/<name>/status/*`, `limit=200`, `only=id,source,is_deleted,is_banned`, a short page taken as the last one).
