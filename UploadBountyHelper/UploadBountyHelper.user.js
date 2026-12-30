@@ -827,7 +827,7 @@
       line-height: 1.4;
     }
     .ubm-panel:focus { outline: none; }
-    .ubm-panel *, .ubm-rank-card * { box-sizing: border-box; }
+    .ubm-panel * { box-sizing: border-box; }
     .ubm-panel a { text-decoration: none; }
     .ubm-panel a:hover { text-decoration: underline; }
     /* Links take the colour of a tag's category from Danbooru's own classes. */
@@ -951,27 +951,6 @@
     .ubm-status-banned { background: #d4a72c; }
     [class*="ubm-status-"] { forced-color-adjust: none; }
 
-    .ubm-rank-card {
-      position: absolute;
-      z-index: 2;
-      width: min(310px, calc(100% - 16px));
-      padding: 8px 10px;
-      background: var(--ubm-bt-bg);
-      border: 1px solid var(--ubm-bt-border);
-      border-radius: 6px;
-      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
-      font-size: 12px;
-    }
-    .ubm-rank-head, .ubm-rank-foot {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 2px 8px;
-    }
-    .ubm-rank-head { margin-bottom: 4px; }
-    .ubm-rank-head strong { overflow-wrap: anywhere; }
-    .ubm-rank-foot:not(:empty) { margin-top: 6px; }
-
     @media ${PHONE_QUERY} {
       .ubm-panel {
         position: fixed;
@@ -1075,12 +1054,11 @@
     return `approved ${n(activity.approved)} · uploaded ${n(activity.uploaded)}`;
   }
 
-  // --- An artist's posts, asked for when a ranking is opened ----------------
+  // --- An artist's posts, asked for when a card is opened -------------------
   const POSTS_PAGE_LIMIT = 200;
   const LIVE_MAX_POSTS = 1000;
-  const RANKING_FIELDS = 'id,created_at,uploader[id,name,level_string],' +
-      'is_deleted,is_flagged,is_pending,is_banned';
-  const PICTURE_FIELDS = 'rating,score,media_asset[variants]';
+  const POST_FIELDS = 'id,created_at,uploader[id,name,level_string],' +
+      'is_deleted,is_flagged,is_pending,is_banned,rating,score,media_asset[variants]';
   const livePosts = new Map();
   const artistPath = tag => `/artists/show_or_new?name=${encodeURIComponent(tag)}`;
 
@@ -1100,12 +1078,12 @@
       content.fetch.bind(content) : fetch;
   }
 
-  async function loadPosts(tag, fields) {
+  async function loadPosts(tag) {
     const posts = [];
     let cursor = '';
     for (;;) {
       const params = new URLSearchParams({
-        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: fields,
+        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: POST_FIELDS,
       });
       // An absolute address: the extension's fetch has no page to resolve a
       // path against. Parsed here from the text: an object of the page's is
@@ -1123,19 +1101,18 @@
 
   /**
    * An artist's posts, asked for once a page. A failure is not kept: the next
-   * opening asks again. What came with the pictures' fields serves a ranking
-   * too, not the other way round.
+   * opening asks again.
    */
-  function fetchPosts(tag, fields = RANKING_FIELDS) {
-    const kept = livePosts.get(tag);
-    if (kept?.fields.startsWith(fields)) return kept.request;
-    const request = loadPosts(tag, fields);
-    livePosts.set(tag, { fields, request });
-    request.catch(err => {
-      console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
-      if (livePosts.get(tag).request === request) livePosts.delete(tag);
-    });
-    return request;
+  function fetchPosts(tag) {
+    if (!livePosts.has(tag)) {
+      const request = loadPosts(tag);
+      livePosts.set(tag, request);
+      request.catch(err => {
+        console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
+        livePosts.delete(tag);
+      });
+    }
+    return livePosts.get(tag);
   }
 
   /** Whether the artist's posts are few enough to be read for a ranking. */
@@ -1167,6 +1144,7 @@
 
   // --- Uploader ranking -----------------------------------------------------
   const RANK_SHOWN = 10;
+  const RANK_RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
   /** The most active uploaders of the posts, most posts first. */
   function rankUploaders(posts) {
@@ -1283,134 +1261,6 @@
    */
   const isFinger = e =>
     e.pointerType ? e.pointerType === 'touch' : matchMedia('(hover: none)').matches;
-
-  // --- The ranking card over an artist's name -------------------------------
-  const RANK_OPEN_DELAY_MS = 300;
-  const RANK_CLOSE_DELAY_MS = 150;
-  const RANK_RECENT_MS = 30 * 24 * 60 * 60 * 1000;
-
-  /**
-   * One card for every name in the panel. A resting mouse or the keyboard's
-   * focus opens it, and a click follows the link as ever. A finger cannot
-   * hover: its tap goes to `onTap`.
-   * @param {!HTMLElement} panel
-   * @param {function(!Object, !HTMLElement)} onTap given the artist and the name
-   */
-  function createRankCard(panel, onTap) {
-    let card = null;
-    let link = null;
-    let timer = null;
-    let openedBy = null;
-    // Kept from one artist to the next, to compare them by the same period.
-    let period = 'Last 30 days';
-
-    function close() {
-      clearTimeout(timer);
-      card?.remove();
-      link?.removeAttribute('aria-describedby');
-      card = null;
-      link = null;
-    }
-
-    /** Puts the card under the name, or over it for want of room: true then. */
-    function place() {
-      const box = panel.getBoundingClientRect();
-      const at = link.getBoundingClientRect();
-      const below = at.bottom + 4;
-      const above = at.top - 4 - card.offsetHeight;
-      const isAbove = below + card.offsetHeight > innerHeight && above >= 0;
-      const top = isAbove ? above : below;
-      const left = Math.min(at.left - box.left, box.width - card.offsetWidth - 8);
-      card.style.top = `${top - box.top - panel.clientTop}px`;
-      card.style.left = `${Math.max(8, left)}px`;
-      return isAbove;
-    }
-
-    async function open(nextLink, artist, by) {
-      if (link === nextLink) return;
-      close();
-      link = nextLink;
-      openedBy = by;
-      const total = el('span', { class: 'ubm-muted' });
-      const body = el('div', { text: 'Loading…' });
-      const own = card = el('div', {
-        class: 'ubm-rank-card', id: 'ubm-rank-card', role: 'tooltip',
-        onpointerenter: () => clearTimeout(timer),
-        onpointerleave: closeSoon,
-      },
-      el('div', { class: 'ubm-rank-head' },
-          el('strong', { text: `Uploaders of ${artist.label}` }), total),
-      body,
-      el('div', { class: 'ubm-rank-foot' }, fullRankingLink(artist.tag)));
-      link.setAttribute('aria-describedby', own.id);
-      panel.append(own);
-      place();
-      try {
-        if (!canRank(artist)) {
-          body.textContent = 'Too many posts to rank here.';
-          return;
-        }
-        const posts = await fetchPosts(artist.tag);
-        const uploaders = new Set(posts.map(p => p.uploader?.id)).size;
-        total.textContent = `${counted(posts.length, 'post')}, ${counted(uploaders, 'uploader')}`;
-        const lists = {
-          'Last 30 days': postsSince(posts, artist.tag, Date.now() - RANK_RECENT_MS),
-          'All time': { list: posts, search: artist.tag },
-        };
-        const show = name => body.replaceChildren(
-            ...buildRankingTabs(lists, name, picked => { period = picked; }));
-        // Placed by the longest list. Over the name the card keeps that height:
-        // it would move away from the mouse with a tab that is shorter.
-        show('All time');
-        if (card === own && place()) own.style.minHeight = `${own.offsetHeight}px`;
-        // Most listed artists have no post in the last days: an empty card
-        // would only cost another tap.
-        show(lists[period].list.length > 0 ? period : 'All time');
-      } catch {
-        // fetchPosts has logged it.
-        body.textContent = 'Could not load the ranking.';
-      }
-      if (card === own) place();
-    }
-
-    function closeSoon(e) {
-      if (e.pointerType === 'touch') return;
-      clearTimeout(timer);
-      timer = setTimeout(close, RANK_CLOSE_DELAY_MS);
-    }
-
-    /** Gives the name of an artist the card. */
-    function attach(name, artist) {
-      name.addEventListener('pointerenter', e => {
-        if (e.pointerType === 'touch') return;
-        clearTimeout(timer);
-        timer = setTimeout(() => open(name, artist, 'mouse'), RANK_OPEN_DELAY_MS);
-      });
-      name.addEventListener('pointerleave', closeSoon);
-      name.addEventListener('focus', () => {
-        if (name.matches(':focus-visible')) open(name, artist, 'focus');
-      });
-      // Only what the focus opened: a tap or click on a tab of the card takes
-      // the focus from the name too.
-      name.addEventListener('blur', e => {
-        if (openedBy === 'focus' && !card?.matches(':hover')) closeSoon(e);
-      });
-      name.addEventListener('click', e => {
-        if (!isFinger(e)) return;
-        e.preventDefault();
-        close();
-        onTap(artist, name);
-      });
-    }
-
-    panel.addEventListener('click', e => {
-      if (card && !card.contains(e.target) && !link.contains(e.target)) close();
-    });
-    // The list scrolls inside the panel, and scroll events do not bubble.
-    panel.addEventListener('scroll', close, { capture: true, passive: true });
-
-    return { attach, close, isOpen: () => card !== null };
-  }
 
   // --- The back button of a phone -------------------------------------------
   const BACK_MARK = 'ubmPanelOpen';
@@ -1999,11 +1849,10 @@
     ` ${percent(posts, statsPosts)}${more}`);
   }
 
-  function buildRow(artist, matches, rankCard) {
+  function buildRow(artist, matches, listCard) {
     const link = newTabLink(
         artistPath(artist.tag),
         { class: 'ubm-bt-tag-link tag-type-1', text: artist.label });
-    rankCard.attach(link, artist);
     const postsTitle = `View ${artist.label} posts`;
     const name = el('td', { class: 'ubm-bt-col-name' },
         el('div', { class: 'ubm-bt-name' }, link, newTabLink(postsUrl(artist.tag), {
@@ -2012,6 +1861,7 @@
         seriesLine(artist),
         matches.length > 0 ?
           el('div', { class: 'ubm-bt-sub', text: `Matches: ${matches.join(', ')}` }) : null);
+    listCard.attach(name, link, artist);
 
     const posts = el('td', { class: 'ubm-bt-col-posts' },
         el('div', {},
@@ -2045,15 +1895,25 @@
   }
 
   // --- An artist's card over the list ---------------------------------------
+  const CARD_OPEN_DELAY_MS = 300;
+  const CARD_CLOSE_DELAY_MS = 150;
+  const CARD_GAP = 8;
+
   /**
-   * What a tap on a name opens: the card of the artist page in a small window,
-   * so that the list stays in sight around it.
+   * The card of the artist page in a small window, for every name of the list.
+   * A tap on a name opens it over the dimmed list. For a resting mouse or the
+   * keyboard's focus it opens beside the name, and a click follows the link as
+   * ever.
    * @param {!HTMLElement} panel
-   * @param {function()} onOpen
+   * @param {function()} onTapOpen
    */
-  function createCardOver(panel, onOpen) {
-    let parts = null;
-    let name = null;
+  function createListCard(panel, onTapOpen) {
+    // The open card: {card, shade, name, by}. No shade beside a name.
+    let shown = null;
+    let timer = null;
+    // While a closed card gives the focus back to the name, which is not to
+    // open it again.
+    let isGivingBack = false;
     // Kept from one artist to the next, to compare them by the same period.
     let period = '30 days';
 
@@ -2062,36 +1922,131 @@
     }
 
     function close() {
-      if (!parts) return;
-      const [shade, card] = parts;
-      parts = null;
-      leave(shade, FADE);
-      leave(card, GROW);
-      setInert(false);
-      name.focus({ preventScroll: true });
+      clearTimeout(timer);
+      if (!shown) return;
+      const { card, shade, name } = shown;
+      const hadFocus = card.contains(document.activeElement);
+      shown = null;
+      leave(card, shade ? GROW : FADE);
+      if (shade) {
+        leave(shade, FADE);
+        setInert(false);
+        isGivingBack = true;
+        name.focus({ preventScroll: true });
+        isGivingBack = false;
+      } else if (hadFocus) {
+        // Not the name: the focus would open the card again.
+        panel.focus({ preventScroll: true });
+      }
     }
 
-    function open(artist, from) {
-      name = from;
+    function build(name, artist, cls, role) {
       const card = el('div', {
-        class: 'ubm-artist-card ubm-card-over', role: 'dialog', tabindex: '-1',
+        class: `ubm-artist-card ubm-card-over ${cls}`, role, tabindex: '-1',
         'aria-label': `Upload Bounty of ${artist.label}`,
       });
       buildArtistCard(card, close, artist, {
         page: name.href, period, onPeriod: picked => { period = picked; },
       });
+      return card;
+    }
+
+    function openOver(name, artist) {
+      close();
+      const card = build(name, artist, '', 'dialog');
+      const shade = el('div', { class: 'ubm-card-shade', onclick: close });
       setInert(true);
       // The card is fixed: it goes by the window only once the panel stands still.
       panel.getAnimations().find(({ id }) => id === MOVE)?.finish();
-      parts = [el('div', { class: 'ubm-card-shade', onclick: close }), card];
-      panel.append(...parts);
+      shown = { card, shade, name, by: 'tap' };
+      panel.append(shade, card);
       card.focus({ preventScroll: true });
-      enter(parts[0], FADE);
+      enter(shade, FADE);
       enter(card, GROW);
-      onOpen();
+      onTapOpen();
     }
 
-    return { open, close, isOpen: () => parts !== null };
+    /**
+     * Beside the name's column, so that the other names stay in reach. In a
+     * window too narrow for that, under or over the name, as high as fits.
+     */
+    function place({ card, name }) {
+      const box = panel.getBoundingClientRect();
+      const at = name.getBoundingClientRect();
+      const column = name.closest('td').getBoundingClientRect().right;
+      const width = document.documentElement.clientWidth;
+      let left = column;
+      let top = Math.max(CARD_GAP, Math.min(at.top - 80, innerHeight - card.offsetHeight - CARD_GAP));
+      if (column + card.offsetWidth + CARD_GAP > width) {
+        const below = innerHeight - at.bottom;
+        const height = Math.min(card.offsetHeight, Math.max(below, at.top) - 2 * CARD_GAP);
+        card.style.height = `${height}px`;
+        left = Math.min(at.left, width - card.offsetWidth - CARD_GAP);
+        top = below >= at.top ? at.bottom + CARD_GAP / 2 : at.top - CARD_GAP / 2 - height;
+      }
+      card.style.left = `${left - box.left - panel.clientLeft}px`;
+      card.style.top = `${top - box.top - panel.clientTop}px`;
+    }
+
+    function openBeside(name, artist, by) {
+      if (shown?.name === name) return;
+      close();
+      const card = build(name, artist, 'ubm-card-beside', 'group');
+      card.addEventListener('pointerenter', () => clearTimeout(timer));
+      card.addEventListener('pointerleave', closeSoon);
+      shown = { card, shade: null, name, by };
+      panel.append(card);
+      place(shown);
+      enter(card, FADE);
+    }
+
+    function closeSoon(e) {
+      if (e.pointerType === 'touch' || shown?.shade) return;
+      clearTimeout(timer);
+      timer = setTimeout(close, CARD_CLOSE_DELAY_MS);
+    }
+
+    /** Gives an artist's name the card. The mouse may go to it through the cell. */
+    function attach(cell, name, artist) {
+      name.addEventListener('pointerenter', e => {
+        if (e.pointerType === 'touch') return;
+        clearTimeout(timer);
+        timer = setTimeout(() => openBeside(name, artist, 'mouse'), CARD_OPEN_DELAY_MS);
+      });
+      name.addEventListener('pointerleave', e => {
+        if (shown?.name === name) return;
+        clearTimeout(timer);
+        if (shown) closeSoon(e);
+      });
+      cell.addEventListener('pointerenter', () => {
+        if (shown?.name === name) clearTimeout(timer);
+      });
+      cell.addEventListener('pointerleave', closeSoon);
+      name.addEventListener('focus', () => {
+        if (!isGivingBack && name.matches(':focus-visible')) openBeside(name, artist, 'focus');
+      });
+      // Only what the focus opened: a click in the card takes the focus from the
+      // name too.
+      name.addEventListener('blur', e => {
+        if (shown?.by === 'focus' && !shown.card.matches(':hover')) closeSoon(e);
+      });
+      name.addEventListener('click', e => {
+        if (!isFinger(e)) return;
+        e.preventDefault();
+        openOver(name, artist);
+      });
+    }
+
+    panel.addEventListener('click', e => {
+      if (shown && !shown.shade && !shown.card.contains(e.target) && !shown.name.contains(e.target)) close();
+    });
+    // The list scrolls inside the panel, and scroll events do not bubble. The
+    // card scrolls as well.
+    panel.addEventListener('scroll', e => {
+      if (shown && !shown.shade && !shown.card.contains(e.target)) close();
+    }, { capture: true, passive: true });
+
+    return { attach, close, isOpen: () => shown !== null };
   }
 
   // --- The list -------------------------------------------------------------
@@ -2114,8 +2069,7 @@
    * typed in would break the input of Korean, Japanese and Chinese.
    */
   function buildThreadList(panel, close, onTapOpen, artists, prefs) {
-    const cardOver = createCardOver(panel, onTapOpen);
-    const rankCard = createRankCard(panel, cardOver.open);
+    const listCard = createListCard(panel, onTapOpen);
     const terms = new Map(artists.map(a => [a, searchTerms(a)]));
     let words = [];
     let page = 0;
@@ -2177,7 +2131,7 @@
     }
 
     function draw() {
-      rankCard.close();
+      listCard.close();
       shown = select();
       title.textContent = words.length > 0 ?
         `Bounty Artist List (${shown.length} / ${artists.length})` :
@@ -2185,7 +2139,7 @@
       const own = prefs.mineFirst ? shown.filter(([artist]) => isOwn(artist)).length : 0;
       const start = page * THREAD_PAGE_SIZE;
       const rows = shown.slice(start, start + THREAD_PAGE_SIZE).flatMap(([artist, matches], i) => {
-        const row = buildRow(artist, matches, rankCard);
+        const row = buildRow(artist, matches, listCard);
         if (own === 0 || (i > 0 && start + i !== own)) return [row];
         const heading = start + i < own ? `Registered by you (${own})` : `Others (${shown.length - own})`;
         return [el('tr', { class: 'ubm-bt-group' }, el('td', { colspan: '5', text: heading })), row];
@@ -2301,9 +2255,8 @@
 
     return {
       closeInner() {
-        const wasOpen = rankCard.isOpen() || cardOver.isOpen();
-        rankCard.close();
-        cardOver.close();
+        const wasOpen = listCard.isOpen();
+        listCard.close();
         return wasOpen;
       },
     };
@@ -2570,6 +2523,7 @@
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     }
     .ubm-card-over:focus { outline: none; }
+    .ubm-card-beside { position: absolute; inset: auto; margin: 0; height: min(480px, calc(100vh - 16px)); }
     /* Too narrow for the status beside the text: the bar goes under it, on one
        line with its key. */
     .ubm-card-over .ubm-banner { min-height: 0; gap: 6px; padding-top: 10px; }
@@ -2941,7 +2895,7 @@
         fullRankingLink(artist.tag)));
 
     if (canRank(artist)) {
-      fetchPosts(artist.tag, `${RANKING_FIELDS},${PICTURE_FIELDS}`).then(posts => {
+      fetchPosts(artist.tag).then(posts => {
         show(posts);
         uploaders.replaceChildren(...buildUploaders(posts, artist, period, onPeriod));
         enter(uploaders, FADE);

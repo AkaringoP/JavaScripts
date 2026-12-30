@@ -32,9 +32,7 @@ Each artist has:
 - the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
 - the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
-
-**On a touch screen** a tap on a name opens the [card of the artist page](#the-card-on-artist-pages) over the list instead, with a link to the artist page.
+**The artist's card.** Rest the mouse on a name and the [card of the artist page](#the-card-on-artist-pages) opens beside it; a click opens the artist page. On a touch screen a tap on the name opens the card over the list, with a link to the artist page. The bars of its uploader ranking are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
 
 **Search.** Type an artist, another name of theirs, a series, or an Approver. Several words must all match. Artists found by their name come first, then those whose largest series matches, then those of a matching Approver, then those who drew the series at all.
 
@@ -60,14 +58,14 @@ The button only shows for artists on the list, dimmed when the bounty is complet
 
 A GitHub Actions job reads the thread every few hours, keeps the recommendations of Approvers and above, and writes them with the artists' statistics to one file in this repository. The script fetches that file and keeps it for two hours.
 
-It asks Danbooru itself for one thing only: an artist's posts, when you open a ranking or a card. For an artist with more than 1,000 posts it links to Danbooru's own report instead, which needs an account.
+It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it does not ask for the posts and links to Danbooru's own report instead, which needs an account.
 
 More in [docs/design.md](docs/design.md).
 
 ## Privacy
 
 - No tracking and no analytics.
-- Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a ranking or card you open. The latter are made from the Danbooru page you are on, as your own visit is.
+- Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a card you open. The latter are made from the Danbooru page you are on, as your own visit is.
 - Two keys in the browser's storage: `ubm_bounty_artists_v3` holds the list, `ubm_bt_prefs_v1` your sort order and the two checkboxes of the list.
 
 ## FAQ
@@ -79,13 +77,13 @@ The artist tag is probably not selected yet. Without one the script goes by the 
 Danbooru has found a similar image. Look at the Similar tab before you upload.
 
 **How fresh is the list?**
-The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. A ranking is always live.
+The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. The uploader ranking is always live.
 
 **Whose recommendations count?**
 Those of Approvers, Moderators and Admins.
 
-**A ranking or a card counts fewer posts than the list.**
-With Safe mode on in your Danbooru settings, they count only posts rated General.
+**A card counts fewer posts than the list.**
+With Safe mode on in your Danbooru settings, it counts only posts rated General.
 
 **The label says "read the post".**
 The Approver names this very work in the thread. Some lists are of works they will approve, others of works they won't, and the script does not guess which: the label opens the post.
@@ -97,6 +95,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 ## Changelog
 
 - **v1.2.0** (2026-12-30):
+  - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions. Its lower edge fades while there is more to scroll to.
   - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.

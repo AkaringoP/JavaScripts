@@ -65,7 +65,7 @@ older cache is:
 - used at once on the upload page, and renewed behind it;
 - waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
 
-An artist's posts are asked from Danbooru when a ranking or card is opened, once
+An artist's posts are asked from Danbooru when a card is opened, once
 a page, at most 1,000 posts. Beyond that the panel offers Danbooru's own report,
 which needs an account. The request goes through the page's own `fetch`
 (`pageFetch`): in Firefox a userscript's own one goes out as the extension,
@@ -81,7 +81,7 @@ popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
-- **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The ranking card of a mouse appears at once, since it follows the pointer from name to name.
+- **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The card of a resting mouse only fades: it changes from name to name.
 - **From tab to tab**: the green mark slides to the tab, sort or page picked (`slideMark`), and what it shows comes in from that side. The mark is a `::before` under the text of all buttons, so it covers none on its way. A checkbox only fades the list, and the search changes it at once: it would blink with each letter.
 - **Links**: read from the artist's page on Danbooru when a card opens, one request an
   artist, none on the page itself. Order and icons are Danbooru's, so a new site needs
@@ -93,23 +93,22 @@ page. That is the width at which Danbooru changes to its phone layout.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
 - **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
 
-The ranking card opens on a resting mouse or the keyboard's focus, and a click
-follows the link. A finger cannot hover, so its tap opens the artist page's card
-over the list (`createCardOver`): a small window that scrolls inside, with the
-list in sight around it and a link to the artist page. A tap beside it closes it. The status
-bar is under the banner's text there: beside it the text would break into many
-short lines.
+The list opens the artist page's card for a name, in a small window that scrolls
+inside (`createListCard`). The status bar is under the banner's text there: beside
+it the text would break into many short lines.
 
-Both rankings, in that card and on the artist page, draw a bar for each uploader
-against the first one, as Danbooru-Insights does, divided by the status of the
-posts in its colours, and mark the viewer's own row. The status comes with the
-posts that the ranking asks for anyway. A post counts once: a deleted one that is
-flagged or banned too is deleted.
+- **A finger** cannot hover, so its tap opens the card over the dimmed list. A tap beside it closes it.
+- **A resting mouse or the keyboard's focus** opens it beside the name, and a click follows the link. It starts at the edge of the name's column: the other names stay in reach, to go from one to the next. The mouse may cross the cell to the card. In a window too narrow for that it opens under or over the name.
 
-The card over a name has tabs for the last 30 days and all time, the artist card
-for the time since the registration as well. Without a post in the chosen time it
-opens with all. All are cut from the same posts, so a
-tab asks for nothing. The period picked over one name stays for the next.
+The ranking in it draws a bar for each uploader against the first one, as
+Danbooru-Insights does, divided by the status of the posts in its colours, and
+marks the viewer's own row. The status comes with the posts that the card asks for
+anyway. A post counts once: a deleted one that is flagged or banned too is deleted.
+
+Its tabs are the last 30 days, the time since the registration and all time.
+Without a post in the chosen time it opens with all. All are cut from the same
+posts, so a tab asks for nothing. The period picked for one artist of the list
+stays for the next.
 
 An Approver's own artists come first in the list, whatever the sort, by the ids
 in the data. `Mine first` switches that off, and only shows for a viewer who has
@@ -169,7 +168,7 @@ pixel-perfect duplicate blocks the Post button.
 | 2026-12-30 | Artists are looked up a hundred at a time, and a failure ends the build | One request a name ran into the rate limit, and most of the list was silently missing |
 | 2026-12-30 | An Approver's approvals and uploads are both shown | Either alone hides what the other says |
 | 2026-12-30 | A tap on a name opens the artist card, not the ranking alone | The card shows the series and the Approver as well, and a second tap that follows the link is a rule nobody can see |
-| 2026-12-30 | A mouse keeps the small ranking card | A large card under every name would be in the way of reading the list |
+| 2026-12-30 | A mouse gets the card too, beside the name and not under it | With the ranking alone the links and the Approver's words were a page away; beside the name's column the card hides no other name |
 | 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
 | 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
 | 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
