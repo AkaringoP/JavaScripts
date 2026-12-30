@@ -97,7 +97,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 - **v1.2.0** (2026-12-30):
   - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions. Its lower edge fades while there is more to scroll to.
-  - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many.
+  - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many, or turn the mouse wheel over them.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
   - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
   - The list says `and 13 more` for an artist's other series, where it said `+13`.

@@ -2817,6 +2817,17 @@
     return artistLinks.get(tag);
   }
 
+  const WHEEL_PAUSE_MS = 250;
+
+  /** Shows that there is no more: a short way on, and back. */
+  function nudge(nodes, side) {
+    if (stillMotion.matches) return;
+    for (const node of nodes) {
+      node.animate([{}, { transform: `translateX(${8 * side}px)`, offset: 0.3 }, {}],
+          { duration: 260, easing: 'ease-out' });
+    }
+  }
+
   /** The icons beside the name: one line, which scrolls sideways when full. */
   function buildLinks(artist) {
     const row = el('div', { class: 'ubm-links' });
@@ -2827,12 +2838,25 @@
     };
     row.addEventListener('scroll', markEdges, { passive: true });
     new ResizeObserver(markEdges).observe(row);
-    // A mouse has only the wheel for a line without a scroll bar.
+    // A mouse has only the wheel for a line without a scroll bar. At an end the
+    // wheel stops there with a nudge: the page would run away under the mouse.
+    let lastWheel = -Infinity;
+    let isNudged = false;
     row.addEventListener('wheel', event => {
+      const { deltaX, deltaY, ctrlKey } = event;
+      if (ctrlKey || Math.abs(deltaX) > Math.abs(deltaY) || row.scrollWidth <= row.clientWidth) return;
+      event.preventDefault();
+      // One turn of the wheel is many events, and is nudged once.
+      if (event.timeStamp - lastWheel > WHEEL_PAUSE_MS) isNudged = false;
+      lastWheel = event.timeStamp;
       const from = row.scrollLeft;
-      if (event.deltaX !== 0 || event.ctrlKey) return;
-      row.scrollLeft += event.deltaY;
-      if (row.scrollLeft !== from) event.preventDefault();
+      row.scrollLeft += deltaY;
+      if (row.scrollLeft !== from) {
+        isNudged = false;
+      } else if (!isNudged) {
+        isNudged = true;
+        nudge(row.children, -Math.sign(deltaY));
+      }
     }, { passive: false });
     fetchLinks(artist.tag).then(links => {
       row.append(...links.map(({ url, icon }) => {
