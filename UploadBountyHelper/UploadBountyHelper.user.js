@@ -941,6 +941,8 @@
     }
     .ubm-rank-fill { display: flex; height: 100%; min-width: 2px; }
     .ubm-rank-fill > * { min-width: 2px; }
+    /* No colour of a status: a report does not tell them. */
+    .ubm-rank-plain { flex: 1; background: var(--link-color, #0075f8); forced-color-adjust: none; }
     .ubm-rank-me > * { font-weight: 600; }
     .ubm-rank-me > .ubm-muted { color: var(--ubm-bt-text); }
 
@@ -1082,24 +1084,29 @@
       content.fetch.bind(content) : fetch;
   }
 
+  /** A list from Danbooru's API. */
+  async function fetchList(path, params) {
+    // An absolute address: the extension's fetch has no page to resolve a path
+    // against. Parsed here from the text: an object of the page's is not always
+    // readable from a userscript.
+    const response =
+        await pageFetch()(`${location.origin}${path}?${new URLSearchParams(params)}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const list = JSON.parse(await response.text());
+    if (!Array.isArray(list)) throw new Error(`${path} returned non-array`);
+    return list;
+  }
+
   async function loadPosts(tag) {
     const posts = [];
-    let cursor = '';
+    let cursor = {};
     for (;;) {
-      const params = new URLSearchParams({
-        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: POST_FIELDS,
+      const page = await fetchList('/posts.json', {
+        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: POST_FIELDS, ...cursor,
       });
-      // An absolute address: the extension's fetch has no page to resolve a
-      // path against. Parsed here from the text: an object of the page's is
-      // not always readable from a userscript.
-      const response =
-          await pageFetch()(`${location.origin}/posts.json?${params}${cursor}`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const page = JSON.parse(await response.text());
-      if (!Array.isArray(page)) throw new Error('posts.json returned non-array');
       posts.push(...page);
       if (page.length < POSTS_PAGE_LIMIT) return posts;
-      cursor = `&page=b${Math.min(...page.map(p => p.id))}`;
+      cursor = { page: `b${Math.min(...page.map(p => p.id))}` };
     }
   }
 
@@ -1150,7 +1157,11 @@
   const RANK_SHOWN = 10;
   const RANK_RECENT_MS = 30 * 24 * 60 * 60 * 1000;
 
-  /** The most active uploaders of the posts, most posts first. */
+  /**
+   * The most active uploaders of the posts, most posts first.
+   * @return {!Array<!Object>} Each as Danbooru gives a user, with `count` and,
+   *     for the posts by status, `statuses`.
+   */
   function rankUploaders(posts) {
     const byId = new Map();
     for (const post of posts) {
@@ -1160,24 +1171,27 @@
       byId.get(uploader.id).posts.push(post);
     }
     return [...byId.values()]
-        .sort((a, b) => b.posts.length - a.posts.length || a.name.localeCompare(b.name));
+        .sort((a, b) => b.posts.length - a.posts.length || a.name.localeCompare(b.name))
+        .slice(0, RANK_SHOWN)
+        .map(({ posts: own, ...user }) =>
+          ({ ...user, count: own.length, statuses: countStatuses(own) }));
   }
 
   /**
    * The ranking as rows with a bar each, measured against the first as in
-   * Danbooru-Insights and divided by the status of the posts. The viewer's own
-   * row stands out.
-   * @param {!Array<!Object>} posts
+   * Danbooru-Insights and divided by the status of the posts where that is
+   * known. The viewer's own row stands out.
+   * @param {!Array<!Object>} rows As {@link rankUploaders} gives them.
+   * @param {number} total The posts of all uploaders.
    * @param {string} search What finds these posts, for the links to each
    *     uploader's own.
    */
-  function buildRanking(posts, search) {
-    const rows = rankUploaders(posts).slice(0, RANK_SHOWN);
-    const most = rows[0]?.posts.length;
+  function buildRanking(rows, total, search) {
+    const most = rows[0]?.count;
     const viewer = document.body.dataset.currentUserId;
     return el('ol', { class: 'ubm-rank' }, ...rows.map((row, i) => {
-      const count = row.posts.length;
-      const statuses = countStatuses(row.posts);
+      const { count, statuses } = row;
+      const what = statuses ? statusText(statuses) : counted(count, 'post');
       const theirs = `Posts by ${row.name.replace(/_/g, ' ')}`;
       return el('li', { class: `${row.id}` === viewer ? 'ubm-rank-me' : null },
           el('span', { class: 'ubm-muted', text: `${i + 1}` }),
@@ -1188,11 +1202,11 @@
               })),
           el('span', {
             class: 'ubm-rank-bar', role: 'img',
-            title: statusText(statuses), 'aria-label': statusText(statuses),
+            title: what, 'aria-label': what,
           }, el('span', { class: 'ubm-rank-fill', style: `width: ${100 * count / most}%` },
-              ...statusParts(statuses))),
+              ...statuses ? statusParts(statuses) : [el('span', { class: 'ubm-rank-plain' })])),
           el('span', { text: count.toLocaleString('en-US') }),
-          el('span', { class: 'ubm-muted', text: percent(count, posts.length) }));
+          el('span', { class: 'ubm-muted', text: percent(count, total) }));
     }));
   }
 
@@ -1202,13 +1216,21 @@
    */
   function postsSince(posts, tag, time) {
     const list = posts.filter(p => new Date(p.created_at).getTime() >= time);
-    return { list, search: `${tag} id:>=${Math.min(...list.map(p => p.id))}` };
+    return rankingOf(list, `${tag} id:>=${Math.min(...list.map(p => p.id))}`);
   }
+
+  /** The tab of posts that are there. */
+  function rankingOf(posts, search) {
+    return { count: posts.length, draw: () => buildRanking(rankUploaders(posts), posts.length, search) };
+  }
+
+  const noPosts = () => el('div', { class: 'ubm-muted', text: 'No posts in this time.' });
 
   /**
    * Rankings behind tabs.
-   * @param {!Object<string, {list: !Array<!Object>, search: string}>} lists By
-   *     the name of their tab, as {@link buildRanking} takes them.
+   * @param {!Object<string, {count: ?number, draw: function(): !HTMLElement}>}
+   *     lists By the name of their tab. `count` is the number of posts, null
+   *     when unknown.
    * @param {string} selected
    * @param {function(string)=} onSelect Called for a tab the viewer picks.
    * @return {!Array<!HTMLElement>}
@@ -1217,16 +1239,15 @@
     const ranking = el('div');
     const tabs = el('div', { class: 'ubm-segments ubm-rank-tabs', role: 'group', 'aria-label': 'Uploads to rank' });
     const show = name => {
-      const { list, search } = lists[name];
-      ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
-        el('div', { class: 'ubm-muted', text: 'No posts in this time.' }));
+      const { count, draw } = lists[name];
+      ranking.replaceChildren(count === 0 ? noPosts() : draw());
       for (const tab of tabs.children) {
         tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
       }
     };
-    tabs.append(...Object.keys(lists).map(name => el('button', {
+    tabs.append(...Object.entries(lists).map(([name, { count }]) => el('button', {
       type: 'button', 'data-list': name,
-      text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
+      text: count === null ? name : `${name} (${count.toLocaleString('en-US')})`,
       onclick: () => pick(name),
     })));
     show(selected);
@@ -1247,12 +1268,79 @@
     }
   }
 
-  /** Danbooru's own report. It is for members, so null for a visitor. */
-  function fullRankingLink(tag) {
+  // --- Danbooru's own report ------------------------------------------------
+  const FIRST_DAY = '2005-01-01';
+  const reports = new Map();
+
+  /** Reports are for members only. */
+  function isLoggedIn() {
     const { currentUserId } = document.body.dataset;
-    if (!currentUserId || currentUserId === 'null') return null;
+    return Boolean(currentUserId) && currentUserId !== 'null';
+  }
+
+  /**
+   * The ranking since a day, for an artist with too many posts to read. The
+   * report has the uploaders' names only, with spaces for the underscores, so
+   * the colours of their levels are asked for by name.
+   */
+  async function loadReport(tag, from) {
+    const rows = await fetchList('/reports/posts.json', {
+      'search[tags]': `${tag} status:any`, 'search[group]': 'uploader',
+      'search[group_limit]': RANK_SHOWN, 'search[from]': from,
+    });
+    const ranked = rows.map(({ uploader, posts }) => ({ name: uploader.replace(/ /g, '_'), count: posts }));
+    if (ranked.length === 0) return ranked;
+    let users = [];
+    try {
+      users = await fetchList('/users.json', {
+        'search[name_comma]': ranked.map(({ name }) => name).join(','),
+        limit: RANK_SHOWN, only: 'id,name,level_string',
+      });
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'users not loaded, the ranking goes without their colours', err);
+    }
+    return ranked.map(row => ({ ...users.find(user => user.name === row.name), ...row }));
+  }
+
+  /** A report asked for once a page. A failure is not kept. */
+  function fetchReport(tag, from) {
+    const key = `${tag} ${from}`;
+    if (!reports.has(key)) {
+      const request = loadReport(tag, from);
+      reports.set(key, request);
+      request.catch(err => {
+        console.warn(LOG_PREFIX, 'report not loaded', { tag, from, error: err.message });
+        reports.delete(key);
+      });
+    }
+    return reports.get(key);
+  }
+
+  /** The tab of a report, which is asked for when the tab is first looked at. */
+  function reportOf(tag, count, from) {
+    const search = from === FIRST_DAY ? tag : `${tag} date:>=${from}`;
+    const draw = () => {
+      const box = el('div', { text: 'Loading…' });
+      fetchReport(tag, from).then(rows => {
+        const before = box.offsetHeight;
+        // The count is some hours old, and the report is not.
+        const total = Math.max(count ?? 0, rows.reduce((sum, row) => sum + row.count, 0));
+        box.replaceChildren(rows.length > 0 ? buildRanking(rows, total, search) : noPosts());
+        enter(box.firstElementChild, FADE);
+        easeHeight(box, before);
+      }, () => {
+        // fetchReport has logged it.
+        box.textContent = 'Could not load the ranking.';
+      });
+      return box;
+    };
+    return { count, draw };
+  }
+
+  function fullRankingLink(tag) {
+    if (!isLoggedIn()) return null;
     const params = new URLSearchParams({
-      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': '2005-01-01',
+      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': FIRST_DAY,
     });
     return newTabLink(`/reports/posts?${params}`, { text: 'Full ranking' });
   }
@@ -2740,13 +2828,20 @@
   }
 
   // --- Card -----------------------------------------------------------------
+  /** @param {?Array<!Object>} posts null for more than can be read. */
   function buildUploaders(posts, artist, period, onPeriod) {
-    const lists = {
-      '30 days': postsSince(posts, artist.tag, Date.now() - RANK_RECENT_MS),
-      'Since registered': postsSince(posts, artist.tag, new Date(artist.registeredAt).getTime()),
-      'All': { list: posts, search: artist.tag },
+    const { tag, registeredAt } = artist;
+    const recent = Date.now() - RANK_RECENT_MS;
+    const lists = posts ? {
+      '30 days': postsSince(posts, tag, recent),
+      'Since registered': postsSince(posts, tag, new Date(registeredAt).getTime()),
+      'All': rankingOf(posts, tag),
+    } : {
+      '30 days': reportOf(tag, artist.growth, new Date(recent).toISOString().slice(0, 10)),
+      'Since registered': reportOf(tag, artist.since, artist.registeredOn),
+      'All': reportOf(tag, artist.statsPosts ?? artist.posts, FIRST_DAY),
     };
-    return buildRankingTabs(lists, lists[period].list.length > 0 ? period : 'All', onPeriod);
+    return buildRankingTabs(lists, lists[period].count === 0 ? 'All' : period, onPeriod);
   }
 
   // --- What the Approvers wrote ---------------------------------------------
@@ -3016,8 +3111,10 @@
         // fetchPosts has logged it.
         uploaders.textContent = 'Could not load the ranking.';
       });
+    } else if (isLoggedIn()) {
+      uploaders.replaceChildren(...buildUploaders(null, artist, period, onPeriod));
     } else {
-      uploaders.textContent = 'Too many posts to rank here.';
+      uploaders.textContent = `Log in for the ranking of more than ${LIVE_MAX_POSTS.toLocaleString('en-US')} posts.`;
     }
     return { closeInner: () => false };
   }
