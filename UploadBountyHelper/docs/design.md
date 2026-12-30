@@ -75,7 +75,9 @@ page. That is the width at which Danbooru changes to its phone layout.
 The ranking card opens on a resting mouse or the keyboard's focus, and a click
 follows the link. A finger cannot hover, so its tap opens the artist page's card
 over the list (`createCardOver`): a small window that scrolls inside, with the
-list in sight around it and a link to the artist page. A tap beside it closes it.
+list in sight around it and a link to the artist page. A tap beside it closes it. The status
+bar is under the banner's text there: beside it the text would break into many
+short lines.
 
 Both rankings, in that card and on the artist page, draw a bar for each uploader
 against the first one, as Danbooru-Insights does, divided by the status of the

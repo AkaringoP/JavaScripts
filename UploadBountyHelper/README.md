@@ -90,10 +90,10 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
-- **v1.2.0** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
-  - On phones the back button closes an open ranking first, and the list after it.
-  - The ranking opens with the last 30 days, or with all time when nothing came in since.
+  - On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list.
+  - On phones the back button closes an open card first, and the list after it.
+  - The rankings have the last 30 days, and in the list they open with them, or with all time when nothing came in since.
   - On phones the buttons no longer squeeze an artist's name into two lines.
 - **v1.1.0** (2026-12-30):
   - The list is complete again: most artists had dropped out of it because of Danbooru's rate limit.

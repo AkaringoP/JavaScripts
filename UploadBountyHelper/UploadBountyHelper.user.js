@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.2.0
+// @version      1.1.1
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -2338,6 +2338,15 @@
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
     }
     .ubm-card-over:focus { outline: none; }
+    /* Too narrow for the status beside the text: the bar goes under it, on one
+       line with its key. */
+    .ubm-card-over .ubm-banner { min-height: 0; gap: 6px; padding-top: 10px; }
+    .ubm-card-over .ubm-banner-top > :nth-child(n+3) { grid-column: 1 / -1; }
+    .ubm-card-over .ubm-status { display: flex; align-items: center; gap: 10px; width: auto; min-height: 14px; margin-top: 4px; }
+    .ubm-card-over .ubm-status .ubm-share { flex: 1; }
+    .ubm-card-over .ubm-status-key { margin-top: 0; }
+    .ubm-card-over .ubm-trend { min-height: 42px; }
+    .ubm-card-over .ubm-trend svg { height: 26px; }
     .ubm-card-over .ubm-card-body { flex: 1; }
     /* On a low screen the banner would leave the rest no room, so it scrolls
        along. */
