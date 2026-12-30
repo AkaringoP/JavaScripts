@@ -60,7 +60,7 @@ of a series shows the series. `original` counts as a work.
 
 `GM_xmlhttpRequest` and not `fetch`, because Danbooru's content security policy
 keeps its pages from `raw.githubusercontent.com`. The data is cached for two hours. An
-older cache is:
+older cache, or one from before the file had `works`, is:
 
 - used at once on the upload page, and renewed behind it;
 - waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.

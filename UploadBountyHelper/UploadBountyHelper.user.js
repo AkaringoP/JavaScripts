@@ -147,7 +147,10 @@
    */
   async function getBountyData({ fresh = false } = {}) {
     const cached = loadCache();
-    if (cached && Date.now() - cached.ts <= CACHE_TTL_MS) return cached.data;
+    // One without the works was fetched before the file had them and the
+    // Approvers' words: young as it is, both would be missing.
+    const isYoung = cached?.data.works && Date.now() - cached.ts <= CACHE_TTL_MS;
+    if (isYoung) return cached.data;
     const renewed = refreshBountyData();
     if (cached && !fresh) return cached.data;
     return await renewed ?? cached?.data ?? null;
