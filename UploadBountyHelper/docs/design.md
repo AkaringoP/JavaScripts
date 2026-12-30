@@ -67,7 +67,7 @@ The thread's list and the artist's card are one kind of panel (`attachPanel`): a
 popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
-- **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape closes the ranking card before the panel.
+- **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close the ranking card before the panel.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
 - **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
@@ -118,6 +118,7 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 |---|---|
 | Appends its button and a status text to the row of the name | Our button goes right after the post count: the order is the same whichever script starts first |
 | Finds that row by the first `h1` or `[class*="post-count"]` | No such element or class in ours |
+| Its status text takes a third of a phone's row | On a phone the row may wrap, so the text goes below and the name stays on one line |
 | Reads the tag from the first link to `/posts?tags=` | Our button is no link, and the card is at the end of the page |
 | Its button is a box of 32 px | Ours has the same size, corners and colours |
 | Its windows and popovers have history entries (`diModalOpen`, `diPopoverOpen`) | Ours has a mark of its own (`ubmPanelOpen`) and never goes back over theirs |

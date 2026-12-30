@@ -40,7 +40,7 @@ Each artist has:
 
 **For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
-On a phone the list fills the screen, and the back button closes it.
+On a phone the list fills the screen, and the back button closes it, an open ranking first.
 
 <img src="https://github.com/user-attachments/assets/8286b89e-22ac-4ffe-a723-b98a3586f64b" width="300" alt="The list on a phone, one block for each artist">
 
@@ -88,6 +88,10 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
+- **v1.1.1** (2026-12-30):
+  - On phones the back button closes an open ranking first, and the list after it.
+  - The ranking opens with the last 30 days, or with all time when nothing came in since.
+  - On phones the buttons no longer squeeze an artist's name into two lines.
 - **v1.1.0** (2026-12-30):
   - The list is complete again: most artists had dropped out of it because of Danbooru's rate limit.
   - The list fits phones, and shows each artist's main series, the posts since the recommendation and the Approver's activity.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.1.0
+// @version      1.1.1
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -1186,7 +1186,7 @@
     const show = name => {
       const { list, search } = lists[name];
       ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
-        el('div', { class: 'ubm-muted', text: 'No posts yet.' }));
+        el('div', { class: 'ubm-muted', text: 'No posts in this time.' }));
       for (const tab of tabs.children) {
         tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
       }
@@ -1233,14 +1233,15 @@
    * hover: its first tap opens the card, the second, on the name or on the
    * card, follows the link.
    * @param {!HTMLElement} panel
+   * @param {function()} onTapOpen
    */
-  function createRankCard(panel) {
+  function createRankCard(panel, onTapOpen) {
     let card = null;
     let link = null;
     let timer = null;
     let openedBy = null;
     // Kept from one artist to the next, to compare them by the same period.
-    let period = 'All time';
+    let period = 'Last 30 days';
 
     function close() {
       clearTimeout(timer);
@@ -1306,7 +1307,9 @@
         // it would move away from the mouse with a tab that is shorter.
         show('All time');
         if (card === own && place()) own.style.minHeight = `${own.offsetHeight}px`;
-        show(period);
+        // Most listed artists have no post in the last days: an empty card
+        // would only cost another tap.
+        show(lists[period].list.length > 0 ? period : 'All time');
       } catch {
         // fetchPosts has logged it.
         body.textContent = 'Could not load the ranking.';
@@ -1340,6 +1343,7 @@
         if (!isFinger(e) || link === name) return;
         e.preventDefault();
         open(name, artist, 'finger');
+        onTapOpen();
       });
     }
 
@@ -1356,45 +1360,53 @@
   const BACK_MARK = 'ubmPanelOpen';
 
   /**
-   * An entry of the browser's history for an open panel, so that going back
-   * closes the panel and not the page. Danbooru-Insights does the same with
+   * Entries of the browser's history for an open panel and the card in it, so
+   * that going back closes those one by one and not the page. An entry holds its
+   * depth: 1 for the panel, 2 for the card. Danbooru-Insights does the same with
    * marks of its own: an entry of its window may lie on top of ours, and is
    * never gone back over from here.
    * @param {function()} onBack
    */
   function createBackEntry(onBack) {
-    let held = false;
+    let wanted = 0;
     let leaving = false;
-    const onOurs = () => Boolean(history.state?.[BACK_MARK]);
-    const push = () => history.pushState({ ...history.state, [BACK_MARK]: true }, '');
+    const depth = () => Number(history.state?.[BACK_MARK] ?? 0);
+
+    function settle() {
+      if (leaving) return;
+      while (depth() < wanted) {
+        history.pushState({ ...history.state, [BACK_MARK]: depth() + 1 }, '');
+      }
+      if (depth() > wanted) {
+        leaving = true;
+        history.go(wanted - depth());
+      }
+    }
 
     window.addEventListener('popstate', () => {
       if (leaving) {
         leaving = false;
         // Opened again before the browser had gone back.
-        if (held) push();
-      } else if (onOurs()) {
+        settle();
+      } else if (depth() > wanted) {
         // An entry left under another script's window, with no panel to close.
-        if (!held) history.back();
-      } else if (held && !history.state?.diModalOpen) {
-        held = false;
+        settle();
+      } else if (depth() < wanted && !history.state?.diModalOpen) {
+        wanted = depth();
         onBack();
       }
     });
 
+    function want(next) {
+      wanted = next;
+      settle();
+    }
     return {
-      take() {
-        if (held) return;
-        held = true;
-        if (!leaving) push();
-      },
-      drop() {
-        if (!held) return;
-        held = false;
-        if (leaving || !onOurs()) return;
-        leaving = true;
-        history.back();
-      },
+      take: () => want(1),
+      // The entry stays when the card closes by itself: a list scrolled under
+      // the finger is no time to go back. The panel then closes with it.
+      deepen: () => { if (wanted === 1) want(2); },
+      drop: () => want(0),
     };
   }
 
@@ -1406,16 +1418,19 @@
    * dimmed page, which going back closes too.
    * @param {!HTMLElement} trigger
    * @param {{cls: string, label: string,
-   *     build: function(!HTMLElement, function()): {closeInner: function(): boolean}}} options
-   *     `build` fills the panel, given its element and what closes it.
-   *     `closeInner` closes what is open inside the panel and says whether
-   *     anything was: Escape takes that first.
+   *     build: function(!HTMLElement, function(), function()):
+   *         {closeInner: function(): boolean}}} options
+   *     `build` fills the panel, given its element, what closes it, and what to
+   *     call when a tap opens something inside. `closeInner` closes that and says
+   *     whether anything was open: Escape and going back take it first.
    */
   function attachPanel(trigger, { cls, label, build }) {
     let panel = null;
     let backdrop = null;
     let content = null;
-    const back = createBackEntry(() => close());
+    const back = createBackEntry(() => {
+      if (!content.closeInner()) close();
+    });
 
     function close({ focus = true } = {}) {
       if (!panel) return;
@@ -1465,7 +1480,7 @@
           node.addEventListener(type, e => e.stopPropagation(), { passive: true });
         }
       }
-      content = build(panel, close);
+      content = build(panel, close, back.deepen);
       document.body.append(backdrop, panel);
       const at = trigger.getBoundingClientRect();
       const left = Math.max(16, Math.min(at.left, document.documentElement.clientWidth - panel.offsetWidth - 16));
@@ -1903,8 +1918,8 @@
    * and the page numbers are drawn again: replacing the search box while it is
    * typed in would break the input of Korean, Japanese and Chinese.
    */
-  function buildThreadList(panel, close, artists, prefs) {
-    const rankCard = createRankCard(panel);
+  function buildThreadList(panel, close, onTapOpen, artists, prefs) {
+    const rankCard = createRankCard(panel, onTapOpen);
     const terms = new Map(artists.map(a => [a, searchTerms(a)]));
     let words = [];
     let page = 0;
@@ -2096,7 +2111,8 @@
     attachPanel(trigger, {
       cls: 'ubm-bt-popover',
       label: 'Bounty artist list',
-      build: (panel, close) => buildThreadList(panel, close, artists, prefs),
+      build: (panel, close, onTapOpen) =>
+        buildThreadList(panel, close, onTapOpen, artists, prefs),
     });
     heading.append(trigger);
   }
@@ -2140,6 +2156,12 @@
       padding-right: 0 !important;
     }
     .ubm-artist-btn--completed svg { filter: grayscale(1); opacity: 0.65; }
+    /* Danbooru keeps the row on one line. With our button and the status text
+       of Danbooru-Insights that would squeeze a short name into two. */
+    @media ${PHONE_QUERY} {
+      .ubm-artist-row { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; }
+      .ubm-artist-row #tag-analytics-status { margin-left: 0 !important; }
+    }
 
     .ubm-artist-card {
       width: min(440px, calc(100vw - 32px));
@@ -2436,7 +2458,9 @@
     });
     // Right after the count and not at the end of the row: Danbooru-Insights
     // appends its button and a status text of changing length there.
-    (heading.parentElement.querySelector('.post-count') ?? heading).after(trigger);
+    const row = heading.parentElement;
+    row.classList.add('ubm-artist-row');
+    (row.querySelector('.post-count') ?? heading).after(trigger);
   }
 
   // ==========================================================================
