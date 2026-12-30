@@ -1082,6 +1082,7 @@
       'is_deleted,is_flagged,is_pending,is_banned';
   const PICTURE_FIELDS = 'rating,score,media_asset[variants]';
   const livePosts = new Map();
+  const artistPath = tag => `/artists/show_or_new?name=${encodeURIComponent(tag)}`;
 
   /**
    * The fetch that asks as the page does. In Firefox a userscript's own fetch
@@ -2000,7 +2001,7 @@
 
   function buildRow(artist, matches, rankCard) {
     const link = newTabLink(
-        `/artists/show_or_new?name=${encodeURIComponent(artist.tag)}`,
+        artistPath(artist.tag),
         { class: 'ubm-bt-tag-link tag-type-1', text: artist.label });
     rankCard.attach(link, artist);
     const postsTitle = `View ${artist.label} posts`;
@@ -2471,6 +2472,19 @@
       color: var(--ubm-bt-text-muted);
     }
     .ubm-card-head .ubm-share { flex: 0 1 50%; }
+    /* As high as a row of icons before they come, so that nothing moves. */
+    .ubm-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 2px;
+      min-height: 26px;
+      margin: -4px -4px -4px 0;
+      text-transform: none;
+    }
+    .ubm-links a { display: flex; padding: 4px; color: var(--ubm-bt-text-muted); }
+    .ubm-links .icon { width: auto; height: 18px; }
     .ubm-panel blockquote.ubm-note {
       margin: 6px 0 0;
       padding: 0 0 0 10px;
@@ -2791,6 +2805,72 @@
         part('uploaded', activity.uploaded, 'user'));
   }
 
+  // --- Links ----------------------------------------------------------------
+  // The second addresses of a profile, by number for the most part. Danbooru
+  // leaves them out of its icon rows (`secondary_url?` in its source), but its
+  // artist page lists them among the others.
+  const SECONDARY_URL_RE = new RegExp('^https?://(?:' + [
+    String.raw`(?:www\.)?(?:x|twitter)\.com/(?:i|intent)/user`,
+    String.raw`(?:www\.)?pixiv\.net/(?:stacc|fanbox)/`,
+    String.raw`bsky\.app/profile/did:`,
+    String.raw`(?:www\.)?weibo\.com/[up]/`,
+    String.raw`(?:www\.)?mihuashi\.com/profiles/`,
+    String.raw`(?:www\.)?facebook\.com/profile`,
+    String.raw`(?:www\.)?lofter\.com/mentionredirect`,
+    String.raw`(?:www\.)?fantia\.jp/(?!fanclubs/)`,
+    String.raw`(?:www\.|com\.|dic\.)?nicovideo\.jp/(?:user|u)/`,
+    String.raw`misskey\.[a-z]+/users/`,
+    String.raw`(?:pawoo|baraag)\.net/(?:web/accounts|ap/users)/`,
+  ].join('|') + ')', 'i');
+  const artistLinks = new Map();
+
+  /** The links of an artist page: Danbooru's order and Danbooru's icons. */
+  function readLinks(page) {
+    const artist = page.querySelector('#c-artists #a-show');
+    if (!artist) throw new Error('not an artist page');
+    return [...artist.querySelectorAll('li > a[rel~="external"] > .icon')]
+        .filter(icon => !icon.closest('li').querySelector('.inactive-artist-url'))
+        .map(icon => ({ url: icon.parentElement.href, icon }))
+        .filter(({ url }) => !SECONDARY_URL_RE.test(url));
+  }
+
+  async function loadLinks(tag) {
+    if (ARTIST_PATH_RE.test(location.pathname)) return readLinks(document);
+    const response = await pageFetch()(location.origin + artistPath(tag));
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return readLinks(new DOMParser().parseFromString(await response.text(), 'text/html'));
+  }
+
+  /** An artist's links, asked for once a page. A failure is not kept. */
+  function fetchLinks(tag) {
+    if (!artistLinks.has(tag)) {
+      const request = loadLinks(tag);
+      artistLinks.set(tag, request);
+      request.catch(err => {
+        console.warn(LOG_PREFIX, 'links not loaded', { tag, error: err.message });
+        artistLinks.delete(tag);
+      });
+    }
+    return artistLinks.get(tag);
+  }
+
+  function buildLinks(artist) {
+    const row = el('div', { class: 'ubm-links' });
+    fetchLinks(artist.tag).then(links => {
+      row.append(...links.map(({ url, icon }) => {
+        const link = newTabLink(url, { title: url, 'aria-label': url });
+        link.append(document.importNode(icon, true));
+        return link;
+      }));
+      if (links.length === 0) row.textContent = 'None';
+      enter(row, FADE);
+    }, () => {
+      // fetchLinks has logged it.
+      row.textContent = UNKNOWN;
+    });
+    return row;
+  }
+
   /** Marks the card while its end is out of sight, whichever part of it scrolls. */
   function markMore(card, end) {
     new IntersectionObserver(entries => {
@@ -2827,6 +2907,7 @@
     markMore(panel, end);
 
     panel.append(banner, el('div', { class: 'ubm-card-body' },
+        section(['Links', buildLinks(artist)]),
         section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
             userLink(approver.name, approver.user), buildActivity(approver, artist.tag))),

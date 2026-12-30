@@ -83,6 +83,10 @@ page. That is the width at which Danbooru changes to its phone layout.
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
 - **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The ranking card of a mouse appears at once, since it follows the pointer from name to name.
 - **From tab to tab**: the green mark slides to the tab, sort or page picked (`slideMark`), and what it shows comes in from that side. The mark is a `::before` under the text of all buttons, so it covers none on its way. A checkbox only fades the list, and the search changes it at once: it would blink with each letter.
+- **Links**: read from the artist's page on Danbooru when a card opens, one request an
+  artist, none on the page itself. Order and icons are Danbooru's, so a new site needs
+  no change here. Inactive addresses and the second ones of a profile
+  (`SECONDARY_URL_RE`, after `secondary_url?`) are left out, as in Danbooru's own rows.
 - **More below**: the card's lower edge fades until its end is in sight (`markMore`). An observer of the end tells, since the body scrolls in most cards and the whole card on a low screen.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.

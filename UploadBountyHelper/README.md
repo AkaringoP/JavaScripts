@@ -50,7 +50,7 @@ On a phone the list fills the screen, and the back button closes it, an open car
 
 <img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the artist's links, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
@@ -98,6 +98,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 - **v1.2.0** (2026-12-30):
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions. Its lower edge fades while there is more to scroll to.
+  - The card has the artist's links, with Danbooru's icons for the sites.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
   - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
   - Artists struck out in another way of writing are `Completed` too.
