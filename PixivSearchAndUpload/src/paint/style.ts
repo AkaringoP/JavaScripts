@@ -22,6 +22,10 @@ export const FIXED_CLASS = 'pdsu-fixed';
 export const TOAST_CLASS = 'pdsu-toast';
 /** The class of the cross on a toast that stays. */
 export const TOAST_CLOSE_CLASS = 'pdsu-toast-close';
+/** The class of the reason why an upload is blocked. */
+export const BLOCKED_CLASS = 'pdsu-blocked';
+/** The class put on Danbooru's badges, which that reason stands above. */
+export const BLOCKED_AT_CLASS = 'pdsu-blocked-at';
 /** The class of the tip that reads out a summary's segment. */
 export const TIP_CLASS = 'pdsu-tip';
 /** The class of the legend. */
@@ -413,6 +417,35 @@ export const STYLE = `
     background: rgba(255, 255, 255, 0.2);
     line-height: 24px;
     text-align: center;
+  }
+  .${BLOCKED_AT_CLASS} {
+    position: relative;
+  }
+  .${BLOCKED_CLASS} {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    z-index: 10;
+    width: max-content;
+    padding: 6px 10px;
+    border-radius: 5px;
+    background: #b91c1c;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: center;
+    white-space: pre-line;
+    transform: translateX(-50%);
+  }
+  .${BLOCKED_CLASS}::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    border: 6px solid transparent;
+    border-top-color: #b91c1c;
+    transform: translateX(-50%);
   }
   .${TIP_CLASS} {
     position: fixed;

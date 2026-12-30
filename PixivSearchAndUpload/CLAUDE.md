@@ -4,7 +4,8 @@
 Danbooru-presence bars and an upload button for pixiv's mobile pages, the
 same with a line of words in place of the bar on its desktop pages (since
 2.0.0, in place of Pixiv Image Searches and Stuff), and on Danbooru's
-upload page a notice when someone else posts the file first; the pixiv
+upload page a notice when someone else posts the file first and the block
+of a pixel-perfect duplicate; the pixiv
 counterpart of `XSearchAndUpload`. TypeScript, built with Vite and
 vite-plugin-monkey into `PixivSearchAndUpload.user.js`. `README.md` holds
 what was learned about pixiv's markup and about Danbooru; read its

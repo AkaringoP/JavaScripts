@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.2.1
+// @version      2.2.2
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -1058,6 +1058,8 @@
 	var FIXED_CLASS = "pdsu-fixed";
 	var TOAST_CLASS = "pdsu-toast";
 	var TOAST_CLOSE_CLASS = "pdsu-toast-close";
+	var BLOCKED_CLASS = "pdsu-blocked";
+	var BLOCKED_AT_CLASS = "pdsu-blocked-at";
 	var TIP_CLASS = "pdsu-tip";
 	var LEGEND_CLASS = "pdsu-legend";
 	var SAMPLE_CLASS = "pdsu-sample";
@@ -1404,6 +1406,35 @@
     background: rgba(255, 255, 255, 0.2);
     line-height: 24px;
     text-align: center;
+  }
+  .${BLOCKED_AT_CLASS} {
+    position: relative;
+  }
+  .${BLOCKED_CLASS} {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% + 8px);
+    z-index: 10;
+    width: max-content;
+    padding: 6px 10px;
+    border-radius: 5px;
+    background: #b91c1c;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+    color: #fff;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: center;
+    white-space: pre-line;
+    transform: translateX(-50%);
+  }
+  .${BLOCKED_CLASS}::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    border: 6px solid transparent;
+    border-top-color: #b91c1c;
+    transform: translateX(-50%);
   }
   .${TIP_CLASS} {
     position: fixed;
@@ -3168,6 +3199,9 @@
 		}
 	};
 	var CONTAINER = ".upload-container[data-media-asset-id]";
+	var UPLOAD_FORM = ".upload-form";
+	var IDENTICAL = ".upload-pixel-perfect-duplicate-warning";
+	var BADGES = ".upload-warning-badges";
 	var SOURCE = "#post_source";
 	function readUploadPage(page) {
 		const container = page.querySelector(CONTAINER);
@@ -3176,8 +3210,26 @@
 		const source = container.querySelector(SOURCE);
 		return {
 			assetId,
-			source: source instanceof HTMLInputElement ? source.value : ""
+			source: source instanceof HTMLInputElement ? source.value : "",
+			isIdentical: container.querySelector(IDENTICAL) !== null
 		};
+	}
+	function blockUpload(page, prepare) {
+		const button = page.querySelector(`${UPLOAD_FORM} [type="submit"]`);
+		if (!(button instanceof HTMLInputElement || button instanceof HTMLButtonElement)) {
+			console.warn("[PDSU] Post button not found, upload not blocked");
+			return;
+		}
+		button.disabled = true;
+		const badges = page.querySelector(BADGES);
+		if (badges === null) return;
+		prepare();
+		const reason = page.createElement("div");
+		reason.className = BLOCKED_CLASS;
+		reason.setAttribute("role", "alert");
+		reason.textContent = "An identical post already exists.\nUpload is blocked.";
+		badges.classList.add(BLOCKED_AT_CLASS);
+		badges.append(reason);
 	}
 	var PIXIV_HOST = "www.pixiv.net";
 	var WATCH_KEY = "watch";
@@ -3225,6 +3277,12 @@
 	function watchUpload() {
 		const page = readUploadPage(document);
 		if (page === null || !isPixivSource(page.source)) return;
+		if (page.isIdentical) {
+			blockUpload(document, () => {
+				_GM_addStyle(STYLE);
+			});
+			return;
+		}
 		_GM_addStyle(STYLE);
 		const isShown = () => document.visibilityState === "visible";
 		const toaster = new Toaster(() => void 0, open, `${location.origin}/`, isShown);
@@ -3263,12 +3321,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.2.1 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.2.2 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.2.1";
-		console.info(`[PDSU] v2.2.1 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.2.2";
+		console.info(`[PDSU] v2.2.2 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;

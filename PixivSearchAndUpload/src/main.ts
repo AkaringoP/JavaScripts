@@ -39,7 +39,7 @@ import {ZOOM_CONTROLS} from './scan/viewer';
 import {LIKE_BUTTON} from './scan/work';
 import {SnipeWatch, isPixivSource, readAssetPost} from './snipe';
 import {fixedAction, uploadUrl} from './upload';
-import {UPLOAD_FORM, readUploadPage} from './upload-page';
+import {UPLOAD_FORM, blockUpload, readUploadPage} from './upload-page';
 
 /** The site whose pages the bars and buttons are for. */
 const PIXIV_HOST = 'www.pixiv.net';
@@ -114,14 +114,22 @@ function watchDesktopReturns(host: {
 }
 
 /**
- * On Danbooru's page for posting an uploaded file: tells when someone else
- * posts the file while the form is open (see SnipeWatch). Only for a file
- * from pixiv: other sites' uploads are other scripts'. The page is neither
- * asked about nor changed otherwise.
+ * On Danbooru's page for posting an uploaded file: blocks the upload of a
+ * pixel-perfect duplicate, and tells when someone else posts the file while
+ * the form is open (see SnipeWatch). A blocked file is not watched: nobody
+ * can be faster with a post that is not to be made. Only for a file from
+ * pixiv: other sites' uploads are other scripts'. The page is neither asked
+ * about nor changed otherwise.
  */
 function watchUpload(): void {
   const page = readUploadPage(document);
   if (page === null || !isPixivSource(page.source)) {
+    return;
+  }
+  if (page.isIdentical) {
+    blockUpload(document, () => {
+      GM_addStyle(STYLE);
+    });
     return;
   }
   // At once, not with the first toast: the style also hides the notice

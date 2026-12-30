@@ -73,6 +73,7 @@ The button in the top-left corner of a picture opens Danbooru's upload page in a
 On Danbooru's upload page the script keeps asking while the tab is shown (every 2 seconds at first, less often the longer the form stays open, and less often while Danbooru refuses), whether the picture you are about to post has become a post. If someone else posts it while your form is open, a message with a red edge says **Sniped just now: post #…** and stays until you tap it, which opens that post, or send it away with its cross.
 
 - Nothing is said of a picture that was posted before you opened the form (Danbooru's page says that itself), nor of the post you make.
+- A file whose pixels are exactly those of a post already (Danbooru's **Pixel-Perfect Duplicate**) cannot be posted: the script switches the Post button off and says so above Danbooru's badge, which leads to the post.
 - Only for uploads from pixiv.
 
 ## After you upload
@@ -163,7 +164,7 @@ npm run build      # check, then bundle
 | `src/scan/` | Finds the thumbnails in the page and the pages after "See all" (`scanner.ts`, `tile.ts`), the artwork page's summary (`work.ts`), the pictures in pixiv's two viewers (`viewer.ts`) and the desktop's artwork page and viewer (`pc-work.ts`), and measures how far they are from the screen (`geometry.ts`) |
 | `src/judge.ts` | Decides what a thumbnail shows from what the lookup knows |
 | `src/upload.ts` | The addresses that start an upload or open a post, and what the round button does |
-| `src/snipe.ts`, `src/upload-page.ts` | On Danbooru's upload page: reading the form, and the watch that tells when someone else posts the file first |
+| `src/snipe.ts`, `src/upload-page.ts` | On Danbooru's upload page: reading the form, the block of a pixel-perfect duplicate, and the watch that tells when someone else posts the file first |
 | `src/recheck.ts` | The uploads watched, and when they and old answers are looked up again |
 | `src/account.ts` | The check of the account asking Danbooru: logged in, safe mode |
 | `src/settings.ts`, `src/menu.ts` | The settings kept in the manager's storage, and the menu that changes them |
@@ -313,6 +314,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 `src/snipe.ts`, `src/upload-page.ts`; the header matches `*://*.donmai.us/uploads/*` for it.
 
 - The page is read once, when the script starts: the media asset of the form (`.upload-container[data-media-asset-id]`) and the post's source (`#post_source`). Without a form (an upload still being fetched, one of several files, another page under `/uploads/`) or with a source that is not on pixiv, the script does nothing: no request, no style, no listener.
+- A pixel-perfect duplicate (`.upload-pixel-perfect-duplicate-warning`, drawn with the page as a badge and as a line under the button) is blocked and not watched: `blockUpload` disables the Post button, which stops Enter and Danbooru's Ctrl+Enter too, and puts the reason (`.pdsu-blocked`) above the badges. No request goes out. Deleted posts count as well, since Danbooru compares with every post.
 - `SnipeWatch` asks `GET /media_assets/<id>.json?only=id,post[id]` at once and then a while after each answer, through the manager like the lookups: 2 s for the first 5 minutes the form is open, 10 s until half an hour, then a minute. After an answer that cannot be read (a block, a 429, an error) the wait doubles, up to a minute, until one can. A post in the first answer was there before the form opened: nothing is said. A post that appears after the file was seen without one is someone else's: one toast, and no more requests. Once the form is submitted (`submit` on `.upload-form`) the post that appears is the user's own. An answer that cannot be read counts as nothing, except for the wait.
 - The toast is an alert: it stays until tapped (the post opens in a new tab) or sent away by its cross. The style goes in when the watch starts, since it also hides the notice of Upload To Danbooru (`.ex-utb-posted-toast`), which tells the same.
 - No menu and no settings there: the Danbooru asked is the one the page is on.
@@ -320,7 +322,7 @@ A return to the tab, or the browser coming back online, lifts a pause and tries 
 ### Rules that must keep holding
 
 - **A desktop can switch it off, and then it is left alone.** `main()` tells a phone from a desktop (`src/gate.ts`): `navigator.userAgentData.mobile` where the browser has it, else "Mobi" in the user agent. pixiv decides the same way, not by the window's width. On a desktop it runs unless the user switched `PC pages` off (`desktopPages` in the manager's storage, on unless a stored `false`; on by default since 2.0.0). Switched off, `main()` returns before it reads or changes the page: it registers that one menu entry on pixiv and nothing else, and on Danbooru's upload page nothing at all.
-- **On Danbooru the script only watches.** On an upload page it reads the media asset's number and the post's source, asks about that asset (one request at a time, none from a hidden tab), and shows one toast. It does nothing at all for a file that is not from pixiv, and the number is the only thing of the page that goes into an address.
+- **On Danbooru the script only watches, and blocks one thing.** On an upload page it reads the media asset's number, the post's source and whether Danbooru calls the file a pixel-perfect duplicate. It switches the Post button off for such a duplicate; for any other file it asks about that asset (one request at a time, none from a hidden tab), and shows one toast. It does nothing at all for a file that is not from pixiv, and the number is the only thing of the page that goes into an address.
 - **One request at a time**, for the artworks nearest the viewport first and only for those within five screens of it. Nothing is sent from a hidden tab or while offline, and no timer runs while nothing is due.
 - **Answers go into the entries taken when the request went out.** An artwork forgotten or looked up again meanwhile is not touched by a late answer.
 - **A link is read once.** It is read again when something inside it changed, when it comes back into the page, or when the page moves to another artwork. A scan with nothing new reads nothing from the layout except the place of the nearest waiting thumbnail and, with the zoom viewer open, of its controls.
@@ -420,7 +422,7 @@ npm run perf       # what the script costs a long page: about 40 minutes for eve
 | `pc.test.ts` | The desktop pages built from the P0 capture: laid out as captured, left alone with `PC pages` switched off; with it on, the line of words under each list thumbnail, the artwork page and the viewer, a line's click and its tip, the upload buttons for a mouse and a keyboard, the rechecks on a return to a window that stayed shown, and the legend and toasts for a mouse |
 | `upload.test.ts` | Upload buttons and their addresses, the round button of the zoom viewer, the pages of the vertical viewer, Upload To Danbooru's buttons |
 | `recheck.test.ts` | Lookups after an upload, the like, old answers |
-| `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, and everything it stays out of |
+| `sniped.test.ts` | Danbooru's upload page: the notice when someone else posts the file first, the block of a pixel-perfect duplicate, and everything it stays out of |
 | `account.test.ts` | The account check, the block, the toasts |
 | `menu.test.ts` | The menu, the legend, the tips |
 | `long.test.ts` | Long lists and carousels, what the page does to its links, going back, timers, what sets off a scan |
