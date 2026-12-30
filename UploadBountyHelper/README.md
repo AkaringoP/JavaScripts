@@ -23,6 +23,8 @@ There is nothing to set up.
 
 ## The list on the Bounty Thread
 
+<img src="assets/thread-list.png" width="700" alt="The list of bounty artists, with the uploader ranking open over an artist's name">
+
 Each artist has:
 
 - the name, which opens the artist page, and a grid icon, which opens the posts;
@@ -41,9 +43,13 @@ Each artist has:
 
 On a phone the list fills the screen, and the back button closes it.
 
+<img src="assets/thread-list-phone.png" width="300" alt="The list on a phone, one block for each artist">
+
 ## The card on artist pages
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts.
+<img src="assets/artist-card.png" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
+
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
