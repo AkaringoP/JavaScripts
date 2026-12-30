@@ -23,7 +23,7 @@ There is nothing to set up.
 
 ## The list on the Bounty Thread
 
-<img src="assets/thread-list.png" width="700" alt="The list of bounty artists searched for 'legends', with the uploader ranking of the first one open: green for active posts, grey for deleted ones">
+<img src="https://github.com/user-attachments/assets/b7ea051a-9da5-4a6f-b065-0e0ae5f5a5f6" width="700" alt="The list of bounty artists searched for 'legends', with the uploader ranking of the first one open: green for active posts, grey for deleted ones">
 
 Each artist has:
 
@@ -43,11 +43,11 @@ Each artist has:
 
 On a phone the list fills the screen, and the back button closes it.
 
-<img src="assets/thread-list-phone.png" width="300" alt="The list on a phone, one block for each artist">
+<img src="https://github.com/user-attachments/assets/8286b89e-22ac-4ffe-a723-b98a3586f64b" width="300" alt="The list on a phone, one block for each artist">
 
 ## The card on artist pages
 
-<img src="assets/artist-card.png" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
+<img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
 
 The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
 
