@@ -12,7 +12,7 @@ before changing a part, and change it with the part.**
 ## Rules
 
 - **`data/bounty.json` is written by the workflow only.** Never edit it by hand: change the build script and let it run. A push of `scripts/**` to any branch starts the workflow, which commits to that branch.
-- **A failed or malformed answer ends the build**, except an artist's statistics (`stats: null`). Taken for "none", it would shorten the list and publish that.
+- **A failed or malformed answer ends the build**, except an artist's statistics (`stats: null`). Taken for "none", it would shorten the list and publish that. A list that lost more than a tenth of its artists ends the build too: `ALLOW_SHRINK=true` writes it.
 - **The build's output is the same for the same input.** Sort whatever comes from parallel requests or a `Map`.
 - **An unknown value is null in the JSON and `—` on the page**, never 0.
 - **A new field the panels need raises the number in `CACHE_KEY`**, so that no old cache shows unknowns. `schema_version` goes up only when an older script could not read the file.

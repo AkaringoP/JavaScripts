@@ -5,6 +5,11 @@ on:
     # The post counts change between most runs, so nearly every run commits.
     - cron: '0 */8 * * *'
   workflow_dispatch:
+    inputs:
+      allow_shrink:
+        description: 'Write the list even if it lost more than a tenth of its artists'
+        type: boolean
+        default: false
   push:
     paths:
       - 'UploadBountyHelper/scripts/**'
@@ -25,6 +30,8 @@ jobs:
           node-version: '20'
 
       - name: Build bounty.json
+        env:
+          ALLOW_SHRINK: ${{ inputs.allow_shrink }}
         run: node UploadBountyHelper/scripts/build-bounty.mjs UploadBountyHelper/data/bounty.json
 
       - name: Commit & push if changed
