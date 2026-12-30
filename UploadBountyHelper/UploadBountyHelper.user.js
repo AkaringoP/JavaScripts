@@ -2133,7 +2133,8 @@
   // What a search word was found in, the best first.
   const IN_NAME = 0;
   const IN_MAIN_SERIES = 1;
-  const IN_OTHER_WORK = 2;
+  const IN_APPROVER = 2;
+  const IN_OTHER_WORK = 3;
 
   /** What an artist can be found by, `seen` for what the row shows anyway. */
   function searchTerms(artist) {
@@ -2144,6 +2145,7 @@
       ...artist.otherNames.map(name => term(name, IN_NAME)),
       ...artist.series.map(([name], i) =>
         term(name, i === 0 ? IN_MAIN_SERIES : IN_OTHER_WORK, i === 0)),
+      ...artist.approvers.map(({ name }) => term(name, IN_APPROVER, true)),
       ...artist.works.map(name => term(name, IN_OTHER_WORK)),
     ];
   }
@@ -2274,7 +2276,7 @@
      * The rows to list, as [artist, matches the row must name]. With Mine first
      * those that the viewer registered lead, in the same order as the others.
      * A search puts the artists found by name first, then those found by their
-     * largest series, and the sort holds within each.
+     * largest series, then by their Approver, and the sort holds within each.
      */
     function select() {
       const found = artists
@@ -2327,7 +2329,7 @@
         const heading = start + i < own ? `Registered by you (${own})` : `Others (${shown.length - own})`;
         return [el('tr', { class: 'ubm-bt-group' }, el('td', { colspan: '5', text: heading })), row];
       });
-      const empty = words.length > 0 ? 'No artist or series matches.' :
+      const empty = words.length > 0 ? 'No artist, series or Approver matches.' :
         prefs.hideCompleted ? 'No active bounty artists.' : 'No bounty artists.';
       body.replaceChildren(rows.length === 0 ? el('div', { class: 'ubm-bt-empty', text: empty }) :
         el('table', { class: 'ubm-bt-table' },
@@ -2386,7 +2388,8 @@
     }
 
     const input = el('input', {
-      type: 'text', placeholder: 'Search artist or series', 'aria-label': 'Search artist or series',
+      type: 'text', placeholder: 'Search artist, series or Approver',
+      'aria-label': 'Search artist, series or Approver',
       autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search',
       oninput: search,
     });

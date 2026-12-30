@@ -98,11 +98,12 @@ Artists have the colour of their tag category, and so has the series in the list
 In the card the dots name the series' colours, so the links there are plain. Users
 have the colour of their level.
 
-The search looks at the name, the other names and every work, and compares in
-one letter form (NFKC) without case, spaces and underscores. Every word must
-match. A match that the row does not show is named under it. Artists found by a
-name come first, then those found by their largest series, then the rest; the
-sort holds within each. With several words the worst one decides.
+The search looks at the name, the other names, the Approvers and every work, and
+compares in one letter form (NFKC) without case, spaces and underscores. Every
+word must match. A match that the row does not show is named under it. Artists
+found by a name come first, then those found by their largest series, by their
+Approver, and by another work; the sort holds within each. With several words
+the worst one decides.
 
 The artist card's banner follows the profile card of Danbooru-Insights: white
 text over a dark veil on the artist's best rating:g picture, whatever the theme.
