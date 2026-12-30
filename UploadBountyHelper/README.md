@@ -18,7 +18,7 @@ The upload page also warns you when the image is a duplicate of an existing post
 2. **[Click here to install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js)**.
 3. Confirm. The script asks for a connection to `raw.githubusercontent.com`, where the bounty list is.
 
-There is nothing to set up.
+There is nothing to set up. You need to be logged in to Danbooru, as you do to upload.
 
 ## The list on the Bounty Thread
 
@@ -60,7 +60,7 @@ The button only shows for artists on the list, dimmed when the bounty is complet
 
 A GitHub Actions job reads the thread every few hours, keeps the recommendations of Approvers and above, and writes them with the artists' statistics to one file in this repository. The script fetches that file and keeps it for two hours.
 
-It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it takes the uploader ranking from Danbooru's own report instead, which needs an account. That report does not tell the status of the posts, so its bars have one colour.
+It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it takes the uploader ranking from Danbooru's own report instead. That report does not tell the status of the posts, so its bars have one colour.
 
 More in [docs/design.md](docs/design.md).
 
@@ -100,7 +100,8 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
   - Artists named in a forum post since your last visit are marked `New` and come first in the list.
   - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions, with the artist's name in colour and links to the works. Its lower edge fades while there is more to scroll to.
-  - The card ranks the uploaders of artists with more than 1,000 posts too, when you are logged in.
+  - The card ranks the uploaders of artists with more than 1,000 posts too.
+  - The list and the cards need you to be logged in. Without an account the buttons say so.
   - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many, or turn the mouse wheel over them.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
   - The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.

@@ -71,7 +71,7 @@ older cache, or one from before the file had `works`, is:
 
 An artist's posts are asked from Danbooru when a card is opened, once
 a page, at most 1,000 posts. Beyond that the ranking comes from Danbooru's own
-report (`loadReport`), which needs an account, allows a request every three seconds
+report (`loadReport`), which allows a request every three seconds
 after the first fifteen, and is therefore asked for one tab at a time. It has the
 uploaders' names only: `/users.json` adds the colours of their levels. It counts by
 whole days in the viewer's time zone, and the numbers on the tabs are those of
@@ -88,6 +88,7 @@ The thread's list and the artist's card are one kind of panel (`attachPanel`): a
 popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
+- **Visitors**: any panel only says to log in, with a link that leads back (`LOGIN_PANEL`). Only members can upload, and Danbooru's reports are for them.
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
 - **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The card of a resting mouse only fades: it changes from name to name.
 - **From tab to tab**: the green mark slides to the tab, sort or page picked (`slideMark`), and what it shows comes in from that side. The mark is a `::before` under the text of all buttons, so it covers none on its way. A checkbox only fades the list, and the search changes it at once: it would blink with each letter.
@@ -133,7 +134,7 @@ lasts twelve hours, or the marks would be gone after one look. In a search they
 keep the mark but do not lead, for there the best match does.
 
 The links to somebody's posts have `status:any`, so that they show as many as the
-number says, and stay within the two terms a visitor may search for: the artist
+number says, and take two terms of the three a Member may search for: the artist
 and the user. A tab for a period adds its first post's id, which costs none.
 
 Artists have the colour of their tag category, and so has the series in the list.

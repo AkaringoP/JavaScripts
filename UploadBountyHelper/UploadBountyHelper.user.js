@@ -830,6 +830,7 @@
       line-height: 1.4;
     }
     .ubm-panel:focus { outline: none; }
+    .ubm-login { flex-direction: row; align-items: flex-start; gap: 8px; width: min(320px, calc(100vw - 32px)); padding: 12px; }
     .ubm-panel * { box-sizing: border-box; }
     .ubm-panel a { text-decoration: none; }
     .ubm-panel a:hover { text-decoration: underline; }
@@ -1272,12 +1273,6 @@
   const FIRST_DAY = '2005-01-01';
   const reports = new Map();
 
-  /** Reports are for members only. */
-  function isLoggedIn() {
-    const { currentUserId } = document.body.dataset;
-    return Boolean(currentUserId) && currentUserId !== 'null';
-  }
-
   /**
    * The ranking since a day, for an artist with too many posts to read. The
    * report has the uploaders' names only, with spaces for the underscores, so
@@ -1338,7 +1333,6 @@
   }
 
   function fullRankingLink(tag) {
-    if (!isLoggedIn()) return null;
     const params = new URLSearchParams({
       'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': FIRST_DAY,
     });
@@ -1489,12 +1483,36 @@
     node.animate([before, after].map(height => ({ height: `${height}px`, overflow: 'hidden' })), SLIDE);
   }
 
+  // --- For visitors ---------------------------------------------------------
+  function isLoggedIn() {
+    const { currentUserId } = document.body.dataset;
+    return Boolean(currentUserId) && currentUserId !== 'null';
+  }
+
+  /**
+   * What a visitor gets for any panel: only members can upload, and some of the
+   * numbers are for members only. Logging in leads back to the page.
+   */
+  const LOGIN_PANEL = {
+    cls: 'ubm-login',
+    label: 'Log in to use Upload Bounty',
+    build(panel, close) {
+      const back = encodeURIComponent(location.pathname + location.search);
+      panel.append(
+          el('div', {}, 'Only members can upload, so the bounty list and the artists\' cards need an account. ',
+              el('a', { href: `/login?url=${back}`, text: 'Log\u00a0in' })),
+          el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }));
+      return { closeInner: () => false };
+    },
+  };
+
   // --- The panel itself -----------------------------------------------------
   const FOCUSABLE_SELECTOR = 'button:not(:disabled), input:not(:disabled), a[href]';
 
   /**
    * A dialog under a button: a popover, or on a phone a fixed panel over the
-   * dimmed page, which going back closes too.
+   * dimmed page, which going back closes too. For a visitor it is
+   * {@link LOGIN_PANEL} instead.
    * @param {!HTMLElement} trigger
    * @param {{cls: string, label: string,
    *     build: function(!HTMLElement, function(), function()):
@@ -1503,7 +1521,8 @@
    *     call when a tap opens something inside. `closeInner` closes that and says
    *     whether anything was open: Escape and going back take it first.
    */
-  function attachPanel(trigger, { cls, label, build }) {
+  function attachPanel(trigger, options) {
+    const { cls, label, build } = isLoggedIn() ? options : LOGIN_PANEL;
     let panel = null;
     let backdrop = null;
     let content = null;
@@ -3111,10 +3130,8 @@
         // fetchPosts has logged it.
         uploaders.textContent = 'Could not load the ranking.';
       });
-    } else if (isLoggedIn()) {
-      uploaders.replaceChildren(...buildUploaders(null, artist, period, onPeriod));
     } else {
-      uploaders.textContent = `Log in for the ranking of more than ${LIVE_MAX_POSTS.toLocaleString('en-US')} posts.`;
+      uploaders.replaceChildren(...buildUploaders(null, artist, period, onPeriod));
     }
     return { closeInner: () => false };
   }
