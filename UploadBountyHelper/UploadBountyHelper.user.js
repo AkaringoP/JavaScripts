@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.1.0
+// @version      1.1.1
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -2140,6 +2140,12 @@
       padding-right: 0 !important;
     }
     .ubm-artist-btn--completed svg { filter: grayscale(1); opacity: 0.65; }
+    /* Danbooru keeps the row on one line. With our button and the status text
+       of Danbooru-Insights that would squeeze a short name into two. */
+    @media ${PHONE_QUERY} {
+      .ubm-artist-row { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; }
+      .ubm-artist-row #tag-analytics-status { margin-left: 0 !important; }
+    }
 
     .ubm-artist-card {
       width: min(440px, calc(100vw - 32px));
@@ -2436,7 +2442,9 @@
     });
     // Right after the count and not at the end of the row: Danbooru-Insights
     // appends its button and a status text of changing length there.
-    (heading.parentElement.querySelector('.post-count') ?? heading).after(trigger);
+    const row = heading.parentElement;
+    row.classList.add('ubm-artist-row');
+    (row.querySelector('.post-count') ?? heading).after(trigger);
   }
 
   // ==========================================================================
