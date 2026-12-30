@@ -1,0 +1,148 @@
+# Design
+
+| Subject | Section |
+|---|---|
+| What the workflow builds | [The data](#the-data) |
+| How the script gets it | [Fetching](#fetching) |
+| The thread's list and the artist page's card | [Panels](#panels) |
+| The two scripts on one page | [Beside Danbooru-Insights](#beside-danbooru-insights) |
+| The upload page's label and warnings | [Upload page](#upload-page) |
+| Why it is this way | [Decisions](#decisions) |
+
+## The data
+
+`build-bounty.mjs` goes through these steps:
+
+1. Read the thread's posts.
+2. Keep those of Approvers and above (level 37; 35 is a Contributor).
+3. Take the names out of them: `[[wikilinks]]`, or the Pixiv and X addresses of a post without any. Quotes are ignored, and struck-out names are the completed ones. Aliases are resolved.
+4. Keep the names that are artists, and add their other names, Pixiv ids, X handles, post counts and statistics.
+5. Write one artist a line, sorted.
+
+It uses the system's `curl`: Cloudflare refuses Node's own client on long addresses.
+
+### Statistics of an artist
+
+| Field | Meaning |
+|---|---|
+| `stats.posts` | Every post, deleted ones too |
+| `stats.since` | Posts created since the artist was first recommended |
+| `stats.approver_activity` | For each recommending Approver, how many of the artist's posts they approved and uploaded. Danbooru keeps no approver on a Contributor's or Approver's own upload, so the two do not overlap |
+| `stats.series` | The three largest series as `[tag, posts]`; `series_count` counts all |
+| `stats.works` | The other copyright tags, for the search only |
+| `post_count_30d_delta` | Posts of the last 30 days |
+
+An artist with more than 2,000 posts is not read whole: the numbers come from
+`/counts/posts.json`, the works from `/related_tag.json`.
+
+### Series
+
+Copyright tags contain each other: a post of `fire_emblem_heroes` has
+`fire_emblem` too. A series starts at a tag that no other tag of the artist
+contains, and goes down to a narrower one as long as that holds 80% of the
+posts. So an artist who draws one game shows that game, and one who draws many
+of a series shows the series. `original` counts as a work.
+
+## Fetching
+
+`GM_xmlhttpRequest` and not `fetch`, because Danbooru's content security policy
+keeps its pages from `raw.githubusercontent.com`. The data is cached for two hours. An
+older cache is:
+
+- used at once on the upload page, and renewed behind it;
+- waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
+
+An artist's posts are asked from Danbooru when a ranking or card is opened, once
+a page, at most 1,000 posts. Beyond that the panel offers Danbooru's own report,
+which needs an account. The request goes through the page's own `fetch`
+(`pageFetch`): in Firefox a userscript's own one goes out as the extension,
+without the login.
+
+The build asks for names 100 a request, fewer when they are long (`nameQueries`):
+Danbooru refuses an address over 8 KB.
+
+## Panels
+
+The thread's list and the artist's card are one kind of panel (`attachPanel`): a
+popover under its button, or at 660 px and less a fixed panel over the dimmed
+page. That is the width at which Danbooru changes to its phone layout.
+
+- **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape closes the ranking card before the panel.
+- **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
+- **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
+- **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
+
+The ranking card opens on a resting mouse or the keyboard's focus, and a click
+follows the link. A finger's first tap opens it, the second follows the link.
+
+Both rankings, in that card and on the artist page, draw a bar for each uploader
+against the first one, as Danbooru-Insights does, divided by the status of the
+posts in its colours, and mark the viewer's own row. The status comes with the
+posts that the ranking asks for anyway. A post counts once: a deleted one that is
+flagged or banned too is deleted.
+
+The card over a name has tabs for the last 30 days and all time, the artist card
+for the time since the registration and all. All are cut from the same posts, so a
+tab asks for nothing. The period picked over one name stays for the next.
+
+An Approver's own artists come first in the list, whatever the sort, by the ids
+in the data. `Mine first` switches that off, and only shows for a viewer who has
+registered somebody. They are not repeated on each page: some Approvers have more
+of them than a page has rows.
+
+The links to somebody's posts have `status:any`, so that they show as many as the
+number says, and stay within the two terms a visitor may search for: the artist
+and the user. A tab for a period adds its first post's id, which costs none.
+
+Artists have the colour of their tag category, and so has the series in the list.
+In the card the dots name the series' colours, so the links there are plain. Users
+have the colour of their level.
+
+The search looks at the name, the other names, the Approvers and every work, and
+compares in one letter form (NFKC) without case, spaces and underscores. Every
+word must match. A match that the row does not show is named under it. Artists
+found by a name come first, then those found by their largest series, by their
+Approver, and by another work; the sort holds within each. With several words
+the worst one decides.
+
+The artist card's banner follows the profile card of Danbooru-Insights: white
+text over a dark veil on the artist's best rating:g picture, whatever the theme.
+Its bar is the status of the posts, with a key in words. The bar of the series is
+beside their heading, above the list that names its colours.
+
+## Beside Danbooru-Insights
+
+Both scripts run on `/artists/<id>`. What keeps them apart:
+
+| Danbooru-Insights | So here |
+|---|---|
+| Appends its button and a status text to the row of the name | Our button goes right after the post count: the order is the same whichever script starts first |
+| Finds that row by the first `h1` or `[class*="post-count"]` | No such element or class in ours |
+| Reads the tag from the first link to `/posts?tags=` | Our button is no link, and the card is at the end of the page |
+| Its button is a box of 32 px | Ours has the same size, corners and colours |
+| Its windows and popovers have history entries (`diModalOpen`, `diPopoverOpen`) | Ours has a mark of its own (`ubmPanelOpen`) and never goes back over theirs |
+| Its windows lie at `z-index` 10000 and above | Ours lie below, and below Danbooru's own tooltips (9999) |
+
+## Upload page
+
+Alpine.js puts the tags and badges in after the load, so the page is watched for
+a few seconds. The artist is found by the tag, or else by the Pixiv or X address
+in the source. The label waits for the duplicate check to settle its colour. A
+pixel-perfect duplicate blocks the Post button.
+
+## Decisions
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-05-26 | The thread is read by a workflow and not by the script | One small file for every user, no login, no load on Danbooru |
+| 2026-05-26 | Only Approvers and above count | The thread is meant for their recommendations; others write in it too |
+| 2026-05-28 | Struck-out artists stay in the list as completed | Who was on the list is still worth seeing |
+| 2026-12-30 | Statistics are built by the workflow, the uploader ranking is asked when opened | A ranking for every artist would make the file large, and is seldom looked at |
+| 2026-12-30 | Artists are looked up a hundred at a time, and a failure ends the build | One request a name ran into the rate limit, and most of the list was silently missing |
+| 2026-12-30 | An Approver's approvals and uploads are both shown | Either alone hides what the other says |
+| 2026-12-30 | A phone needs two taps on a name | The ranking has no other place there, and the artist page stays reachable |
+| 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
+| 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
+| 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
+| 2026-12-30 | The script runs on Danbooru only | The mark on Pixiv and X was not worth running on every page of two more sites |
+| 2026-12-30 | No sort by the new numbers | The four columns are enough |

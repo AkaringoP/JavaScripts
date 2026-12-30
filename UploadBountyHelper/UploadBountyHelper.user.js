@@ -1,14 +1,12 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.0.2
-// @description  Bounty-artist marks on Danbooru upload + Pixiv/X, plus a Bounty Thread popover on forum_topics/24186
+// @version      1.1.0
+// @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
 // @match        https://danbooru.donmai.us/forum_topics/24186*
-// @match        https://www.pixiv.net/*
-// @match        https://x.com/*
-// @match        https://twitter.com/*
+// @match        https://danbooru.donmai.us/artists/*
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @grant        GM_xmlhttpRequest
 // @connect      raw.githubusercontent.com
@@ -23,32 +21,23 @@
   // ==========================================================================
   // === Shared layer =========================================================
   // ==========================================================================
-  // Cache, fetch, mark asset, permalink/aria helpers — used by all site
-  // modules (PLAN D13).
+  // What every page uses: the data, its cache, the icons and links.
 
-  // --- Shared constants -----------------------------------------------------
-  // BOUNTY_DATA_URL points at main. The GitHub Actions workflow at
-  // .github/workflows/update-bounty.yml runs `build-bounty.mjs` every 8h and
-  // auto-commits a refreshed bounty.json to main (Resolved 22; switched from
-  // the feature branch to main in v1.0.0 release / Phase v2.5.1).
+  // Built from the thread by .github/workflows/update-bounty.yml.
   const BOUNTY_DATA_URL = 'https://raw.githubusercontent.com/AkaringoP/JavaScripts/main/UploadBountyHelper/data/bounty.json';
   const FORUM_POST_BASE = 'https://danbooru.donmai.us/forum_posts';
   const SCHEMA_VERSION = 1;
-  // Bumped at v0.3 — v1 caches predate Resolved 36's strikethrough split and
-  // Resolved 37's post_count_at_build, so a stale v1 cache would show "—" in
-  // the popover's Posts column. v2 forces one refresh per user on upgrade.
-  const CACHE_KEY = 'ubm_bounty_artists_v2';
-  const CACHE_TTL_MS = 2 * 60 * 60 * 1000;  // 2h (PLAN D3)
-  // v0.3.6 — fetcher hardening. FETCH_TIMEOUT_MS lets GM_xmlhttpRequest's
-  // ontimeout handler actually fire (without the `timeout` option a stalled
-  // response sits forever). FETCH_FAILURE_BACKOFF_MS suppresses repeat
-  // fetches after a failure so a transient origin outage (or a 429 from
-  // raw.githubusercontent.com) doesn't get retried on every page nav.
+  // The number goes up with the fields the panels need: a cache without them
+  // would show unknowns until it is two hours old.
+  const CACHE_KEY = 'ubm_bounty_artists_v3';
+  const CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+  // Without a timeout of its own a stalled request never ends, and without a
+  // pause after a failure an outage is asked again by every caller.
   const FETCH_TIMEOUT_MS = 30 * 1000;
   const FETCH_FAILURE_BACKOFF_MS = 5 * 60 * 1000;
   const LOG_PREFIX = '[UBM]';
 
-  // --- Cache (stale-while-revalidate, PLAN D3) ------------------------------
+  // --- Cache ----------------------------------------------------------------
   function loadCache() {
     let raw;
     try {
@@ -66,8 +55,8 @@
       }
       return obj;
     } catch (err) {
-      console.warn(LOG_PREFIX, 'cache corrupt, dropping', err);
-      try { localStorage.removeItem(CACHE_KEY); } catch (_) {}
+      // The next save overwrites it.
+      console.warn(LOG_PREFIX, 'cache corrupt, ignored', err);
       return null;
     }
   }
@@ -82,12 +71,8 @@
   }
 
   /**
-   * Fetch bounty.json via GM_xmlhttpRequest to bypass X's strict CSP
-   * (connect-src whitelist excludes raw.githubusercontent.com — discovered
-   * during V_x_1 verification, Resolved 32). Tampermonkey runs this in
-   * userscript runtime context, so CSP doesn't apply. Pixiv/Danbooru would
-   * work with plain fetch too, but routing all sites through the same path
-   * keeps the cache layer simple.
+   * Fetches bounty.json. GM_xmlhttpRequest and not `fetch`: Danbooru's content
+   * security policy does not let its pages reach raw.githubusercontent.com.
    * @return {!Promise<!Object>}
    */
   function fetchRemote() {
@@ -103,8 +88,7 @@
             reject(new Error(`HTTP ${response.status}`));
             return;
           }
-          // Some Tampermonkey builds return a string even when responseType
-          // is 'json' — defensively parse if needed.
+          // Some versions of Tampermonkey give a string for 'json' as well.
           let json = response.response;
           if (typeof json === 'string') {
             try { json = JSON.parse(json); }
@@ -128,13 +112,8 @@
   let lastFailureTs = 0;
 
   /**
-   * Dedupe + negative-cache wrapper around fetchRemote. Returns the
-   * in-flight promise if one is already running — v0.3.6 fix: previously
-   * getBountyData's first-load path bypassed this guard and could trigger
-   * overlapping fetches when two modules initialized back-to-back (Turbo
-   * nav race). Recent failures short-circuit to null until
-   * FETCH_FAILURE_BACKOFF_MS has elapsed, preventing thundering-herd retry
-   * across rapid page navigations.
+   * Fetches and caches the data, once at a time and not again right after a
+   * failure. Null when it did not come.
    * @return {!Promise<?Object>}
    */
   function refreshBountyData() {
@@ -159,28 +138,26 @@
     return inFlight;
   }
 
-  async function getBountyData() {
+  /**
+   * The bounty data. An old cache is served at once and renewed behind it,
+   * which is right for a mark; `fresh` waits for the new data instead, for the
+   * pages that show numbers, and falls back to the old cache when none comes.
+   * @param {{fresh: (boolean|undefined)}=} options
+   * @return {!Promise<?Object>}
+   */
+  async function getBountyData({ fresh = false } = {}) {
     const cached = loadCache();
-    if (cached) {
-      const stale = Date.now() - cached.ts > CACHE_TTL_MS;
-      if (stale) refreshBountyData();
-      return cached.data;
-    }
-    const data = await refreshBountyData();
-    if (!data) {
-      console.warn(LOG_PREFIX, 'initial fetch unavailable; no label this turn');
-    }
-    return data;
+    if (cached && Date.now() - cached.ts <= CACHE_TTL_MS) return cached.data;
+    const renewed = refreshBountyData();
+    if (cached && !fresh) return cached.data;
+    return await renewed ?? cached?.data ?? null;
   }
 
   // --- Style injection ------------------------------------------------------
   /**
-   * Insert a `<style id={id}>` block into <head>, idempotent. Each module
-   * owns a distinct id so the inject is safe to call from any init() without
-   * coordinating order. (PLAN D13 — shared utility, v0.3.6 dedup of three
-   * inline copies that existed in v0.3.5 and earlier.)
-   * @param {string} id — style tag id (acts as the idempotency key)
-   * @param {string} css — full CSS body to insert
+   * Adds a style sheet, once per id.
+   * @param {string} id
+   * @param {string} css
    */
   function injectStyles(id, css) {
     if (document.getElementById(id)) return;
@@ -190,41 +167,8 @@
     document.head.appendChild(style);
   }
 
-  // --- SPA navigation hooks (Pixiv + X share this) --------------------------
-  // Patch history.pushState / replaceState and listen for popstate so a
-  // single-page navigation triggers the caller's `schedule()` (typically a
-  // debounced re-mount). Used by Pixiv (initPixiv) and X (initX); Danbooru
-  // does not need this because Turbo emits its own `turbo:load` event.
-  //
-  // Lifecycle: install once per page lifetime (idempotent via the module-
-  // level `spaHooksInstalled` flag). The cleanup() functions intentionally
-  // do NOT undo this patch — Pixiv/X SPAs only leave the userscript scope
-  // by full page unload, so the patched references die naturally with the
-  // window. Leaving the patch installed avoids a class of restore-order bugs
-  // (e.g. another extension monkey-patching history after us would be wiped
-  // out if we tried to restore the original here).
-  let spaHooksInstalled = false;
-  function installSpaNavHooks(schedule) {
-    if (spaHooksInstalled) return;
-    spaHooksInstalled = true;
-    const origPush = history.pushState;
-    history.pushState = function(...args) {
-      const ret = origPush.apply(this, args);
-      schedule();
-      return ret;
-    };
-    const origReplace = history.replaceState;
-    history.replaceState = function(...args) {
-      const ret = origReplace.apply(this, args);
-      schedule();
-      return ret;
-    };
-    window.addEventListener('popstate', schedule);
-  }
-
-  // --- Mark asset + forum permalink helpers ---------------------------------
-  // Synced manually from assets/bounty-mark.svg (PLAN D7, Resolved 31). Update
-  // both files together when the design changes.
+  // --- Icons and forum links ------------------------------------------------
+  // The same drawing as assets/bounty-mark.svg: change both together.
   const BOUNTY_MARK_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" role="img" aria-label="Danbooru upload bounty">' +
       '<title>Danbooru Upload Bounty</title>' +
@@ -234,8 +178,7 @@
       '<path fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7 12.7 L10.5 16.2 L17 9.2"/>' +
       '</svg>';
 
-  // Synced manually from assets/scroll-icon.svg (Resolved 35). Forum thread
-  // popover trigger — bounty-mark box body + magnifying glass overlay.
+  // The same drawing as assets/scroll-icon.svg: change both together.
   const SCROLL_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" role="img" aria-label="Show bounty artist list">' +
       '<title>Bounty Artist List</title>' +
@@ -246,9 +189,6 @@
       '<line x1="12.6" y1="14.1" x2="17" y2="18.5" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>' +
       '</svg>';
 
-  // 4-square grid icon for the popover row's "view posts" side button (D25
-  // updated 2026-05-28, Resolved 41). currentColor inherits from the link so
-  // it picks up theme colors automatically.
   const POSTS_ICON_SVG =
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">' +
       '<rect x="1" y="1" width="6" height="6" rx="0.5"/>' +
@@ -258,9 +198,7 @@
       '</svg>';
 
   /**
-   * Forum permalink for an artist's most recent Approver recommendation
-   * (PLAN D8). Returns null if no post_ids — caller must handle the disabled
-   * case (e.g. render <span> instead of <a>).
+   * The latest forum post that recommends the artist, null without one.
    * @param {Array<number>} postIds
    * @return {?string}
    */
@@ -270,118 +208,29 @@
   }
 
   /**
-   * Screen-reader label naming the Approver(s) who recommended a bounty
-   * artist (PLAN D8). Used by all site modules for consistent accessibility.
+   * What a screen reader says of the label: who recommended the artist.
    * @param {Array<string>} approvers
    * @return {string}
    */
   function buildAriaLabel(approvers) {
     const first = approvers[0] || 'an Approver';
     if (approvers.length <= 1) {
-      return `Bounty recommended by ${first} — open forum comment`;
+      return `Bounty recommended by ${first}, open forum comment`;
     }
     const others = approvers.length - 1;
     const plural = others > 1 ? 's' : '';
-    return `Bounty recommended by ${first} and ${others} other${plural} — open forum comment`;
-  }
-
-  // --- External-site mark DOM (PLAN D16 / D18, Resolved 30/31) --------------
-  // Shared between Pixiv (v2.2) and X (v2.3). Danbooru uses its own text
-  // label (D4) — different visual treatment, same forum_post target.
-
-  const MARK_BASE_CLASS = 'ubm-mark';
-  const MARK_PIXIV_CLASS = 'ubm-mark-pixiv';
-  const MARK_X_CLASS = 'ubm-mark-x';
-  const MARK_DISABLED_CLASS = 'ubm-mark-disabled';
-  const MARK_TAG_ATTR = 'data-ubm-marked';
-  const MARK_HANDLE_ATTR = 'data-ubm-handle';  // X timeline recycle check (D17)
-  const MARK_STYLE_TAG_ID = 'ubm-mark-styles';
-  // PLAN D18 / Resolved 30 — confirmed text.
-  const MARK_TITLE_TEXT = 'Danbooru upload bounty — click to open forum';
-  const MARK_DISABLED_TITLE = 'Bounty (no forum link available)';
-
-  const MARK_CSS = `
-    .${MARK_BASE_CLASS} {
-      display: inline-block;
-      width: 18px;
-      height: 18px;
-      margin-left: 6px;
-      vertical-align: middle;
-      text-decoration: none;
-      line-height: 0;
-      /* "vertical-align: middle" centers on x-height, which sits below the
-         optical center of bold heading text — the mark looks ~2px low.
-         translateY is visual-only (no layout shift) so it's safe to nudge. */
-      transform: translateY(-2px);
-    }
-    .${MARK_BASE_CLASS} svg {
-      display: block;
-      width: 100%;
-      height: 100%;
-    }
-    a.${MARK_BASE_CLASS}:hover { opacity: 0.85; }
-    a.${MARK_BASE_CLASS}:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: 2px;
-      border-radius: 3px;
-    }
-    .${MARK_BASE_CLASS}.${MARK_DISABLED_CLASS} {
-      cursor: default;
-      opacity: 0.7;
-    }
-  `;
-
-  /**
-   * Build the external-site mark anchor (PLAN D16). Returns a <span> when
-   * the bounty entry has no forum post — defensive, since cron only emits
-   * entries with non-empty post_ids.
-   * @param {string} tag — canonical Danbooru artist tag
-   * @param {!Object} entry — bounty.json artists[tag] entry
-   * @param {string} variantClass — site-specific (MARK_PIXIV_CLASS / MARK_X_CLASS)
-   * @param {{handle: string}=} opts — optional X timeline handle (D17 recycle check)
-   * @return {!HTMLElement}
-   */
-  function buildMark(tag, entry, variantClass, opts) {
-    const postIds = entry.post_ids || [];
-    const approvers = entry.approvers || [];
-    const href = forumPermalink(postIds);
-    const aria = buildAriaLabel(approvers);
-
-    const el = href
-        ? document.createElement('a')
-        : document.createElement('span');
-    el.className = href
-        ? `${MARK_BASE_CLASS} ${variantClass}`
-        : `${MARK_BASE_CLASS} ${variantClass} ${MARK_DISABLED_CLASS}`;
-    el.setAttribute(MARK_TAG_ATTR, tag);
-    if (opts && opts.handle) el.setAttribute(MARK_HANDLE_ATTR, opts.handle);
-    if (href) {
-      el.href = href;
-      el.target = '_blank';
-      el.rel = 'noopener noreferrer';
-      el.title = MARK_TITLE_TEXT;
-    } else {
-      el.title = MARK_DISABLED_TITLE;
-    }
-    el.setAttribute('aria-label', aria);
-    el.innerHTML = BOUNTY_MARK_SVG;
-    return el;
+    return `Bounty recommended by ${first} and ${others} other${plural}, open forum comment`;
   }
 
   // ==========================================================================
-  // === Danbooru upload module (v0.1, /uploads/*) ============================
+  // === Danbooru upload page (/uploads/*) ====================================
   // ==========================================================================
-  // Behaviour unchanged from v0.1.5. Only renamed init/cleanup → initDanbooru/
-  // cleanupDanbooru and wrapped section so Pixiv/X can coexist (PLAN D13).
-
-  // --- Danbooru constants ---------------------------------------------------
-  // Selectors confirmed in Phase 0 Task 0.5 (Resolved 17).
   const ANCHOR_SELECTOR = 'div.upload-warning-badges';
   const ARTIST_TAG_SELECTOR =
       'ul.tag-list li.selected a.tag-type-1[data-tag-name]';
   const SOURCE_INPUT_SELECTOR = 'input#post_source';
 
-  // v0.1.2 — Duplicate / PPD detection (PLAN D10 / D11).
+  // PPD: Danbooru's pixel-perfect duplicate.
   const DUP_BADGE_SELECTOR =
       'div.upload-warning-badges a.upload-duplicate-warning';
   const PPD_BADGE_SELECTOR =
@@ -390,7 +239,7 @@
       'form[action^="/uploads"] button[type="submit"]';
   const POST_BUTTON_TEXT = 'Post';
 
-  // Fallback URL extraction (mirrors cron-side regex; same semantics).
+  // The same as in scripts/build-bounty.mjs, which makes the reverse index.
   const PIXIV_USER_RE = /pixiv\.net\/(?:en\/)?users\/(\d+)/i;
   const X_HANDLE_RE =
       /(?:^|[^.\w])(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})(?:[/?#]|$)/i;
@@ -402,12 +251,9 @@
   const LABEL_DISABLED_CLASS = 'ubm-disabled';
   const LABEL_STATE_DUP_CLASS = 'ubm-state-dup';
   const LABEL_PENDING_CLASS = 'ubm-pending';
-  // Hold the label hidden until the first dup signal arrives (fast-commit)
-  // or until this many ms elapse from the moment the label is inserted —
-  // whichever comes first. Danbooru's similar-image lookup is async and
-  // can take 2s+, so this is a compromise: long enough to cover most dup
-  // pages, short enough to keep the user from staring at an empty badge
-  // area on a normal bounty page.
+  // The label stays hidden until the page says it is a duplicate, or this long:
+  // Danbooru looks for similar images after the page is there, and a label that
+  // came in green and turned amber would flicker.
   const LABEL_COMMIT_DELAY_MS = 1500;
   const BUBBLE_BASE_CLASS = 'ubm-bubble';
   const TOAST_DUP_CLASS = 'ubm-bubble-dup';
@@ -464,23 +310,16 @@
       cursor: default;
       opacity: 0.7;
     }
-    /* New labels start in pending state to avoid a brief green-to-amber
-       color flicker. We commit (remove the class) after a short window
-       once dup/PPD state is settled. */
+    /* Not shown until its colour is settled. */
     .ubm-label.ubm-pending {
       opacity: 0;
       pointer-events: none;
     }
     .ubm-label-bounty {
-      /* Only opacity transitions. Background changes (green to amber when
-         dup is detected) must be instant so the user never sees a flash of
-         the wrong colour. */
+      /* Not the background: amber must not fade in from green. */
       transition: opacity 0.15s ease-out;
     }
-    /* When the upload page already shows a Duplicate badge, the label tones
-       down to amber so the user reads it as "bounty, but proceed with care"
-       rather than a clean "go" signal. CSS-variable override propagates to
-       hover/focus automatically. */
+    /* A bounty, but the page warns of a duplicate: not a clean go. */
     .ubm-label-bounty.ubm-state-dup {
       --ubm-bounty-bg: #f59e0b;
       --ubm-bounty-bg-hover: #d97706;
@@ -492,8 +331,7 @@
       --ubm-focus-outline: #fbbf24;
     }
 
-    /* v0.1.2 — Wrapper around the warning badge so the bubble can sit
-       absolutely above it without disturbing the badge's own layout. */
+    /* Holds a bubble above a badge without moving the badge. */
     .ubm-badge-wrap {
       position: relative;
       display: inline-block;
@@ -508,7 +346,6 @@
       z-index: 10;
     }
 
-    /* v0.1.2 — Shared bubble shell (D10 toast + D11 callout) */
     .ubm-bubble {
       --ubm-bubble-bg: #f59e0b;
       --ubm-bubble-fg: #ffffff;
@@ -543,7 +380,7 @@
     }
     .ubm-bubble-close:hover { opacity: 1; }
 
-    /* Duplicate — amber, transient */
+    /* Goes away by itself. */
     .ubm-bubble-dup {
       --ubm-bubble-bg: #f59e0b;
       animation: ubm-bubble-in 0.25s ease-out;
@@ -563,7 +400,7 @@
       to   { opacity: 0; transform: translateY(-6px); }
     }
 
-    /* PPD — red, persistent */
+    /* Stays. */
     .ubm-bubble-ppd {
       --ubm-bubble-bg: #dc2626;
     }
@@ -571,7 +408,6 @@
       --ubm-bubble-bg: #b91c1c;
     }
 
-    /* Disabled Post button when PPD detected */
     [${PPD_BUTTON_MARK_ATTR}] {
       opacity: 0.5;
       cursor: not-allowed !important;
@@ -579,18 +415,17 @@
     }
   `;
 
-  // --- Danbooru artist identification (Resolved 17/18/19) -------------------
+  // --- The artist of the upload ---------------------------------------------
+  /** By the artist tag, else by the Pixiv or X address in the source. */
   function lookupArtist(data) {
     if (!data || !data.artists) return null;
 
-    // Primary: DOM artist tag (li.selected, tag-type-1 = artist category).
     const tagEl = document.querySelector(ARTIST_TAG_SELECTOR);
     const tag = tagEl?.dataset?.tagName;
     if (tag && Object.prototype.hasOwnProperty.call(data.artists, tag)) {
       return { tag, entry: data.artists[tag] };
     }
 
-    // Fallback: source URL (Pixiv user / X handle reverse-index).
     const sourceEl = document.querySelector(SOURCE_INPUT_SELECTOR);
     const sourceUrl = sourceEl?.value;
     if (!sourceUrl) return null;
@@ -612,17 +447,12 @@
     return null;
   }
 
-  // --- Danbooru label DOM (PLAN D4 + D8) ------------------------------------
+  // --- Label ----------------------------------------------------------------
   function buildLabel(tag, entry) {
     const postIds = entry.post_ids || [];
     const approvers = entry.approvers || [];
-    // Only the first label of a page visit needs the pending fade-in. Once
-    // we've committed, mid-cycle re-renders should be visible immediately.
+    // Only the first label waits: one that comes back later has its colour.
     const pendingClass = labelsCommitted ? '' : LABEL_PENDING_CLASS;
-    // Pre-apply the dup-state class so the first paint is already in the
-    // right colour. Without this the label briefly paints green and a later
-    // syncBountyDupState() flips it to amber via background transition,
-    // which the user sees as a flicker.
     const dupClass = detectDuplicate() ? LABEL_STATE_DUP_CLASS : '';
     if (postIds.length === 0) {
       console.warn(LOG_PREFIX, 'entry has empty post_ids, link disabled', { tag });
@@ -664,13 +494,11 @@
         .forEach(el => el.remove());
   }
 
-  // --- Danbooru duplicate / PPD detection (PLAN D10 / D11, v0.1.2) ----------
+  // --- Duplicates -----------------------------------------------------------
 
   /**
-   * Visibility test that catches `display:none`, zero-size, and detached
-   * elements. Danbooru sometimes keeps warning badges in the DOM but hidden
-   * (e.g. when a higher-priority badge supersedes them), and our naive
-   * querySelector would otherwise treat those as "present".
+   * Danbooru keeps badges in the page that it does not show, for example under
+   * one of a higher priority.
    * @param {?Element} el
    * @return {boolean}
    */
@@ -681,8 +509,7 @@
   }
 
   /**
-   * Return the Duplicate badge anchor if Danbooru's upload form is warning
-   * about a non-pixel-perfect duplicate AND it's actually visible, else null.
+   * The Duplicate badge, if it shows.
    * @return {?HTMLAnchorElement}
    */
   function detectDuplicate() {
@@ -691,8 +518,7 @@
   }
 
   /**
-   * Return the Pixel-Perfect Duplicate badge anchor if present and visible,
-   * else null. Its href is the existing post's `/posts/<id>` permalink.
+   * The Pixel-Perfect Duplicate badge, if it shows.
    * @return {?HTMLAnchorElement}
    */
   function detectPpd() {
@@ -701,9 +527,8 @@
   }
 
   /**
-   * Find the upload form's submit button. Try several structural selectors
-   * before falling back to text matching, so a future class rename does not
-   * break PPD blocking.
+   * The Post button, by its place in the form and then by its text, so that a
+   * renamed class does not let a duplicate through.
    * @return {?HTMLButtonElement}
    */
   function findPostButton() {
@@ -719,16 +544,13 @@
         if (label === POST_BUTTON_TEXT) return btn;
       }
     }
-    // Last resort: any submit if there is only one.
     const submits = document.querySelectorAll(
         'form button[type="submit"], form input[type="submit"]');
     return submits.length === 1 ? submits[0] : null;
   }
 
   /**
-   * Wrap a badge in a positioning anchor so a bubble can sit above it. The
-   * wrap is idempotent — re-wrapping just returns the existing wrap. We
-   * unwrap during cleanup() to leave the DOM as we found it.
+   * Wraps a badge, once, so that a bubble can be placed above it.
    * @param {!Element} badge
    * @return {!HTMLElement}
    */
@@ -742,17 +564,6 @@
     existing.insertBefore(wrap, badge);
     wrap.appendChild(badge);
     return wrap;
-  }
-
-  function unwrapAllBadges() {
-    document.querySelectorAll(`.${BADGE_WRAP_CLASS}`).forEach(wrap => {
-      const badge = wrap.querySelector(
-          `${DUP_BADGE_SELECTOR}, ${PPD_BADGE_SELECTOR}`);
-      if (badge && wrap.parentElement) {
-        wrap.parentElement.insertBefore(badge, wrap);
-      }
-      wrap.remove();
-    });
   }
 
   function showDuplicateBubble() {
@@ -790,11 +601,8 @@
   }
 
   /**
-   * Block uploads when a Pixel-Perfect Duplicate is detected.
-   * (a) disable the Post button, (b) place a persistent callout above the
-   * PPD badge itself (the badge already links to the existing post, so the
-   * callout doesn't repeat that link), (c) leave bounty hide to the init
-   * flow.
+   * Blocks the upload of a pixel-perfect duplicate: the Post button is off and a
+   * callout above the badge says why (the badge links to the existing post).
    * @param {!HTMLAnchorElement} ppdBadge
    */
   function blockPpdUpload(ppdBadge) {
@@ -817,28 +625,13 @@
     console.info(LOG_PREFIX, 'PPD block applied');
   }
 
-  function clearPpdBlock() {
-    document.querySelectorAll(`[${PPD_BUTTON_MARK_ATTR}]`).forEach(btn => {
-      btn.removeAttribute(PPD_BUTTON_MARK_ATTR);
-      btn.disabled = false;
-    });
-    document
-        .querySelectorAll(`.${CALLOUT_PPD_CLASS}`)
-        .forEach(el => el.remove());
-  }
-
-  // --- Danbooru lifecycle (PostTimeline / BUTR D5 pattern) ------------------
-  // The tag-list is rendered behind Alpine.js `x-show`, which may not be
-  // mounted by the time `turbo:load` fires. We try once now, then keep a
-  // short-lived MutationObserver to retry on each DOM mutation until either
-  // the label lands or a safety timeout cuts us off.
+  // --- Start ----------------------------------------------------------------
+  // Alpine.js puts the tag list and the badges in after the page has loaded, in
+  // no fixed order: every change is looked at until this long after the start.
   const OBSERVER_TIMEOUT_MS = 5000;
   let activeObserver = null;
   let observerTimeoutId = null;
   let commitTimeoutId = null;
-  // Sticky across mutations within a single page visit; reset in cleanup.
-  // Labels inserted after the first commit skip pending so a re-render
-  // mid-cycle doesn't make the label disappear again.
   let labelsCommitted = false;
 
   function tryInsertLabel(data) {
@@ -847,10 +640,7 @@
     const label = buildLabel(match.tag, match.entry);
     if (insertLabel(label)) {
       console.info(LOG_PREFIX, 'label inserted', { tag: match.tag });
-      // Start the commit timer only after a label actually lands. The
-      // earlier behaviour started it from init() and frequently fired
-      // before any label existed, which set labelsCommitted=true and made
-      // the first inserted label skip the pending fade-in.
+      // Counted from the label and not from the page, which may be long before.
       if (!labelsCommitted) scheduleCommit();
       return true;
     }
@@ -869,9 +659,7 @@
   }
 
   /**
-   * Remove the `pending` class from every label, making them visible. Called
-   * once per init() after Alpine.js has had a chance to mount dup/PPD badges
-   * so the label fades in with its final colour rather than green-then-amber.
+   * Shows the label, whose colour is settled now.
    */
   function commitLabel() {
     labelsCommitted = true;
@@ -896,10 +684,7 @@
   }
 
   /**
-   * Sync the Bounty label's `ubm-state-dup` modifier to whether the page
-   * currently shows a Duplicate badge. The modifier overrides the green
-   * CSS-variable palette with amber so the user reads bounty + dup as
-   * "proceed with care" instead of a clean "go".
+   * Amber while the page shows a Duplicate badge, green otherwise.
    */
   function syncBountyDupState() {
     const label = document.querySelector(`.${LABEL_BOUNTY_CLASS}`);
@@ -908,18 +693,15 @@
   }
 
   /**
-   * Per-tick orchestrator. Returns true once at least one terminal action has
-   * happened (PPD block, or bounty+dup decisions made), so the observer can
-   * stop. PPD is the highest-priority signal: if present, bounty is hidden
-   * and dup toast is suppressed (PPD already states the strongest case).
+   * Looks at the page once. True when there is nothing more to look for, which
+   * only a pixel-perfect duplicate settles: a Duplicate badge may still come
+   * after the label.
    * @param {?Object} data
    * @return {boolean}
    */
   function runOnce(data) {
     const ppd = detectPpd();
     if (ppd) {
-      // PPD is terminal: block uploads, hide bounty, suppress dup toast.
-      // Once PPD is decided the page can't un-PPD itself, so we can stop.
       removeLabel();
       removeDuplicateToast();
       blockPpdUpload(ppd);
@@ -927,10 +709,7 @@
     }
 
     if (data) tryInsertLabel(data);
-    // Duplicate bubble fires only on bounty pages — the value is "try a
-    // different image from the same bounty artist." On non-bounty pages
-    // Danbooru's own Duplicate badge is sufficient and our bubble would be
-    // redundant noise.
+    // Elsewhere Danbooru's own badge is enough.
     const hasBountyLabel = !!document.querySelector(`.${LABEL_BOUNTY_CLASS}`);
     const dupActive = detectDuplicate();
     if (hasBountyLabel && dupActive) {
@@ -939,28 +718,18 @@
       removeDuplicateToast();
     }
     syncBountyDupState();
-    // Fast-commit: once a positive dup signal arrives we know the colour
-    // is settled, so reveal the label immediately instead of waiting for
-    // the 200ms safety timer. The negative case (no dup detected yet)
-    // still waits for the timer because we can't tell whether dup is
-    // truly absent or just hasn't mounted yet.
+    // A duplicate settles the colour. That there is none only the time can say.
     if (dupActive && !labelsCommitted) {
       cancelScheduledCommit();
       commitLabel();
     }
-    // Don't short-circuit on bounty alone — bounty label often mounts before
-    // the Duplicate badge does. Returning true here would stop the observer
-    // and any later-mounting dup badge would never be detected. Always let
-    // the safety timeout end the observer.
     return false;
   }
 
   async function initDanbooru() {
     injectStyles(DANBOORU_STYLE_TAG_ID, DANBOORU_CSS);
 
-    // Early synchronous pass — start blocking PPD before bounty.json fetch
-    // completes (it may be slow or fail). Duplicate bubble is deferred to
-    // runOnce because it depends on whether a bounty label will exist.
+    // Before the data, which may be slow or fail to come.
     const earlyPpd = detectPpd();
     if (earlyPpd) {
       removeLabel();
@@ -973,16 +742,9 @@
     }
 
     if (runOnce(data)) {
-      // PPD path — no label to commit.
       return;
     }
 
-    // Note: scheduleCommit is now called from tryInsertLabel on first
-    // successful insertion (not here), so the timer measures time-since-
-    // label-exists rather than time-since-init.
-
-    // Alpine.js may mount badges/tag-list after turbo:load — observe and
-    // retry per mutation. PPD/dup detection also benefits from this.
     stopObserver();
     activeObserver = new MutationObserver(() => {
       if (runOnce(data)) stopObserver();
@@ -991,379 +753,759 @@
     observerTimeoutId = setTimeout(stopObserver, OBSERVER_TIMEOUT_MS);
   }
 
-  function cleanupDanbooru() {
-    removeLabel();
-    removeDuplicateToast();
-    clearPpdBlock();
-    unwrapAllBadges();
-    stopObserver();
-    cancelScheduledCommit();
-    labelsCommitted = false;
-  }
-
   // ==========================================================================
-  // === Pixiv module (v0.2, www.pixiv.net) ===================================
+  // === Danbooru panels: what the thread and the artist page share ===========
   // ==========================================================================
-  // Selectors confirmed in Phase v2.0.2 (Resolved 27):
-  //   Profile: URL /^\/(?:en\/)?users\/(\d+)/ + .gtm-profile-follow-button-follow
-  //   Artwork: a[data-gtm-value][href^="/users/"] (sidebar + bottom)
-  // SPA cleanup policy = (B) idempotent-only (Resolved 29, Pixiv) — React
-  // unmounts marks automatically when mount roots are replaced.
 
-  // --- Pixiv constants ------------------------------------------------------
-  const PIXIV_PROFILE_URL_RE = /^\/(?:en\/)?users\/(\d+)/;
-  const PIXIV_ARTWORK_URL_RE = /^\/(?:en\/)?artworks\/\d+/;
-  const PIXIV_FOLLOW_BTN_SELECTOR = '.gtm-profile-follow-button-follow';
-  // Pixiv prefixes user paths with the active locale on /en/ pages
-  // (sidebar + bottom author links read as href="/en/users/<id>" instead
-  // of "/users/<id>"). Selector matches both shapes — v1.0.1 fix.
-  const PIXIV_AUTHOR_LINK_SELECTOR =
-      'a[data-gtm-value][href^="/users/"], a[data-gtm-value][href^="/en/users/"]';
-  const PIXIV_NAV_DEBOUNCE_MS = 300;  // Resolved 29 — pushState mutation settles in ~2s
-  const PIXIV_RETRY_DELAY_MS = 500;  // safety retry for lazy mount
+  // Danbooru lays its pages out for a phone below this width, so the panels
+  // change at the same one.
+  const PHONE_QUERY = '(max-width: 660px)';
+  const PANEL_STYLE_TAG_ID = 'ubm-panel-styles';
+  const UNKNOWN = '—';
 
-  // --- Pixiv module state ---------------------------------------------------
-  let pixivData = null;
-  let pixivNavTimer = null;
-
-  // --- Pixiv mount logic ----------------------------------------------------
-
-  /**
-   * Profile page (`/users/<id>` or `/en/users/<id>` and sub-paths like
-   * `/users/<id>/illustrations`). User ID from URL (DOM-independent, P4
-   * logout-compatible). Mount anchor traversal: follow-button → grandparent
-   * → first <h1> (hash class agnostic, Resolved 27).
-   * @param {!Object} data
-   * @return {boolean} — true if a mark was inserted OR already present
-   */
-  function mountPixivProfileMark(data) {
-    const m = location.pathname.match(PIXIV_PROFILE_URL_RE);
-    if (!m) return false;
-    const userId = m[1];
-    const tag = data.by_pixiv && data.by_pixiv[userId];
-    if (!tag || !data.artists[tag]) return false;
-
-    const followBtn = document.querySelector(PIXIV_FOLLOW_BTN_SELECTOR);
-    const header = followBtn?.parentElement?.parentElement;
-    const h1 = header?.querySelector('h1');
-    if (!h1) return false;
-    if (h1.querySelector(`.${MARK_BASE_CLASS}`)) return true;  // idempotent
-    h1.appendChild(buildMark(tag, data.artists[tag], MARK_PIXIV_CLASS));
-    console.info(LOG_PREFIX, '[pixiv] profile mark mounted', { userId, tag });
-    return true;
-  }
-
-  /**
-   * Artwork page (`/artworks/<id>`). User ID from `data-gtm-value` on each
-   * author <a> (sidebar + bottom both match — natural multi-mount). Mount
-   * slot is the inner username <div> (Resolved 27).
-   * @param {!Object} data
-   * @return {boolean}
-   */
-  function mountPixivArtworkMarks(data) {
-    if (!PIXIV_ARTWORK_URL_RE.test(location.pathname)) return false;
-    const links = document.querySelectorAll(PIXIV_AUTHOR_LINK_SELECTOR);
-    if (!links.length) return false;
-    let inserted = 0;
-    for (const a of links) {
-      const userId = a.dataset.gtmValue;
-      if (!userId) continue;
-      const tag = data.by_pixiv && data.by_pixiv[userId];
-      if (!tag || !data.artists[tag]) continue;
-      if (a.querySelector(`.${MARK_BASE_CLASS}`)) continue;  // idempotent
-      const nameDiv = a.querySelector(':scope > div');
-      if (!nameDiv) continue;
-      nameDiv.appendChild(buildMark(tag, data.artists[tag], MARK_PIXIV_CLASS));
-      inserted++;
+  // Danbooru styles `button` and `a` by itself, some of it at (0,2,1): the
+  // rules below begin with .ubm-panel and name the element to stay above it.
+  const PANEL_CSS = `
+    .ubm-panel {
+      --ubm-bt-bg: var(--card-background-color, #ffffff);
+      --ubm-bt-text: var(--text-color, #1f2937);
+      --ubm-bt-text-muted: var(--muted-text-color, #6b7280);
+      --ubm-bt-border: var(--divider-border-color, #d1d5db);
+      --ubm-bt-row-hover: var(--table-row-hover-background, #f3f4f6);
+      --ubm-bt-btn-bg: var(--subnav-menu-background-color, #f3f4f6);
+      --ubm-bt-accent: #16a34a;
+      position: absolute;
+      top: var(--ubm-top);
+      left: var(--ubm-left);
+      z-index: 9998;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      background: var(--ubm-bt-bg);
+      color: var(--ubm-bt-text);
+      border: 1px solid var(--ubm-bt-border);
+      border-radius: 6px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      font-size: 13px;
+      line-height: 1.4;
     }
-    if (inserted) {
-      console.info(LOG_PREFIX, '[pixiv] artwork mark(s) mounted', { count: inserted });
+    .ubm-panel:focus { outline: none; }
+    .ubm-panel *, .ubm-rank-card * { box-sizing: border-box; }
+    .ubm-panel a { text-decoration: none; }
+    .ubm-panel a:hover { text-decoration: underline; }
+    /* Links take the colour of a tag's category from Danbooru's own classes. */
+    .ubm-copyright { color: var(--copyright-tag-color, #a800aa); }
+    .ubm-panel :is(a, button, input):focus-visible {
+      outline: 2px solid var(--ubm-bt-accent);
+      outline-offset: 1px;
     }
-    return true;
-  }
-
-  function runPixiv() {
-    if (!pixivData) return;
-    mountPixivProfileMark(pixivData);
-    mountPixivArtworkMarks(pixivData);
-  }
-
-  function schedulePixivRun() {
-    if (pixivNavTimer !== null) clearTimeout(pixivNavTimer);
-    pixivNavTimer = setTimeout(() => {
-      pixivNavTimer = null;
-      runPixiv();
-    }, PIXIV_NAV_DEBOUNCE_MS);
-  }
-
-  async function initPixiv() {
-    injectStyles(MARK_STYLE_TAG_ID, MARK_CSS);
-    pixivData = await getBountyData();
-    if (!pixivData) {
-      console.info(LOG_PREFIX, '[pixiv] no bounty data, mark skipped');
-      return;
+    .ubm-panel button {
+      appearance: none;
+      -webkit-appearance: none;
+      cursor: pointer;
     }
-    // pushState/replaceState/popstate routing (Phase v2.0.4 spy measured
-    // replaceState + popstate within 80ms of back-button). Hook survives
-    // cleanup intentionally — see `installSpaNavHooks` for rationale.
-    installSpaNavHooks(schedulePixivRun);
-    runPixiv();
-    // Lazy-mount safety retry. Idempotency makes this safe to call again.
-    setTimeout(runPixiv, PIXIV_RETRY_DELAY_MS);
-  }
-
-  function cleanupPixiv() {
-    // Idempotent strategy (Resolved 29 Pixiv = B): React unmounts marks
-    // when mount roots are replaced. Defensive sweep clears any orphans.
-    document.querySelectorAll(`.${MARK_PIXIV_CLASS}`).forEach(el => el.remove());
-    if (pixivNavTimer !== null) {
-      clearTimeout(pixivNavTimer);
-      pixivNavTimer = null;
+    .ubm-panel button.ubm-close {
+      flex: none;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 4px;
+      box-shadow: none;
+      font-size: 18px;
+      line-height: 1;
+      color: var(--ubm-bt-text-muted);
     }
-  }
+    .ubm-panel button.ubm-close:hover {
+      color: var(--ubm-bt-text);
+      border-color: var(--ubm-bt-border);
+    }
+    .ubm-segments {
+      display: inline-flex;
+      border: 1px solid var(--ubm-bt-border);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+    .ubm-panel .ubm-segments button {
+      flex: 1 1 auto;
+      padding: 4px 10px;
+      border: none;
+      border-radius: 0;
+      box-shadow: none;
+      background: var(--ubm-bt-btn-bg);
+      color: var(--ubm-bt-text);
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .ubm-panel .ubm-segments button + button { border-left: 1px solid var(--ubm-bt-border); }
+    .ubm-panel .ubm-segments button:hover { background: var(--ubm-bt-row-hover); }
+    .ubm-panel .ubm-segments button[aria-pressed="true"] {
+      background: var(--ubm-bt-accent);
+      color: #ffffff;
+    }
+    .ubm-panel .ubm-segments button:focus-visible { outline-offset: -2px; }
+    .ubm-muted { color: var(--ubm-bt-text-muted); }
 
-  // ==========================================================================
-  // === X module (v0.2, x.com / twitter.com) =================================
-  // ==========================================================================
-  // Selectors confirmed in Phase v2.0.3 (Resolved 28):
-  //   Profile: [data-testid="UserName"] + URL pathname[1] handle extraction
-  //   Timeline: [data-testid="User-Name"] + a[href^="/"] handle extraction
-  // SPA cleanup = (B) profile + (A) timeline with data-ubm-handle re-check
-  // (Resolved 29, X) — timeline DOM elements recycle on virtual scroll, so
-  // per-tweet stale check by handle is required.
+    .ubm-bt-badge {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      background: var(--ubm-bt-accent);
+      color: #ffffff;
+    }
+    .ubm-bt-badge--completed {
+      background: var(--ubm-bt-btn-bg);
+      color: var(--ubm-bt-text-muted);
+    }
 
-  // --- X constants ----------------------------------------------------------
-  // 25 reserved page-feature paths that look like handles but aren't users
-  // (dry-run 11/11 PASS in Phase v2.0.3).
-  const X_RESERVED_HANDLES = new Set([
-    'i', 'home', 'explore', 'notifications', 'messages', 'compose',
-    'settings', 'bookmarks', 'lists', 'search', 'topics', 'tos',
-    'privacy', 'intent', 'share', 'account', 'login', 'signup',
-    'following', 'followers', 'communities', 'jobs', 'verified-choose',
-  ]);
-  // Whitelist: X handles are 1-15 chars, ASCII alphanumeric + underscore.
-  // Matches both `/<handle>` and `/<handle>/status/<id>` patterns.
-  const X_HANDLE_PATH_RE = /^\/([A-Za-z0-9_]{1,15})(?:\/|$|\?)/;
-  const X_PROFILE_TESTID = 'UserName';      // no dash
-  const X_TIMELINE_TESTID = 'User-Name';    // dash — different from profile
-  const X_TIMELINE_ROOT = '[role="main"]';
-  const X_NAV_DEBOUNCE_MS = 250;
-  const X_OBSERVER_DEBOUNCE_MS = 250;
-  const X_RETRY_DELAY_MS = 500;
+    .ubm-backdrop { display: none; }
 
-  // --- X module state -------------------------------------------------------
-  let xData = null;
-  let xNavTimer = null;
-  let xObserverDebounceTimer = null;
-  let xObserver = null;
+    /* One grid for the whole list, so that the bars begin at one line. */
+    .ubm-rank {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) 72px auto auto;
+      gap: 2px 6px;
+      align-items: center;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-variant-numeric: tabular-nums;
+    }
+    .ubm-artist-card .ubm-rank { grid-template-columns: auto minmax(0, 1fr) 35% auto auto; }
+    .ubm-rank li { display: contents; }
+    .ubm-rank li > :not(.ubm-rank-name, .ubm-rank-bar) { text-align: right; }
+    .ubm-rank-name { display: flex; min-width: 0; }
+    .ubm-rank-name > .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Wider and higher than it looks: a finger has to hit it. */
+    .ubm-rank-name > .ubm-rank-posts { flex: none; margin: -3px 0; padding: 3px 8px; }
+    .ubm-rank-bar {
+      height: 8px;
+      border-radius: 2px;
+      background: var(--ubm-bt-border);
+      overflow: hidden;
+    }
+    .ubm-rank-fill { display: flex; height: 100%; min-width: 2px; }
+    .ubm-rank-fill > * { min-width: 2px; }
+    .ubm-rank-me > * { font-weight: 600; }
+    .ubm-rank-me > .ubm-muted { color: var(--ubm-bt-text); }
 
-  // --- X helpers ------------------------------------------------------------
-  /**
-   * Extract an X handle from a URL path or href. Returns null when the
-   * segment is reserved (handle = page-feature) or syntactically invalid.
-   * Whitelist (1-15 ASCII alphanumeric + underscore) + blacklist
-   * (X_RESERVED_HANDLES) — both checks required to avoid false positives
-   * on `/home`, `/i/lists/123`, etc. (Resolved 28).
-   * @param {?string} pathOrHref
-   * @return {?string}
-   */
-  function extractXHandle(pathOrHref) {
-    if (!pathOrHref) return null;
-    const m = pathOrHref.match(X_HANDLE_PATH_RE);
-    if (!m) return null;
-    const candidate = m[1];
-    if (X_RESERVED_HANDLES.has(candidate)) return null;
-    return candidate;
-  }
+    .ubm-panel .ubm-rank-tabs { display: flex; margin-bottom: 6px; }
 
-  // --- X mount logic --------------------------------------------------------
+    /* The colours of Danbooru-Insights' Status charts. */
+    .ubm-status-active { background: #2da44e; }
+    .ubm-status-deleted { background: #6e7781; }
+    .ubm-status-flagged { background: #cf222e; }
+    .ubm-status-pending { background: #0969da; }
+    .ubm-status-banned { background: #d4a72c; }
+    [class*="ubm-status-"] { forced-color-adjust: none; }
 
-  /**
-   * Profile header mark. Handle comes from URL pathname; mount slot is the
-   * first <div dir="ltr"> inside [data-testid="UserName"] (no dash). Also
-   * fires on tweet detail pages (`/<handle>/status/<id>`) since the focused
-   * tweet's author header uses the same testid.
-   * @param {!Object} data
-   * @return {boolean}
-   */
-  function mountXProfileMark(data) {
-    const handle = extractXHandle(location.pathname);
-    if (!handle) return false;
-    const tag = data.by_x && data.by_x[handle.toLowerCase()];
-    if (!tag || !data.artists[tag]) return false;
+    .ubm-rank-card {
+      position: absolute;
+      z-index: 2;
+      width: min(310px, calc(100% - 16px));
+      padding: 8px 10px;
+      background: var(--ubm-bt-bg);
+      border: 1px solid var(--ubm-bt-border);
+      border-radius: 6px;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+      font-size: 12px;
+    }
+    .ubm-rank-head, .ubm-rank-foot {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 2px 8px;
+    }
+    .ubm-rank-head { margin-bottom: 4px; }
+    .ubm-rank-head strong { overflow-wrap: anywhere; }
+    .ubm-rank-foot:not(:empty) { margin-top: 6px; }
 
-    const block = document.querySelector(`[data-testid="${X_PROFILE_TESTID}"]`);
-    if (!block) return false;
-    const row = block.querySelector('div[dir="ltr"]');
-    if (!row) return false;
-    if (row.querySelector(`.${MARK_BASE_CLASS}`)) return true;  // idempotent
-    row.appendChild(buildMark(tag, data.artists[tag], MARK_X_CLASS, { handle }));
-    console.info(LOG_PREFIX, '[x] profile mark mounted', { handle, tag });
-    return true;
-  }
-
-  /**
-   * Timeline tweet authors. Each tweet card holds [data-testid="User-Name"]
-   * (with dash, different from profile UserName). Handle comes from the
-   * first <a href="/..."> inside the block — `extractXHandle` reuses the
-   * same reserved blacklist + whitelist as profile mode. Marks are sticky
-   * to a specific handle via MARK_HANDLE_ATTR — when X recycles a card to
-   * show a different tweet, the stale mark is dropped before re-evaluation
-   * (D17 (A) policy, Resolved 29).
-   * @param {!Object} data
-   * @return {number}
-   */
-  function mountXTimelineMarks(data) {
-    const blocks = document.querySelectorAll(`[data-testid="${X_TIMELINE_TESTID}"]`);
-    if (!blocks.length) return 0;
-    let inserted = 0;
-    for (const block of blocks) {
-      const link = block.querySelector('a[href^="/"]');
-      if (!link) continue;
-      const handle = extractXHandle(link.getAttribute('href'));
-      if (!handle) continue;
-
-      // Recycled-card stale check — if existing mark matches current
-      // handle, nothing to do; otherwise drop the stale mark and re-evaluate.
-      const existing = block.querySelector(`.${MARK_BASE_CLASS}`);
-      if (existing) {
-        if (existing.getAttribute(MARK_HANDLE_ATTR) === handle) continue;
-        existing.remove();
+    @media ${PHONE_QUERY} {
+      .ubm-panel {
+        position: fixed;
+        inset: auto 8px;
+        top: max(8px, 7.5dvh);
+        width: auto !important;
+        max-height: 85dvh !important;
       }
+      .ubm-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 9997;
+        background: rgba(0, 0, 0, 0.55);
+        touch-action: none;
+      }
+      .ubm-panel button.ubm-close { width: 36px; height: 36px; }
+      .ubm-panel .ubm-segments button { min-height: 36px; }
+    }
+  `;
 
-      const tag = data.by_x && data.by_x[handle.toLowerCase()];
-      if (!tag || !data.artists[tag]) continue;
-      const row = block.querySelector('div[dir="ltr"]');
-      if (!row) continue;
-      row.appendChild(buildMark(tag, data.artists[tag], MARK_X_CLASS, { handle }));
-      inserted++;
+  /**
+   * A DOM element. In `props`, `text` is its text, `svg` one of the icons
+   * above, a function under `on<event>` a listener, and the rest attributes
+   * (one that is null or false is left out).
+   */
+  function el(name, props = {}, ...children) {
+    const node = document.createElement(name);
+    for (const [key, value] of Object.entries(props)) {
+      if (value === null || value === undefined || value === false) continue;
+      if (key === 'text') node.textContent = value;
+      else if (key === 'svg') node.innerHTML = value;
+      else if (typeof value === 'function') node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
     }
-    if (inserted) {
-      console.info(LOG_PREFIX, '[x] timeline mark(s) mounted', { count: inserted });
-    }
-    return inserted;
+    node.append(...children.filter(child => child !== null && child !== undefined));
+    return node;
   }
 
-  function runX() {
-    if (!xData) return;
-    mountXProfileMark(xData);
-    mountXTimelineMarks(xData);
-  }
+  /** A link that opens in a new tab, so that the panel stays as it is. */
+  const newTabLink = (href, props = {}, ...children) =>
+    el('a', { href, target: '_blank', rel: 'noopener noreferrer', ...props }, ...children);
 
-  function scheduleXRun() {
-    if (xNavTimer !== null) clearTimeout(xNavTimer);
-    xNavTimer = setTimeout(() => {
-      xNavTimer = null;
-      runX();
-    }, X_NAV_DEBOUNCE_MS);
+  const tagLabel = tag => tag.replace(/_/g, ' ');
+  const postsUrl = tags => `/posts?tags=${encodeURIComponent(tags)}`;
+  const counted = (n, noun) => `${n.toLocaleString('en-US')} ${noun}${n === 1 ? '' : 's'}`;
+  const percent = (n, total) => {
+    const share = 100 * n / total;
+    return share > 0 && share < 1 ? '<1%' : `${Math.round(share)}%`;
+  };
+
+  /**
+   * A link to a user as Danbooru writes its own: the class gives the colour of
+   * the level, the id the tooltip on hover.
+   */
+  function userLink(name, { id, level } = {}) {
+    return newTabLink(id ? `/users/${id}` : `/users?name=${encodeURIComponent(name)}`, {
+      class: level ? `user user-${level}` : 'user',
+      'data-user-id': id,
+      'data-user-name': name,
+      text: name.replace(/_/g, ' '),
+    });
   }
 
   /**
-   * Observe the X timeline root ([role="main"]) for tweet mutations.
-   * Throttled to one runX per 250ms — Phase v2.0.4 measured continuous
-   * 15-30 mutations/sec, so a debounce would never fire. Throttle gives
-   * us a steady scan rhythm regardless of mutation pressure.
-   * Falls back to a delayed retry if the root isn't mounted yet.
+   * An artist of bounty.json as the panels read it. What the file does not say
+   * is null, and shown as unknown.
    */
-  function setupXTimelineObserver() {
-    if (xObserver) return;
-    const root = document.querySelector(X_TIMELINE_ROOT);
-    if (!root) {
-      setTimeout(setupXTimelineObserver, X_RETRY_DELAY_MS);
-      return;
+  function artistFrom(data, tag) {
+    const e = data.artists[tag];
+    const stats = e.stats ?? null;
+    return {
+      tag,
+      label: tagLabel(tag),
+      postIds: e.post_ids ?? [],
+      approvers: (e.approvers ?? []).map(name => ({
+        name,
+        user: data.approver_users?.[name],
+        activity: stats?.approver_activity?.[name] ?? null,
+      })),
+      otherNames: e.other_names ?? [],
+      completed: e.completed === true,
+      registeredAt: e.registered_at_utc ?? null,
+      registeredOn: e.registered_at_utc?.slice(0, 10) ?? UNKNOWN,
+      posts: e.post_count_at_build ?? null,
+      growth: e.post_count_30d_delta ?? null,
+      since: stats?.since ?? null,
+      statsPosts: stats?.posts ?? null,
+      series: stats?.series ?? [],
+      seriesCount: stats?.series_count ?? 0,
+      works: stats?.works ?? [],
+    };
+  }
+
+  /** What an Approver did for the artist, in words. */
+  function activityText({ activity }) {
+    if (!activity) return UNKNOWN;
+    const n = value => (value ?? UNKNOWN).toLocaleString('en-US');
+    return `approved ${n(activity.approved)} · uploaded ${n(activity.uploaded)}`;
+  }
+
+  // --- An artist's posts, asked for when a ranking is opened ----------------
+  const POSTS_PAGE_LIMIT = 200;
+  const LIVE_MAX_POSTS = 1000;
+  const RANKING_FIELDS = 'id,created_at,uploader[id,name,level_string],' +
+      'is_deleted,is_flagged,is_pending,is_banned';
+  const PICTURE_FIELDS = 'rating,score,media_asset[variants]';
+  const livePosts = new Map();
+
+  /**
+   * The fetch that asks as the page does. In Firefox a userscript's own fetch
+   * goes out as the extension: without the session cookie, and Danbooru would
+   * answer as to a visitor. The page's fetch where the manager hands over the
+   * page's window, then `content.fetch`, then the script's own.
+   */
+  function pageFetch() {
+    /* global unsafeWindow, content */
+    if (typeof unsafeWindow === 'object' && unsafeWindow &&
+        unsafeWindow !== window && typeof unsafeWindow.fetch === 'function') {
+      return url => unsafeWindow.fetch(url);
     }
-    xObserver = new MutationObserver(() => {
-      if (xObserverDebounceTimer !== null) return;  // already scheduled
-      xObserverDebounceTimer = setTimeout(() => {
-        xObserverDebounceTimer = null;
-        runX();
-      }, X_OBSERVER_DEBOUNCE_MS);
+    return typeof content === 'object' && content && typeof content.fetch === 'function' ?
+      content.fetch.bind(content) : fetch;
+  }
+
+  async function loadPosts(tag, fields) {
+    const posts = [];
+    let cursor = '';
+    for (;;) {
+      const params = new URLSearchParams({
+        tags: `${tag} status:any`, limit: POSTS_PAGE_LIMIT, only: fields,
+      });
+      // An absolute address: the extension's fetch has no page to resolve a
+      // path against. Parsed here from the text: an object of the page's is
+      // not always readable from a userscript.
+      const response =
+          await pageFetch()(`${location.origin}/posts.json?${params}${cursor}`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const page = JSON.parse(await response.text());
+      if (!Array.isArray(page)) throw new Error('posts.json returned non-array');
+      posts.push(...page);
+      if (page.length < POSTS_PAGE_LIMIT) return posts;
+      cursor = `&page=b${Math.min(...page.map(p => p.id))}`;
+    }
+  }
+
+  /**
+   * An artist's posts, asked for once a page. A failure is not kept: the next
+   * opening asks again. A page always asks for the same fields, so the tag
+   * alone is the key.
+   */
+  function fetchPosts(tag, fields = RANKING_FIELDS) {
+    if (!livePosts.has(tag)) {
+      const request = loadPosts(tag, fields);
+      livePosts.set(tag, request);
+      request.catch(err => {
+        console.warn(LOG_PREFIX, 'posts not loaded', { tag, error: err.message });
+        livePosts.delete(tag);
+      });
+    }
+    return livePosts.get(tag);
+  }
+
+  /** Whether the artist's posts are few enough to be read for a ranking. */
+  const canRank = artist => (artist.statsPosts ?? artist.posts ?? 0) <= LIVE_MAX_POSTS;
+
+  // --- Status of the posts --------------------------------------------------
+  // In the order of the bars. `active` is what none of the others is.
+  const STATUSES = ['active', 'deleted', 'flagged', 'pending', 'banned'];
+
+  /** One status a post, though a deleted one may be flagged or banned too. */
+  const statusOf = post =>
+    STATUSES.slice(1).find(status => post[`is_${status}`]) ?? 'active';
+
+  /** How many of the posts have each status, without those that none has. */
+  function countStatuses(posts) {
+    const counts = new Map(STATUSES.map(status => [status, 0]));
+    for (const post of posts) {
+      const status = statusOf(post);
+      counts.set(status, counts.get(status) + 1);
+    }
+    return [...counts].filter(([, n]) => n > 0);
+  }
+
+  const statusText = counts =>
+    counts.map(([status, n]) => `${n.toLocaleString('en-US')} ${status}`).join(', ');
+
+  const statusParts = counts => counts.map(([status, n]) =>
+    el('span', { class: `ubm-status-${status}`, style: `flex: ${n} 1 0` }));
+
+  // --- Uploader ranking -----------------------------------------------------
+  const RANK_SHOWN = 10;
+
+  /** The most active uploaders of the posts, most posts first. */
+  function rankUploaders(posts) {
+    const byId = new Map();
+    for (const post of posts) {
+      const { uploader } = post;
+      if (!uploader) continue;
+      if (!byId.has(uploader.id)) byId.set(uploader.id, { ...uploader, posts: [] });
+      byId.get(uploader.id).posts.push(post);
+    }
+    return [...byId.values()]
+        .sort((a, b) => b.posts.length - a.posts.length || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The ranking as rows with a bar each, measured against the first as in
+   * Danbooru-Insights and divided by the status of the posts. The viewer's own
+   * row stands out.
+   * @param {!Array<!Object>} posts
+   * @param {string} search What finds these posts, for the links to each
+   *     uploader's own.
+   */
+  function buildRanking(posts, search) {
+    const rows = rankUploaders(posts).slice(0, RANK_SHOWN);
+    const most = rows[0]?.posts.length;
+    const viewer = document.body.dataset.currentUserId;
+    return el('ol', { class: 'ubm-rank' }, ...rows.map((row, i) => {
+      const count = row.posts.length;
+      const statuses = countStatuses(row.posts);
+      const theirs = `Posts by ${row.name.replace(/_/g, ' ')}`;
+      return el('li', { class: `${row.id}` === viewer ? 'ubm-rank-me' : null },
+          el('span', { class: 'ubm-muted', text: `${i + 1}` }),
+          el('span', { class: 'ubm-rank-name' },
+              userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
+              newTabLink(postsUrl(`${search} user:${row.name} status:any`), {
+                class: 'ubm-rank-posts', title: theirs, 'aria-label': theirs, text: '»',
+              })),
+          el('span', {
+            class: 'ubm-rank-bar', role: 'img',
+            title: statusText(statuses), 'aria-label': statusText(statuses),
+          }, el('span', { class: 'ubm-rank-fill', style: `width: ${100 * count / most}%` },
+              ...statusParts(statuses))),
+          el('span', { text: count.toLocaleString('en-US') }),
+          el('span', { class: 'ubm-muted', text: percent(count, posts.length) }));
+    }));
+  }
+
+  /**
+   * The posts from a time on, and what finds them. Ids rise with time, and
+   * unlike a date the first one cuts at the very moment.
+   */
+  function postsSince(posts, tag, time) {
+    const list = posts.filter(p => new Date(p.created_at).getTime() >= time);
+    return { list, search: `${tag} id:>=${Math.min(...list.map(p => p.id))}` };
+  }
+
+  /**
+   * Rankings behind tabs.
+   * @param {!Object<string, {list: !Array<!Object>, search: string}>} lists By
+   *     the name of their tab, as {@link buildRanking} takes them.
+   * @param {string} selected
+   * @param {function(string)=} onSelect Called for a tab the viewer picks.
+   * @return {!Array<!HTMLElement>}
+   */
+  function buildRankingTabs(lists, selected, onSelect = () => {}) {
+    const ranking = el('div');
+    const tabs = el('div', { class: 'ubm-segments ubm-rank-tabs', role: 'group', 'aria-label': 'Uploads to rank' });
+    const show = name => {
+      const { list, search } = lists[name];
+      ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
+        el('div', { class: 'ubm-muted', text: 'No posts yet.' }));
+      for (const tab of tabs.children) {
+        tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
+      }
+    };
+    tabs.append(...Object.keys(lists).map(name => el('button', {
+      type: 'button', 'data-list': name,
+      text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
+      onclick: () => {
+        show(name);
+        onSelect(name);
+      },
+    })));
+    show(selected);
+    return [tabs, ranking];
+  }
+
+  /** Danbooru's own report. It is for members, so null for a visitor. */
+  function fullRankingLink(tag) {
+    const { currentUserId } = document.body.dataset;
+    if (!currentUserId || currentUserId === 'null') return null;
+    const params = new URLSearchParams({
+      'search[tags]': tag, 'search[group]': 'uploader', 'search[from]': '2005-01-01',
     });
-    xObserver.observe(root, { childList: true, subtree: true });
+    return newTabLink(`/reports/posts?${params}`, { text: 'Full ranking' });
   }
 
-  async function initX() {
-    injectStyles(MARK_STYLE_TAG_ID, MARK_CSS);
-    xData = await getBountyData();
-    if (!xData) {
-      console.info(LOG_PREFIX, '[x] no bounty data, mark skipped');
-      return;
+  // --- Touch ----------------------------------------------------------------
+  /**
+   * Whether a click came from a finger. Older Safari does not say; there the
+   * answer is whether the main pointer can hover, and not whether the screen
+   * takes touches, which is true of a PC with a pen tablet.
+   */
+  const isFinger = e =>
+    e.pointerType ? e.pointerType === 'touch' : matchMedia('(hover: none)').matches;
+
+  // --- The ranking card over an artist's name -------------------------------
+  const RANK_OPEN_DELAY_MS = 300;
+  const RANK_CLOSE_DELAY_MS = 150;
+  const RANK_RECENT_MS = 30 * 24 * 60 * 60 * 1000;
+
+  /**
+   * One card for every name in the panel. A resting mouse or the keyboard's
+   * focus opens it, and a click follows the link as ever. A finger cannot
+   * hover: its first tap opens the card, the second, on the name or on the
+   * card, follows the link.
+   * @param {!HTMLElement} panel
+   */
+  function createRankCard(panel) {
+    let card = null;
+    let link = null;
+    let timer = null;
+    let openedBy = null;
+    // Kept from one artist to the next, to compare them by the same period.
+    let period = 'All time';
+
+    function close() {
+      clearTimeout(timer);
+      card?.remove();
+      link?.removeAttribute('aria-describedby');
+      card = null;
+      link = null;
     }
-    // SPA routing hook (see `installSpaNavHooks` for cleanup-survives note).
-    installSpaNavHooks(scheduleXRun);
-    setupXTimelineObserver();
-    runX();
-    setTimeout(runX, X_RETRY_DELAY_MS);
+
+    /** Puts the card under the name, or over it for want of room: true then. */
+    function place() {
+      const box = panel.getBoundingClientRect();
+      const at = link.getBoundingClientRect();
+      const below = at.bottom + 4;
+      const above = at.top - 4 - card.offsetHeight;
+      const isAbove = below + card.offsetHeight > innerHeight && above >= 0;
+      const top = isAbove ? above : below;
+      const left = Math.min(at.left - box.left, box.width - card.offsetWidth - 8);
+      card.style.top = `${top - box.top - panel.clientTop}px`;
+      card.style.left = `${Math.max(8, left)}px`;
+      return isAbove;
+    }
+
+    async function open(nextLink, artist, by) {
+      if (link === nextLink) return;
+      close();
+      link = nextLink;
+      openedBy = by;
+      const total = el('span', { class: 'ubm-muted' });
+      const body = el('div', { text: 'Loading…' });
+      const own = card = el('div', {
+        class: 'ubm-rank-card', id: 'ubm-rank-card', role: 'tooltip',
+        onpointerenter: () => clearTimeout(timer),
+        onpointerleave: closeSoon,
+        onclick: e => {
+          if (isFinger(e) && !e.target.closest('a, button')) link?.click();
+        },
+      },
+      el('div', { class: 'ubm-rank-head' },
+          el('strong', { text: `Uploaders of ${artist.label}` }), total),
+      body,
+      el('div', { class: 'ubm-rank-foot' },
+          by === 'finger' ? el('span', { class: 'ubm-muted', text: 'Tap again to open' }) : null,
+          fullRankingLink(artist.tag)));
+      link.setAttribute('aria-describedby', own.id);
+      panel.append(own);
+      place();
+      try {
+        if (!canRank(artist)) {
+          body.textContent = 'Too many posts to rank here.';
+          return;
+        }
+        const posts = await fetchPosts(artist.tag);
+        const uploaders = new Set(posts.map(p => p.uploader?.id)).size;
+        total.textContent = `${counted(posts.length, 'post')}, ${counted(uploaders, 'uploader')}`;
+        const lists = {
+          'Last 30 days': postsSince(posts, artist.tag, Date.now() - RANK_RECENT_MS),
+          'All time': { list: posts, search: artist.tag },
+        };
+        const show = name => body.replaceChildren(
+            ...buildRankingTabs(lists, name, picked => { period = picked; }));
+        // Placed by the longest list. Over the name the card keeps that height:
+        // it would move away from the mouse with a tab that is shorter.
+        show('All time');
+        if (card === own && place()) own.style.minHeight = `${own.offsetHeight}px`;
+        show(period);
+      } catch {
+        // fetchPosts has logged it.
+        body.textContent = 'Could not load the ranking.';
+      }
+      if (card === own) place();
+    }
+
+    function closeSoon(e) {
+      if (e.pointerType === 'touch') return;
+      clearTimeout(timer);
+      timer = setTimeout(close, RANK_CLOSE_DELAY_MS);
+    }
+
+    /** Gives the name of an artist the card. */
+    function attach(name, artist) {
+      name.addEventListener('pointerenter', e => {
+        if (e.pointerType === 'touch') return;
+        clearTimeout(timer);
+        timer = setTimeout(() => open(name, artist, 'mouse'), RANK_OPEN_DELAY_MS);
+      });
+      name.addEventListener('pointerleave', closeSoon);
+      name.addEventListener('focus', () => {
+        if (name.matches(':focus-visible')) open(name, artist, 'focus');
+      });
+      // Only what the focus opened: a tap or click on a tab of the card takes
+      // the focus from the name too.
+      name.addEventListener('blur', e => {
+        if (openedBy === 'focus' && !card?.matches(':hover')) closeSoon(e);
+      });
+      name.addEventListener('click', e => {
+        if (!isFinger(e) || link === name) return;
+        e.preventDefault();
+        open(name, artist, 'finger');
+      });
+    }
+
+    panel.addEventListener('click', e => {
+      if (card && !card.contains(e.target) && !link.contains(e.target)) close();
+    });
+    // The list scrolls inside the panel, and scroll events do not bubble.
+    panel.addEventListener('scroll', close, { capture: true, passive: true });
+
+    return { attach, close, isOpen: () => card !== null };
   }
 
-  function cleanupX() {
-    document.querySelectorAll(`.${MARK_X_CLASS}`).forEach(el => el.remove());
-    if (xObserver) {
-      xObserver.disconnect();
-      xObserver = null;
+  // --- The back button of a phone -------------------------------------------
+  const BACK_MARK = 'ubmPanelOpen';
+
+  /**
+   * An entry of the browser's history for an open panel, so that going back
+   * closes the panel and not the page. Danbooru-Insights does the same with
+   * marks of its own: an entry of its window may lie on top of ours, and is
+   * never gone back over from here.
+   * @param {function()} onBack
+   */
+  function createBackEntry(onBack) {
+    let held = false;
+    let leaving = false;
+    const onOurs = () => Boolean(history.state?.[BACK_MARK]);
+    const push = () => history.pushState({ ...history.state, [BACK_MARK]: true }, '');
+
+    window.addEventListener('popstate', () => {
+      if (leaving) {
+        leaving = false;
+        // Opened again before the browser had gone back.
+        if (held) push();
+      } else if (onOurs()) {
+        // An entry left under another script's window, with no panel to close.
+        if (!held) history.back();
+      } else if (held && !history.state?.diModalOpen) {
+        held = false;
+        onBack();
+      }
+    });
+
+    return {
+      take() {
+        if (held) return;
+        held = true;
+        if (!leaving) push();
+      },
+      drop() {
+        if (!held) return;
+        held = false;
+        if (leaving || !onOurs()) return;
+        leaving = true;
+        history.back();
+      },
+    };
+  }
+
+  // --- The panel itself -----------------------------------------------------
+  const FOCUSABLE_SELECTOR = 'button:not(:disabled), input:not(:disabled), a[href]';
+
+  /**
+   * A dialog under a button: a popover, or on a phone a fixed panel over the
+   * dimmed page, which going back closes too.
+   * @param {!HTMLElement} trigger
+   * @param {{cls: string, label: string,
+   *     build: function(!HTMLElement, function()): {closeInner: function(): boolean}}} options
+   *     `build` fills the panel, given its element and what closes it.
+   *     `closeInner` closes what is open inside the panel and says whether
+   *     anything was: Escape takes that first.
+   */
+  function attachPanel(trigger, { cls, label, build }) {
+    let panel = null;
+    let backdrop = null;
+    let content = null;
+    const back = createBackEntry(() => close());
+
+    function close({ focus = true } = {}) {
+      if (!panel) return;
+      content.closeInner();
+      panel.remove();
+      backdrop.remove();
+      panel = null;
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('click', onClick, true);
+      trigger.setAttribute('aria-expanded', 'false');
+      if (focus) trigger.focus({ preventScroll: true });
+      back.drop();
     }
-    if (xNavTimer !== null) {
-      clearTimeout(xNavTimer);
-      xNavTimer = null;
+
+    function onKey(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (!content.closeInner()) close();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      const stops = [...panel.querySelectorAll(FOCUSABLE_SELECTOR)]
+          .filter(node => node.checkVisibility?.() ?? true);
+      const first = stops[0];
+      const last = stops[stops.length - 1];
+      const active = document.activeElement;
+      const outside = !panel.contains(active);
+      if (e.shiftKey ? active === first || active === panel || outside : active === last || outside) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
     }
-    if (xObserverDebounceTimer !== null) {
-      clearTimeout(xObserverDebounceTimer);
-      xObserverDebounceTimer = null;
+
+    function onClick(e) {
+      if (panel.contains(e.target) || trigger.contains(e.target)) return;
+      // Danbooru puts the tooltips of our user links outside the panel.
+      if (e.target.closest('[data-tippy-root]')) return;
+      close({ focus: false });
     }
+
+    function open() {
+      panel = el('div', { class: `ubm-panel ${cls}`, role: 'dialog', 'aria-label': label, tabindex: '-1' });
+      backdrop = el('div', { class: 'ubm-backdrop' });
+      // The forum turns its pages on a swipe anywhere in the body.
+      for (const node of [panel, backdrop]) {
+        for (const type of ['touchstart', 'touchend']) {
+          node.addEventListener(type, e => e.stopPropagation(), { passive: true });
+        }
+      }
+      content = build(panel, close);
+      document.body.append(backdrop, panel);
+      const at = trigger.getBoundingClientRect();
+      const left = Math.max(16, Math.min(at.left, document.documentElement.clientWidth - panel.offsetWidth - 16));
+      panel.style.setProperty('--ubm-top', `${at.bottom + scrollY + 6}px`);
+      panel.style.setProperty('--ubm-left', `${left + scrollX}px`);
+      trigger.setAttribute('aria-expanded', 'true');
+      document.addEventListener('keydown', onKey);
+      // Capturing: a click may redraw the list, and its target would then be
+      // outside of the panel by the time it bubbled up here.
+      document.addEventListener('click', onClick, true);
+      if (matchMedia(PHONE_QUERY).matches) back.take();
+      // Not the search box: a phone would open its keyboard over the list.
+      panel.focus({ preventScroll: true });
+    }
+
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.addEventListener('click', () => (panel ? close() : open()));
   }
 
   // ==========================================================================
-  // === Forum module (v0.3, /forum_topics/24186*) ============================
+  // === Bounty thread: the artist list (/forum_topics/24186) =================
   // ==========================================================================
-  // Bounty Thread popover. A scroll-icon trigger sits next to the heading
-  // <h1>; clicking it opens a popover with a sortable/paginated artist
-  // list. Resolved 34 (mount selector), Resolved 35 (icon), Resolved 36
-  // (completed flag source), PLAN D20-D27 + D29.
-  //
-  // UX choices:
-  //   - Popover positioning: sub-popover anchored under heading trigger
-  //     (Q_v3_5 = absolute, not viewport modal).
-  //   - Approver column: hover-only via native title, no click action
-  //     (Q_v3_4 = option c — keep simple).
-  //   - Graceful degrade: missing v0.3 fields render as "—" / fallback
-  //     defaults so a stale v0.2 bounty.json still opens the popover.
 
-  // --- Forum constants ------------------------------------------------------
-  const FORUM_PATH_PREFIX = '/forum_topics/24186';
-  const FORUM_HEADING_SELECTOR = 'div#c-forum-topics div#a-show > h1';
-  const FORUM_TRIGGER_CLASS = 'ubm-bt-trigger';
-  const FORUM_POPOVER_CLASS = 'ubm-bt-popover';
-  const FORUM_PAGE_SIZE = 20;
-  const FORUM_STYLE_TAG_ID = 'ubm-bt-styles';
-  const FORUM_MAX_RETRY_MS = 5000;  // mirrors Danbooru upload module (Resolved 23)
-  // Default sort = date desc (most recently registered first). Better matches
-  // the use case "what's new on the bounty list?" — users typically already
-  // know about high-post-count artists, the value is finding fresh ones.
-  const FORUM_DEFAULT_SORT_MODE = 'date';
-  const FORUM_DEFAULT_SORT_DIR = 'desc';
-  const FORUM_SORT_DEFAULT_DIR = {
-    posts: 'desc', name: 'asc', date: 'desc', approver: 'asc',
+  const THREAD_PATH_RE = /^\/forum_topics\/24186(?!\d)/;
+  const THREAD_HEADING_SELECTOR = 'div#c-forum-topics div#a-show > h1';
+  const THREAD_PAGE_SIZE = 20;
+  const THREAD_STYLE_TAG_ID = 'ubm-bt-styles';
+  const THREAD_PREFS_KEY = 'ubm_bt_prefs_v1';
+  /** The sort modes in the order of the columns, each with its first direction. */
+  const THREAD_SORTS = {
+    name: { label: 'Name', dir: 'asc' },
+    posts: { label: 'Count', dir: 'desc' },
+    approver: { label: 'Approver', dir: 'asc' },
+    date: { label: 'Date', dir: 'desc' },
   };
-  // User preference persistence (Resolved 43, v0.3.3). Sort mode/dir +
-  // hide-completed survive across page reloads + Turbo navigation. Page
-  // number stays transient — meaningful state would shift anyway whenever
-  // the filter changes, so resetting to 0 on each open is the saner default.
-  const FORUM_PREFS_KEY = 'ubm_bt_prefs_v1';
-  const FORUM_VALID_SORT_MODES = new Set(['name', 'posts', 'approver', 'date']);
-  const FORUM_VALID_SORT_DIRS = new Set(['asc', 'desc']);
-  // Display labels. Mode keys stay aligned to the underlying field they sort
-  // on (`posts` = post_count_at_build); label "Count" is the user-facing
-  // name chosen to read consistently with the rest of the UI (Resolved 42 f).
-  const FORUM_SORT_LABELS = {
-    name: 'Name', posts: 'Count', approver: 'Approver', date: 'Date',
-  };
-  // Tab order matches the visible column order: Name | Posts | Approver |
-  // Registered. Keeps the user's mental model of "click the header you want
-  // to sort by" even though sort buttons live in the popover header bar.
-  const FORUM_SORT_TAB_ORDER = ['name', 'posts', 'approver', 'date'];
 
-  const FORUM_CSS = `
-    .${FORUM_TRIGGER_CLASS} {
+  const THREAD_CSS = `
+    /* With the element's name: Danbooru's own rules for a button are (0,2,1). */
+    button.ubm-bt-trigger {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -1372,10 +1514,8 @@
       margin-left: 10px;
       padding: 0;
       vertical-align: middle;
-      /* vertical-align: middle centers on x-height; h1 bold text has its
-         optical center slightly higher (closer to cap-center), so the icon
-         looks a couple px low. Translate to compensate — same trick the
-         external mark CSS uses for Pixiv/X headers. */
+      /* "middle" is the middle of the small letters, which lies under that of
+         the bold heading. */
       transform: translateY(-2px);
       background: transparent;
       border: 1px solid transparent;
@@ -1383,68 +1523,25 @@
       cursor: pointer;
       line-height: 0;
     }
-    .${FORUM_TRIGGER_CLASS}:hover {
-      background: rgba(34,197,94,0.1);
-      border-color: rgba(34,197,94,0.3);
+    button.ubm-bt-trigger:not(:disabled):is(:hover, :active) {
+      box-shadow: none;
+      background: rgba(34, 197, 94, 0.1);
+      border-color: rgba(34, 197, 94, 0.3);
     }
-    .${FORUM_TRIGGER_CLASS}:focus-visible {
+    .ubm-bt-trigger:focus-visible {
       outline: 2px solid #22c55e;
       outline-offset: 2px;
     }
-    .${FORUM_TRIGGER_CLASS}[aria-expanded="true"] {
-      background: rgba(34,197,94,0.15);
+    button.ubm-bt-trigger[aria-expanded="true"]:not(:disabled) {
+      background: rgba(34, 197, 94, 0.15);
       border-color: #22c55e;
     }
-    .${FORUM_TRIGGER_CLASS} svg { width: 32px; height: 32px; }
+    .ubm-bt-trigger svg { width: 32px; height: 32px; }
 
-    .${FORUM_POPOVER_CLASS} {
-      --ubm-bt-bg: #ffffff;
-      --ubm-bt-text: #1f2937;
-      --ubm-bt-text-muted: #6b7280;
-      --ubm-bt-border: #d1d5db;
-      --ubm-bt-row-hover: #f3f4f6;
-      --ubm-bt-link: #2563eb;
-      --ubm-bt-badge-active-bg: #22c55e;
-      --ubm-bt-badge-active-fg: #ffffff;
-      --ubm-bt-badge-completed-bg: #e5e7eb;
-      --ubm-bt-badge-completed-fg: #6b7280;
-      --ubm-bt-btn-bg: #f9fafb;
-      --ubm-bt-btn-bg-hover: #f3f4f6;
-      --ubm-bt-btn-active-bg: #22c55e;
-      --ubm-bt-btn-active-fg: #ffffff;
-      position: absolute;
-      z-index: 9999;
-      /* 765px tuned so the auto-width Name column lands at ~250px under
-         fixed table layout (table 750 minus 100 Posts + 180 Approver +
-         110 Date + 110 State = 250). Shrinks responsively under narrow
-         viewports via the min() cap. */
-      width: min(765px, calc(100vw - 32px));
+    .ubm-bt-popover {
+      width: min(780px, calc(100vw - 32px));
       max-height: min(70vh, 600px);
-      background: var(--ubm-bt-bg);
-      color: var(--ubm-bt-text);
-      border: 1px solid var(--ubm-bt-border);
-      border-radius: 6px;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.15);
-      display: flex;
-      flex-direction: column;
-      font-size: 13px;
-      line-height: 1.4;
     }
-    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) .${FORUM_POPOVER_CLASS} {
-      --ubm-bt-bg: #1f2937;
-      --ubm-bt-text: #e5e7eb;
-      --ubm-bt-text-muted: #9ca3af;
-      --ubm-bt-border: #374151;
-      --ubm-bt-row-hover: #2d3748;
-      --ubm-bt-link: #60a5fa;
-      --ubm-bt-badge-active-bg: #16a34a;
-      --ubm-bt-badge-completed-bg: #374151;
-      --ubm-bt-badge-completed-fg: #9ca3af;
-      --ubm-bt-btn-bg: #374151;
-      --ubm-bt-btn-bg-hover: #4b5563;
-      --ubm-bt-btn-active-bg: #16a34a;
-    }
-
     .ubm-bt-header {
       display: flex;
       flex-wrap: wrap;
@@ -1454,1095 +1551,906 @@
       border-bottom: 1px solid var(--ubm-bt-border);
     }
     .ubm-bt-title { font-weight: 600; margin-right: auto; }
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-group {
-      display: inline-flex;
-      gap: 0;
-      border: 1px solid var(--ubm-bt-border);
-      border-radius: 4px;
-      overflow: hidden;
-    }
-    /* All sort-button rules are prefixed with .ubm-bt-popover so external
-       page CSS (Danbooru forum_topics defines its own button:hover and
-       button:focus rules) can't outweigh ours by equal-specificity cascade.
-       v0.3.6 fix: previously the bare ".ubm-bt-sort-btn:hover" selector
-       (0,2,0) tied with Danbooru's "form button:focus" (0,2,1) and lost
-       cascade — Safari then repainted the focused tab to a near-white
-       background, leaving the white "active" tab text unreadable. */
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn {
-      padding: 4px 10px;
-      background: var(--ubm-bt-btn-bg);
-      color: var(--ubm-bt-text);
-      border: none;
-      font-size: 12px;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      /* Reset native <button> chrome so Safari/Chrome don't repaint the
-         background to the user-agent "buttonface" colour during mousedown. */
-      appearance: none;
-      -webkit-appearance: none;
-    }
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn + .ubm-bt-sort-btn {
-      border-left: 1px solid var(--ubm-bt-border);
-    }
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn:hover,
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn:focus,
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn:active {
-      background: var(--ubm-bt-btn-bg-hover);
-      color: var(--ubm-bt-text);
-    }
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn.active,
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn.active:hover,
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn.active:focus,
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn.active:active {
-      background: var(--ubm-bt-btn-active-bg);
-      color: var(--ubm-bt-btn-active-fg);
-    }
-    .${FORUM_POPOVER_CLASS} .ubm-bt-sort-btn:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: -2px;
-    }
-
-    .ubm-bt-hide-completed {
+    .ubm-bt-check {
       display: inline-flex;
       align-items: center;
       gap: 4px;
       font-size: 12px;
+      font-weight: normal;
       cursor: pointer;
       user-select: none;
     }
-    .ubm-bt-close {
-      width: 28px;
-      height: 28px;
-      padding: 0;
-      background: transparent;
-      border: 1px solid transparent;
+    .ubm-bt-search { position: relative; flex: 1 0 100%; }
+    .ubm-panel .ubm-bt-search input {
+      width: 100%;
+      height: 32px;
+      padding: 4px 36px 4px 10px;
+      background: var(--form-input-background, #ffffff);
+      color: var(--ubm-bt-text);
+      border: 1px solid var(--form-input-border-color, #d1d5db);
       border-radius: 4px;
-      cursor: pointer;
-      font-size: 16px;
-      line-height: 1;
-      color: var(--ubm-bt-text-muted);
+      font-size: 13px;
     }
-    .ubm-bt-close:hover { color: var(--ubm-bt-text); border-color: var(--ubm-bt-border); }
-    .ubm-bt-close:focus-visible { outline: 2px solid #22c55e; outline-offset: 2px; }
+    .ubm-panel .ubm-bt-search .ubm-close { position: absolute; top: 2px; right: 2px; }
+    .ubm-panel .ubm-bt-search input:placeholder-shown + .ubm-close { display: none; }
 
     .ubm-bt-body {
       flex: 1;
       overflow: auto;
-      /* Reserve a stable gutter so the row content does not jump left/right
-         when the scrollbar appears or disappears between filter states.
-         Modern Safari/Chromium/Firefox all honour this; older browsers
-         fall back to the default scrollbar-on-overflow behaviour. */
+      overscroll-behavior: contain;
+      /* Keeps the rows in place when a filter makes the scrollbar go. */
       scrollbar-gutter: stable;
     }
-    .ubm-bt-table {
-      width: 100%;
-      border-collapse: collapse;
-      /* Lock column widths to the layout instead of the per-row content,
-         otherwise toggling Hide completed (or paginating) shifts every
-         auto-width column horizontally as the visible names change.
-         Fixed columns sum to 500px (Posts 100 + Approver 180 + Date 110 +
-         State 110); the Name column absorbs the rest (~250px at 765px
-         popover width). */
-      table-layout: fixed;
-    }
+    /* Fixed columns: their widths must not follow the names of each page. */
+    .ubm-bt-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
     .ubm-bt-table th {
       position: sticky;
       top: 0;
       z-index: 1;
+      padding: 8px 12px;
       background: var(--ubm-bt-bg);
+      border-bottom: 1px solid var(--ubm-bt-border);
       text-align: left;
       font-weight: 600;
       font-size: 11px;
       text-transform: uppercase;
       letter-spacing: 0.04em;
       color: var(--ubm-bt-text-muted);
-      padding: 8px 12px;
-      border-bottom: 1px solid var(--ubm-bt-border);
     }
     .ubm-bt-table td {
-      padding: 8px 12px;
+      padding: 7px 12px;
       border-bottom: 1px solid var(--ubm-bt-border);
-      vertical-align: middle;
+      vertical-align: top;
     }
     .ubm-bt-table tr:last-child td { border-bottom: none; }
     .ubm-bt-table tbody tr:hover { background: var(--ubm-bt-row-hover); }
-    /* Bumped specificity so the header th wins against the generic
-       ".ubm-bt-table th" text-align:left rule. Without this, the POSTS
-       header sat left-aligned while the cells below were right-aligned,
-       leaving the column visually misaligned. */
+    .ubm-bt-table tbody tr.ubm-bt-group { background: var(--ubm-bt-btn-bg); }
+    .ubm-bt-table .ubm-bt-group td {
+      padding-top: 4px;
+      padding-bottom: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ubm-bt-text-muted);
+    }
     .ubm-bt-table .ubm-bt-col-posts {
+      width: 110px;
       text-align: right;
       font-variant-numeric: tabular-nums;
-      /* 100px is the minimum width that keeps every current "<count>
-         (+<delta>)" combination on a single line — the largest count
-         seen in the bounty list is 18672 (dairi) with delta 16, and a
-         high-delta entry is 802 (+487) (rizu_(rizunm)). Both fit in the
-         76px content area with margin to spare. */
-      width: 100px;
       white-space: nowrap;
     }
-    /* (+N) growth suffix — muted small font so the main count stays
-       prominent. Only rendered when delta > 0 (Resolved 45). */
-    .ubm-bt-delta {
+    .ubm-bt-table .ubm-bt-col-approver { width: 185px; }
+    .ubm-bt-table .ubm-bt-col-date { width: 105px; }
+    .ubm-bt-table .ubm-bt-col-state { width: 110px; }
+    .ubm-bt-sub {
       color: var(--ubm-bt-text-muted);
       font-size: 11px;
-      margin-left: 2px;
-      cursor: help;
+      overflow-wrap: anywhere;
     }
-    .ubm-bt-col-date { width: 110px; color: var(--ubm-bt-text-muted); font-size: 12px; }
-    /* 180px sized to fit the longest single approver name with a small
-       multi-approver suffix (e.g. "CommentaryRequest" ≈ 145px). Anything
-       longer is ellipsised by the .ubm-bt-approvers rule below; hover
-       title still surfaces the full name. */
-    .ubm-bt-col-approver { width: 180px; }
-    /* 110px (matches Posts/Date) gives the badge breathing room from the
-       popover right edge and pads "✓ Completed" (the widest badge) on
-       both sides. */
-    .ubm-bt-col-state { width: 110px; }
-    /* Inline-flex wrapper aligns the tag link and grid button on the same
-       baseline without per-element vertical-align fudge. */
-    .ubm-bt-tag-cell {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .ubm-bt-tag-link {
-      color: var(--ubm-bt-link);
-      text-decoration: none;
+    .ubm-bt-name { display: flex; align-items: flex-start; gap: 6px; }
+    .ubm-panel a.ubm-bt-tag-link {
+      min-width: 0;
+      overflow-wrap: anywhere;
       font-weight: 500;
     }
-    .ubm-bt-tag-link:hover { text-decoration: underline; }
-
-    /* Side button (grid icon) → /posts?tags=<tag> gallery (D25 updated) */
-    .ubm-bt-posts-btn {
+    .ubm-panel a.ubm-bt-posts-btn {
+      flex: none;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       width: 22px;
       height: 22px;
-      padding: 0;
+      margin: -2px 0;
       color: var(--ubm-bt-text-muted);
       border: 1px solid transparent;
       border-radius: 3px;
-      text-decoration: none;
       line-height: 0;
     }
-    .ubm-bt-posts-btn:hover {
-      background: var(--ubm-bt-row-hover);
+    .ubm-panel a.ubm-bt-posts-btn:hover {
       color: var(--ubm-bt-text);
       border-color: var(--ubm-bt-border);
     }
-    .ubm-bt-posts-btn:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: 1px;
-    }
-    .ubm-bt-row-completed .ubm-bt-posts-btn { opacity: 0.5; }
-    .ubm-bt-approvers {
-      color: var(--ubm-bt-text-muted);
-      font-size: 12px;
-      text-decoration: none;
-      /* inline-block + max-width:100% lets the ellipsis kick in on names
-         that would overflow the 180px Approver column. The hover title
-         (set per-row in JS) still surfaces the full name. */
-      display: inline-block;
-      max-width: 100%;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      vertical-align: middle;
-    }
-    a.ubm-bt-approvers { cursor: pointer; }
-    a.ubm-bt-approvers:hover {
-      color: var(--ubm-bt-text);
-      text-decoration: underline;
-    }
-    a.ubm-bt-approvers:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: 1px;
-      border-radius: 2px;
-    }
+    .ubm-panel .ubm-bt-col-date a { color: var(--ubm-bt-text-muted); }
+    .ubm-bt-phone-only { display: none; }
 
-    /* Date cell — when registered_at + post_ids are present it renders as
-       a link to the originating forum post. Inherit the muted column color. */
-    .ubm-bt-col-date a {
-      color: inherit;
-      text-decoration: none;
-      cursor: pointer;
-    }
-    .ubm-bt-col-date a:hover {
-      color: var(--ubm-bt-text);
-      text-decoration: underline;
-    }
-    .ubm-bt-col-date a:focus-visible {
-      outline: 2px solid #22c55e;
-      outline-offset: 1px;
-      border-radius: 2px;
-    }
-
-    .ubm-bt-badge {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 3px;
-      font-size: 11px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .ubm-bt-badge-active {
-      background: var(--ubm-bt-badge-active-bg);
-      color: var(--ubm-bt-badge-active-fg);
-    }
-    .ubm-bt-badge-completed {
-      background: var(--ubm-bt-badge-completed-bg);
-      color: var(--ubm-bt-badge-completed-fg);
-    }
-    /* Completed row: strikethrough scoped to the tag name only (Resolved 42 c).
-       Approver / date / posts-count keep readable plain text — they are still
-       meaningful even after the bounty is closed (e.g. seeing who recommended
-       a now-uploaded artist, or when it was originally posted). */
-    .ubm-bt-row-completed td { color: var(--ubm-bt-text-muted); }
-    .ubm-bt-row-completed .ubm-bt-tag-link {
+    /* Only the name: who recommended a finished artist, and when, still counts. */
+    .ubm-panel .ubm-bt-row-completed a.ubm-bt-tag-link {
       text-decoration: line-through;
       color: var(--ubm-bt-text-muted);
     }
 
     .ubm-bt-pagination {
       display: flex;
+      flex-wrap: wrap;
       justify-content: center;
       align-items: center;
       gap: 4px;
       padding: 8px 12px;
       border-top: 1px solid var(--ubm-bt-border);
-      flex-wrap: wrap;
     }
-    .ubm-bt-page-btn {
+    .ubm-panel .ubm-bt-pagination button {
       min-width: 28px;
       height: 28px;
-      padding: 0 8px;
+      padding: 0 6px;
       background: var(--ubm-bt-btn-bg);
       color: var(--ubm-bt-text);
       border: 1px solid var(--ubm-bt-border);
       border-radius: 4px;
-      cursor: pointer;
+      box-shadow: none;
       font-size: 12px;
     }
-    .ubm-bt-page-btn:hover:not(:disabled) { background: var(--ubm-bt-btn-bg-hover); }
-    .ubm-bt-page-btn.active {
-      background: var(--ubm-bt-btn-active-bg);
-      color: var(--ubm-bt-btn-active-fg);
-      border-color: var(--ubm-bt-btn-active-bg);
+    .ubm-panel .ubm-bt-pagination button:not(:disabled):hover { background: var(--ubm-bt-row-hover); }
+    .ubm-panel .ubm-bt-pagination button[aria-current] {
+      background: var(--ubm-bt-accent);
+      border-color: var(--ubm-bt-accent);
+      color: #ffffff;
     }
-    .ubm-bt-page-btn:focus-visible { outline: 2px solid #22c55e; outline-offset: 2px; }
-    .ubm-bt-page-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .ubm-panel .ubm-bt-pagination button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .ubm-bt-empty { padding: 24px; text-align: center; color: var(--ubm-bt-text-muted); }
 
-    .ubm-bt-empty {
-      padding: 24px;
-      text-align: center;
-      color: var(--ubm-bt-text-muted);
+    @media (max-width: 800px) {
+      .ubm-bt-table th, .ubm-bt-table td { padding-left: 8px; padding-right: 8px; }
+      .ubm-bt-table .ubm-bt-col-posts { width: 95px; }
+      .ubm-bt-table .ubm-bt-col-approver { width: 150px; }
+      .ubm-bt-table .ubm-bt-col-date { width: 88px; }
+      .ubm-bt-table .ubm-bt-col-state { width: 100px; }
+    }
+    /* A phone: each row of the table is an entry of a list. */
+    @media ${PHONE_QUERY} {
+      .ubm-bt-header > .ubm-close { order: 1; }
+      .ubm-bt-search { order: 2; }
+      .ubm-bt-header > .ubm-segments { order: 3; flex: 1 0 100%; }
+      .ubm-bt-check { order: 4; min-height: 28px; margin-right: 8px; }
+      /* A smaller text makes iOS zoom the page in when the box is tapped. */
+      .ubm-panel .ubm-bt-search input { height: 40px; font-size: 16px; }
+      .ubm-bt-body { scrollbar-gutter: auto; }
+      .ubm-bt-table, .ubm-bt-table tbody { display: block; }
+      .ubm-bt-table thead { display: none; }
+      .ubm-bt-table tr {
+        display: grid;
+        grid-template-columns: auto auto 1fr;
+        gap: 3px 4px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--ubm-bt-border);
+      }
+      .ubm-bt-table tr:last-child { border-bottom: none; }
+      .ubm-bt-table tbody tr:not(.ubm-bt-group):hover { background: none; }
+      .ubm-bt-table tr.ubm-bt-group { display: block; padding: 5px 12px; }
+      .ubm-bt-table td { display: block; padding: 0; border: none; width: auto !important; }
+      .ubm-bt-table td.ubm-bt-col-name { grid-area: 1 / 1 / auto / span 3; padding-right: 84px; }
+      .ubm-bt-table td.ubm-bt-col-state { grid-area: 1 / 3; justify-self: end; }
+      .ubm-bt-table td.ubm-bt-col-posts { grid-area: 2 / 1; text-align: left; font-size: 12px; }
+      .ubm-bt-table td.ubm-bt-col-posts > * { display: inline; font-size: 12px; }
+      .ubm-bt-table td.ubm-bt-col-date { grid-area: 2 / 2; font-size: 12px; }
+      .ubm-bt-table td.ubm-bt-col-approver { grid-area: 3 / 1 / auto / span 3; }
+      .ubm-bt-approver > * { display: inline; }
+      .ubm-bt-table .ubm-bt-phone-only { display: inline; }
+      .ubm-panel a.ubm-bt-tag-link { font-size: 15px; }
+      .ubm-panel a.ubm-bt-posts-btn { width: 36px; height: 36px; margin: -8px 0; }
+      .ubm-bt-sub { font-size: 12px; }
+      .ubm-panel .ubm-bt-pagination button { min-width: 34px; height: 36px; }
+      .ubm-bt-pagination { gap: 3px; padding: 8px 4px; }
     }
   `;
 
-  // --- Forum module state ---------------------------------------------------
-  let forumData = null;
-  let forumMountObserver = null;
-  let forumMountTimeoutId = null;
-  let forumPopoverEl = null;
-  let forumOpen = false;
-  let forumSortMode = FORUM_DEFAULT_SORT_MODE;
-  let forumSortDir = FORUM_DEFAULT_SORT_DIR;
-  let forumHideCompleted = false;
-  let forumCurrentPage = 0;
-  let forumDocKeyHandler = null;
-  let forumDocClickHandler = null;
-  let forumFocusReturn = null;
-  // Persistent anchor for Hide-completed toggling. Captured lazily on the
-  // first toggle since the last manual navigation, and reused for every
-  // subsequent toggle so repeated on/off keeps the same artist in view
-  // instead of drifting one page per cycle. Cleared whenever the user
-  // takes an explicit navigation action (sort, pagination, popover close).
-  let forumAnchorTag = null;
+  // --- Preferences ----------------------------------------------------------
+  function loadThreadPrefs() {
+    const prefs = { sort: 'date', dir: 'desc', hideCompleted: false, mineFirst: true };
+    try {
+      const saved = JSON.parse(localStorage.getItem(THREAD_PREFS_KEY)) ?? {};
+      if (Object.hasOwn(THREAD_SORTS, saved.sortMode)) prefs.sort = saved.sortMode;
+      if (['asc', 'desc'].includes(saved.sortDir)) prefs.dir = saved.sortDir;
+      prefs.hideCompleted = saved.hideCompleted === true;
+      prefs.mineFirst = saved.mineFirst !== false;
+    } catch (err) {
+      console.warn(LOG_PREFIX, 'preferences not read, defaults used', err);
+    }
+    return prefs;
+  }
 
-  // --- Preference persistence (Resolved 43) ---------------------------------
-  /**
-   * Read persisted sort/filter prefs into module state. Each field is
-   * individually validated — a corrupt stored value (e.g. an out-of-range
-   * sort mode after a hypothetical key rename) gets ignored instead of
-   * crashing the load, and the in-memory defaults stand.
-   */
-  function loadForumPrefs() {
-    let raw;
+  function saveThreadPrefs({ sort, dir, hideCompleted, mineFirst }) {
     try {
-      raw = localStorage.getItem(FORUM_PREFS_KEY);
+      localStorage.setItem(THREAD_PREFS_KEY,
+          JSON.stringify({ sortMode: sort, sortDir: dir, hideCompleted, mineFirst }));
     } catch (err) {
-      console.warn(LOG_PREFIX, '[forum] prefs read failed', err);
-      return;
-    }
-    if (!raw) return;
-    let obj;
-    try {
-      obj = JSON.parse(raw);
-    } catch (err) {
-      console.warn(LOG_PREFIX, '[forum] prefs corrupt, dropping', err);
-      try { localStorage.removeItem(FORUM_PREFS_KEY); } catch (_) {}
-      return;
-    }
-    if (!obj || typeof obj !== 'object') return;
-    if (typeof obj.sortMode === 'string' && FORUM_VALID_SORT_MODES.has(obj.sortMode)) {
-      forumSortMode = obj.sortMode;
-    }
-    if (typeof obj.sortDir === 'string' && FORUM_VALID_SORT_DIRS.has(obj.sortDir)) {
-      forumSortDir = obj.sortDir;
-    }
-    if (typeof obj.hideCompleted === 'boolean') {
-      forumHideCompleted = obj.hideCompleted;
+      console.warn(LOG_PREFIX, 'preferences not saved', err);
     }
   }
 
-  /**
-   * Write current sort/filter prefs to localStorage. Called eagerly on every
-   * sort-button click and hide-completed toggle so storage stays in sync
-   * with the popover. Quota/SecurityError silently ignored — persistence is
-   * a nice-to-have, not a correctness invariant.
-   */
-  function saveForumPrefs() {
-    try {
-      localStorage.setItem(FORUM_PREFS_KEY, JSON.stringify({
-        sortMode: forumSortMode,
-        sortDir: forumSortDir,
-        hideCompleted: forumHideCompleted,
-      }));
-    } catch (err) {
-      console.warn(LOG_PREFIX, '[forum] prefs write failed', err);
-    }
+  // --- Sort and search ------------------------------------------------------
+  /** Unknown counts and dates come below every known one. */
+  const THREAD_SORT_KEYS = {
+    name: a => a.tag,
+    posts: a => a.posts ?? -1,
+    approver: a => (a.approvers[0]?.name ?? '').toLowerCase(),
+    date: a => a.registeredAt ?? '',
+  };
+
+  function sortArtists(artists, sort, dir) {
+    const key = THREAD_SORT_KEYS[sort];
+    const compare = (x, y) => (typeof x === 'number' ? x - y : x.localeCompare(y));
+    const sign = dir === 'asc' ? 1 : -1;
+    return [...artists].sort((a, b) =>
+      sign * compare(key(a), key(b)) || a.tag.localeCompare(b.tag));
   }
 
-  // --- Forum data normalization (graceful degrade for v0.2 fetch) -----------
   /**
-   * Project bounty.json artists map → uniform array. Missing v0.3+ fields
-   * (registered_at_utc / completed / post_count_at_build / post_count_30d_delta)
-   * degrade to safe defaults so the popover opens even against a pre-v0.3
-   * cache. post_count_30d_delta missing → 0 means "no growth indicator",
-   * indistinguishable from a stable tag (acceptable, Resolved 45).
-   * @param {?Object} data
-   * @return {!Array<!Object>}
+   * Text as the search compares it: in one letter form (artists write their
+   * names in mathematical letters), without case, underscores and spaces.
    */
-  function projectForumArtists(data) {
-    if (!data || !data.artists) return [];
-    const out = [];
-    for (const tag of Object.keys(data.artists)) {
-      const e = data.artists[tag];
-      if (!e || typeof e !== 'object') continue;
-      out.push({
-        tag,
-        post_ids: Array.isArray(e.post_ids) ? e.post_ids : [],
-        approvers: Array.isArray(e.approvers) ? e.approvers : [],
-        completed: e.completed === true,
-        registered_at_utc:
-            typeof e.registered_at_utc === 'string' ? e.registered_at_utc : null,
-        post_count_at_build:
-            typeof e.post_count_at_build === 'number' ? e.post_count_at_build : null,
-        post_count_30d_delta:
-            typeof e.post_count_30d_delta === 'number' ? e.post_count_30d_delta : 0,
+  const searchable = text => text.normalize('NFKC').toLowerCase().replace(/[_\s]+/g, '');
+
+  // What a search word was found in, the best first.
+  const IN_NAME = 0;
+  const IN_MAIN_SERIES = 1;
+  const IN_APPROVER = 2;
+  const IN_OTHER_WORK = 3;
+
+  /** What an artist can be found by, `seen` for what the row shows anyway. */
+  function searchTerms(artist) {
+    const term = (name, rank, seen = false) =>
+      ({ label: tagLabel(name), text: searchable(name), rank, seen });
+    return [
+      term(artist.tag, IN_NAME, true),
+      ...artist.otherNames.map(name => term(name, IN_NAME)),
+      ...artist.series.map(([name], i) =>
+        term(name, i === 0 ? IN_MAIN_SERIES : IN_OTHER_WORK, i === 0)),
+      ...artist.approvers.map(({ name }) => term(name, IN_APPROVER, true)),
+      ...artist.works.map(name => term(name, IN_OTHER_WORK)),
+    ];
+  }
+
+  /**
+   * Whether every word is in something the artist can be found by.
+   * @return {?{rank: number, unseen: !Array<string>}} null when not. `rank` is
+   *     that of the word with the worst one, `unseen` the matches the row would
+   *     not show otherwise, the closest first.
+   */
+  function matchArtist(terms, words) {
+    const unseen = new Set();
+    let rank = IN_NAME;
+    for (const word of words) {
+      const hits = terms.filter(term => term.text.includes(word));
+      if (hits.length === 0) return null;
+      rank = Math.max(rank, Math.min(...hits.map(term => term.rank)));
+      if (hits.some(term => term.seen)) continue;
+      const wordsIn = term => words.filter(w => term.text.includes(w)).length;
+      hits.sort((a, b) => wordsIn(b) - wordsIn(a) || a.text.length - b.text.length);
+      unseen.add(hits[0].label);
+    }
+    return { rank, unseen: [...unseen] };
+  }
+
+  // --- Rows -----------------------------------------------------------------
+  function stateBadge(completed) {
+    return el('span', {
+      class: `ubm-bt-badge${completed ? ' ubm-bt-badge--completed' : ''}`,
+      text: completed ? '✓ Completed' : '● Active',
+    });
+  }
+
+  function seriesLine({ series, seriesCount, statsPosts }) {
+    if (series.length === 0) return null;
+    const [name, posts] = series[0];
+    const more = seriesCount > 1 ? ` +${seriesCount - 1}` : '';
+    return el('div', {
+      class: 'ubm-bt-sub',
+      title: series.map(([other, n]) => `${tagLabel(other)}: ${counted(n, 'post')}`).join('\n'),
+    }, el('span', { class: 'ubm-copyright', text: tagLabel(name) }),
+    ` ${percent(posts, statsPosts)}${more}`);
+  }
+
+  function buildRow(artist, matches, rankCard) {
+    const link = newTabLink(
+        `/artists/show_or_new?name=${encodeURIComponent(artist.tag)}`,
+        { class: 'ubm-bt-tag-link tag-type-1', text: artist.label });
+    rankCard.attach(link, artist);
+    const postsTitle = `View ${artist.label} posts`;
+    const name = el('td', { class: 'ubm-bt-col-name' },
+        el('div', { class: 'ubm-bt-name' }, link, newTabLink(postsUrl(artist.tag), {
+          class: 'ubm-bt-posts-btn', title: postsTitle, 'aria-label': postsTitle, svg: POSTS_ICON_SVG,
+        })),
+        seriesLine(artist),
+        matches.length > 0 ?
+          el('div', { class: 'ubm-bt-sub', text: `Matches: ${matches.join(', ')}` }) : null);
+
+    const posts = el('td', { class: 'ubm-bt-col-posts' },
+        el('div', {},
+            artist.posts?.toLocaleString('en-US') ?? UNKNOWN,
+            el('span', { class: 'ubm-bt-phone-only', text: artist.posts === 1 ? ' post' : ' posts' }),
+            artist.growth > 0 ? el('span', {
+              class: 'ubm-bt-sub',
+              title: `${counted(artist.growth, 'post')} in the last 30 days`,
+              text: ` (+${artist.growth})`,
+            }) : null),
+        artist.since === null ? null : el('div', {
+          class: 'ubm-bt-sub',
+          title: `${counted(artist.since, 'post')} since ${artist.registeredOn}`,
+        }, el('span', { class: 'ubm-bt-phone-only', text: ' · ' }),
+        `${artist.since.toLocaleString('en-US')} since`));
+
+    const approvers = artist.approvers.map(approver => el('div', { class: 'ubm-bt-approver' },
+        el('div', {}, userLink(approver.name, approver.user)),
+        el('span', { class: 'ubm-bt-phone-only ubm-muted', text: ' · ' }),
+        el('div', { class: 'ubm-bt-sub', text: activityText(approver) })));
+
+    const permalink = forumPermalink(artist.postIds);
+    return el('tr', { class: artist.completed ? 'ubm-bt-row-completed' : null },
+        name,
+        posts,
+        el('td', { class: 'ubm-bt-col-approver' }, ...approvers.length > 0 ? approvers : [UNKNOWN]),
+        el('td', { class: 'ubm-bt-col-date' }, permalink ? newTabLink(permalink, {
+          title: 'Open the forum post', text: artist.registeredOn,
+        }) : artist.registeredOn),
+        el('td', { class: 'ubm-bt-col-state' }, stateBadge(artist.completed)));
+  }
+
+  // --- The list -------------------------------------------------------------
+  /**
+   * The first and the last page and those beside the current one, null for a
+   * gap: all of them would take several rows on a phone.
+   */
+  function pageNumbers(current, last) {
+    const numbers = [];
+    for (let page = 0; page <= last; page += 1) {
+      if (page === 0 || page === last || Math.abs(page - current) <= 1) numbers.push(page);
+      else if (numbers[numbers.length - 1] !== null) numbers.push(null);
+    }
+    return numbers;
+  }
+
+  /**
+   * Fills the panel with the list. The header is built once and only the rows
+   * and the page numbers are drawn again: replacing the search box while it is
+   * typed in would break the input of Korean, Japanese and Chinese.
+   */
+  function buildThreadList(panel, close, artists, prefs) {
+    const rankCard = createRankCard(panel);
+    const terms = new Map(artists.map(a => [a, searchTerms(a)]));
+    let words = [];
+    let page = 0;
+    // The artist that Hide completed keeps in view. It outlives the toggle:
+    // taking the first row anew each time would move the list a page every
+    // time the box is switched on and off.
+    let anchor = null;
+    let shown = [];
+
+    const title = el('div', { class: 'ubm-bt-title' });
+    const body = el('div', { class: 'ubm-bt-body' });
+    const nav = el('nav', { class: 'ubm-bt-pagination', 'aria-label': 'Pagination' });
+
+    const isOwn = artist => artist.approvers.some(({ user }) =>
+      user && `${user.id}` === document.body.dataset.currentUserId);
+
+    /**
+     * The rows to list, as [artist, matches the row must name]. With Mine first
+     * those that the viewer registered lead, in the same order as the others.
+     * A search puts the artists found by name first, then those found by their
+     * largest series, then by their Approver, and the sort holds within each.
+     */
+    function select() {
+      const found = artists
+          .filter(a => !(prefs.hideCompleted && a.completed))
+          .map(a => [a, matchArtist(terms.get(a), words)])
+          .filter(([, match]) => match !== null);
+      const matches = new Map(found);
+      const sorted = sortArtists([...matches.keys()], prefs.sort, prefs.dir)
+          .sort((a, b) => matches.get(a).rank - matches.get(b).rank);
+      return (prefs.mineFirst ? [...sorted.filter(isOwn), ...sorted.filter(a => !isOwn(a))] : sorted)
+          .map(a => [a, matches.get(a).unseen]);
+    }
+
+    function goTo(nextPage) {
+      page = nextPage;
+      anchor = null;
+      draw();
+      nav.querySelector('[aria-current]')?.focus({ preventScroll: true });
+    }
+
+    function drawPages() {
+      const last = Math.ceil(shown.length / THREAD_PAGE_SIZE) - 1;
+      const step = (label, text, target) => el('button', {
+        type: 'button', 'aria-label': label, text,
+        disabled: target < 0 || target > last ? '' : null, onclick: () => goTo(target),
       });
-    }
-    return out;
-  }
-
-  function formatRegisteredDate(iso) {
-    if (!iso) return '—';
-    // ISO 8601 → YYYY-MM-DD (UTC). Avoids Intl locale variation across users.
-    return iso.slice(0, 10);
-  }
-
-  function sortForumArtists(arr, mode, dir) {
-    const mult = dir === 'asc' ? 1 : -1;
-    const cmpByMode = {
-      posts: (a, b) => {
-        // null treated as -1 so unknown counts sink to bottom on desc / top on asc.
-        const av = a.post_count_at_build ?? -1;
-        const bv = b.post_count_at_build ?? -1;
-        return av - bv;
-      },
-      name: (a, b) => a.tag.localeCompare(b.tag),
-      date: (a, b) => {
-        const av = a.registered_at_utc || '';
-        const bv = b.registered_at_utc || '';
-        return av < bv ? -1 : av > bv ? 1 : 0;
-      },
-      approver: (a, b) => {
-        const av = (a.approvers[0] || '').toLowerCase();
-        const bv = (b.approvers[0] || '').toLowerCase();
-        return av.localeCompare(bv);
-      },
-    };
-    const cmp = cmpByMode[mode] || cmpByMode.posts;
-    return [...arr].sort((a, b) => {
-      const r = cmp(a, b);
-      // Stable tie-breaker by tag so two consecutive renders match exactly.
-      return r !== 0 ? r * mult : a.tag.localeCompare(b.tag);
-    });
-  }
-
-  function filteredForumArtists() {
-    const all = projectForumArtists(forumData);
-    return forumHideCompleted ? all.filter(a => !a.completed) : all;
-  }
-
-  // --- Trigger button -------------------------------------------------------
-  function buildForumTrigger() {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = FORUM_TRIGGER_CLASS;
-    btn.setAttribute('aria-label', 'Show bounty artist list');
-    btn.setAttribute('aria-haspopup', 'dialog');
-    btn.setAttribute('aria-expanded', 'false');
-    btn.innerHTML = SCROLL_ICON_SVG;
-    btn.addEventListener('click', onForumTriggerClick);
-    return btn;
-  }
-
-  function mountForumTrigger() {
-    const h1 = document.querySelector(FORUM_HEADING_SELECTOR);
-    if (!h1) return false;
-    // Idempotent — observer / safety retry may call this repeatedly.
-    if (h1.querySelector(`.${FORUM_TRIGGER_CLASS}`)) return true;
-    h1.appendChild(buildForumTrigger());
-    console.info(LOG_PREFIX, '[forum] trigger mounted');
-    return true;
-  }
-
-  function onForumTriggerClick(e) {
-    e.preventDefault();
-    if (forumOpen) closeForumPopover();
-    else openForumPopover(e.currentTarget);
-  }
-
-  // --- Popover lifecycle ----------------------------------------------------
-  function openForumPopover(triggerEl) {
-    if (forumOpen) return;
-    if (!forumData) {
-      console.warn(LOG_PREFIX, '[forum] no bounty data — popover skipped');
-      return;
-    }
-    forumFocusReturn = triggerEl;
-    triggerEl.setAttribute('aria-expanded', 'true');
-    forumPopoverEl = buildForumPopover();
-    document.body.appendChild(forumPopoverEl);
-    positionForumPopover(triggerEl, forumPopoverEl);
-    forumOpen = true;
-    installForumCloseHandlers();
-    // Focus first interactive control so keyboard users land inside.
-    const firstBtn = forumPopoverEl.querySelector(
-        'button, input, [tabindex]:not([tabindex="-1"])');
-    if (firstBtn) firstBtn.focus();
-  }
-
-  function closeForumPopover() {
-    if (!forumOpen) return;
-    removeForumCloseHandlers();
-    if (forumPopoverEl) {
-      forumPopoverEl.remove();
-      forumPopoverEl = null;
-    }
-    const trigger = document.querySelector(`.${FORUM_TRIGGER_CLASS}`);
-    if (trigger) trigger.setAttribute('aria-expanded', 'false');
-    forumOpen = false;
-    if (forumFocusReturn && document.contains(forumFocusReturn)) {
-      forumFocusReturn.focus();
-    }
-    forumFocusReturn = null;
-  }
-
-  function positionForumPopover(triggerEl, popoverEl) {
-    const r = triggerEl.getBoundingClientRect();
-    const popW = popoverEl.offsetWidth;
-    const scrollY = window.scrollY;
-    const scrollX = window.scrollX;
-    const viewW = window.innerWidth;
-    let top = r.bottom + scrollY + 6;
-    let left = r.left + scrollX;
-    // Right edge overflow → shift left to fit, leaving a 16px gutter.
-    if (left + popW > scrollX + viewW - 16) {
-      left = scrollX + viewW - popW - 16;
-    }
-    if (left < scrollX + 16) left = scrollX + 16;
-    popoverEl.style.top = `${top}px`;
-    popoverEl.style.left = `${left}px`;
-  }
-
-  const FORUM_FOCUSABLE_SELECTOR =
-      'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"]), a[href]';
-
-  function forumFocusableElements() {
-    if (!forumPopoverEl) return [];
-    return Array.from(forumPopoverEl.querySelectorAll(FORUM_FOCUSABLE_SELECTOR));
-  }
-
-  function installForumCloseHandlers() {
-    forumDocKeyHandler = (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        closeForumPopover();
-        return;
-      }
-      // Tab cycling — keep focus inside the popover (focus trap, PLAN D27).
-      // Capture only when focus is at the boundary so users can still Tab
-      // freely between buttons / inputs inside.
-      if (e.key !== 'Tab' || !forumPopoverEl) return;
-      const focusables = forumFocusableElements();
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      const active = document.activeElement;
-      const insidePopover = forumPopoverEl.contains(active);
-      if (!insidePopover) {
-        // Focus slipped outside (e.g. user clicked an underlying page link
-        // that didn't close us). Pull it back in to the first control.
-        e.preventDefault();
-        first.focus();
-        return;
-      }
-      if (e.shiftKey && active === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    forumDocClickHandler = (e) => {
-      if (!forumPopoverEl) return;
-      if (forumPopoverEl.contains(e.target)) return;
-      const trigger = document.querySelector(`.${FORUM_TRIGGER_CLASS}`);
-      if (trigger && trigger.contains(e.target)) return;
-      closeForumPopover();
-    };
-    document.addEventListener('keydown', forumDocKeyHandler);
-    // Defer click listener install by one tick — the click that opened the
-    // popover would otherwise bubble to this handler and close it instantly.
-    setTimeout(() => {
-      if (forumOpen) document.addEventListener('click', forumDocClickHandler);
-    }, 0);
-  }
-
-  function removeForumCloseHandlers() {
-    if (forumDocKeyHandler) {
-      document.removeEventListener('keydown', forumDocKeyHandler);
-      forumDocKeyHandler = null;
-    }
-    if (forumDocClickHandler) {
-      document.removeEventListener('click', forumDocClickHandler);
-      forumDocClickHandler = null;
-    }
-  }
-
-  // --- Popover DOM ----------------------------------------------------------
-  /**
-   * Build the popover root. Computes the sorted+filtered artist list once
-   * and passes it to header/body/pagination — previously each of those
-   * helpers re-projected and re-filtered (and body also re-sorted) the full
-   * artist map on every render, three to four times per click.
-   * @return {!HTMLElement}
-   */
-  function buildForumPopover() {
-    const el = document.createElement('div');
-    el.className = FORUM_POPOVER_CLASS;
-    el.setAttribute('role', 'dialog');
-    el.setAttribute('aria-label', 'Bounty artist list');
-    // Stop popover-internal clicks from bubbling to the document-level
-    // outside-click handler. Without this, a sort/page button click would
-    // (a) replace the popover DOM via rerenderForum, (b) bubble the now-
-    // detached click target up to document, (c) trip the close handler
-    // because `popoverEl.contains(detachedTarget)` returns false.
-    el.addEventListener('click', e => e.stopPropagation());
-    const sorted = sortForumArtists(
-        filteredForumArtists(), forumSortMode, forumSortDir);
-    el.appendChild(buildForumHeader(sorted));
-    el.appendChild(buildForumBody(sorted));
-    el.appendChild(buildForumPagination(sorted));
-    return el;
-  }
-
-  function buildForumHeader(sorted) {
-    const header = document.createElement('div');
-    header.className = 'ubm-bt-header';
-
-    const total = sorted.length;
-    const title = document.createElement('div');
-    title.className = 'ubm-bt-title';
-    title.textContent = `Bounty Artist List (${total})`;
-    header.appendChild(title);
-
-    const lbl = document.createElement('label');
-    lbl.className = 'ubm-bt-hide-completed';
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = forumHideCompleted;
-    cb.addEventListener('change', () => {
-      // Anchor-preserving page navigation. Uses a persistent forumAnchorTag
-      // so repeated on/off toggling keeps the same artist as the anchor —
-      // without persistence each toggle would re-pick "current top of page"
-      // and drift one page per cycle (the picked top is not the same
-      // artist that was the anchor a moment ago, because the new visible
-      // page boundary lands a few rows earlier than the previous anchor).
-      const beforeList = sortForumArtists(
-          filteredForumArtists(), forumSortMode, forumSortDir);
-      const beforeStart = forumCurrentPage * FORUM_PAGE_SIZE;
-      const visibleBefore = beforeList.slice(
-          beforeStart, beforeStart + FORUM_PAGE_SIZE);
-
-      // Lazy-initialise the anchor on the first toggle since the last
-      // manual navigation. Subsequent toggles reuse this same tag.
-      if (forumAnchorTag === null && visibleBefore.length > 0) {
-        forumAnchorTag = visibleBefore[0].tag;
-      }
-
-      forumHideCompleted = cb.checked;
-      saveForumPrefs();
-
-      const afterList = sortForumArtists(
-          filteredForumArtists(), forumSortMode, forumSortDir);
-      let newPage = 0;
-      let anchorIdx = -1;
-      if (forumAnchorTag !== null) {
-        anchorIdx = afterList.findIndex(a => a.tag === forumAnchorTag);
-      }
-      if (anchorIdx >= 0) {
-        newPage = Math.floor(anchorIdx / FORUM_PAGE_SIZE);
-      } else {
-        // Persistent anchor was filtered out (it was completed and the
-        // user just hid completed entries, or vice-versa). Fall through
-        // the previously visible rows to find the closest survivor and
-        // adopt it as the new persistent anchor so the next toggle stays
-        // put. If every visible row got filtered out, drop the anchor so
-        // the next manual navigation reseeds cleanly.
-        let fallbackTag = null;
-        for (const candidate of visibleBefore) {
-          const idx = afterList.findIndex(a => a.tag === candidate.tag);
-          if (idx >= 0) {
-            newPage = Math.floor(idx / FORUM_PAGE_SIZE);
-            fallbackTag = candidate.tag;
-            break;
-          }
-        }
-        forumAnchorTag = fallbackTag;
-      }
-      forumCurrentPage = newPage;
-
-      rerenderForum();
-    });
-    lbl.appendChild(cb);
-    lbl.appendChild(document.createTextNode('Hide completed'));
-    header.appendChild(lbl);
-
-    // Sort tabs sit to the right of the Hide-completed checkbox (v0.3.6
-    // layout swap, per user request — previously Sort | Hide | Close, now
-    // Hide | Sort | Close). Title keeps its `margin-right: auto` so it
-    // anchors the row at the left edge.
-    const sortGroup = document.createElement('div');
-    sortGroup.className = 'ubm-bt-sort-group';
-    sortGroup.setAttribute('role', 'group');
-    sortGroup.setAttribute('aria-label', 'Sort by');
-    for (const mode of FORUM_SORT_TAB_ORDER) {
-      sortGroup.appendChild(buildForumSortButton(mode));
-    }
-    header.appendChild(sortGroup);
-
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.className = 'ubm-bt-close';
-    close.setAttribute('aria-label', 'Close');
-    close.textContent = '×';
-    close.addEventListener('click', closeForumPopover);
-    header.appendChild(close);
-
-    return header;
-  }
-
-  function buildForumSortButton(mode) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'ubm-bt-sort-btn';
-    btn.dataset.mode = mode;
-    const isActive = forumSortMode === mode;
-    if (isActive) {
-      btn.classList.add('active');
-      btn.textContent = `${FORUM_SORT_LABELS[mode]} ${forumSortDir === 'asc' ? '▲' : '▼'}`;
-    } else {
-      btn.textContent = FORUM_SORT_LABELS[mode];
-    }
-    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
-    btn.addEventListener('click', () => {
-      if (forumSortMode === mode) {
-        forumSortDir = forumSortDir === 'asc' ? 'desc' : 'asc';
-      } else {
-        forumSortMode = mode;
-        forumSortDir = FORUM_SORT_DEFAULT_DIR[mode];
-      }
-      forumCurrentPage = 0;
-      // Sort changes the meaning of "where am I" entirely; drop the
-      // toggle anchor so the next Hide-completed click reseeds from the
-      // new top of page.
-      forumAnchorTag = null;
-      saveForumPrefs();
-      rerenderForum();
-    });
-    return btn;
-  }
-
-  function buildForumBody(sorted) {
-    const body = document.createElement('div');
-    body.className = 'ubm-bt-body';
-
-    const start = forumCurrentPage * FORUM_PAGE_SIZE;
-    const page = sorted.slice(start, start + FORUM_PAGE_SIZE);
-
-    if (page.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'ubm-bt-empty';
-      empty.textContent = forumHideCompleted
-          ? 'No active bounty artists.'
-          : 'No bounty artists.';
-      body.appendChild(empty);
-      return body;
+      nav.hidden = last < 1;
+      nav.style.display = nav.hidden ? 'none' : '';
+      nav.replaceChildren(
+          step('Previous page', '‹', page - 1),
+          ...pageNumbers(page, last).map(n => (n === null ? el('span', { text: '…' }) :
+            el('button', {
+              type: 'button', text: `${n + 1}`, 'aria-label': `Page ${n + 1}`,
+              'aria-current': n === page ? 'page' : null, onclick: () => goTo(n),
+            }))),
+          step('Next page', '›', page + 1));
     }
 
-    const table = document.createElement('table');
-    table.className = 'ubm-bt-table';
-    const thead = document.createElement('thead');
-    thead.innerHTML =
-        '<tr>' +
-        '<th>Name</th>' +
-        '<th class="ubm-bt-col-posts">Posts</th>' +
-        '<th class="ubm-bt-col-approver">Approver</th>' +
-        '<th class="ubm-bt-col-date">Registered</th>' +
-        '<th class="ubm-bt-col-state">State</th>' +
-        '</tr>';
-    table.appendChild(thead);
-
-    const tbody = document.createElement('tbody');
-    for (const a of page) tbody.appendChild(buildForumRow(a));
-    table.appendChild(tbody);
-    body.appendChild(table);
-    return body;
-  }
-
-  function buildForumRow(a) {
-    const tr = document.createElement('tr');
-    if (a.completed) tr.classList.add('ubm-bt-row-completed');
-
-    // Tag cell (PLAN D25 updated 2026-05-28 / Resolved 41+42) — two links
-    // in an inline-flex wrapper for clean baseline alignment:
-    //   1. Tag text → /artists/show_or_new?name=<tag> (artist wiki).
-    //   2. Grid icon button → /posts?tags=<tag> (gallery view).
-    // Both open in a new tab so the forum thread context is preserved.
-    const tdTag = document.createElement('td');
-    const tagCell = document.createElement('span');
-    tagCell.className = 'ubm-bt-tag-cell';
-
-    const tagLink = document.createElement('a');
-    tagLink.className = 'ubm-bt-tag-link';
-    tagLink.href = `/artists/show_or_new?name=${encodeURIComponent(a.tag)}`;
-    tagLink.target = '_blank';
-    tagLink.rel = 'noopener noreferrer';
-    tagLink.textContent = a.tag.replace(/_/g, ' ');
-    tagCell.appendChild(tagLink);
-
-    const postsBtn = document.createElement('a');
-    postsBtn.className = 'ubm-bt-posts-btn';
-    postsBtn.href = `/posts?tags=${encodeURIComponent(a.tag)}`;
-    postsBtn.target = '_blank';
-    postsBtn.rel = 'noopener noreferrer';
-    postsBtn.title = `View ${a.tag.replace(/_/g, ' ')} posts`;
-    postsBtn.setAttribute('aria-label', postsBtn.title);
-    postsBtn.innerHTML = POSTS_ICON_SVG;
-    tagCell.appendChild(postsBtn);
-    tdTag.appendChild(tagCell);
-    tr.appendChild(tdTag);
-
-    // Posts cell — current count + optional (+N) growth suffix (Resolved 45).
-    // Suffix appears only for tags that grew in the last 30 days (per user
-    // spec — shrinkage stays hidden). Number formatting is space-separated
-    // so a sub-span can carry muted color independently of the main number.
-    const tdPosts = document.createElement('td');
-    tdPosts.className = 'ubm-bt-col-posts';
-    if (a.post_count_at_build === null) {
-      tdPosts.textContent = '—';
-    } else {
-      tdPosts.appendChild(document.createTextNode(String(a.post_count_at_build)));
-      if (a.post_count_30d_delta > 0) {
-        const delta = document.createElement('span');
-        delta.className = 'ubm-bt-delta';
-        delta.textContent = ` (+${a.post_count_30d_delta})`;
-        delta.title = `+${a.post_count_30d_delta} posts in the last 30 days`;
-        tdPosts.appendChild(delta);
-      }
-    }
-    tr.appendChild(tdPosts);
-
-    // Approver cell (D24 updated, Resolved 42 d) — first approver becomes a
-    // link to their Danbooru profile (`/users?name=` auto-redirects to
-    // `/users/<id>` on exact match). Hover title still surfaces the full
-    // list for multi-approver entries. Click on the "+N" suffix area also
-    // routes to first approver — accepted simplification (per-approver
-    // sub-popover would be a future enhancement).
-    const tdApprover = document.createElement('td');
-    if (a.approvers.length === 0) {
-      const span = document.createElement('span');
-      span.className = 'ubm-bt-approvers';
-      span.textContent = '—';
-      tdApprover.appendChild(span);
-    } else {
-      const apprLink = document.createElement('a');
-      apprLink.className = 'ubm-bt-approvers';
-      apprLink.href = `/users?name=${encodeURIComponent(a.approvers[0])}`;
-      apprLink.target = '_blank';
-      apprLink.rel = 'noopener noreferrer';
-      if (a.approvers.length === 1) {
-        apprLink.textContent = a.approvers[0];
-        apprLink.title = a.approvers[0];
-      } else {
-        apprLink.textContent = `${a.approvers[0]} +${a.approvers.length - 1}`;
-        apprLink.title = a.approvers.join(', ');
-      }
-      tdApprover.appendChild(apprLink);
-    }
-    tr.appendChild(tdApprover);
-
-    // Date cell (Resolved 42 e) — links to the originating forum post when
-    // both registered_at and post_ids are present. The forum permalink
-    // resolves to the latest Approver mention (D8 pattern reuse).
-    const tdDate = document.createElement('td');
-    tdDate.className = 'ubm-bt-col-date';
-    const dateHref = forumPermalink(a.post_ids);
-    if (dateHref && a.registered_at_utc) {
-      const dateLink = document.createElement('a');
-      dateLink.href = dateHref;
-      dateLink.target = '_blank';
-      dateLink.rel = 'noopener noreferrer';
-      dateLink.title = 'Open the originating forum post in a new tab';
-      dateLink.textContent = formatRegisteredDate(a.registered_at_utc);
-      tdDate.appendChild(dateLink);
-    } else {
-      tdDate.textContent = formatRegisteredDate(a.registered_at_utc);
-    }
-    tr.appendChild(tdDate);
-
-    const tdState = document.createElement('td');
-    tdState.className = 'ubm-bt-col-state';
-    const badge = document.createElement('span');
-    badge.className = 'ubm-bt-badge';
-    if (a.completed) {
-      badge.classList.add('ubm-bt-badge-completed');
-      badge.textContent = '✓ Completed';
-    } else {
-      badge.classList.add('ubm-bt-badge-active');
-      badge.textContent = '● Active';
-    }
-    tdState.appendChild(badge);
-    tr.appendChild(tdState);
-
-    return tr;
-  }
-
-  function buildForumPagination(sorted) {
-    const total = sorted.length;
-    const totalPages = Math.max(1, Math.ceil(total / FORUM_PAGE_SIZE));
-    const nav = document.createElement('nav');
-    nav.className = 'ubm-bt-pagination';
-    nav.setAttribute('aria-label', 'Pagination');
-    if (totalPages <= 1) {
-      // Render an empty hidden node so the popover layout has a consistent
-      // 3-child structure (header / body / footer). Cheaper than DOM null-check.
-      nav.style.display = 'none';
-      return nav;
-    }
-
-    const prev = document.createElement('button');
-    prev.type = 'button';
-    prev.className = 'ubm-bt-page-btn';
-    prev.setAttribute('aria-label', 'Previous page');
-    prev.textContent = '‹';
-    prev.disabled = forumCurrentPage === 0;
-    prev.addEventListener('click', () => {
-      if (forumCurrentPage > 0) {
-        forumCurrentPage -= 1;
-        forumAnchorTag = null;
-        rerenderForum();
-      }
-    });
-    nav.appendChild(prev);
-
-    for (let i = 0; i < totalPages; i += 1) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ubm-bt-page-btn';
-      if (i === forumCurrentPage) {
-        btn.classList.add('active');
-        btn.setAttribute('aria-current', 'page');
-      }
-      btn.textContent = String(i + 1);
-      const page = i;
-      btn.addEventListener('click', () => {
-        forumCurrentPage = page;
-        forumAnchorTag = null;
-        rerenderForum();
+    function draw() {
+      rankCard.close();
+      shown = select();
+      title.textContent = words.length > 0 ?
+        `Bounty Artist List (${shown.length} / ${artists.length})` :
+        `Bounty Artist List (${shown.length})`;
+      const own = prefs.mineFirst ? shown.filter(([artist]) => isOwn(artist)).length : 0;
+      const start = page * THREAD_PAGE_SIZE;
+      const rows = shown.slice(start, start + THREAD_PAGE_SIZE).flatMap(([artist, matches], i) => {
+        const row = buildRow(artist, matches, rankCard);
+        if (own === 0 || (i > 0 && start + i !== own)) return [row];
+        const heading = start + i < own ? `Registered by you (${own})` : `Others (${shown.length - own})`;
+        return [el('tr', { class: 'ubm-bt-group' }, el('td', { colspan: '5', text: heading })), row];
       });
-      nav.appendChild(btn);
-    }
-
-    const next = document.createElement('button');
-    next.type = 'button';
-    next.className = 'ubm-bt-page-btn';
-    next.setAttribute('aria-label', 'Next page');
-    next.textContent = '›';
-    next.disabled = forumCurrentPage === totalPages - 1;
-    next.addEventListener('click', () => {
-      if (forumCurrentPage < totalPages - 1) {
-        forumCurrentPage += 1;
-        forumAnchorTag = null;
-        rerenderForum();
+      const empty = words.length > 0 ? 'No artist, series or Approver matches.' :
+        prefs.hideCompleted ? 'No active bounty artists.' : 'No bounty artists.';
+      body.replaceChildren(rows.length === 0 ? el('div', { class: 'ubm-bt-empty', text: empty }) :
+        el('table', { class: 'ubm-bt-table' },
+            el('thead', {}, el('tr', {},
+                el('th', { class: 'ubm-bt-col-name', text: 'Name' }),
+                el('th', { class: 'ubm-bt-col-posts', text: 'Posts' }),
+                el('th', { class: 'ubm-bt-col-approver', text: 'Approver' }),
+                el('th', { class: 'ubm-bt-col-date', text: 'Registered' }),
+                el('th', { class: 'ubm-bt-col-state', text: 'State' }))),
+            el('tbody', {}, ...rows)));
+      body.scrollTop = 0;
+      drawPages();
+      for (const button of sorts.children) {
+        const { sort } = button.dataset;
+        const active = sort === prefs.sort;
+        const arrow = prefs.dir === 'asc' ? '▲' : '▼';
+        button.textContent = THREAD_SORTS[sort].label + (active ? ` ${arrow}` : '');
+        button.setAttribute('aria-pressed', `${active}`);
       }
+    }
+
+    function sortBy(sort) {
+      prefs.dir = prefs.sort !== sort ? THREAD_SORTS[sort].dir :
+        prefs.dir === 'asc' ? 'desc' : 'asc';
+      prefs.sort = sort;
+      saveThreadPrefs(prefs);
+      page = 0;
+      anchor = null;
+      draw();
+    }
+
+    function toggleCompleted(e) {
+      const onPage = shown.slice(page * THREAD_PAGE_SIZE, (page + 1) * THREAD_PAGE_SIZE)
+          .map(([artist]) => artist);
+      prefs.hideCompleted = e.target.checked;
+      saveThreadPrefs(prefs);
+      const left = select().map(([artist]) => artist);
+      anchor = [anchor, ...onPage].find(a => left.includes(a)) ?? null;
+      page = anchor ? Math.floor(left.indexOf(anchor) / THREAD_PAGE_SIZE) : 0;
+      draw();
+    }
+
+    function toggleMine(e) {
+      prefs.mineFirst = e.target.checked;
+      saveThreadPrefs(prefs);
+      page = 0;
+      anchor = null;
+      draw();
+    }
+
+    function search() {
+      words = input.value.split(/\s+/).map(searchable).filter(Boolean);
+      page = 0;
+      anchor = null;
+      draw();
+    }
+
+    const input = el('input', {
+      type: 'text', placeholder: 'Search artist, series or Approver',
+      'aria-label': 'Search artist, series or Approver',
+      autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'search',
+      oninput: search,
     });
-    nav.appendChild(next);
-    return nav;
-  }
-
-  function rerenderForum() {
-    if (!forumPopoverEl) return;
-    const replacement = buildForumPopover();
-    // Preserve viewport position across re-render (sort / page / filter).
-    replacement.style.top = forumPopoverEl.style.top;
-    replacement.style.left = forumPopoverEl.style.left;
-    forumPopoverEl.replaceWith(replacement);
-    forumPopoverEl = replacement;
-  }
-
-  // --- Forum lifecycle ------------------------------------------------------
-  function stopForumMountWatch() {
-    if (forumMountObserver) {
-      forumMountObserver.disconnect();
-      forumMountObserver = null;
-    }
-    if (forumMountTimeoutId !== null) {
-      clearTimeout(forumMountTimeoutId);
-      forumMountTimeoutId = null;
-    }
-  }
-
-  async function initForum() {
-    // Defensive — @match is path-scoped but Turbo navigation can deliver us
-    // here from a /uploads/* visit, then immediately re-fire on a non-forum
-    // path during back-button. Path check keeps mount attempts confined.
-    if (!location.pathname.startsWith(FORUM_PATH_PREFIX)) return;
-    injectStyles(FORUM_STYLE_TAG_ID, FORUM_CSS);
-    // Apply persisted sort/filter prefs before any popover render so the
-    // first open reflects the user's last choice (Resolved 43).
-    loadForumPrefs();
-
-    forumData = await getBountyData();
-    if (!forumData) {
-      console.info(LOG_PREFIX, '[forum] no bounty data, trigger skipped');
-      return;
-    }
-
-    if (mountForumTrigger()) return;
-
-    // Heading not present yet (Turbo partial render race). Watch body until
-    // it appears, with a hard 5s timeout to release the observer (Resolved 23
-    // pattern — mirrors Danbooru upload module).
-    forumMountObserver = new MutationObserver(() => {
-      if (mountForumTrigger()) stopForumMountWatch();
+    const clear = el('button', {
+      type: 'button', class: 'ubm-close', 'aria-label': 'Clear the search', text: '×',
+      onclick: () => {
+        input.value = '';
+        input.focus();
+        search();
+      },
     });
-    forumMountObserver.observe(document.body, { childList: true, subtree: true });
-    forumMountTimeoutId = setTimeout(stopForumMountWatch, FORUM_MAX_RETRY_MS);
+    const hide = el('input', { type: 'checkbox', onchange: toggleCompleted });
+    hide.checked = prefs.hideCompleted;
+    const mine = el('input', { type: 'checkbox', onchange: toggleMine });
+    mine.checked = prefs.mineFirst;
+    const sorts = el('div', { class: 'ubm-segments', role: 'group', 'aria-label': 'Sort by' },
+        ...Object.keys(THREAD_SORTS).map(sort =>
+          el('button', { type: 'button', 'data-sort': sort, onclick: () => sortBy(sort) })));
+
+    panel.append(
+        el('div', { class: 'ubm-bt-header' },
+            title,
+            artists.some(isOwn) ? el('label', {
+              class: 'ubm-bt-check', title: 'The artists you registered come first',
+            }, mine, 'Mine first') : null,
+            el('label', { class: 'ubm-bt-check' }, hide, 'Hide completed'),
+            sorts,
+            el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }),
+            el('div', { class: 'ubm-bt-search' }, input, clear)),
+        body,
+        nav);
+    draw();
+
+    return {
+      closeInner() {
+        const wasOpen = rankCard.isOpen();
+        rankCard.close();
+        return wasOpen;
+      },
+    };
   }
 
-  function cleanupForum() {
-    stopForumMountWatch();
-    closeForumPopover();
-    const trigger = document.querySelector(`.${FORUM_TRIGGER_CLASS}`);
-    if (trigger) trigger.remove();
-    forumData = null;
-    forumCurrentPage = 0;
-    forumAnchorTag = null;
+  async function initThread() {
+    const heading = document.querySelector(THREAD_HEADING_SELECTOR);
+    if (!heading) return;
+    const data = await getBountyData({ fresh: true });
+    if (!data) return;
+    injectStyles(PANEL_STYLE_TAG_ID, PANEL_CSS);
+    injectStyles(THREAD_STYLE_TAG_ID, THREAD_CSS);
+    const artists = Object.keys(data.artists).map(tag => artistFrom(data, tag));
+    const prefs = loadThreadPrefs();
+    const trigger = el('button', {
+      type: 'button', class: 'ubm-bt-trigger', 'aria-label': 'Show bounty artist list', svg: SCROLL_ICON_SVG,
+    });
+    attachPanel(trigger, {
+      cls: 'ubm-bt-popover',
+      label: 'Bounty artist list',
+      build: (panel, close) => buildThreadList(panel, close, artists, prefs),
+    });
+    heading.append(trigger);
   }
 
   // ==========================================================================
-  // === Top-level dispatcher =================================================
+  // === Artist page: the Upload Bounty card (/artists/<id>) ==================
   // ==========================================================================
-  // Tampermonkey lacks per-@match entry-point dispatch, so we route by
-  // hostname + path (PLAN D13 + D29). Danbooru splits into upload vs. forum
-  // sub-modules; Turbo navigation can switch between them, so the dispatcher
-  // tracks which one is currently active and cleans up only that one before
-  // routing the new path on `turbo:load`.
 
-  /**
-   * Pick the site module matching the current hostname + path, or null if
-   * this userscript shouldn't run here. Danbooru returns one of two
-   * sub-modules; other hostnames are single-module.
-   * @return {?{name: string, init: !Function, cleanup: !Function, turbo: boolean}}
-   */
-  function getActiveModule() {
-    const host = location.hostname;
-    const path = location.pathname;
-    if (host === 'danbooru.donmai.us') {
-      if (path.startsWith('/uploads/')) {
-        return { name: 'danbooru-upload', init: initDanbooru, cleanup: cleanupDanbooru, turbo: true };
-      }
-      if (path.startsWith(FORUM_PATH_PREFIX)) {
-        return { name: 'danbooru-forum', init: initForum, cleanup: cleanupForum, turbo: true };
-      }
-      return null;  // other Danbooru pages — no-op
+  const ARTIST_PATH_RE = /^\/artists\/\d+(?:[/?]|$)/;
+  const ARTIST_NAME_SELECTOR = '#c-artists #a-show a.heading';
+  const ARTIST_STYLE_TAG_ID = 'ubm-artist-styles';
+
+  const ARTIST_CSS = `
+    /* The size, corners and colours of the button that Danbooru-Insights puts
+       beside it. */
+    button.ubm-artist-btn, button.ubm-artist-btn:not(:disabled):is(:hover, :active) {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      background: #f9f9f9;
+      border: 1px solid #e1e4e8;
+      border-radius: 6px;
+      line-height: 0;
     }
-    if (host === 'www.pixiv.net') {
-      return { name: 'pixiv', init: initPixiv, cleanup: cleanupPixiv, turbo: false };
+    body:is([data-current-user-theme="dark"], [data-current-user-theme="halloween_night"], [data-current-user-theme="christmas_night"]) button.ubm-artist-btn:not(:disabled) {
+      background: #2a2a44;
+      border-color: #3a3a55;
     }
-    if (host === 'x.com' || host === 'twitter.com') {
-      return { name: 'x', init: initX, cleanup: cleanupX, turbo: false };
+    button.ubm-artist-btn:focus-visible {
+      outline: 2px solid #22c55e;
+      outline-offset: 2px;
     }
+    /* Its icon has a wide empty border, which beside ours looks like a gap. */
+    .ubm-artist-btn + #tag-analytics-btn {
+      margin-left: 0 !important;
+      padding-left: 0 !important;
+      padding-right: 0 !important;
+    }
+    .ubm-artist-btn--completed svg { filter: grayscale(1); opacity: 0.65; }
+
+    .ubm-artist-card {
+      width: min(440px, calc(100vw - 32px));
+      max-height: min(80vh, 640px);
+      overflow: hidden;
+    }
+    /* White text over a dark veil on the artist's own picture, so it does not
+       follow the theme. */
+    .ubm-banner {
+      position: relative;
+      isolation: isolate;
+      flex: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      min-height: 150px;
+      padding: 12px 14px 8px;
+      background: #2c2d3f;
+      color: #ffffff;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .ubm-banner-art, .ubm-banner-veil { position: absolute; inset: 0; z-index: -1; }
+    .ubm-banner-art {
+      background: url("/images/danbooru-logo-500x500.png") right 16px center / 120px 120px no-repeat;
+    }
+    .ubm-banner-veil {
+      background: linear-gradient(90deg, rgba(12, 14, 28, 0.86), rgba(12, 14, 28, 0.66));
+    }
+    .ubm-panel .ubm-banner a { color: #ffffff; font-weight: 700; }
+    .ubm-banner-top {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0 12px;
+      align-items: start;
+    }
+    .ubm-banner-name {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 2px 8px;
+      min-height: 28px;
+      font-size: 16px;
+      font-weight: 700;
+      overflow-wrap: anywhere;
+    }
+    /* The artist colour of Danbooru's dark themes, for the veil is always dark. */
+    .ubm-banner-artist { color: var(--red-3, #ff8a8b); }
+    .ubm-panel .ubm-banner button.ubm-close { margin: -4px -6px 0 0; justify-self: end; color: #ffffff; }
+    .ubm-banner .ubm-bt-badge--completed { background: rgba(255, 255, 255, 0.25); color: #ffffff; }
+    .ubm-share { display: flex; gap: 2px; height: 6px; }
+    .ubm-share > * { min-width: 2px; border-radius: 2px; forced-color-adjust: none; }
+    /* As wide before the posts are there as after, so that no line moves. */
+    .ubm-status { width: 120px; margin-top: 6px; }
+    .ubm-status-key {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0 8px;
+      margin-top: 4px;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .ubm-status-key .ubm-dot { display: inline-block; width: 6px; height: 6px; margin-right: 3px; }
+    .ubm-series-1 { background: #22a55b; }
+    .ubm-series-2 { background: #3b82f6; }
+    .ubm-series-3 { background: #d97706; }
+    .ubm-series-rest { background: var(--ubm-bt-border); }
+
+    .ubm-trend { min-height: 50px; }
+    .ubm-trend-label { display: flex; justify-content: space-between; font-size: 10px; opacity: 0.9; }
+    .ubm-trend svg { display: block; width: 100%; height: 34px; overflow: visible; }
+
+    .ubm-card-body {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 12px 14px;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .ubm-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ubm-bt-text-muted);
+    }
+    .ubm-card-head .ubm-share { flex: 0 1 50%; }
+    .ubm-card-line { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; }
+    .ubm-card-line > a { overflow-wrap: anywhere; }
+    .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
+    .ubm-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+    .ubm-card-foot { display: flex; justify-content: space-between; gap: 12px; }
+  `;
+
+  // --- Banner ---------------------------------------------------------------
+  /** The picture of the best rating:g post that anybody may see. */
+  function bestPicture(posts) {
+    const [best] = posts
+        .filter(p => p.rating === 'g' && !p.is_deleted && !p.is_pending && !p.is_flagged && !p.is_banned)
+        .filter(p => p.media_asset?.variants?.some(v => v.type === '720x720'))
+        .sort((a, b) => b.score - a.score);
+    return best?.media_asset.variants.find(v => v.type === '720x720').url ?? null;
+  }
+
+  /** Uploads of each month from the first to the last that is over. */
+  function monthlyUploads(posts) {
+    const monthOf = time => {
+      const date = new Date(time);
+      return date.getUTCFullYear() * 12 + date.getUTCMonth();
+    };
+    const months = posts.map(p => monthOf(p.created_at));
+    const first = months.reduce((a, b) => Math.min(a, b), Infinity);
+    const counts = Array.from(
+        { length: Math.max(0, monthOf(Date.now()) - first) },
+        (_, i) => months.filter(m => m === first + i).length);
+    return {
+      counts,
+      /** Where a time lies among the points: its month, or the end for now. */
+      indexOf: time => Math.min(monthOf(time) - first, counts.length - 1),
+      label: i => `${Math.floor((first + i) / 12)}-${String((first + i) % 12 + 1).padStart(2, '0')}`,
+    };
+  }
+
+  /** The line of uploads a month, with a mark at the month of registration. */
+  function buildTrend(posts, artist) {
+    const { counts, indexOf, label } = monthlyUploads(posts);
+    // Two points make a line, and a single post none.
+    if (counts.length < 2) return null;
+    const width = 400;
+    const height = 34;
+    const x = i => (i * width / (counts.length - 1)).toFixed(1);
+    const top = Math.max(...counts);
+    const line = counts.map((n, i) => `${x(i)},${(height - n * (height - 2) / top).toFixed(1)}`).join(' ');
+    const mark = artist.registeredAt ? indexOf(artist.registeredAt) : -1;
+    const last = label(counts.length - 1);
+    return el('div', {
+      class: 'ubm-trend',
+      title: `Most in a month: ${top}`,
+      svg: `<div class="ubm-trend-label"><span>Uploads a month · ${label(0)} to ${last}</span>` +
+        `${mark < 0 ? '' : '<span><span style="color:#4ade80">┆</span> registered</span>'}</div>` +
+        `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">` +
+        `<polygon points="0,${height} ${line} ${width},${height}" fill="#ffffff" fill-opacity="0.18"/>` +
+        `<polyline points="${line}" fill="none" stroke="#ffffff" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
+        (mark < 0 ? '' : `<line x1="${x(mark)}" x2="${x(mark)}" y1="0" y2="${height}" stroke="#4ade80" ` +
+          'stroke-width="1.5" stroke-dasharray="3 2" vector-effect="non-scaling-stroke"/>') +
+        '</svg>',
+    });
+  }
+
+  /** The shares of the shown series, and of the others as one. */
+  function buildSeriesBar({ series, statsPosts }) {
+    if (series.length === 0) return null;
+    // A post of two series counts for both, so the shares may pass the whole.
+    const rest = Math.max(0, statsPosts - series.reduce((sum, [, n]) => sum + n, 0));
+    const part = (cls, posts) => el('span', { class: cls, style: `flex: ${posts} 1 0` });
+    return el('div', { class: 'ubm-share', 'aria-hidden': 'true' },
+        ...series.map(([, posts], i) => part(`ubm-series-${i + 1}`, posts)),
+        rest > 0 ? part('ubm-series-rest', rest) : null);
+  }
+
+  /** The posts by status: a bar, and a key that says its colours in words. */
+  function fillStatus(box, posts) {
+    const counts = countStatuses(posts);
+    box.replaceChildren(
+        el('div', { class: 'ubm-share', 'aria-hidden': 'true' }, ...statusParts(counts)),
+        el('div', { class: 'ubm-status-key' }, ...counts.map(([status, n]) => el('span', {},
+            el('span', { class: `ubm-dot ubm-status-${status}` }),
+            `${n.toLocaleString('en-US')} ${status}`))));
+  }
+
+  function buildBanner(artist, close) {
+    const permalink = forumPermalink(artist.postIds);
+    const by = artist.approvers.flatMap(({ name, user }, i) => [i > 0 ? ', ' : ' by ', userLink(name, user)]);
+    const since = artist.since === null ? `${UNKNOWN} posts since then` :
+      `${counted(artist.since, 'post')} since then`;
+    const total = artist.statsPosts ?? artist.posts;
+    const art = el('div', { class: 'ubm-banner-art' });
+    const trend = el('div', { class: 'ubm-trend' });
+    const status = canRank(artist) ? el('div', { class: 'ubm-status' }) : null;
+    const banner = el('div', { class: 'ubm-banner' },
+        art,
+        el('div', { class: 'ubm-banner-veil' }),
+        el('div', { class: 'ubm-banner-top' },
+            el('div', { class: 'ubm-banner-name' }, el('span', { class: 'ubm-banner-artist', text: artist.label }), stateBadge(artist.completed)),
+            el('button', { type: 'button', class: 'ubm-close', 'aria-label': 'Close', text: '×', onclick: () => close() }),
+            el('div', {},
+                el('div', {}, 'Registered ',
+                    permalink ? newTabLink(permalink, { title: 'Open the forum post', text: artist.registeredOn }) :
+                      artist.registeredOn,
+                    ...by),
+                el('div', { text: total === null ? since : `${since} (${total.toLocaleString('en-US')} in all)` })),
+            status),
+        trend);
+    return {
+      banner,
+      show(posts) {
+        const url = bestPicture(posts);
+        if (url) art.style.background = `url(${JSON.stringify(url)}) center 25% / cover`;
+        const line = buildTrend(posts, artist);
+        if (line) trend.replaceWith(line);
+        if (posts.length > 0) fillStatus(status, posts);
+      },
+    };
+  }
+
+  // --- Card -----------------------------------------------------------------
+  function buildUploaders(posts, artist) {
+    return buildRankingTabs({
+      'Since registered': postsSince(posts, artist.tag, new Date(artist.registeredAt).getTime()),
+      'All': { list: posts, search: artist.tag },
+    }, 'Since registered');
+  }
+
+  /** {@link activityText} with each count a link to its posts. */
+  function buildActivity({ name, activity }, tag) {
+    if (!activity) return el('span', { text: UNKNOWN });
+    const part = (label, count, metatag) => count > 0 ?
+      newTabLink(postsUrl(`${tag} ${metatag}:${name} status:any`),
+          { text: `${label} ${count.toLocaleString('en-US')}` }) :
+      `${label} ${count ?? UNKNOWN}`;
+    return el('span', {}, part('approved', activity.approved, 'approver'), ' · ',
+        part('uploaded', activity.uploaded, 'user'));
+  }
+
+  function buildArtistCard(panel, close, artist) {
+    const { banner, show } = buildBanner(artist, close);
+    const section = (title, ...children) =>
+      el('div', {}, el('div', { class: 'ubm-card-head' }, ...[title].flat()), ...children);
+    const line = (...children) => el('div', { class: 'ubm-card-line' }, ...children);
+    const permalink = forumPermalink(artist.postIds);
+
+    const series = artist.series.map(([name, posts], i) => line(
+        el('span', { class: `ubm-dot ubm-series-${i + 1}` }),
+        newTabLink(postsUrl(`${artist.tag} ${name}`), { text: tagLabel(name) }),
+        el('span', { text: `${posts.toLocaleString('en-US')} · ${percent(posts, artist.statsPosts)}` })));
+    if (artist.seriesCount > series.length) {
+      series.push(el('div', { class: 'ubm-muted', text: `and ${artist.seriesCount - series.length} more` }));
+    }
+    const uploaders = el('div', { text: 'Loading…' });
+
+    panel.append(banner, el('div', { class: 'ubm-card-body' },
+        section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
+        section('Approver', ...artist.approvers.map(approver => line(
+            userLink(approver.name, approver.user), buildActivity(approver, artist.tag)))),
+        section('Top uploaders', uploaders),
+        el('div', { class: 'ubm-card-foot' },
+            permalink ? newTabLink(permalink, { text: 'Bounty Thread' }) : null,
+            fullRankingLink(artist.tag))));
+
+    if (canRank(artist)) {
+      fetchPosts(artist.tag, `${RANKING_FIELDS},${PICTURE_FIELDS}`).then(posts => {
+        show(posts);
+        uploaders.replaceChildren(...buildUploaders(posts, artist));
+      }, () => {
+        // fetchPosts has logged it.
+        uploaders.textContent = 'Could not load the ranking.';
+      });
+    } else {
+      uploaders.textContent = 'Too many posts to rank here.';
+    }
+    return { closeInner: () => false };
+  }
+
+  async function initArtist() {
+    const heading = document.querySelector(ARTIST_NAME_SELECTOR);
+    const tag = heading && new URL(heading.href).searchParams.get('tags');
+    if (!tag) return;
+    const data = await getBountyData({ fresh: true });
+    if (!data || !Object.hasOwn(data.artists, tag)) return;
+    injectStyles(PANEL_STYLE_TAG_ID, PANEL_CSS);
+    injectStyles(ARTIST_STYLE_TAG_ID, ARTIST_CSS);
+    const artist = artistFrom(data, tag);
+    const label = `Upload Bounty: ${artist.completed ? 'completed, ' : ''}registered ${artist.registeredOn}`;
+    const trigger = el('button', {
+      type: 'button',
+      class: `ubm-artist-btn${artist.completed ? ' ubm-artist-btn--completed' : ''}`,
+      title: label,
+      'aria-label': label,
+      svg: BOUNTY_MARK_SVG,
+    });
+    attachPanel(trigger, {
+      cls: 'ubm-artist-card',
+      label: `Upload Bounty of ${artist.label}`,
+      build: (panel, close) => buildArtistCard(panel, close, artist),
+    });
+    // Right after the count and not at the end of the row: Danbooru-Insights
+    // appends its button and a status text of changing length there.
+    (heading.parentElement.querySelector('.post-count') ?? heading).after(trigger);
+  }
+
+  // ==========================================================================
+  // === Dispatch by page =====================================================
+  // ==========================================================================
+  // Danbooru loads every page in full, so one start is enough.
+
+  function pageModule() {
+    const { pathname } = location;
+    if (pathname.startsWith('/uploads/')) return initDanbooru;
+    if (THREAD_PATH_RE.test(pathname)) return initThread;
+    if (ARTIST_PATH_RE.test(pathname)) return initArtist;
     return null;
   }
 
-  // Tracks the currently active Turbo-based module so `turbo:before-visit`
-  // cleans up only that one even when the next page would route to a
-  // different module (upload → forum or vice versa).
-  let danbooruActiveModule = null;
-
-  function danbooruTurboLoadHandler() {
-    const m = getActiveModule();
-    if (!m || !m.turbo) {
-      danbooruActiveModule = null;
-      return;
-    }
-    danbooruActiveModule = m;
-    m.init();
-  }
-
-  function danbooruTurboBeforeVisitHandler() {
-    if (danbooruActiveModule) {
-      danbooruActiveModule.cleanup();
-      danbooruActiveModule = null;
-    }
-  }
-
-  const initial = getActiveModule();
-  if (!initial) {
-    console.info(LOG_PREFIX, 'no module for', location.hostname + location.pathname);
-    return;
-  }
-
-  // Attach Danbooru-wide Turbo listeners once. They handle in-app navigation
-  // between /uploads/* and /forum_topics/24186*. Pixiv/X handle SPA nav with
-  // their own pushState hooks installed by their init functions.
-  if (location.hostname === 'danbooru.donmai.us') {
-    document.addEventListener('turbo:load', danbooruTurboLoadHandler);
-    document.addEventListener('turbo:before-visit', danbooruTurboBeforeVisitHandler);
-  }
-
-  // First-load safety net — Turbo may have already fired before this script
-  // attached, and Pixiv/X run this as their only entry point.
-  if (initial.turbo) danbooruActiveModule = initial;
-  initial.init();
+  pageModule()?.();
 })();

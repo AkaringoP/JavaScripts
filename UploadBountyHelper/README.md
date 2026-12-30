@@ -1,134 +1,110 @@
 # Danbooru Upload Bounty Helper
 
-A UserScript that surfaces Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** — a forum thread where Approvers recommend artists worth uploading — directly on the pages where you'd actually act on it: the Danbooru upload form, Pixiv artist pages, and X (Twitter) profiles and timelines. Plus an in-thread popover that turns the bounty list itself into a sortable table.
+Danbooru's **[Upload Bounty Thread](https://danbooru.donmai.us/forum_topics/24186)** is where Approvers recommend artists worth uploading. It is a long forum thread, and nothing on the upload form or on an artist's page tells you that the artist in front of you is in it. This UserScript does.
 
-> **The gap this fills.** The bounty thread is the single source of truth for "which artists are worth uploading," but it's a long, paginated forum thread mixed with non-Approver replies. There's no native way to tell "is this Pixiv artist on the bounty list?" while you're browsing Pixiv, or "is this upload page's artist a bounty target?" while you're filling out the form. This script does the lookup for you, in-place, on every relevant page.
+## What you see
 
-## At a Glance
+| Page | What is added |
+| :--- | :--- |
+| Danbooru upload page | A green `BOUNTY` label when the artist is on the list. It opens the Approver's forum post |
+| Danbooru artist page | A green box button beside the artist's name, which opens the bounty card |
+| The Bounty Thread | A button beside the title, which opens the list of every bounty artist |
 
-- **Green BOUNTY label** on the Danbooru upload page when the artist you're uploading is a bounty target — click it to jump to the Approver's forum comment.
-- **Green checkmark badge** next to artist names on Pixiv and X profile / artwork / timeline pages — same click target.
-- **In-thread popover** on the Bounty Thread itself: sortable / paginated table of all bounty artists, with completed (struck-through) entries hidden behind a toggle.
-- **Upload-page safety signals** beyond bounty: a transient "duplicate detected — check Similar tab" reminder, and a hard block on Pixel-Perfect Duplicate uploads (Post button disabled + callout).
-- **Two-hour cache** with stale-while-revalidate — Pages stay snappy after the first load and refresh in the background.
-- **No login or account required.** All data is pulled from a small JSON file the project's own GitHub Actions cron publishes — your browser never queries Danbooru's API.
-
-## Where You'll See It
-
-| Page | Marker | Click behaviour |
-| :--- | :--- | :--- |
-| `danbooru.donmai.us/uploads/*` | Green `BOUNTY` text label among the upload warning badges | Opens the most recent Approver forum comment in a new tab |
-| `danbooru.donmai.us/uploads/*` (duplicate detected) | Amber bubble: "A post with this image already exists" | Auto-dismisses after ~5s; click to dismiss early |
-| `danbooru.donmai.us/uploads/*` (pixel-perfect duplicate) | Red callout + disabled Post button | Post button is hard-blocked until the page changes |
-| `danbooru.donmai.us/forum_topics/24186` | Small box-with-magnifier icon next to the thread heading | Opens the Bounty Artist List popover |
-| `pixiv.net` profile / artwork | Green box-with-check icon next to the display name (or alongside each artwork author) | Opens the forum comment in a new tab |
-| `x.com` / `twitter.com` profile header / timeline tweet author | Same green icon next to the display name | Opens the forum comment in a new tab |
+The upload page also warns you when the image is a duplicate of an existing post, and switches the Post button off when it is a pixel-perfect one.
 
 ## Install
 
-1. Install a UserScript manager:
-   - **[Tampermonkey](https://www.tampermonkey.net/)** (recommended — Chrome / Edge / Firefox / Safari)
-   - **[Violentmonkey](https://violentmonkey.github.io/)**
-2. **[Click here to install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js)**
-3. Confirm the installation in your manager. The script will ask for one extra permission (`GM_xmlhttpRequest` + a cross-origin connection to `raw.githubusercontent.com`) — that's needed to fetch the bounty list on sites like X that have strict Content Security Policy.
+1. Install a UserScript manager: **[Tampermonkey](https://www.tampermonkey.net/)** (recommended) or **[Violentmonkey](https://violentmonkey.github.io/)**.
+2. **[Click here to install](https://github.com/AkaringoP/JavaScripts/raw/refs/heads/main/UploadBountyHelper/UploadBountyHelper.user.js)**.
+3. Confirm. The script asks for a connection to `raw.githubusercontent.com`, where the bounty list is.
 
-After install, just open any of the supported pages — no setup needed.
+There is nothing to set up.
 
-## How It Works
+## The list on the Bounty Thread
 
-### The data pipeline
+<img src="https://github.com/user-attachments/assets/b7ea051a-9da5-4a6f-b065-0e0ae5f5a5f6" width="700" alt="The list of bounty artists searched for 'legends', with the uploader ranking of the first one open: green for active posts, grey for deleted ones">
 
-The bounty list is built **outside your browser**. A GitHub Actions cron job (every 8 hours) walks the forum thread, filters to Approver-level (or higher) posts, extracts artist mentions (`[[wikilinks]]` plus Pixiv / X URL fallback), resolves any tag aliases, and writes a small JSON file (`data/bounty.json`) to this repository. Your browser fetches that single file — never Danbooru's API directly.
+Each artist has:
 
-```
-GitHub Actions (cron, every 8h)
-    │
-    ▼  build-bounty.mjs
-data/bounty.json
-    │
-    ▼  fetched by your browser, cached 2h
-UploadBountyHelper.user.js
-    │
-    ▼  decorates DOM on relevant pages
-Danbooru upload / Pixiv / X / Bounty Thread
-```
+- the name, which opens the artist page, and a grid icon, which opens the posts;
+- the largest series, its share of the artist's posts, and how many more there are;
+- the number of posts, how many came in the last 30 days (`+N`) and since the artist was recommended (`N since`);
+- the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
+- the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-This means:
+**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. On a touch screen the first tap shows the ranking and the second opens the artist page. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
 
-- The script makes **at most one network request** per 2-hour cache window, regardless of how many pages you visit.
-- The forum thread is parsed once on the server side, so your browser doesn't need to read or render 400+ forum posts.
-- If GitHub is down or the JSON fails to load, every site simply skips the markers and behaves normally.
+**Search.** Type an artist, another name of theirs, a series, or an Approver. Several words must all match. Artists found by their name come first, then those whose largest series matches, then those of a matching Approver, then those who drew the series at all.
 
-### Identifying the artist
+**Sort** by name, post count, Approver or date; a second click turns the order around. The order, `Hide completed` and `Mine first` are remembered.
 
-On each supported page the script identifies "who is this page about?" and looks them up in the bounty list:
+**For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
-- **Danbooru upload page** — Reads the selected artist tag from the upload form. Falls back to extracting the Pixiv user ID or X handle from the source URL if no artist tag is selected yet.
-- **Pixiv profile** — Reads the user ID from the URL (works even when logged out).
-- **Pixiv artwork** — Reads the user ID from each author link on the page (sidebar + bottom both get a marker, naturally).
-- **X profile / tweet detail** — Reads the handle from the URL path, with a 25-entry blacklist for reserved paths like `/home`, `/i/lists/...`, `/settings`.
-- **X timeline** — Reads the handle from each tweet card's author link, re-checking on virtual-scroll recycling so a recycled card doesn't keep a stale marker.
+On a phone the list fills the screen, and the back button closes it.
 
-### The Bounty Thread popover
+<img src="https://github.com/user-attachments/assets/8286b89e-22ac-4ffe-a723-b98a3586f64b" width="300" alt="The list on a phone, one block for each artist">
 
-On the forum thread page itself, a small icon appears next to the heading. Clicking it opens a popover with the full bounty list:
+## The card on artist pages
 
-<img width="770" height="515" alt="image" src="https://github.com/user-attachments/assets/6f4bdf8a-b547-45da-bb6b-86e1908835eb" />
+<img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
 
-- **Sortable columns** — Click `Name`, `Count`, `Approver`, or `Date` to sort. Clicking the active column toggles direction. Your sort choice + the Hide-completed toggle persist across page loads.
-- **`Count`** is the artist's total post count at the time of the last cron run, with a `+N` growth suffix when the artist gained at least one post in the past 30 days.
-- **`Date`** is when the bounty was first registered (date of the earliest Approver post that mentions the artist). Click it to open that specific forum post.
-- **`Approver`** click opens that user's Danbooru profile.
-- **Tag name** click opens the artist wiki; the small grid icon next to it opens the `/posts?tags=<artist>` gallery.
-- **`Completed`** entries (artists whose tag is wrapped in `[s]...[/s]` strikethrough in the forum thread) are still shown by default with a strikethrough tag, so you can see "who used to be on the list and is now uploaded." Toggle them off if you want only the live targets.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
+
+## With Danbooru-Insights
+
+[Danbooru-Insights](https://github.com/AkaringoP/Danbooru-Insights) puts its own button on artist pages. The two work side by side.
+
+## How it works
+
+A GitHub Actions job reads the thread every few hours, keeps the recommendations of Approvers and above, and writes them with the artists' statistics to one file in this repository. The script fetches that file and keeps it for two hours.
+
+It asks Danbooru itself for one thing only: an artist's posts, when you open a ranking or a card. For an artist with more than 1,000 posts it links to Danbooru's own report instead, which needs an account.
+
+More in [docs/design.md](docs/design.md).
 
 ## Privacy
 
-- **No tracking, no analytics, no remote logging.** The only network request the script makes is the bounty JSON fetch, which goes to `raw.githubusercontent.com`.
-- **localStorage usage** — two small keys:
-  - `ubm_bounty_artists_v2` — the cached bounty list (cleared automatically after 2 hours, or on schema upgrade).
-  - `ubm_bt_prefs_v1` — your popover sort preference and Hide-completed toggle.
-- **No login, no cookies, no Danbooru API calls.** The script doesn't read or send any of your browser's authentication state.
-
-## Compatibility
-
-- Tested with Tampermonkey on Safari (the maintainer's primary browser) and Chrome/Firefox.
-- Should work on any UserScript manager that supports `GM_xmlhttpRequest` and the standard `@match` directive.
-- Requires a modern browser (`fetch`, `Promise`, optional chaining, CSS custom properties).
-- Dark mode follows Danbooru's `data-current-user-theme` attribute on `<body>`: the dark theme and the dark Halloween and Christmas ones.
+- No tracking and no analytics.
+- Requests go to `raw.githubusercontent.com` for the list, and to Danbooru for a ranking or card you open. The latter are made from the Danbooru page you are on, as your own visit is.
+- Two keys in the browser's storage: `ubm_bounty_artists_v3` holds the list, `ubm_bt_prefs_v1` your sort order and the two checkboxes of the list.
 
 ## FAQ
 
-**My uploaded artist is on the bounty list but I don't see a label — why?**
-Most likely the page hasn't selected the artist tag yet. The label hooks into the selected artist tag list (`li.selected` under the tag area). If the source URL is recognised (Pixiv / X), the script falls back to URL-based lookup. Check the browser console for messages starting with `[UBM]`.
+**The artist is on the list, but the upload page shows no label.**
+The artist tag is probably not selected yet. Without one the script goes by the source, if that is a Pixiv or X address. Messages in the browser's console begin with `[UBM]`.
 
-**The label/mark is amber instead of green on the upload page — why?**
-Danbooru has detected a near-duplicate of your image. The bounty label tints amber to remind you to check the Similar tab before uploading — the artist is still a bounty target, just proceed with care.
+**The label is amber.**
+Danbooru has found a similar image. Look at the Similar tab before you upload.
 
-**Will my upload be blocked if Danbooru flags it as a Pixel-Perfect Duplicate?**
-Yes, the Post button is hard-disabled and a red callout appears. This is the script's safety block — the PPD warning means the exact same image is already posted. The block clears if the badge goes away (e.g. you change the file).
+**How fresh is the list?**
+The job is set to every 8 hours, and GitHub often starts it later. The thread and the artist pages wait for a list that is at most two hours old in your browser. A new recommendation usually shows within half a day. A ranking is always live.
 
-**How fresh is the bounty list?**
-It's rebuilt every 8 hours by the cron. Your browser additionally caches for 2 hours, so worst case you're looking at a list up to ~10 hours behind the forum thread. New bounty additions take that long to propagate; struck-through completions are reflected on the same cycle.
+**Whose recommendations count?**
+Those of Approvers, Moderators and Admins.
 
-**Does the bounty list include artists below Approver level?**
-No. Only posts authored by users at Danbooru level 37+ (Approver, Moderator, Admin) are scanned. This is a deliberate trust signal — the thread is meant for Approver recommendations.
+## Compatibility
 
-**Can I refresh the cache manually?**
-Not via UI. The cache refreshes automatically when the 2-hour TTL expires. If you really need to force it, clear the `ubm_bounty_artists_v2` key in your browser's localStorage for `raw.githubusercontent.com` (or for the page domain you're on).
-
-**Does the popover work on stale bounty.json (pre-v0.3 schema)?**
-Yes. Missing newer fields (registered date, completed flag, post count, growth delta) gracefully degrade to `—` placeholders; the popover still opens and lists every artist.
+Written for current versions of Chrome, Firefox and Safari with Tampermonkey. The windows follow Danbooru's theme, the seasonal ones too.
 
 ## Changelog
 
-- **v1.0.2** (2026-12-24) — Labels, warnings and the Bounty Thread popover use their dark colours on Danbooru's dark Halloween and Christmas themes too.
-- **v1.0.0** (2026-05-28) — Codebase review pass + security hardening: dedup `injectStyles` / `installSpaNavHooks` helpers, fetcher fix (in-flight guard for first fetch, 30s timeout, 5min negative backoff), build script input validation (length caps + response shape validation), `enrichWithUrls` concurrency, sort-tab contrast fix on the Bounty Thread popover. Released as v1.0.0 from the cumulative v0.1 → v0.3 cycles.
-- **v0.3** (2026-05-28) — Bounty Thread popover: sortable / paginated artist list with hide-completed toggle, sort/filter persistence, post-count + 30-day growth indicator.
-- **v0.2** (2026-05-27) — Pixiv and X (Twitter) external marks: profile + artwork + timeline. CSP-safe fetching via `GM_xmlhttpRequest` to work around X's strict `connect-src` policy.
-- **v0.1.2** (2026-05-26) — Duplicate detection toast + Pixel-Perfect Duplicate upload block.
-- **v0.1** (2026-05-26) — Initial release: GitHub Actions cron pipeline + Danbooru upload page bounty label.
+- **v1.1.0** (2026-12-30):
+  - The list is complete again: most artists had dropped out of it because of Danbooru's rate limit.
+  - The list fits phones, and shows each artist's main series, the posts since the recommendation and the Approver's activity.
+  - A search box finds artists by name, series or Approver.
+  - An uploader ranking opens over an artist's name, for 30 days or all time, with the status of the posts.
+  - Approvers see the artists they recommended first, if they like.
+  - Artist pages have a bounty card.
+  - The script runs on Danbooru only: the marks on Pixiv and X are gone.
+- **v1.0.2** (2026-12-24): Labels, warnings and the list use their dark colours on Danbooru's dark Halloween and Christmas themes too.
+- **v1.0.0** (2026-05-28): A review of the code, checks on the data that is read, and a contrast fix of the sort buttons.
+- **v0.3** (2026-05-28): The list on the Bounty Thread.
+- **v0.2** (2026-05-27): Marks on Pixiv and X.
+- **v0.1.2** (2026-05-26): The warning on duplicates, and the block of pixel-perfect ones.
+- **v0.1** (2026-05-26): The label on the upload page.
 
 ## License
 
-MIT. See the repository [LICENSE](https://github.com/AkaringoP/JavaScripts/blob/main/LICENSE) for details.
+MIT. See the repository's [LICENSE](https://github.com/AkaringoP/JavaScripts/blob/main/LICENSE).
+
+This script is written with the help of AI (Claude).
