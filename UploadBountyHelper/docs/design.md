@@ -17,9 +17,26 @@
 2. Keep those of Approvers and above (level 37; 35 is a Contributor).
 3. Take the names out of them: `[[wikilinks]]`, or the Pixiv and X addresses of a post without any. Quotes are ignored, and struck-out names are the completed ones. Aliases are resolved.
 4. Keep the names that are artists, and add their other names, Pixiv ids, X handles, post counts and statistics.
-5. Write one artist a line, sorted.
+5. Take out of the posts what is said about each artist, and the single works they name (`notes.mjs`).
+6. Write one artist a line, sorted.
 
 It uses the system's `curl`: Cloudflare refuses Node's own client on long addresses.
+
+### The words of the Approvers
+
+`notes.mjs` turns a post into short text: line breaks, struck-out words, works as
+`pixiv #1` and links as `"label":[address]`, which the script makes links of. Of
+a post about several artists an artist gets the lines from their name to the next
+one. A note has 600 characters at most, a row of works ten. A post with nothing
+but names and addresses gives none.
+
+The card gives the artist's names in it the colour of an artist tag: the tag, earlier
+tags and the other names, as whole words (`artistNameRe`). `asset #1`, `post #1` and
+the like are links.
+
+`works` lists the Pixiv, X and Danbooru asset ids a post names, but for the
+struck-out ones. Nothing says whether a work is wanted: about ten posts name works
+to approve and about as many works to leave out, each in words of its own.
 
 ### Statistics of an artist
 
@@ -47,14 +64,19 @@ of a series shows the series. `original` counts as a work.
 
 `GM_xmlhttpRequest` and not `fetch`, because Danbooru's content security policy
 keeps its pages from `raw.githubusercontent.com`. The data is cached for two hours. An
-older cache is:
+older cache, or one from before the file had `works`, is:
 
 - used at once on the upload page, and renewed behind it;
 - waited for on the thread and the artist page, which show numbers. If nothing comes, the old cache is used.
 
-An artist's posts are asked from Danbooru when a ranking or card is opened, once
-a page, at most 1,000 posts. Beyond that the panel offers Danbooru's own report,
-which needs an account. The request goes through the page's own `fetch`
+An artist's posts are asked from Danbooru when a card is opened, once
+a page, at most 1,000 posts. Of an artist with more, each tab is asked for when
+it is looked at (`periodOf`): the posts of that time, or beyond 1,000 of them
+Danbooru's own report (`loadReport`), which allows a request every three seconds
+after the first fifteen. The ranking before stays in sight meanwhile. The report
+tells no status, and has the uploaders' names only: `/users.json` adds the colours of their levels. It counts by
+whole days in the viewer's time zone, and the numbers on the tabs are those of
+the build. All requests go through the page's own `fetch`
 (`pageFetch`): in Firefox a userscript's own one goes out as the extension,
 without the login.
 
@@ -67,36 +89,53 @@ The thread's list and the artist's card are one kind of panel (`attachPanel`): a
 popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
+- **Visitors**: any panel only says to log in (`LOGIN_PANEL`), without a link: Danbooru's menu has one. Only members can upload, and Danbooru's reports are for them.
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
+- **Motion**: the panel and the card over the list fade while they rise (phone) or drop from the button (desktop), 400 ms in and 240 ms out, by the Web Animations API (`enter`, `leave`). What comes later, the picture, the status, the line and the ranking, fades in as well, the picture only once it is decoded. A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The card of a resting mouse only fades: it changes from name to name.
+- **From tab to tab**: the green mark slides to the tab, sort or page picked (`slideMark`), and what it shows comes in from that side. The mark is a `::before` under the text of all buttons, so it covers none on its way. A checkbox only fades the list, and the search changes it at once: it would blink with each letter.
+- **Links**: read from the artist's page on Danbooru when a card opens, one request an
+  artist, none on the page itself. Order and icons are Danbooru's, so a new site needs
+  no change here. Inactive addresses and the second ones of a profile
+  (`SECONDARY_URL_RE`, after `secondary_url?`) are left out, as in Danbooru's own rows. They are one line beside
+  the name that scrolls sideways, so that many links do not make the banner higher.
+  The mouse wheel scrolls it too, and stops at its ends with a nudge (`nudge`) instead of
+  going on with the page.
+- **More below**: the card's lower edge fades until its end is in sight (`markMore`). An observer of the end tells, since the body scrolls in most cards and the whole card on a low screen.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
 - **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
 
-The ranking card opens on a resting mouse or the keyboard's focus, and a click
-follows the link. A finger cannot hover, so its tap opens the artist page's card
-over the list (`createCardOver`): a small window that scrolls inside, with the
-list in sight around it and a link to the artist page. A tap beside it closes it. The status
-bar is under the banner's text there: beside it the text would break into many
-short lines.
+The list opens the artist page's card for a name, in a small window that scrolls
+inside (`createListCard`). The status bar is under the banner's text there: beside
+it the text would break into many short lines.
 
-Both rankings, in that card and on the artist page, draw a bar for each uploader
-against the first one, as Danbooru-Insights does, divided by the status of the
-posts in its colours, and mark the viewer's own row. The status comes with the
-posts that the ranking asks for anyway. A post counts once: a deleted one that is
-flagged or banned too is deleted.
+- **A finger** cannot hover, so its tap opens the card over the dimmed list. A tap beside it closes it.
+- **A resting mouse or the keyboard's focus** opens it beside the name, and a click follows the link. It starts at the edge of the name's column: the other names stay in reach, to go from one to the next. The mouse may cross the cell to the card. In a window too narrow for that it opens under or over the name.
 
-The card over a name has tabs for the last 30 days and all time, the artist card
-for the time since the registration as well. Without a post in the chosen time it
-opens with all. All are cut from the same posts, so a
-tab asks for nothing. The period picked over one name stays for the next.
+The ranking in it draws a bar for each uploader against the first one, as
+Danbooru-Insights does, divided by the status of the posts in its colours, and
+marks the viewer's own row. The status comes with the posts that the card asks for
+anyway. A post counts once: a deleted one that is flagged or banned too is deleted.
+
+Its tabs are the last 30 days and the time since the registration. All time has
+none: the link to the full ranking shows it. Without a post in the chosen time the
+other opens. Up to 1,000 posts all tabs are cut from the same ones and ask for nothing. The period picked for one artist of the list
+stays for the next.
 
 An Approver's own artists come first in the list, whatever the sort, by the ids
 in the data. `Mine first` switches that off, and only shows for a viewer who has
 registered somebody. They are not repeated on each page: some Approvers have more
 of them than a page has rows.
 
+Artists with a forum post since the last visit come before those, with a mark that
+opens the post: a new post about an artist listed long ago leaves the date as it
+was, and the row would stay pages down. Only post ids are kept in the browser
+(`readThread`): the newest seen, and the one the visit before had come to. A visit
+lasts twelve hours, or the marks would be gone after one look. In a search they
+keep the mark but do not lead, for there the best match does.
+
 The links to somebody's posts have `status:any`, so that they show as many as the
-number says, and stay within the two terms a visitor may search for: the artist
+number says, and take two terms of the three a Member may search for: the artist
 and the user. A tab for a period adds its first post's id, which costs none.
 
 Artists have the colour of their tag category, and so has the series in the list.
@@ -133,7 +172,8 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 
 Alpine.js puts the tags and badges in after the load, so the page is watched for
 a few seconds. The artist is found by the tag, or else by the Pixiv or X address
-in the source. The label waits for the duplicate check to settle its colour. A
+in the source. A work whose source or asset is in `works` changes the label's words and its link,
+and gives the label even before the artist tag is there. The label waits for the duplicate check to settle its colour. A
 pixel-perfect duplicate blocks the Post button.
 
 ## Decisions
@@ -147,9 +187,11 @@ pixel-perfect duplicate blocks the Post button.
 | 2026-12-30 | Artists are looked up a hundred at a time, and a failure ends the build | One request a name ran into the rate limit, and most of the list was silently missing |
 | 2026-12-30 | An Approver's approvals and uploads are both shown | Either alone hides what the other says |
 | 2026-12-30 | A tap on a name opens the artist card, not the ranking alone | The card shows the series and the Approver as well, and a second tap that follows the link is a rule nobody can see |
-| 2026-12-30 | A mouse keeps the small ranking card | A large card under every name would be in the way of reading the list |
+| 2026-12-30 | A mouse gets the card too, beside the name and not under it | With the ranking alone the links and the Approver's words were a page away; beside the name's column the card hides no other name |
 | 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
 | 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
 | 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
 | 2026-12-30 | The script runs on Danbooru only | The mark on Pixiv and X was not worth running on every page of two more sites |
 | 2026-12-30 | No sort by the new numbers | The four columns are enough |
+| 2026-12-30 | The Approver's words are shown, and never sorted into wanted and unwanted works | Everybody words an exception in another way, and a wrong guess turns uploaders away from a welcome work |
+| 2026-12-30 | The words come with the bounty file | Danbooru has the HTML of a post only within the whole thread, and opening that marks the thread as read |
