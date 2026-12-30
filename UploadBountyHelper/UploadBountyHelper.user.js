@@ -1227,23 +1227,30 @@
     }
     .ubm-artist-card .ubm-rank { grid-template-columns: auto minmax(0, 1fr) 35% auto auto; }
     .ubm-rank li { display: contents; }
-    .ubm-rank li > :not(a, .ubm-rank-bar) { text-align: right; }
+    .ubm-rank li > :not(.ubm-rank-name, .ubm-rank-bar) { text-align: right; }
+    .ubm-rank-name { display: flex; min-width: 0; }
+    .ubm-rank-name > .user { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* Wider and higher than it looks: a finger has to hit it. */
+    .ubm-rank-name > .ubm-rank-posts { flex: none; margin: -3px 0; padding: 3px 8px; }
     .ubm-rank-bar {
       height: 8px;
       border-radius: 2px;
       background: var(--ubm-bt-border);
       overflow: hidden;
     }
-    .ubm-rank-bar span {
-      display: block;
-      height: 100%;
-      min-width: 2px;
-      background: var(--ubm-bt-text-muted);
-      forced-color-adjust: none;
-    }
+    .ubm-rank-fill { display: flex; height: 100%; min-width: 2px; }
+    .ubm-rank-fill > * { min-width: 2px; }
     .ubm-rank-me > * { font-weight: 600; }
-    .ubm-rank-me .ubm-rank-bar span { background: var(--ubm-bt-accent); }
-    .ubm-rank a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ubm-rank-me > .ubm-muted { color: var(--ubm-bt-text); }
+
+    /* The colours of Danbooru-Insights' Status charts. */
+    .ubm-status-active { background: #2da44e; }
+    .ubm-status-deleted { background: #6e7781; }
+    .ubm-status-flagged { background: #cf222e; }
+    .ubm-status-pending { background: #0969da; }
+    .ubm-status-banned { background: #d4a72c; }
+    [class*="ubm-status-"] { forced-color-adjust: none; }
+
     .ubm-rank-card {
       position: absolute;
       z-index: 2;
@@ -1369,9 +1376,9 @@
   // --- An artist's posts, asked for when a ranking is opened ----------------
   const POSTS_PAGE_LIMIT = 200;
   const LIVE_MAX_POSTS = 1000;
-  const RANKING_FIELDS = 'id,created_at,uploader[id,name,level_string]';
-  const PICTURE_FIELDS =
-      'rating,score,is_deleted,is_pending,is_flagged,is_banned,media_asset[variants]';
+  const RANKING_FIELDS = 'id,created_at,uploader[id,name,level_string],' +
+      'is_deleted,is_flagged,is_pending,is_banned';
+  const PICTURE_FIELDS = 'rating,score,media_asset[variants]';
   const livePosts = new Map();
 
   /**
@@ -1431,37 +1438,77 @@
   /** Whether the artist's posts are few enough to be read for a ranking. */
   const canRank = artist => (artist.statsPosts ?? artist.posts ?? 0) <= LIVE_MAX_POSTS;
 
+  // --- Status of the posts --------------------------------------------------
+  // In the order of the bars. `active` is what none of the others is.
+  const STATUSES = ['active', 'deleted', 'flagged', 'pending', 'banned'];
+
+  /** One status a post, though a deleted one may be flagged or banned too. */
+  const statusOf = post =>
+    STATUSES.slice(1).find(status => post[`is_${status}`]) ?? 'active';
+
+  /** How many of the posts have each status, without those that none has. */
+  function countStatuses(posts) {
+    const counts = new Map(STATUSES.map(status => [status, 0]));
+    for (const post of posts) {
+      const status = statusOf(post);
+      counts.set(status, counts.get(status) + 1);
+    }
+    return [...counts].filter(([, n]) => n > 0);
+  }
+
+  const statusText = counts =>
+    counts.map(([status, n]) => `${n.toLocaleString('en-US')} ${status}`).join(', ');
+
+  const statusParts = counts => counts.map(([status, n]) =>
+    el('span', { class: `ubm-status-${status}`, style: `flex: ${n} 1 0` }));
+
   // --- Uploader ranking -----------------------------------------------------
   const RANK_SHOWN = 10;
 
   /** The most active uploaders of the posts, most posts first. */
   function rankUploaders(posts) {
     const byId = new Map();
-    for (const { uploader } of posts) {
+    for (const post of posts) {
+      const { uploader } = post;
       if (!uploader) continue;
-      const row = byId.get(uploader.id) ?? { ...uploader, count: 0 };
-      row.count += 1;
-      byId.set(uploader.id, row);
+      if (!byId.has(uploader.id)) byId.set(uploader.id, { ...uploader, posts: [] });
+      byId.get(uploader.id).posts.push(post);
     }
     return [...byId.values()]
-        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+        .sort((a, b) => b.posts.length - a.posts.length || a.name.localeCompare(b.name));
   }
 
   /**
    * The ranking as rows with a bar each, measured against the first as in
-   * Danbooru-Insights. The viewer's own row stands out.
+   * Danbooru-Insights and divided by the status of the posts. The viewer's own
+   * row stands out.
+   * @param {!Array<!Object>} posts
+   * @param {string} search What finds these posts, for the links to each
+   *     uploader's own.
    */
-  function buildRanking(posts) {
+  function buildRanking(posts, search) {
     const rows = rankUploaders(posts).slice(0, RANK_SHOWN);
+    const most = rows[0]?.posts.length;
     const viewer = document.body.dataset.currentUserId;
-    return el('ol', { class: 'ubm-rank' }, ...rows.map((row, i) =>
-      el('li', { class: `${row.id}` === viewer ? 'ubm-rank-me' : null },
+    return el('ol', { class: 'ubm-rank' }, ...rows.map((row, i) => {
+      const count = row.posts.length;
+      const statuses = countStatuses(row.posts);
+      const theirs = `Posts by ${row.name.replace(/_/g, ' ')}`;
+      return el('li', { class: `${row.id}` === viewer ? 'ubm-rank-me' : null },
           el('span', { class: 'ubm-muted', text: `${i + 1}` }),
-          userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
-          el('span', { class: 'ubm-rank-bar', 'aria-hidden': 'true' },
-              el('span', { style: `width: ${100 * row.count / rows[0].count}%` })),
-          el('span', { text: row.count.toLocaleString('en-US') }),
-          el('span', { class: 'ubm-muted', text: percent(row.count, posts.length) }))));
+          el('span', { class: 'ubm-rank-name' },
+              userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
+              newTabLink(postsUrl(`${search} user:${row.name} status:any`), {
+                class: 'ubm-rank-posts', title: theirs, 'aria-label': theirs, text: '>',
+              })),
+          el('span', {
+            class: 'ubm-rank-bar', role: 'img',
+            title: statusText(statuses), 'aria-label': statusText(statuses),
+          }, el('span', { class: 'ubm-rank-fill', style: `width: ${100 * count / most}%` },
+              ...statusParts(statuses))),
+          el('span', { text: count.toLocaleString('en-US') }),
+          el('span', { class: 'ubm-muted', text: percent(count, posts.length) }));
+    }));
   }
 
   /** Danbooru's own report. It is for members, so null for a visitor. */
@@ -1549,7 +1596,7 @@
         const posts = await fetchPosts(artist.tag);
         const uploaders = new Set(posts.map(p => p.uploader?.id)).size;
         total.textContent = `${counted(posts.length, 'post')}, ${counted(uploaders, 'uploader')}`;
-        body.replaceChildren(buildRanking(posts));
+        body.replaceChildren(buildRanking(posts, artist.tag));
       } catch {
         // fetchPosts has logged it.
         body.textContent = 'Could not load the ranking.';
@@ -2378,12 +2425,24 @@
     }
     .ubm-panel .ubm-banner button.ubm-close { margin: -4px -6px 0 0; justify-self: end; color: #ffffff; }
     .ubm-banner .ubm-bt-badge--completed { background: rgba(255, 255, 255, 0.25); color: #ffffff; }
-    .ubm-share { display: flex; gap: 2px; width: 120px; height: 6px; margin-top: 6px; }
+    .ubm-share { display: flex; gap: 2px; height: 6px; }
     .ubm-share > * { min-width: 2px; border-radius: 2px; forced-color-adjust: none; }
+    /* As wide before the posts are there as after, so that no line moves. */
+    .ubm-status { width: 120px; margin-top: 6px; }
+    .ubm-status-key {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 0 8px;
+      margin-top: 4px;
+      font-size: 10px;
+      white-space: nowrap;
+    }
+    .ubm-status-key .ubm-dot { display: inline-block; width: 6px; height: 6px; margin-right: 3px; }
     .ubm-series-1 { background: #22a55b; }
     .ubm-series-2 { background: #3b82f6; }
     .ubm-series-3 { background: #d97706; }
-    .ubm-series-rest { background: rgba(255, 255, 255, 0.35); }
+    .ubm-series-rest { background: var(--ubm-bt-border); }
 
     .ubm-trend { min-height: 50px; }
     .ubm-trend-label { display: flex; justify-content: space-between; font-size: 10px; opacity: 0.9; }
@@ -2398,6 +2457,10 @@
       overscroll-behavior: contain;
     }
     .ubm-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       margin-bottom: 4px;
       font-size: 11px;
       font-weight: 600;
@@ -2405,6 +2468,7 @@
       text-transform: uppercase;
       color: var(--ubm-bt-text-muted);
     }
+    .ubm-card-head .ubm-share { flex: 0 1 50%; }
     .ubm-card-line { display: flex; align-items: baseline; gap: 6px; padding: 1px 0; }
     .ubm-card-line > a { overflow-wrap: anywhere; }
     .ubm-card-line > :last-child { flex: none; margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -2468,7 +2532,8 @@
     });
   }
 
-  function buildShareBar({ series, statsPosts }) {
+  /** The shares of the shown series, and of the others as one. */
+  function buildSeriesBar({ series, statsPosts }) {
     if (series.length === 0) return null;
     // A post of two series counts for both, so the shares may pass the whole.
     const rest = Math.max(0, statsPosts - series.reduce((sum, [, n]) => sum + n, 0));
@@ -2476,6 +2541,16 @@
     return el('div', { class: 'ubm-share', 'aria-hidden': 'true' },
         ...series.map(([, posts], i) => part(`ubm-series-${i + 1}`, posts)),
         rest > 0 ? part('ubm-series-rest', rest) : null);
+  }
+
+  /** The posts by status: a bar, and a key that says its colours in words. */
+  function fillStatus(box, posts) {
+    const counts = countStatuses(posts);
+    box.replaceChildren(
+        el('div', { class: 'ubm-share', 'aria-hidden': 'true' }, ...statusParts(counts)),
+        el('div', { class: 'ubm-status-key' }, ...counts.map(([status, n]) => el('span', {},
+            el('span', { class: `ubm-dot ubm-status-${status}` }),
+            `${n.toLocaleString('en-US')} ${status}`))));
   }
 
   function buildBanner(artist, close) {
@@ -2486,6 +2561,7 @@
     const total = artist.statsPosts ?? artist.posts;
     const art = el('div', { class: 'ubm-banner-art' });
     const trend = el('div', { class: 'ubm-trend' });
+    const status = canRank(artist) ? el('div', { class: 'ubm-status' }) : null;
     const banner = el('div', { class: 'ubm-banner' },
         art,
         el('div', { class: 'ubm-banner-veil' }),
@@ -2498,7 +2574,7 @@
                       artist.registeredOn,
                     ...by),
                 el('div', { text: total === null ? since : `${since} (${total.toLocaleString('en-US')} in all)` })),
-            buildShareBar(artist)),
+            status),
         trend);
     return {
       banner,
@@ -2507,6 +2583,7 @@
         if (url) art.style.background = `url(${JSON.stringify(url)}) center 25% / cover`;
         const line = buildTrend(posts, artist);
         if (line) trend.replaceWith(line);
+        if (posts.length > 0) fillStatus(status, posts);
       },
     };
   }
@@ -2514,15 +2591,19 @@
   // --- Card -----------------------------------------------------------------
   function buildUploaders(posts, artist) {
     const registered = new Date(artist.registeredAt).getTime();
+    const since = posts.filter(p => new Date(p.created_at).getTime() >= registered);
+    // Ids rise with time, and unlike a date the first one cuts at the moment
+    // of the registration.
+    const firstId = Math.min(...since.map(p => p.id));
     const lists = {
-      'Since registered': posts.filter(p => new Date(p.created_at).getTime() >= registered),
-      'All': posts,
+      'Since registered': { list: since, search: `${artist.tag} id:>=${firstId}` },
+      'All': { list: posts, search: artist.tag },
     };
     const ranking = el('div');
     const tabs = el('div', { class: 'ubm-segments', role: 'group', 'aria-label': 'Uploads to rank' });
     const show = name => {
-      const list = lists[name];
-      ranking.replaceChildren(list.length > 0 ? buildRanking(list) :
+      const { list, search } = lists[name];
+      ranking.replaceChildren(list.length > 0 ? buildRanking(list, search) :
         el('div', { class: 'ubm-muted', text: 'No posts yet.' }));
       for (const tab of tabs.children) {
         tab.setAttribute('aria-pressed', `${tab.dataset.list === name}`);
@@ -2530,16 +2611,27 @@
     };
     tabs.append(...Object.keys(lists).map(name => el('button', {
       type: 'button', 'data-list': name, onclick: () => show(name),
-      text: `${name} (${lists[name].length.toLocaleString('en-US')})`,
+      text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
     })));
     show('Since registered');
     return [tabs, ranking];
   }
 
+  /** {@link activityText} with each count a link to its posts. */
+  function buildActivity({ name, activity }, tag) {
+    if (!activity) return el('span', { text: UNKNOWN });
+    const part = (label, count, metatag) => count > 0 ?
+      newTabLink(postsUrl(`${tag} ${metatag}:${name} status:any`),
+          { text: `${label} ${count.toLocaleString('en-US')}` }) :
+      `${label} ${count ?? UNKNOWN}`;
+    return el('span', {}, part('approved', activity.approved, 'approver'), ' · ',
+        part('uploaded', activity.uploaded, 'user'));
+  }
+
   function buildArtistCard(panel, close, artist) {
     const { banner, show } = buildBanner(artist, close);
     const section = (title, ...children) =>
-      el('div', {}, el('div', { class: 'ubm-card-head', text: title }), ...children);
+      el('div', {}, el('div', { class: 'ubm-card-head' }, ...[title].flat()), ...children);
     const line = (...children) => el('div', { class: 'ubm-card-line' }, ...children);
     const permalink = forumPermalink(artist.postIds);
 
@@ -2553,9 +2645,9 @@
     const uploaders = el('div', { text: 'Loading…' });
 
     panel.append(banner, el('div', { class: 'ubm-card-body' },
-        section('Series', ...series.length > 0 ? series : [UNKNOWN]),
+        section(['Series', buildSeriesBar(artist)], ...series.length > 0 ? series : [UNKNOWN]),
         section('Approver', ...artist.approvers.map(approver => line(
-            userLink(approver.name, approver.user), el('span', { text: activityText(approver) })))),
+            userLink(approver.name, approver.user), buildActivity(approver, artist.tag)))),
         section('Top uploaders', uploaders),
         el('div', { class: 'ubm-card-foot' },
             permalink ? newTabLink(permalink, { text: 'Bounty Thread' }) : null,

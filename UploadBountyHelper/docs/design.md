@@ -76,7 +76,14 @@ The ranking card opens on a resting mouse or the keyboard's focus, and a click
 follows the link. A finger's first tap opens it, the second follows the link.
 
 Both rankings, in that card and on the artist page, draw a bar for each uploader
-against the first one, as Danbooru-Insights does, and mark the viewer's own row.
+against the first one, as Danbooru-Insights does, divided by the status of the
+posts in its colours, and mark the viewer's own row. The status comes with the
+posts that the ranking asks for anyway. A post counts once: a deleted one that is
+flagged or banned too is deleted.
+
+The links to somebody's posts have `status:any`, so that they show as many as the
+number says, and stay within the two terms a visitor may search for: the artist
+and the user. "Since registered" adds the first post's id, which costs none.
 
 The search looks at the name, the other names and every work, and compares in
 one letter form (NFKC) without case, spaces and underscores. Every word must
@@ -84,6 +91,8 @@ match. A match that the row does not show is named under it.
 
 The artist card's banner follows the profile card of Danbooru-Insights: white
 text over a dark veil on the artist's best rating:g picture, whatever the theme.
+Its bar is the status of the posts, with a key in words. The bar of the series is
+beside their heading, above the list that names its colours.
 
 ## Beside Danbooru-Insights
 
@@ -117,4 +126,5 @@ Both scripts run on `/artists/<id>`. What keeps them apart:
 | 2026-12-30 | A phone needs two taps on a name | The ranking has no other place there, and the artist page stays reachable |
 | 2026-12-30 | Umbrella tags are not dropped from the series | Dropping them lost an artist's largest series when it was spread over several games |
 | 2026-12-30 | The panels take Danbooru's colours | They fit every theme, seasonal ones too, without a list |
+| 2026-12-30 | The bars show the status and not the rating | Nearly every post is active, so a deleted one is what stands out |
 | 2026-12-30 | No sort by the new numbers | The four columns are enough |

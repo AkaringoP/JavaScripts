@@ -31,7 +31,7 @@ Each artist has:
 - the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
 - the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist. On a touch screen the first tap shows the ranking and the second opens the artist page.
+**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist. On a touch screen the first tap shows the ranking and the second opens the artist page. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `>` beside an uploader opens their posts of the artist.
 
 **Search.** Type an artist, another name of theirs, or a series. Several words must all match.
 
@@ -41,7 +41,7 @@ On a phone the list fills the screen, and the back button closes it.
 
 ## The card on artist pages
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts.
 
 ## With Danbooru-Insights
 
