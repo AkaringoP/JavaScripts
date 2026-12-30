@@ -70,6 +70,9 @@ page. That is the width at which Danbooru changes to its phone layout.
 The ranking card opens on a resting mouse or the keyboard's focus, and a click
 follows the link. A finger's first tap opens it, the second follows the link.
 
+Both rankings, in that card and on the artist page, draw a bar for each uploader
+against the first one, as Danbooru-Insights does, and mark the viewer's own row.
+
 The search looks at the name, the other names and every work, and compares in
 one letter form (NFKC) without case, spaces and underscores. Every word must
 match. A match that the row does not show is named under it.

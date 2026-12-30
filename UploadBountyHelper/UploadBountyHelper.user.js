@@ -1214,20 +1214,40 @@
 
     .ubm-backdrop { display: none; }
 
-    .ubm-rank { margin: 0; padding: 0; list-style: none; }
-    .ubm-rank li {
+    /* One grid for the whole list, so that the bars begin at one line. */
+    .ubm-rank {
       display: grid;
-      grid-template-columns: 1.5em minmax(0, 1fr) auto 3em;
-      gap: 6px;
-      padding: 1px 0;
+      grid-template-columns: auto minmax(0, 1fr) 72px auto auto;
+      gap: 2px 6px;
+      align-items: center;
+      margin: 0;
+      padding: 0;
+      list-style: none;
       font-variant-numeric: tabular-nums;
     }
-    .ubm-rank li > :first-child, .ubm-rank li > :nth-child(n + 3) { text-align: right; }
+    .ubm-artist-card .ubm-rank { grid-template-columns: auto minmax(0, 1fr) 35% auto auto; }
+    .ubm-rank li { display: contents; }
+    .ubm-rank li > :not(a, .ubm-rank-bar) { text-align: right; }
+    .ubm-rank-bar {
+      height: 8px;
+      border-radius: 2px;
+      background: var(--ubm-bt-border);
+      overflow: hidden;
+    }
+    .ubm-rank-bar span {
+      display: block;
+      height: 100%;
+      min-width: 2px;
+      background: var(--ubm-bt-text-muted);
+      forced-color-adjust: none;
+    }
+    .ubm-rank-me > * { font-weight: 600; }
+    .ubm-rank-me .ubm-rank-bar span { background: var(--ubm-bt-accent); }
     .ubm-rank a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .ubm-rank-card {
       position: absolute;
       z-index: 2;
-      width: min(280px, calc(100% - 16px));
+      width: min(310px, calc(100% - 16px));
       padding: 8px 10px;
       background: var(--ubm-bt-bg);
       border: 1px solid var(--ubm-bt-border);
@@ -1406,14 +1426,21 @@
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   }
 
+  /**
+   * The ranking as rows with a bar each, measured against the first as in
+   * Danbooru-Insights. The viewer's own row stands out.
+   */
   function buildRanking(posts) {
-    const list = el('ol', { class: 'ubm-rank' });
-    rankUploaders(posts).slice(0, RANK_SHOWN).forEach((row, i) => list.append(el('li', {},
-        el('span', { class: 'ubm-muted', text: `${i + 1}` }),
-        userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
-        el('span', { text: row.count.toLocaleString('en-US') }),
-        el('span', { class: 'ubm-muted', text: percent(row.count, posts.length) }))));
-    return list;
+    const rows = rankUploaders(posts).slice(0, RANK_SHOWN);
+    const viewer = document.body.dataset.currentUserId;
+    return el('ol', { class: 'ubm-rank' }, ...rows.map((row, i) =>
+      el('li', { class: `${row.id}` === viewer ? 'ubm-rank-me' : null },
+          el('span', { class: 'ubm-muted', text: `${i + 1}` }),
+          userLink(row.name, { id: row.id, level: row.level_string?.toLowerCase() }),
+          el('span', { class: 'ubm-rank-bar', 'aria-hidden': 'true' },
+              el('span', { style: `width: ${100 * row.count / rows[0].count}%` })),
+          el('span', { text: row.count.toLocaleString('en-US') }),
+          el('span', { class: 'ubm-muted', text: percent(row.count, posts.length) }))));
   }
 
   /** Danbooru's own report. It is for members, so null for a visitor. */
