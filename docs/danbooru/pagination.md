@@ -57,6 +57,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/controllers/application_controller.rb` (`MAX_GET_PARAMETER_LENGTH`, `check_param_length!`)
 - In practice the address runs out before 1000 ids: a `pixiv:` list answered 414 at about 1,000 ids.
   Live: 2026-11-30 (PixivSearchAndUpload), anonymous
+- The whole request line may be at most 8 KB (nginx's `large_client_header_buffers 4 8k`), so a list of names in a GET (`search[name_array][]=…`) is cut by its encoded length, not only by a count.
+  Source: `config/puma.rb` (the comment on the limits in front of Puma); `d65aa30`
 
 ## Conflicts
 - **"More than 1000 ids gives an empty list".** Danbooru-Personal-Favorite-Pages (`src/config.ts`, the `QUERY_LIMIT` comment: "more gives an empty list, not an error"; `src/features/danbooru-api.ts`) describes the behaviour before `4948f7c2c`; it is a 422 now. The code holds: `batches` never sends more than 1000 ids, and a 422 would be treated as a failed check. Fixed in Danbooru-Personal-Favorite-Pages 2.9.2 (2026-12-22): both comments now say a 422.
