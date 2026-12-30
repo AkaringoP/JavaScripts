@@ -1219,12 +1219,8 @@
    */
   function postsSince(posts, tag, time) {
     const list = posts.filter(p => new Date(p.created_at).getTime() >= time);
-    return rankingOf(list, `${tag} id:>=${Math.min(...list.map(p => p.id))}`);
-  }
-
-  /** The tab of posts that are there. */
-  function rankingOf(posts, search) {
-    return { count: posts.length, draw: () => buildRanking(rankUploaders(posts), posts.length, search) };
+    const search = `${tag} id:>=${Math.min(...list.map(p => p.id))}`;
+    return { count: list.length, draw: () => buildRanking(rankUploaders(list), list.length, search) };
   }
 
   const noPosts = () => el('div', { class: 'ubm-muted', text: 'No posts in this time.' });
@@ -2869,8 +2865,8 @@
 
   // --- Card -----------------------------------------------------------------
   /**
-   * @param {?Array<!Object>} posts null for more than can be read. All of them
-   *     have no tab then: the link to the full ranking shows the same.
+   * All time has no tab: the link to the full ranking shows it.
+   * @param {?Array<!Object>} posts null for more than can be read.
    */
   function buildUploaders(posts, artist, period, onPeriod) {
     const { tag, registeredAt } = artist;
@@ -2879,13 +2875,11 @@
     const lists = posts ? {
       '30 days': postsSince(posts, tag, recent),
       'Since registered': postsSince(posts, tag, registered),
-      'All': rankingOf(posts, tag),
     } : {
       '30 days': periodOf(tag, artist.growth, recent),
       'Since registered': periodOf(tag, artist.since, registered),
     };
-    const first = [period, 'All', 'Since registered', '30 days']
-        .find(name => lists[name] && lists[name].count !== 0);
+    const first = [period, 'Since registered', '30 days'].find(name => lists[name].count !== 0);
     return buildRankingTabs(lists, first ?? 'Since registered', onPeriod);
   }
 

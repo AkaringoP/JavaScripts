@@ -50,7 +50,7 @@ On a phone the list fills the screen, and the back button closes it, an open car
 
 <img src="https://github.com/user-attachments/assets/65b5fbac-3957-4635-94e7-175b9a49663d" width="440" alt="The bounty card of an artist: the links, the recommendation, the status of the posts, the series, what the Approver wrote and the top uploaders">
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the artist's links, the main series, and the top uploaders, of the last 30 days, since the recommendation or, up to 1,000 posts, of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the artist's links, the main series, and the top uploaders, of the last 30 days or since the recommendation. `Full ranking` opens Danbooru's own ranking of all time. The Approver's `approved` and `uploaded` open those posts, and under them is what they wrote about the artist in the thread. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
@@ -60,7 +60,7 @@ The button only shows for artists on the list, dimmed when the bounty is complet
 
 A GitHub Actions job reads the thread every few hours, keeps the recommendations of Approvers and above, and writes them with the artists' statistics to one file in this repository. The script fetches that file and keeps it for two hours.
 
-It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it asks for those of the last 30 days or since the recommendation only; for all time there is `Full ranking`. If even that is more than 1,000, it takes the ranking from Danbooru's own report, which does not tell the status of the posts, so its bars have one colour.
+It asks Danbooru itself only when you open a card: for the artist's posts, and for the artist's page, which has the links. For an artist with more than 1,000 posts it asks for those of the last 30 days or since the recommendation only. If even that is more than 1,000, it takes the ranking from Danbooru's own report, which does not tell the status of the posts, so its bars have one colour.
 
 More in [docs/design.md](docs/design.md).
 
@@ -100,7 +100,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
   - Artists named in a forum post since your last visit are marked `New` and come first in the list.
   - Resting the mouse on a name in the list opens the artist's card beside it, where only the uploader ranking opened before.
   - The card shows what the Approver wrote about the artist: which works they leave out, from when on they approve, and other conditions, with the artist's name in colour and links to the works. Its lower edge fades while there is more to scroll to.
-  - The card ranks the uploaders of artists with more than 1,000 posts too.
+  - The card ranks the uploaders of artists with more than 1,000 posts too. Its tab for all time is gone: `Full ranking` shows the same.
   - The list and the cards need you to be logged in. Without an account the buttons say so.
   - The card has the artist's links next to the name, with Danbooru's icons for the sites. Swipe them sideways when there are many, or turn the mouse wheel over them.
   - The upload page tells you when the very work you are uploading is named in the thread. The label then reads `BOUNTY: read the post`.
