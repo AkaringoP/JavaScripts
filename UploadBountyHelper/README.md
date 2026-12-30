@@ -32,7 +32,9 @@ Each artist has:
 - the Approver who recommended the artist, and how many of the artist's posts they approved and uploaded;
 - the date of the recommendation, which opens the forum post, and whether the bounty is still active. An artist struck out in the thread is `Completed`.
 
-**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. On a touch screen the first tap shows the ranking and the second opens the artist page. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
+**Uploader ranking.** Rest the mouse on a name to see who uploaded the most of that artist, in the last 30 days or of all time. The bars are divided by the status of the posts (active, deleted, flagged, pending, banned), and the `»` beside an uploader opens their posts of the artist.
+
+**On a touch screen** a tap on a name opens the [card of the artist page](#the-card-on-artist-pages) over the list instead, with a link to the artist page.
 
 **Search.** Type an artist, another name of theirs, a series, or an Approver. Several words must all match. Artists found by their name come first, then those whose largest series matches, then those of a matching Approver, then those who drew the series at all.
 
@@ -40,7 +42,7 @@ Each artist has:
 
 **For Approvers**, the artists you recommended come first, in the same order as the others. `Mine first` switches that off.
 
-On a phone the list fills the screen, and the back button closes it, an open ranking first.
+On a phone the list fills the screen, and the back button closes it, an open card first.
 
 <img src="https://github.com/user-attachments/assets/8286b89e-22ac-4ffe-a723-b98a3586f64b" width="300" alt="The list on a phone, one block for each artist">
 
@@ -48,7 +50,7 @@ On a phone the list fills the screen, and the back button closes it, an open ran
 
 <img src="https://github.com/user-attachments/assets/767f83b4-e424-4040-a2ab-eea14af7b419" width="440" alt="The bounty card of an artist: the recommendation, the status of the posts, the series, the Approver and the top uploaders">
 
-The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
+The button only shows for artists on the list, dimmed when the bounty is completed. The card has the date and the Approver, the posts since then, the status of all posts, a line of uploads a month with the recommendation marked, the main series, and the top uploaders, of the last 30 days, since the recommendation or of all time. The Approver's `approved` and `uploaded` open those posts. Behind the top of the card is a picture by the artist, left out here.
 
 ## With Danbooru-Insights
 
@@ -88,6 +90,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
+- **v1.1.2** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
   - On phones the back button closes an open ranking first, and the list after it.
   - The ranking opens with the last 30 days, or with all time when nothing came in since.
