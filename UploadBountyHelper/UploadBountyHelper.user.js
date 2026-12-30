@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Upload Bounty Helper
 // @namespace    AkaringoP/JavaScripts
-// @version      1.1.2
+// @version      1.1.3
 // @description  Marks the artists of Danbooru's Upload Bounty Thread on its upload pages, lists them on the thread, and adds a bounty card to their artist pages
 // @author       AkaringoP
 // @match        https://danbooru.donmai.us/uploads/*
@@ -1404,6 +1404,39 @@
     };
   }
 
+  // --- Opening and closing in motion ----------------------------------------
+  const stillMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const LEAVING = 'ubm-leaving';
+  const FADE = { opacity: 0 };
+  const GROW = { opacity: 0, transform: 'scale(0.95)' };
+  const DROP = { opacity: 0, transform: 'translateY(-8px)' };
+  const panelMotion = () => (matchMedia(PHONE_QUERY).matches ? GROW : DROP);
+
+  function enter(node, from) {
+    if (stillMotion.matches) return;
+    node.animate([from, {}], { duration: 180, easing: 'ease-out' });
+  }
+
+  /**
+   * Takes the node out of the page once it has faded. It is closed for everyone
+   * from the start: inert, it takes no tap and no focus, so nothing has to wait
+   * for the end.
+   */
+  function leave(node, to) {
+    // A fixed box goes by a moving parent and not by the window: a card still
+    // fading in a panel would jump.
+    for (const inner of node.querySelectorAll(`.${LEAVING}`)) inner.remove();
+    if (stillMotion.matches) {
+      node.remove();
+      return;
+    }
+    node.classList.add(LEAVING);
+    node.inert = true;
+    const remove = () => node.remove();
+    node.animate([{}, to], { duration: 130, easing: 'ease-in', fill: 'forwards' })
+        .finished.then(remove, remove);
+  }
+
   // --- The panel itself -----------------------------------------------------
   const FOCUSABLE_SELECTOR = 'button:not(:disabled), input:not(:disabled), a[href]';
 
@@ -1429,8 +1462,8 @@
     function close({ focus = true } = {}) {
       if (!panel) return;
       content.closeInner();
-      panel.remove();
-      backdrop.remove();
+      leave(panel, panelMotion());
+      leave(backdrop, FADE);
       panel = null;
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('click', onClick, true);
@@ -1447,12 +1480,12 @@
       }
       if (e.key !== 'Tab') return;
       const stops = [...panel.querySelectorAll(FOCUSABLE_SELECTOR)]
-          .filter(node => node.checkVisibility?.() ?? true);
+          .filter(node => !node.closest('[inert]') && (node.checkVisibility?.() ?? true));
       const first = stops[0];
       const last = stops[stops.length - 1];
       const active = document.activeElement;
       const outside = !panel.contains(active);
-      if (e.shiftKey ? active === first || active === panel || outside : active === last || outside) {
+      if (e.shiftKey ? active === first || !stops.includes(active) : active === last || outside) {
         e.preventDefault();
         (e.shiftKey ? last : first).focus();
       }
@@ -1488,6 +1521,8 @@
       if (matchMedia(PHONE_QUERY).matches) back.take();
       // Not the search box: a phone would open its keyboard over the list.
       panel.focus({ preventScroll: true });
+      enter(panel, panelMotion());
+      enter(backdrop, FADE);
     }
 
     trigger.setAttribute('aria-haspopup', 'dialog');
@@ -1907,13 +1942,15 @@
     let period = '30 days';
 
     function setInert(inert) {
-      for (const node of panel.children) node.inert = inert;
+      for (const node of panel.querySelectorAll(`:scope > :not(.${LEAVING})`)) node.inert = inert;
     }
 
     function close() {
       if (!parts) return;
-      for (const node of parts) node.remove();
+      const [shade, card] = parts;
       parts = null;
+      leave(shade, FADE);
+      leave(card, GROW);
       setInert(false);
       name.focus({ preventScroll: true });
     }
@@ -1928,9 +1965,13 @@
         page: name.href, period, onPeriod: picked => { period = picked; },
       });
       setInert(true);
+      // The card is fixed: it goes by the window only once the panel stands still.
+      for (const motion of panel.getAnimations()) motion.finish();
       parts = [el('div', { class: 'ubm-card-shade', onclick: close }), card];
       panel.append(...parts);
       card.focus({ preventScroll: true });
+      enter(parts[0], FADE);
+      enter(card, GROW);
       onOpen();
     }
 
@@ -2324,10 +2365,9 @@
     }
     .ubm-card-over {
       position: fixed;
-      top: 50%;
-      left: 50%;
+      inset: 0;
       z-index: 4;
-      transform: translate(-50%, -50%);
+      margin: auto;
       display: flex;
       flex-direction: column;
       width: min(360px, calc(100vw - 48px));

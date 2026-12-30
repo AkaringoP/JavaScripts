@@ -68,6 +68,7 @@ popover under its button, or at 660 px and less a fixed panel over the dimmed
 page. That is the width at which Danbooru changes to its phone layout.
 
 - **Closing**: Escape, a click outside, the close button, and on a phone the back button (`createBackEntry`). Escape and the back button close a card in the panel before the panel.
+- **Motion**: the panel and the card over the list fade while they grow (phone) or drop from the button (desktop), 180 ms in and 130 ms out, by the Web Animations API (`enter`, `leave`). A closed one is inert from the start and leaves the page after the fade, so code never waits for it. With "reduce motion" on nothing moves. The ranking card of a mouse appears at once, since it follows the pointer from name to name.
 - **Swipes**: the forum turns pages on a swipe, so touches do not leave the panel.
 - **Typing in the search box draws only the rows again.** Replacing the box would break the input of Korean, Japanese and Chinese.
 - **Focus** goes to the panel and not to the search box: a phone would open its keyboard.
