@@ -6,6 +6,7 @@
 import { writeFile, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { extractWorks, noteAbout, ownWords } from './notes.mjs';
 
 const TOPIC_ID = 24186;
 const APPROVER_LEVEL_THRESHOLD = 37;
@@ -52,7 +53,6 @@ const X_HANDLE_RE_G = /(?:^|[^.\w])(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})
 // `x.com/i/user/<numeric>` is an internal redirect form, not a real handle.
 const X_INTERNAL_HANDLE = 'i';
 const WIKILINK_RE = /\[\[([^\]|]+?)(?:\|[^\]]*)?\]\]/g;
-const QUOTE_BLOCK_RE = /\[quote\][\s\S]*?\[\/quote\]/gi;
 // The group is what was struck out: the completed artists.
 const STRIKE_BLOCK_RE = /\[s\]([\s\S]*?)\[\/s\]/gi;
 
@@ -228,9 +228,8 @@ function normalizeName(raw) {
  */
 function preprocessBody(body) {
   if (!body) return { active: '', completed: '' };
-  const dequoted = body.replace(QUOTE_BLOCK_RE, '');
   const strikeChunks = [];
-  const active = dequoted.replace(STRIKE_BLOCK_RE, (_, inner) => {
+  const active = ownWords(body).replace(STRIKE_BLOCK_RE, (_, inner) => {
     strikeChunks.push(inner);
     return '';
   });
@@ -752,13 +751,43 @@ async function attachStats(enriched, artistMap) {
 }
 
 /**
+ * Step 4d: what the Approvers wrote about each artist, the newest first, and
+ * the single works they named, by the post that names them.
+ * @param {!Map<string, !Object>} enriched
+ * @param {!Array<{post: !Object}>} postsWithNames
+ * @param {!Map<string, string>} aliasMap
+ * @param {!Map<number, !Object>} userMap
+ * @return {!Map<string, !Object<string, !Array<string>>>}
+ */
+export function attachNotes(enriched, postsWithNames, aliasMap, userMap) {
+  const artistOf = raw => {
+    const name = normalizeName(raw);
+    const canonical = aliasMap.get(name) ?? name;
+    return enriched.has(canonical) ? canonical : null;
+  };
+  const posts = new Map(postsWithNames.map(({ post }) => [post.id, post]));
+  const works = new Map();
+  for (const [tag, entry] of enriched) {
+    entry.notes = [];
+    for (const id of [...entry.post_ids].reverse()) {
+      const post = posts.get(id);
+      const note = noteAbout(post.body, tag, artistOf);
+      if (note) entry.notes.push({ post_id: id, approver: userMap.get(post.creator_id).name, ...note });
+      const named = Object.entries(extractWorks(post.body)).filter(([, ids]) => ids.length > 0);
+      if (named.length > 0) works.set(`${id}`, Object.fromEntries(named));
+    }
+  }
+  return works;
+}
+
+/**
  * Step 5: the file's text, one artist a line and everything sorted: the same
  * input gives the same bytes (the workflow commits only a change), and a
  * change shows as the lines of its artists.
- * @param {{enriched: !Map, byPixiv: !Map, byX: !Map, approvers: !Map}} input
+ * @param {{enriched: !Map, byPixiv: !Map, byX: !Map, approvers: !Map, works: !Map}} input
  * @return {string}
  */
-function serialize({ enriched, byPixiv, byX, approvers }) {
+function serialize({ enriched, byPixiv, byX, approvers, works }) {
   const lines = map => '{\n' + [...map.keys()].sort()
       .map(key => `${JSON.stringify(key)}: ${JSON.stringify(map.get(key))}`)
       .join(',\n') + '\n}';
@@ -769,7 +798,8 @@ function serialize({ enriched, byPixiv, byX, approvers }) {
 "artists": ${lines(enriched)},
 "approver_users": ${lines(approvers)},
 "by_pixiv": ${lines(byPixiv)},
-"by_x": ${lines(byX)}
+"by_x": ${lines(byX)},
+"works": ${lines(works)}
 }
 `;
 }
@@ -843,11 +873,18 @@ async function main() {
     failed: [...enriched.values()].filter(e => !e.stats).length,
   });
 
+  log('info', 'step 4d: the words of the Approvers');
+  const works = attachNotes(enriched, postsWithNames, aliasMap, userMap);
+  log('info', 'notes attached', {
+    notes: [...enriched.values()].reduce((sum, e) => sum + e.notes.length, 0),
+    posts_naming_works: works.size,
+  });
+
   log('info', 'step 5: serialize + write', { output: outputPath });
   const named = new Set([...enriched.values()].flatMap(e => e.approvers));
   const approvers = new Map([...userMap.values()].filter(u => named.has(u.name))
       .map(u => [u.name, { id: u.id, level: u.level_string.toLowerCase() }]));
-  const json = serialize({ enriched, byPixiv, byX, approvers });
+  const json = serialize({ enriched, byPixiv, byX, approvers, works });
 
   let prevHash = null;
   try {
