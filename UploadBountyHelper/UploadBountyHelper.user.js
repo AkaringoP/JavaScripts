@@ -826,6 +826,21 @@
       border: 1px solid var(--ubm-bt-border);
       border-radius: 4px;
       overflow: hidden;
+      background: var(--ubm-bt-btn-bg);
+    }
+    /* The green of the chosen button lies under the text of all of them, so that
+       it can slide from one to the next (slideMark). */
+    .ubm-segments, .ubm-bt-pagination { isolation: isolate; }
+    .ubm-panel :is(.ubm-segments, .ubm-bt-pagination) button { position: relative; background: none; }
+    .ubm-segments [aria-pressed="true"]::before, .ubm-bt-pagination [aria-current]::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      background: var(--ubm-bt-accent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .ubm-panel .ubm-segments button { transition: color 0.25s; }
     }
     .ubm-panel .ubm-segments button {
       flex: 1 1 auto;
@@ -833,17 +848,13 @@
       border: none;
       border-radius: 0;
       box-shadow: none;
-      background: var(--ubm-bt-btn-bg);
       color: var(--ubm-bt-text);
       font-size: 12px;
       white-space: nowrap;
     }
     .ubm-panel .ubm-segments button + button { border-left: 1px solid var(--ubm-bt-border); }
-    .ubm-panel .ubm-segments button:hover { background: var(--ubm-bt-row-hover); }
-    .ubm-panel .ubm-segments button[aria-pressed="true"] {
-      background: var(--ubm-bt-accent);
-      color: #ffffff;
-    }
+    .ubm-panel .ubm-segments button:not([aria-pressed="true"]):hover { background: var(--ubm-bt-row-hover); }
+    .ubm-panel .ubm-segments button[aria-pressed="true"] { background: none; color: #ffffff; }
     .ubm-panel .ubm-segments button:focus-visible { outline-offset: -2px; }
     .ubm-muted { color: var(--ubm-bt-text-muted); }
 
@@ -1194,13 +1205,24 @@
     tabs.append(...Object.keys(lists).map(name => el('button', {
       type: 'button', 'data-list': name,
       text: `${name} (${lists[name].list.length.toLocaleString('en-US')})`,
-      onclick: () => {
-        show(name);
-        onSelect(name);
-      },
+      onclick: () => pick(name),
     })));
     show(selected);
     return [tabs, ranking];
+
+    function pick(name) {
+      const names = Object.keys(lists);
+      const chosen = () => tabs.querySelector('[aria-pressed="true"]');
+      const step = names.indexOf(name) - names.indexOf(chosen().dataset.list);
+      if (step === 0) return;
+      const mark = measureMark(chosen());
+      const height = ranking.offsetHeight;
+      show(name);
+      slideMark(mark, chosen());
+      enter(ranking.firstElementChild, sideways(step));
+      easeHeight(ranking, height);
+      onSelect(name);
+    }
   }
 
   /** Danbooru's own report. It is for members, so null for a visitor. */
@@ -1448,6 +1470,43 @@
         .finished.then(remove, remove);
   }
 
+  // --- From one tab to the next ---------------------------------------------
+  const SLIDE = { duration: 320, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' };
+  const SIDES = ['top', 'right', 'bottom', 'left'];
+  /** Where new content comes from: the side its tab lies on, 0 for no side. */
+  const sideways = step => (step === 0 ? FADE : `translateX(${20 * Math.sign(step)}px)`);
+
+  /** Where the green of a chosen button is now, which may still be sliding. */
+  function measureMark(button) {
+    const box = button.getBoundingClientRect();
+    const style = getComputedStyle(button, '::before');
+    return Object.fromEntries(SIDES.map(side => [side, {
+      inset: parseFloat(style[side]),
+      at: box[side] + parseFloat(style[side]) * (side === 'top' || side === 'left' ? 1 : -1),
+    }]));
+  }
+
+  /**
+   * @param {?Object} from What {@link measureMark} gave before the change.
+   * @param {?HTMLElement} button The button chosen now.
+   */
+  function slideMark(from, button) {
+    if (stillMotion.matches || !from || !button) return;
+    const to = measureMark(button);
+    if (SIDES.every(side => Math.abs(from[side].at - to[side].at) < 0.5)) return;
+    button.animate([Object.fromEntries(SIDES.map(side => {
+      const way = from[side].at - to[side].at;
+      return [side, `${to[side].inset + (side === 'top' || side === 'left' ? way : -way)}px`];
+    })), {}], { ...SLIDE, pseudoElement: '::before' });
+  }
+
+  /** Lets what lies under the node move to its new place instead of jumping. */
+  function easeHeight(node, before) {
+    const after = node.offsetHeight;
+    if (stillMotion.matches || before === after) return;
+    node.animate([before, after].map(height => ({ height: `${height}px`, overflow: 'hidden' })), SLIDE);
+  }
+
   // --- The panel itself -----------------------------------------------------
   const FOCUSABLE_SELECTOR = 'button:not(:disabled), input:not(:disabled), a[href]';
 
@@ -1631,7 +1690,8 @@
 
     .ubm-bt-body {
       flex: 1;
-      overflow: auto;
+      /* Rows that come in from the side are no reason to scroll there. */
+      overflow: hidden auto;
       overscroll-behavior: contain;
       /* Keeps the rows in place when a filter makes the scrollbar go. */
       scrollbar-gutter: stable;
@@ -1726,19 +1786,24 @@
       min-width: 28px;
       height: 28px;
       padding: 0 6px;
-      background: var(--ubm-bt-btn-bg);
       color: var(--ubm-bt-text);
       border: 1px solid var(--ubm-bt-border);
       border-radius: 4px;
       box-shadow: none;
       font-size: 12px;
     }
-    .ubm-panel .ubm-bt-pagination button:not(:disabled):hover { background: var(--ubm-bt-row-hover); }
-    .ubm-panel .ubm-bt-pagination button[aria-current] {
-      background: var(--ubm-bt-accent);
-      border-color: var(--ubm-bt-accent);
-      color: #ffffff;
+    .ubm-bt-pagination button::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      z-index: -2;
+      border-radius: 3px;
+      background: var(--ubm-bt-btn-bg);
     }
+    .ubm-panel .ubm-bt-pagination button:not(:disabled):hover { background: none; }
+    .ubm-bt-pagination button:not(:disabled):hover::after { background: var(--ubm-bt-row-hover); }
+    .ubm-panel .ubm-bt-pagination button[aria-current] { border-color: transparent; color: #ffffff; }
+    .ubm-bt-pagination [aria-current]::before { inset: -1px; border-radius: 4px; }
     .ubm-panel .ubm-bt-pagination button:disabled { opacity: 0.5; cursor: not-allowed; }
     .ubm-bt-empty { padding: 24px; text-align: center; color: var(--ubm-bt-text-muted); }
 
@@ -2046,9 +2111,10 @@
     }
 
     function goTo(nextPage) {
+      const step = nextPage - page;
       page = nextPage;
       anchor = null;
-      draw();
+      redraw(step);
       nav.querySelector('[aria-current]')?.focus({ preventScroll: true });
     }
 
@@ -2106,14 +2172,29 @@
       }
     }
 
+    /**
+     * Draws after a choice, in motion. Not for the search: the list would blink
+     * with each letter.
+     * @param {number} step Towards which side the choice lies.
+     */
+    function redraw(step = 0) {
+      const chosen = [() => sorts.querySelector('[aria-pressed="true"]'), () => nav.querySelector('[aria-current]')];
+      const marks = chosen.map(find => find() && measureMark(find()));
+      draw();
+      chosen.forEach((find, i) => slideMark(marks[i], find()));
+      enter(body.querySelector('tbody') ?? body.firstElementChild, sideways(step));
+    }
+
     function sortBy(sort) {
+      const names = Object.keys(THREAD_SORTS);
+      const step = names.indexOf(sort) - names.indexOf(prefs.sort);
       prefs.dir = prefs.sort !== sort ? THREAD_SORTS[sort].dir :
         prefs.dir === 'asc' ? 'desc' : 'asc';
       prefs.sort = sort;
       saveThreadPrefs(prefs);
       page = 0;
       anchor = null;
-      draw();
+      redraw(step);
     }
 
     function toggleCompleted(e) {
@@ -2124,7 +2205,7 @@
       const left = select().map(([artist]) => artist);
       anchor = [anchor, ...onPage].find(a => left.includes(a)) ?? null;
       page = anchor ? Math.floor(left.indexOf(anchor) / THREAD_PAGE_SIZE) : 0;
-      draw();
+      redraw();
     }
 
     function toggleMine(e) {
@@ -2132,7 +2213,7 @@
       saveThreadPrefs(prefs);
       page = 0;
       anchor = null;
-      draw();
+      redraw();
     }
 
     function search() {
@@ -2335,7 +2416,7 @@
       flex-direction: column;
       gap: 12px;
       padding: 12px 14px;
-      overflow: auto;
+      overflow: hidden auto;
       overscroll-behavior: contain;
     }
     .ubm-card-head {
@@ -2402,7 +2483,7 @@
     /* On a low screen the banner would leave the rest no room, so it scrolls
        along. */
     @media (max-height: 650px) {
-      .ubm-card-over { overflow: auto; overscroll-behavior: contain; }
+      .ubm-card-over { overflow: hidden auto; overscroll-behavior: contain; }
       .ubm-card-over .ubm-card-body { flex: none; overflow: visible; }
       .ubm-card-over .ubm-card-foot { position: sticky; bottom: 0; margin-top: auto; background: var(--ubm-bt-bg); }
     }

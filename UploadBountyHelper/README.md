@@ -93,7 +93,7 @@ Written for current versions of Chrome, Firefox and Safari with Tampermonkey. Th
 
 ## Changelog
 
-- **v1.1.3** (2026-12-30): The list and the cards open and close with a short transition, or at once with "reduce motion" on in your system.
+- **v1.1.3** (2026-12-30): The list and the cards open and close with a soft transition, and tabs, sorts and pages slide from one to the next. Nothing moves with "reduce motion" on in your system.
 - **v1.1.2** (2026-12-30): On a touch screen a tap on an artist in the list opens their bounty card, in a small window over the list. The card ranks the uploaders of the last 30 days too.
 - **v1.1.1** (2026-12-30):
   - On phones the back button closes an open ranking first, and the list after it.
