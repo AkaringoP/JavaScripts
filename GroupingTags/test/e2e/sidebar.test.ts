@@ -140,6 +140,34 @@ describe('the menu of a circle', () => {
     await menu().locator('.grouping-tags-menu-close').tap();
     await expect.poll(post.groups).toEqual({Face: ['blush']});
   });
+
+  it('opens in sight on a phone with a page wider than it', async () => {
+    post = await openPost(browser, {isPhone: true});
+    await post.page.evaluate(() => {
+      document.body.style.minWidth = `${innerWidth * 1.15}px`;
+      document.body.style.paddingBlock = '100vh';
+    });
+    const circle = post.circle('blush');
+    // Above the end of what is in sight, with no room for the menu.
+    await circle.evaluate(el => {
+      const {bottom} = el.getBoundingClientRect();
+      scrollBy(0, bottom - visualViewport!.height + 5);
+    });
+    const [layout, sight] = await post.page.evaluate(() => [
+      innerHeight,
+      visualViewport!.height,
+    ]);
+    expect(layout).toBeGreaterThan(sight);
+    await circle.tap();
+    // It grows into its place.
+    await post.page.locator('.grouping-tags-menu.gt-open').waitFor();
+    await expect
+      .poll(async () => (await menu().boundingBox())!.height)
+      .toBe(await menu().evaluate(el => (el as HTMLElement).offsetHeight));
+    const box = (await menu().boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.y + box.height).toBeLessThanOrEqual(sight);
+  });
 });
 
 describe('the Groups view', () => {

@@ -567,8 +567,12 @@ export class SidebarInjector {
     const gap = 5;
     const circle = btn.getBoundingClientRect();
     const height = menu.offsetHeight + gap;
-    const isOver =
-      circle.bottom + height > window.innerHeight && circle.top > height;
+    // What is in sight: on a phone `innerHeight` is larger when the page is
+    // wider than the screen, or zoomed in.
+    const sight = window.visualViewport;
+    const start = sight?.offsetTop ?? 0;
+    const end = start + (sight?.height ?? window.innerHeight);
+    const isOver = circle.bottom + height > end && circle.top - height > start;
     const top = isOver ? circle.top - height : circle.bottom + gap;
     // The circles of the menu stand in one line with the tag's.
     const first = newGroup.row.firstElementChild as HTMLElement;

@@ -14,7 +14,7 @@ tag. The other categories cannot be in a group and get none.
 ## The menu
 
 A click on a circle opens `toggleGroupMenu` under it, or over it at the end
-of the screen. The circle glows while its menu is open: on a phone it shows
+of what is in sight (`visualViewport`). The circle glows while its menu is open: on a phone it shows
 which tag was tapped.
 
 - The menu lists the post's groups by name, long names cut at 16

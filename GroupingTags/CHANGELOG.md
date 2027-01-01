@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - On a touch screen the menu of a circle is smaller: its text is as large as the page's, and "Done" is a small button at the right.
+- On a phone the menu of a circle near the end of the screen no longer opens out of sight.
 - The script connects to two servers, `groupingtags-api.akaringop.workers.dev` for the groups and `hit-api.akaringop.workers.dev` for the verification. Your userscript manager may ask you to allow it.
 - A post can have 50 groups, and a name 64 characters. More stop the submit with a message.
 - Messages are at the bottom right of the screen, as in Danbooru Insights. They stay as long as they take to read, close with a click, and stand above each other when there are several.
