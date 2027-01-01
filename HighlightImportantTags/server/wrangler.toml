@@ -14,6 +14,12 @@ database_name = "hit"
 database_id = "92b28404-e57b-466f-92ad-864bad4c623d"
 migrations_dir = "migrations"
 
+# Keeps what the Worker itself writes (`console.error` of a 500) for a few
+# days. Not the requests: they carry addresses, which are stored only hashed.
+[observability.logs]
+enabled = true
+invocation_logs = false
+
 [vars]
 # Danbooru user ids of the admins, comma-separated. TOKEN_SECRET is a secret:
 # set it with `wrangler secret put TOKEN_SECRET`, never here.

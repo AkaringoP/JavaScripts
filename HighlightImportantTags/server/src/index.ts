@@ -3,11 +3,14 @@
  * request. A daily Cron Trigger deletes what is kept only for a while.
  */
 
+import {WorkerEntrypoint} from 'cloudflare:workers';
 import {handleAdmin} from './admin';
 import {
+  Identified,
   adminIds,
   caller,
   deleteOldAttempts,
+  identify,
   issueChallenge,
   verify,
 } from './auth';
@@ -122,6 +125,10 @@ export async function handle(
   return new Response(res.body, {status: res.status, headers});
 }
 
+function hasSecret(env: Cloudflare.Env): boolean {
+  return (env.TOKEN_SECRET ?? '').length >= 32;
+}
+
 async function route(
   request: Request,
   env: Cloudflare.Env,
@@ -134,7 +141,7 @@ async function route(
   // reads a token or writes.
   const needsSecret =
     request.method !== 'GET' || url.pathname.startsWith('/v1/admin/');
-  if (needsSecret && (env.TOKEN_SECRET ?? '').length < 32) {
+  if (needsSecret && !hasSecret(env)) {
     return fail(503, 'not_configured');
   }
 
@@ -199,6 +206,26 @@ async function route(
     }
     default:
       return fail(404, 'not_found');
+  }
+}
+
+/**
+ * Tells the Worker of another script who a token belongs to, so that both
+ * share the sign-in and the block list. Only a Worker of the same account
+ * that binds to it (`entrypoint = "Identity"`) can call it: it has no route.
+ */
+export class Identity extends WorkerEntrypoint<Cloudflare.Env> {
+  async check(token: string): Promise<Identified | null> {
+    // Without the secret anyone could sign tokens. The caller must not take
+    // this for a token that is merely wrong.
+    if (!hasSecret(this.env)) throw new Error('not_configured');
+    return identify(
+      this.env.DB,
+      token,
+      this.env.TOKEN_SECRET,
+      adminIds(this.env.ADMIN_USER_IDS),
+      Math.floor(Date.now() / 1000),
+    );
   }
 }
 
