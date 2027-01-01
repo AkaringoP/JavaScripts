@@ -2,20 +2,19 @@
   "extends": "./node_modules/gts/tsconfig-google.json",
   "compilerOptions": {
     "rootDir": ".",
-    "outDir": "build",
+    "composite": false,
+    "noEmit": true,
+    "resolveJsonModule": true,
     "target": "ESNext",
     "module": "ESNext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "lib": [
       "DOM",
+      "DOM.Iterable",
       "ESNext"
     ],
     "skipLibCheck": true,
-    "noImplicitAny": false,
-    "noImplicitReturns": false,
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
-    "strict": false,
+    "strict": true,
     "types": [
       "vite/client",
       "node",
@@ -26,6 +25,7 @@
     "src/**/*.ts",
     "test/**/*.ts",
     "vite.config.ts",
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "vitest.e2e.config.ts"
   ]
 }

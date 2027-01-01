@@ -6,6 +6,8 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2027-01-01 | Checked for GroupingTags 1.1.0 at `71337cc` (2026-12-30): the tag box's heading line and Danbooru's switch (`input.toggle-switch`, its color variables, how the Rating row draws an input with a label). No change of behaviour found | `tag_editor_component.html.erb`, `simple_form.css`, `040_colors.css` | [markup](markup.md) |
+| 2027-01-01 | Checked for GroupingTags 1.1.0 at `71337cc` (2026-12-30): a completion picked from the autocomplete is written without a native `input` event (jQuery's `trigger` only), since the field has Danbooru's undo stack. No change of behaviour found | `app/javascript/src/javascripts/autocomplete.js`, `utility.js`, `undo_stack.js` | [markup](markup.md) |
 | 2026-12-29 | `/login_sessions` lists where the account is logged in and logs other sessions out (live 2026-12-29) | `82111b446` | [access](access.md) |
 | 2026-12-29 | Emails are for Superadmins only (were for Moderators); more staff pages ask for the password again; Approvers can be made to enable 2FA before using the site (live 2026-12-29) | `c20ae868a`, `d89f730a6`, `app/controllers/` | [access](access.md) |
 | 2026-12-28 | A wiki title loses every `~` and `_` in front, not one `~` only (live 2026-12-29) | `869a95dae` | [tags-and-wiki](tags-and-wiki.md) |

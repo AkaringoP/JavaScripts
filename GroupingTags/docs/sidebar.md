@@ -1,0 +1,57 @@
+# The sidebar
+
+## Circles
+
+`SidebarInjector` puts a circle into the row of each character and general
+tag. The other categories cannot be in a group and get none.
+
+| The tag is in | Its circle |
+|---|---|
+| No group | Shown under the mouse only, always on a touch screen |
+| One group | The group's color |
+| Several groups | Black, or white on a dark page |
+
+## The menu
+
+A click on a circle opens `toggleGroupMenu` under it, or over it at the end
+of the screen. The circle glows while its menu is open: on a phone it shows
+which tag was tapped.
+
+- The menu lists the post's groups by name, long names cut at 16
+  characters, and a line for a new group.
+- **It saves when it closes, however it closes, except by Esc**: a click
+  outside, the same circle again, another circle (which then opens its own
+  menu), Enter, or the close line.
+- Its keys (`1` to `9`, Space, Enter, Esc) are taken in the capture phase
+  while it is open, never from a text field, so Danbooru's shortcuts wait.
+- A tag put into a group brings the tags it implies (`withImplied`). Taken
+  out, it takes them along unless another tag of the group implies them
+  (`withoutImplied`).
+- Saving applies only what was toggled in this menu to the groups as they
+  are saved by then ([storage.md](storage.md)).
+
+Touch screens (`hover: none`) get their sizes in `styles.ts` alone: lines of
+44 pixels, rows 24 pixels apart. The close line is the same element, drawn
+as an arrow or as "Done". Done also makes the group whose name is in the
+field, since a phone's keyboard may have no Enter.
+
+## The view by group
+
+"View: Groups" moves the rows of the characters and the general tags under
+headings of their groups, then "Ungrouped". A tag in several groups has its
+row in the first and copies in the others. "View: Default" puts the rows
+back where Danbooru had them and removes the copies.
+
+## Colors
+
+`groupColors` in `colors.ts` gives colors to all groups of a post at once,
+in their saved order.
+
+- The hues to choose from are those at least 25 degrees, on the OKLab
+  circle, from every category color. The category colors are read from the
+  page's CSS variables.
+- Each name seeds the random numbers of Borland C's `rand()`, the ones
+  StarCraft uses, and draws hues until one is 20 degrees from the groups
+  before it. The same name draws the same colors again.
+- The first three draws are thrown away: near seeds (`Girl1`, `Girl2`) start
+  with near numbers.

@@ -1,232 +1,128 @@
-import {stringToColor, detectDarkTheme} from './utils';
+import {groupColors} from './colors';
+import {findGroups} from './parser';
+import {detectDarkTheme} from './utils';
+
+/** How long the box waits after the last key before it shows its colors. */
+const IDLE_DELAY_MS = 2000;
+
+/** What the text of the backdrop takes from the tag box, to lie under it. */
+const COPIED_STYLES = [
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'font-kerning',
+  'font-variant-ligatures',
+  'line-height',
+  'letter-spacing',
+  'text-transform',
+  'text-indent',
+  'text-rendering',
+  'text-align',
+  'tab-size',
+  'word-spacing',
+  'padding-top',
+  'padding-bottom',
+  'padding-left',
+  'border-width',
+  'box-sizing',
+];
 
 /**
- * SyntaxHighlighter
+ * Colors the names and brackets of the groups in the tag box. A textarea
+ * has one color, so the colored text is in a backdrop behind it.
  *
- * Provides syntax highlighting for the `Group[ ... ]` syntax by overlaying a
- * customized "Backdrop" element behind the transparent Textarea.
- *
- * **Mechanism**:
- * 1. Creates a container wrapping the textarea.
- * 2. Inserts a backdrop div behind the textarea.
- * 3. Syncs font, size, padding, and scroll position perfectly.
- * 4. Parses the text and injects colored HTML spans into the backdrop.
- *
- * **Features**:
- * - **Phantom Mode**: Fades out the text and shows the backdrop when idle to provide beautiful highlighting without affecting typing performance.
- * - **Active Mode**: Shows the raw text while typing for maximum responsiveness.
+ * While the user types, the box shows its own text: the backdrop, drawn a
+ * moment later, would lag behind the letters. Left alone for two seconds, or
+ * without the focus, its text turns transparent and the backdrop shows.
  */
 export class SyntaxHighlighter {
-  private textarea!: HTMLTextAreaElement;
+  private textarea: HTMLTextAreaElement;
   private container!: HTMLElement;
   private backdrop!: HTMLElement;
   private debounceTimer: number | null = null;
   private idleTimer: number | null = null;
-  private readonly IDLE_DELAY = 2000; // 2 seconds
+  private boxMargin: string | null = null;
 
-  constructor(selector: string) {
-    const input = document.querySelector(selector) as HTMLTextAreaElement;
-    if (!input) return;
-
-    this.textarea = input;
+  constructor(textarea: HTMLTextAreaElement) {
+    this.textarea = textarea;
     this.init();
   }
 
   private init() {
-    if (this.textarea.parentElement?.classList.contains('gh-container')) return;
+    const parent = this.textarea.parentElement;
+    if (!parent || parent.classList.contains('gh-container')) return;
 
-    // 1. Create DOM Structure
     this.container = document.createElement('div');
     this.container.className = 'gh-container';
-
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'gh-backdrop';
+    parent.insertBefore(this.container, this.textarea);
+    this.container.append(this.backdrop, this.textarea);
 
-    const parent = this.textarea.parentElement;
-    if (parent) {
-      parent.insertBefore(this.container, this.textarea);
-      this.container.appendChild(this.backdrop);
-      this.container.appendChild(this.textarea);
-    }
-
-    // 2. Inject and Sync Styles
-    this.injectStyles();
+    // The container shows the background the transparent box had.
+    const {backgroundColor, borderRadius} = window.getComputedStyle(
+      this.textarea,
+    );
+    this.container.style.backgroundColor = backgroundColor;
+    this.container.style.borderRadius = borderRadius;
+    this.textarea.classList.add('gh-input');
     this.syncStyles();
 
-    // 3. Event Listeners
-    // Input: Update content and Reset Idle Timer
-    this.textarea.addEventListener('input', () => {
+    const redraw = () => {
       this.onInputDebounced();
-      this.resetIdleTimer();
-    });
-
-    // Keyup: Detect missed updates, but ignore modifiers
+      this.showOwnText();
+    };
+    this.textarea.addEventListener('input', redraw);
+    this.textarea.addEventListener('change', redraw);
+    // Text set by a script, such as the autocomplete, sends no input event.
     this.textarea.addEventListener('keyup', e => {
       this.onInputDebounced();
-      this.resetIdleTimer(e);
+      // A modifier or a shortcut (Ctrl+C) changes nothing: waking the box for
+      // it would make the colors flicker. A paste sends an input event. A key
+      // that moves the caret wakes it with any modifier: the caret is only
+      // visible in the box's own text.
+      const isModifier = ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key);
+      const isShortcut = e.ctrlKey || e.altKey || e.metaKey;
+      const movesCaret = /^(Arrow|Home|End|Page)/.test(e.key);
+      if (movesCaret || (!isModifier && !isShortcut)) this.showOwnText();
     });
-
-    // Change
-    this.textarea.addEventListener('change', () => {
-      this.onInputDebounced();
-      this.resetIdleTimer();
-    });
-
-    // Scroll: Sync immediately
     this.textarea.addEventListener('scroll', () => this.syncScroll());
-
-    // Resize: Resync styles
     new ResizeObserver(() => this.syncStyles()).observe(this.textarea);
+    this.textarea.addEventListener('focus', () => this.showOwnText());
+    // A click into a box that has the focus already.
+    this.textarea.addEventListener('mousedown', () => this.showOwnText());
+    this.textarea.addEventListener('blur', () => this.showBackdrop());
 
-    // Focus: Wake up immediately
-    this.textarea.addEventListener('focus', () => {
-      this.resetIdleTimer();
-    });
-
-    // Click/Mousedown: Wake up immediately (even if already focused)
-    this.textarea.addEventListener('mousedown', () => {
-      this.resetIdleTimer();
-    });
-
-    // Blur: Phantom Mode immediately (if valid)
-    this.textarea.addEventListener('blur', () => {
-      this.activatePhantomMode();
-    });
-
-    // Initial Render
     this.update();
-    this.resetIdleTimer(); // Start in Active mode
+    this.showOwnText();
   }
 
-  private injectStyles() {
-    const computed = window.getComputedStyle(this.textarea);
-
-    const style = document.createElement('style');
-    style.textContent = `
-            .gh-container {
-                position: relative;
-                width: 100%;
-                margin: 0; padding: 0;
-                background-color: ${computed.backgroundColor};
-                border-radius: ${computed.borderRadius};
-                overflow: hidden;
-            }
-
-            .gh-backdrop {
-                position: absolute;
-                top: 0; left: 0;
-                width: 100%; height: 100%;
-                z-index: 1;
-                pointer-events: none;
-                overflow: hidden; 
-                white-space: pre-wrap;
-                word-wrap: break-word;
-                box-sizing: border-box;
-                color: #333;
-                opacity: 0; /* Hidden by default (Active Mode) */
-                transition: none; /* Instant hide when value changes to 0 */
-            }
-
-            /* Phantom Mode: Backdrop Visible */
-            .gh-backdrop.gh-visible {
-                opacity: 1;
-                transition: opacity 0.8s ease-in-out; /* Gradual fade-in */
-            }
-
-            textarea.gh-input {
-                position: relative;
-                z-index: 2;
-                background-color: transparent !important;
-                /* Default: Text Visible (Active Mode) */
-                color: inherit; 
-                /* Removed base transition to ensure instant Wake Up */
-            }
-
-            /* Phantom Mode: Text Transparent */
-            textarea.gh-input.gh-ghost {
-                color: transparent !important;
-                caret-color: transparent !important; /* Hide cursor in Idle */
-                transition: color 0.8s ease-in-out; /* Gradual fade-out to ghost */
-            }
-
-            textarea.gh-input.gh-ghost::selection {
-                background-color: rgba(0, 117, 255, 0.3);
-                color: transparent;
-            }
-        `;
-    document.head.appendChild(style);
-    this.textarea.classList.add('gh-input');
-  }
-
+  /** Gives the backdrop the box's text metrics, and both the theme's colors. */
   private syncStyles() {
     const computed = window.getComputedStyle(this.textarea);
-    const props = [
-      'font-family',
-      'font-size',
-      'font-weight',
-      'font-style',
-      'font-stretch',
-      'font-kerning',
-      'font-variant-ligatures',
-      'line-height',
-      'letter-spacing',
-      'text-transform',
-      'text-indent',
-      'text-rendering',
-      'tab-size',
-      'word-spacing',
-      'padding-top',
-      'padding-bottom',
-      'padding-left',
-      'border-width',
-      'box-sizing',
-    ];
-
-    props.forEach(prop => {
+    for (const prop of COPIED_STYLES) {
       this.backdrop.style.setProperty(prop, computed.getPropertyValue(prop));
-    });
-
-    // Margin Handling
-    this.container.style.marginTop = computed.marginTop;
-    this.container.style.marginBottom = computed.marginBottom;
-    this.container.style.marginLeft = computed.marginLeft;
-    this.container.style.marginRight = computed.marginRight;
-
-    this.textarea.style.margin = '0';
-    this.backdrop.style.margin = '0';
-
-    this.backdrop.style.textAlign = computed.textAlign;
-    this.backdrop.style.whiteSpace = 'pre-wrap';
-    this.backdrop.style.wordBreak = 'break-word';
-    this.container.style.backgroundColor = computed.backgroundColor;
-
-    // Scrollbar Compensation
-    const borderLeft = parseFloat(computed.borderLeftWidth) || 0;
-    const borderRight = parseFloat(computed.borderRightWidth) || 0;
-    const padRight = parseFloat(computed.paddingRight) || 0;
-
-    const scrollbarWidth =
-      this.textarea.offsetWidth -
-      this.textarea.clientWidth -
-      borderLeft -
-      borderRight;
-
-    if (scrollbarWidth > 0) {
-      this.backdrop.style.paddingRight = `${padRight + scrollbarWidth}px`;
-    } else {
-      this.backdrop.style.paddingRight = `${padRight}px`;
     }
 
-    // Theme Handling
-    const isDark = detectDarkTheme();
-    const textColor = isDark ? '#eee' : '#333';
-    const caretColor = isDark ? '#fff' : '#000';
+    // The container stands where the box stood, margins included.
+    // Read once: in the container the box has no margins left to read.
+    this.boxMargin ??= computed.margin;
+    this.container.style.margin = this.boxMargin;
 
-    this.backdrop.style.color = textColor;
+    // The box's scrollbar takes room from its text: the backdrop has none.
+    const borders =
+      (parseFloat(computed.borderLeftWidth) || 0) +
+      (parseFloat(computed.borderRightWidth) || 0);
+    const scrollbar = Math.max(
+      0,
+      this.textarea.offsetWidth - this.textarea.clientWidth - borders,
+    );
+    const padRight = parseFloat(computed.paddingRight) || 0;
+    this.backdrop.style.paddingRight = `${padRight + scrollbar}px`;
 
-    // Ensure textarea text color matches theme in Active Mode
-    this.textarea.style.color = textColor;
-    this.textarea.style.caretColor = caretColor;
+    this.container.classList.toggle('gh-dark', detectDarkTheme());
   }
 
   private syncScroll() {
@@ -242,42 +138,25 @@ export class SyntaxHighlighter {
     }, 30);
   }
 
-  // --- PHANTOM MODE LOGIC ---
-
-  private resetIdleTimer(e?: KeyboardEvent) {
-    // Prevent flicker on modifier keys (Ctrl, Alt, Shift, Meta)
-    // If user is just holding Ctrl+C, we don't want to wake up.
-    // Wake up only on actual content changes or navigation.
-    if (e) {
-      // Ignore modifier keys themselves
-      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-      // Ignore combinations (e.g. Ctrl+C)
-      // Note: Ctrl+V will trigger 'input' event, which calls this without event, so it WILL wake up.
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
-    }
-
-    // 1. Switch to Active Mode immediately
+  /** Shows the box's own text, until it is left alone for a while. */
+  private showOwnText() {
     this.textarea.classList.remove('gh-ghost');
     this.backdrop.classList.remove('gh-visible');
 
-    // 2. Reset Timer
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = window.setTimeout(() => {
-      this.activatePhantomMode();
-    }, this.IDLE_DELAY);
+    this.idleTimer = window.setTimeout(
+      () => this.showBackdrop(),
+      IDLE_DELAY_MS,
+    );
   }
 
-  private activatePhantomMode() {
+  /** Shows the colored text in place of the box's own. */
+  private showBackdrop() {
     this.update();
     this.textarea.classList.add('gh-ghost');
     this.backdrop.classList.add('gh-visible');
   }
 
-  // --------------------------
-
-  /**
-   * Parsing Logic: Recursive / Stack-based for proper nesting
-   */
   private update() {
     const text = this.textarea.value;
     const html = this.parseText(text);
@@ -287,72 +166,83 @@ export class SyntaxHighlighter {
   }
 
   private parseText(text: string): string {
-    const isDarkTheme = detectDarkTheme();
-    let html = '';
-    let i = 0;
-    const len = text.length;
-
-    // Escape helper
     const escapeHtml = (str: string) =>
       str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    while (i < len) {
-      // Find start of a potential group: "Name["
-      const openIdx = text.indexOf('[', i);
-
-      if (openIdx === -1) {
-        html += escapeHtml(text.slice(i));
-        break;
-      }
-
-      // Check if there is a name before '['
-      let nameStart = openIdx - 1;
-      while (
-        nameStart >= i &&
-        /\S/.test(text[nameStart]) &&
-        text[nameStart] !== '['
-      ) {
-        nameStart--;
-      }
-      nameStart++;
-
-      if (nameStart < openIdx && nameStart >= i) {
-        // Append text before the group
-        html += escapeHtml(text.slice(i, nameStart));
-
-        const name = text.slice(nameStart, openIdx);
-
-        // Find matching closing bracket with nesting support
-        let depth = 1;
-        let closeIdx = openIdx + 1;
-        while (depth > 0 && closeIdx < len) {
-          if (text[closeIdx] === '[') depth++;
-          else if (text[closeIdx] === ']') depth--;
-          if (depth > 0) closeIdx++;
-        }
-
-        if (depth === 0) {
-          // Valid Group Found
-          const contentValues = text.slice(openIdx + 1, closeIdx);
-
-          const color = stringToColor(name, isDarkTheme);
-          const style = `style="color: ${color}; font-weight: bold;"`;
-
-          html += `<span ${style}>${escapeHtml(name)}</span>`;
-          html += `<span ${style}>[</span>`;
-          // NO RECURSION: Treat inner content as plain text (other tags)
-          html += escapeHtml(contentValues);
-          html += `<span ${style}>]</span>`;
-
-          i = closeIdx + 1;
-          continue;
-        }
-      }
-
-      html += escapeHtml(text.slice(i, openIdx + 1));
-      i = openIdx + 1;
+    let html = '';
+    let cursor = 0;
+    const groups = findGroups(text);
+    const colors = groupColors(
+      groups.map(group => group.name),
+      detectDarkTheme(),
+    );
+    for (const {name, start, open, close} of groups) {
+      const style = `style="color: ${colors.get(name)}; font-weight: bold;"`;
+      html += escapeHtml(text.slice(cursor, start));
+      html += `<span ${style}>${escapeHtml(name)}[</span>`;
+      html += escapeHtml(text.slice(open + 1, close));
+      html += `<span ${style}>]</span>`;
+      cursor = close + 1;
     }
+    return html + escapeHtml(text.slice(cursor));
+  }
+}
 
-    return html;
+/**
+ * Colors the groups' names and brackets in Danbooru's own colored tag box
+ * (the `colored_tag_input` beta feature).
+ *
+ * Danbooru draws the text in an overlay behind a transparent textarea, as
+ * `SyntaxHighlighter` does, and the two on one textarea draw over each other.
+ * So there only the color is added to Danbooru's overlay. Nothing that changes
+ * the width of the text: it has to stay under the textarea's.
+ */
+export class NativeOverlayMarker {
+  private observer: MutationObserver;
+
+  constructor(private overlay: HTMLElement) {
+    // Danbooru replaces the overlay's nodes at every redraw.
+    this.observer = new MutationObserver(() => this.mark());
+    this.mark();
+  }
+
+  private mark() {
+    this.observer.disconnect();
+    const groups = findGroups(this.overlay.textContent ?? '');
+    const colors = groupColors(
+      groups.map(group => group.name),
+      detectDarkTheme(),
+    );
+    for (const group of groups) {
+      const color = colors.get(group.name)!;
+      this.color(group.start, group.open + 1, color);
+      this.color(group.close, group.close + 1, color);
+    }
+    this.observer.observe(this.overlay, {childList: true});
+  }
+
+  /** Colors the overlay's text between two offsets. */
+  private color(from: number, to: number, color: string) {
+    const walker = document.createTreeWalker(
+      this.overlay,
+      NodeFilter.SHOW_TEXT,
+    );
+    const nodes: {node: Text; start: number}[] = [];
+    let offset = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (offset < to && offset + node.length > from) {
+        nodes.push({node, start: offset});
+      }
+      offset += node.length;
+    }
+    for (const {node, start} of nodes) {
+      const range = document.createRange();
+      range.setStart(node, Math.max(0, from - start));
+      range.setEnd(node, Math.min(node.length, to - start));
+      const span = document.createElement('span');
+      span.style.color = color;
+      range.surroundContents(span);
+    }
   }
 }

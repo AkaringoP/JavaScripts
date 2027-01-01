@@ -1,0 +1,373 @@
+/** All CSS of the script, put into the page once. */
+export const GLOBAL_CSS = `
+/* The on/off switch beside the heading of the tag box. The switch itself is
+   Danbooru's (input.toggle-switch). */
+.grouping-tags-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-left: 0.75rem;
+}
+/* As high as the letters beside it: its height is 1em. */
+.grouping-tags-switch input {
+  font-size: 0.75rem;
+}
+.grouping-tags-switch label {
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.grouping-tags-view-switch {
+  display: flex;
+  margin: 5px 0 10px;
+}
+.grouping-tags-view-switch select {
+  width: auto;
+  min-width: 80px;
+  height: 24px;
+  padding: 2px 4px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background-color: #fff;
+  color: #000;
+  font-size: 14px;
+}
+.grouping-tags-dark .grouping-tags-view-switch select {
+  background-color: #333;
+  color: #fff;
+}
+
+/* The view of the sidebar by group. */
+.grouping-tags-heading {
+  margin-top: 10px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid #777;
+  color: #555;
+}
+.grouping-tags-dark .grouping-tags-heading {
+  color: #aaa;
+}
+#tag-list .grouping-tags-hidden {
+  display: none;
+}
+
+/* A row of the sidebar with a circle: the circle is placed in it. */
+li.grouping-tags-item {
+  position: relative;
+  padding-left: 20px;
+}
+
+/* The circle left of a tag in the sidebar. */
+.grouping-tags-indicator {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 50%;
+  cursor: pointer;
+}
+/* A tag in several groups: black or white, a color no group has. */
+.grouping-tags-indicator.gt-multi {
+  background-color: #000;
+  box-shadow: 2px -2px 0 rgba(0, 0, 0, 0.2);
+  z-index: 10;
+}
+.grouping-tags-dark .grouping-tags-indicator.gt-multi {
+  background-color: #fff;
+}
+/* A tag without a group shows its circle only under the mouse. */
+.grouping-tags-indicator.gt-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  opacity: 0;
+  transition: opacity 0.2s ease-in-out, border-color 0.2s;
+}
+li:hover .grouping-tags-indicator.gt-ghost {
+  opacity: 1;
+  border-color: rgba(150, 150, 150, 0.5);
+  box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.1);
+}
+/* The circle whose menu is open glows. */
+.grouping-tags-indicator.gt-active,
+li:hover .grouping-tags-indicator.gt-active {
+  z-index: 11;
+  opacity: 1;
+  border-color: rgba(110, 180, 255, 0.9);
+  box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
+    0 0 10px 3px rgba(80, 160, 255, 0.4);
+}
+/* A touch screen has no mouse to show it, and needs more than 12px to hit. */
+@media (hover: none) {
+  .grouping-tags-indicator.gt-ghost {
+    opacity: 1;
+    border-color: rgba(150, 150, 150, 0.5);
+  }
+  /* 24px from row to row, the least a finger hits well. */
+  li.grouping-tags-item {
+    padding-block: 3px;
+  }
+  .grouping-tags-indicator {
+    width: 14px;
+    height: 14px;
+  }
+  .grouping-tags-indicator::after {
+    content: '';
+    position: absolute;
+    inset: -5px -5px -5px -14px;
+  }
+}
+
+.grouping-tags-menu {
+  --menu-muted: #888;
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-width: 100vw;
+  padding: 2px 4px 4px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  background-color: #eee;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  color: #222;
+  font-size: 12px;
+  line-height: 20px;
+  user-select: none;
+  opacity: 0;
+  transform: scaleY(0);
+  transform-origin: top left;
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.grouping-tags-menu.gt-dark {
+  --menu-muted: #777;
+  border-color: #444;
+  background-color: #222;
+  color: #eee;
+}
+.grouping-tags-menu.gt-open {
+  opacity: 1;
+  transform: none;
+}
+/* Over its circle, it grows from its lower end. */
+.grouping-tags-menu.gt-over {
+  transform-origin: bottom left;
+}
+/* More groups than fit scroll. The half line at the end shows that there are
+   more. */
+.grouping-tags-menu-list {
+  max-height: 170px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.grouping-tags-menu-list::-webkit-scrollbar {
+  width: 0;
+}
+.grouping-tags-menu-close,
+.grouping-tags-menu-row {
+  border-radius: 6px;
+  cursor: pointer;
+}
+.grouping-tags-menu-close {
+  height: 14px;
+  padding-left: 4px;
+  line-height: 18px;
+}
+.grouping-tags-menu-close::before {
+  content: '⌃';
+}
+/* The key that does the same as a click on the line. */
+.grouping-tags-menu-key {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--menu-muted);
+  font: inherit;
+  font-size: 10px;
+}
+.grouping-tags-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding-right: 6px;
+}
+@media (hover: hover) {
+  .grouping-tags-menu-close:hover,
+  .grouping-tags-menu-row:hover {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+}
+.grouping-tags-menu-circle {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--group-color, var(--menu-muted));
+  border-radius: 50%;
+  transition: background-color 0.2s;
+}
+.grouping-tags-menu-circle.gt-selected {
+  background-color: var(--group-color);
+}
+.grouping-tags-menu-circle.gt-selected + .grouping-tags-menu-name {
+  font-weight: bold;
+}
+.grouping-tags-menu-circle.gt-plus {
+  background: linear-gradient(currentColor, currentColor) center / 8px 2px
+      no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 8px no-repeat;
+}
+.grouping-tags-menu-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+input.grouping-tags-menu-input {
+  box-sizing: border-box;
+  width: 16ch;
+  height: 18px;
+  min-width: 0;
+  padding: 0 4px;
+  border: 1px solid var(--menu-muted);
+  border-radius: 4px;
+  background-color: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+input.grouping-tags-menu-input.gt-invalid {
+  border-color: #d32f2f;
+}
+/* Lines a finger can hit, and the way out at the end, under the thumb. */
+@media (hover: none) {
+  .grouping-tags-menu {
+    min-width: 190px;
+    font-size: 16px;
+    touch-action: manipulation;
+  }
+  .grouping-tags-menu-row {
+    gap: 10px;
+    height: 44px;
+    padding: 0 10px 0 6px;
+  }
+  .grouping-tags-menu-row:active,
+  .grouping-tags-menu-close:active {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+  .grouping-tags-menu-circle {
+    width: 24px;
+    height: 24px;
+  }
+  .grouping-tags-menu-list {
+    max-height: 286px;
+  }
+  .grouping-tags-menu-key {
+    display: none;
+  }
+  input.grouping-tags-menu-input {
+    flex: 1;
+    height: 34px;
+  }
+  .grouping-tags-menu-close {
+    order: 1;
+    height: 44px;
+    margin-top: 4px;
+    padding: 0;
+    background-color: #0075ff;
+    color: #fff;
+    font-weight: bold;
+    line-height: 44px;
+    text-align: center;
+  }
+  .grouping-tags-menu-close::before {
+    content: 'Done';
+  }
+}
+
+.grouping-tags-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 10000;
+  max-width: 90vw;
+  padding: 10px 20px;
+  border-radius: 4px;
+  background-color: #323232;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font-size: 14px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(20px);
+  transition: transform 0.3s, opacity 0.3s;
+}
+.grouping-tags-toast.gt-error {
+  background-color: #d32f2f;
+}
+.grouping-tags-toast.gt-shown {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+/* The highlighting of the tag box: a backdrop behind a transparent textarea. */
+.gh-container {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.gh-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  margin: 0;
+  color: #333;
+  white-space: pre-wrap;
+  word-break: break-word;
+  word-wrap: break-word;
+  box-sizing: border-box;
+  opacity: 0;
+}
+.gh-dark .gh-backdrop {
+  color: #eee;
+}
+.gh-backdrop.gh-visible {
+  opacity: 1;
+  transition: opacity 0.8s ease-in-out;
+}
+/* Twice the class: over the color Danbooru gives its text fields. */
+textarea.gh-input.gh-input {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  background-color: transparent !important;
+  color: #333;
+  caret-color: #000;
+}
+.gh-dark textarea.gh-input.gh-input {
+  color: #eee;
+  caret-color: #fff;
+}
+textarea.gh-input.gh-ghost {
+  color: transparent !important;
+  caret-color: transparent !important;
+  transition: color 0.8s ease-in-out;
+}
+textarea.gh-input.gh-ghost::selection {
+  background-color: rgba(0, 117, 255, 0.3);
+  color: transparent;
+}
+`;

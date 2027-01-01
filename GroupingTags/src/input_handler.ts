@@ -1,440 +1,347 @@
+import {implications} from './core/implications';
+import {
+  GROUP_NAME,
+  bracketDepth,
+  findGroups,
+  finishedGroupTags,
+  opensGroup,
+  planMoves,
+  tagsInText,
+  wordStart,
+} from './parser';
+
 /**
- * SmartInputHandler
+ * The typing help of the tag box:
  *
- * Manages advanced typing interactions within the "Edit Tags" textarea.
+ * - `Name[` becomes `Name[ | ]`, or goes to the group of that name when there
+ *   is one.
+ * - The caret keeps a space on both sides inside the brackets: Danbooru's
+ *   autocomplete takes `tag]` for one word.
+ * - Tab leaves the group.
+ * - A tag finished inside a group is taken from the tags outside the groups,
+ *   as if it had been cut from there. The tags it implies come along.
  *
- * **Key Features**:
- * - **Auto-Closing Brackets**: Automatically inserts `]` when `[` is typed suitable for group names.
- * - **Smart Padding**: Enforces `[ | ]` spacing for compatibility with Danbooru's autocomplete.
- * - **Tab Escape**: Allows jumping out of a group using the `Tab` key.
- * - **IME Support**: Intelligently pauses logic during compositions (e.g., Korean/Japanese input) to prevent corruption.
- * - **Undo/Redo Protection**: Uses `execCommand` where possible to preserve the browser's native undo history.
+ * Edits go through `execCommand`, so that the browser's undo knows them. An
+ * edit the user undoes or deletes is not made again.
  */
 export class SmartInputHandler {
-  private input: HTMLTextAreaElement | null = null;
-  private isBound: boolean = false;
-  private checkEnabled: () => boolean;
-  private isDeleting: boolean = false;
-  private isComposing: boolean = false;
+  private isComposing = false;
+  /** Set while this class edits the text, whose events are not the user's. */
+  private isEditing = false;
+  /** The text and caret a deletion or an undo left: these stay as they are. */
+  private settled: {text: string; caret: number} | null = null;
+  /** The tags inside the groups at the last look. */
+  private finished: Map<string, Set<string>> | null = null;
+  /** Tags finished in a group, not yet moved with all they imply. */
+  private waiting: {group: string; tag: string}[] = [];
+  /** The key pressed last in the box, null after a click or a touch. */
+  private lastKey: string | null = null;
 
-  constructor(selector: string, checkEnabled: () => boolean) {
-    this.checkEnabled = checkEnabled;
-    this.input = document.querySelector(selector) as HTMLTextAreaElement;
-    if (this.input) {
-      this.init();
-    } else {
-      console.warn(
-        `SmartInputHandler: Element not found for selector "${selector}"`,
-      );
-    }
-  }
-
-  private init() {
-    if (!this.input || this.isBound) return;
-
-    // DEBUG: Global Capture for KeyDown to ensure we catch it
+  constructor(
+    private input: HTMLTextAreaElement,
+    private checkEnabled: () => boolean,
+  ) {
+    // On the document, in the capture phase: before the autocomplete's own
+    // Tab handler on the tag box.
     document.addEventListener('keydown', e => this.onKeyDown(e), true);
-    this.input.addEventListener(
-      'keyup',
-      () => {
-        this.isDeleting = false;
-      },
-      true,
-    );
-
-    // IME Composition Events - Critical for Korean support
-    this.input.addEventListener('compositionstart', () => {
+    input.addEventListener('pointerdown', () => {
+      this.lastKey = null;
+    });
+    input.addEventListener('compositionstart', () => {
       this.isComposing = true;
     });
-    this.input.addEventListener('compositionend', () => {
+    input.addEventListener('compositionend', () => {
       this.isComposing = false;
-      // Trigger a check after composition ends to ensure formatting
-      this.handleInput(null);
+      this.onTyped();
     });
-
-    // Use 'input' event for text modifications to avoid selectionchange loops
-    this.input.addEventListener('input', e =>
-      this.handleInput(e as InputEvent),
-    );
-
+    input.addEventListener('input', e => this.onInput(e as InputEvent));
+    // Asked before the first tag is typed, so that the answer is there.
+    input.addEventListener('focus', () => {
+      if (this.checkEnabled()) void implications.load(tagsInText(input.value));
+    });
     document.addEventListener('selectionchange', () =>
       this.onSelectionChange(),
     );
-
-    this.isBound = true;
   }
 
   private onKeyDown(e: KeyboardEvent) {
-    if (!this.checkEnabled()) return;
-    if (this.isComposing) return; // Ignore keys during composition
-
-    if (e.key === 'Backspace' || e.key === 'Delete') {
-      this.isDeleting = true;
-    } else {
-      this.isDeleting = false;
-    }
+    if (e.target !== this.input) return;
+    this.lastKey = e.key;
+    if (!this.checkEnabled() || this.isComposing) return;
 
     if (e.key === 'Tab') {
-      const cursor = this.input!.selectionStart;
-      const text = this.input!.value;
-
-      // Tab Escape: Check if followed by optional whitespace, ']', AND optional trailing whitespace.
-      // Condition 1: Cursor right side must match `\s*\]\s*`.
-      // Condition 2: Cursor left side must NOT be text (to avoid escaping while typing).
-
-      const charBefore = text[cursor - 1];
-      // If charBefore exists, is NOT whitespace, and is NOT '[', then we are likely typing text.
-      // e.g. "tag| ]" -> charBefore 'g' -> BLOCK
-      // " | ]" -> charBefore ' ' -> ALLOW
-      // "[| ]" -> charBefore '[' -> ALLOW
-      const isTextBefore =
-        charBefore && /\S/.test(charBefore) && charBefore !== '[';
-
-      if (!isTextBefore) {
-        // Look ahead from cursor
-        const remaining = text.slice(cursor);
-        // Match: (spaces?) + ] + (spaces?)
-        // Changed \s to [ \t] to prevent matching newlines and jumping to next line/group
-        const match = remaining.match(/^([ \t]*\][ \t]*)/);
-
-        if (match) {
-          e.preventDefault();
-          e.stopPropagation();
-          e.stopImmediatePropagation();
-
-          const matchedStr = match[1];
-          const hasTrailingSpace = /[ \t]$/.test(matchedStr);
-          const jumpOffset = matchedStr.length;
-
-          // Force async execution to override site behavior
-          setTimeout(() => {
-            if (!this.input) return;
-            this.input.focus();
-
-            // 1. Move Cursor to Jump Target
-            const targetPos = cursor + jumpOffset;
-            this.input.setSelectionRange(targetPos, targetPos);
-
-            // 2. Insert Space if needed
-            if (!hasTrailingSpace) {
-              this.insertText(' ', 1);
-            }
-          }, 0);
-        }
-      }
+      this.leaveGroup(e);
     } else if (e.key === '[') {
-      const cursor = this.input!.selectionStart;
-      const text = this.input!.value;
-
-      // Check for escape character
-      if (cursor > 0 && text[cursor - 1] === '\\') {
-        return; // Allow literal '[' input
-      }
-
-      // Check if we are inside a group
-      // Count open/close brackets up to cursor
-      let balance = 0;
-      for (let i = 0; i < cursor; i++) {
-        if (text[i] === '[') balance++;
-        else if (text[i] === ']') balance--;
-      }
-
-      // If balance > 0, we are inside a group.
-      // Disable Smart Features (Merge/Create) and allow native typing.
-      // This treats inner brackets as plain text tags.
-      if (balance > 0) return;
-
-      const charBefore = text[cursor - 1];
-
-      if (charBefore && /\S/.test(charBefore)) {
-        // Feature: Smart Merge
-        // Check if user is typing a group name that already exists
-        // 1. Get the word being typed
-        let nameStart = cursor - 1;
-        while (
-          nameStart >= 0 &&
-          /\S/.test(text[nameStart]) &&
-          text[nameStart] !== '['
-        ) {
-          nameStart--;
-        }
-        nameStart++; // Start of the word
-
-        const candidateName = text.slice(nameStart, cursor);
-
-        // 2. Scan for existing group "candidateName["
-        // We use a regex to find OTHER instances
-        // Look for: non-whitespace, candidateName, [, whitespace?
-        const escapedName = candidateName.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          '\\$&',
-        );
-        const regex = new RegExp(`(^|\\s)${escapedName}\\s*\\[`, 'g');
-
-        let match;
-        while ((match = regex.exec(text)) !== null) {
-          // Ignore if this is the one we are typing (unlikely since we haven't typed '[' yet, but name is there)
-          // The match index points to start of matched string.
-          // If match is at nameStart, it's what we are typing.
-          // But wait, we haven't typed '[' yet. So the text doesn't have '[' at cursor.
-          // So any match in text MUST be a DIFFERENT group.
-
-          // Found existing group!
-          e.preventDefault();
-
-          // 3. Find insertion point in existing group
-          // match.index is start of " name[". match[0] is the full match string.
-          const groupStart = match.index + match[0].length; // Points to char after '['
-          // We need to find the matching ']'
-
-          // Simple search for now (or sophisticated balancing if needed)
-          // Let's rely on finding next ']' for that group
-          // Assuming no nested brackets for the same group name usually?
-          // Let's implement robust search for closing bracket of THAT group.
-
-          let depth = 1;
-          let existingCloseIdx = groupStart;
-          while (depth > 0 && existingCloseIdx < text.length) {
-            if (text[existingCloseIdx] === '[') depth++;
-            else if (text[existingCloseIdx] === ']') depth--;
-            if (depth > 0) existingCloseIdx++;
-          }
-
-          if (depth === 0) {
-            // Found valid closing bracket at existingCloseIdx
-
-            // 4. Delete the candidate name we just typed
-            // Range: nameStart to cursor
-            this.input!.setSelectionRange(nameStart, cursor);
-            document.execCommand('delete'); // Use execCommand for Undo history
-
-            // 5. Jump to existing group
-            // We want to be inside, at the end.
-            // If it's "name[  ]", we want "name[  | ]"
-            // existingCloseIdx points to ']'
-            // But wait, deleting shifted indices.
-            // Calculate shift amount
-            const deletedLen = cursor - nameStart;
-            let jumpPos = existingCloseIdx;
-
-            if (existingCloseIdx > nameStart) {
-              // The group was AFTER us? Then index shifted.
-              jumpPos -= deletedLen;
-            }
-
-            // Check for space padding in existing group
-            // jumpPos points to ']'
-            // We want cursor at ' | ]' (between two spaces) to prevent 'tagabc]' autocompletion fail.
-
-            const valAfterDelete = this.input!.value;
-            // jumpPos is index of ']'
-
-            // Count existing spaces before ']'
-            let spaceCount = 0;
-            let k = jumpPos - 1;
-            while (k >= 0 && valAfterDelete[k] === ' ') {
-              spaceCount++;
-              k--;
-            }
-
-            // Ensure at least 2 spaces
-            if (spaceCount < 2) {
-              const spacesToAdd = 2 - spaceCount;
-              const spaces = ' '.repeat(spacesToAdd);
-
-              this.input!.setSelectionRange(jumpPos, jumpPos);
-              document.execCommand('insertText', false, spaces);
-              jumpPos += spacesToAdd; // ']' shifted right
-            }
-
-            // Set cursor to (jumpPos - 1) -> Between the last two spaces
-            // "tag  ]" (index of ] is N).
-            // N-1 is between the two spaces. "tag | ]"
-            this.input!.setSelectionRange(jumpPos - 1, jumpPos - 1);
-
-            // Helper: Scroll to view
-            this.input!.blur();
-            this.input!.focus();
-
-            return; // Done
-          }
-        }
-
-        // If no existing group, proceed with creation
+      if (this.openGroup(this.input.selectionStart, this.input.selectionEnd)) {
         e.preventDefault();
-        // Add trailing space as requested: '[  ] '
-        this.insertText('[  ] ', 2);
       }
     } else if (e.key === ']') {
-      const cursor = this.input!.selectionStart;
-      const text = this.input!.value;
-      // Overtype logic
-      if (text[cursor] === ']') {
+      // Typed over the one that is there.
+      const caret = this.input.selectionStart;
+      if (this.input.value[caret] === ']') {
         e.preventDefault();
-        this.input!.setSelectionRange(cursor + 1, cursor + 1);
+        this.input.setSelectionRange(caret + 1, caret + 1);
       }
     }
   }
 
-  // Moved text modification logic here
-  private handleInput(e: InputEvent | null) {
-    if (!this.checkEnabled()) return;
-    if (this.isComposing) return;
-    if (!this.input) return;
+  /** Tab between the last tag and the `]` goes past the bracket. */
+  private leaveGroup(e: KeyboardEvent) {
+    const {value: text, selectionStart: caret} = this.input;
+    // After a letter, Tab belongs to the autocomplete.
+    if (caret > 0 && /[^\s[]/.test(text[caret - 1])) return;
+    // Not past a line break, into the next group.
+    const match = /^[ \t]*\]([ \t]*)/.exec(text.slice(caret));
+    if (!match || !this.closesGroup(text, caret + match[0].indexOf(']'))) {
+      return;
+    }
 
-    // Skip logic if we are deleting content
-    if (this.isDeleting) return;
-    if (e && e.inputType && e.inputType.startsWith('delete')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    // At once: a letter typed right after Tab has to land outside.
+    const target = caret + match[0].length;
+    this.input.setSelectionRange(target, target);
+    if (match[1] === '') this.edit(() => this.insert(' '));
+  }
 
-    const cursor = this.input.selectionStart;
+  /**
+   * Makes a group of the name before the caret, or goes to the group that has
+   * the name.
+   *
+   * @param nameEnd Where the name ends and its `[` belongs.
+   * @param end The end of what the brackets replace: a selection, or a `[`
+   *     that is in the text already.
+   * @returns Whether the text before `nameEnd` was a group's name.
+   */
+  private openGroup(nameEnd: number, end: number): boolean {
     const text = this.input.value;
-    const charBefore = text[cursor - 1];
-    const charAfter = text[cursor];
+    // Inside a group a bracket belongs to a tag's name.
+    if (bracketDepth(text, nameEnd) > 0) return false;
+    // `exe:late[st]` is a tag: what stands before its bracket is no group
+    // name. Nor is a name with a backslash after it.
+    const nameStart = wordStart(text, nameEnd);
+    const name = text.slice(nameStart, nameEnd);
+    if (!GROUP_NAME.test(name)) return false;
 
-    let val = text;
-    let newCursor = cursor;
-    let needsUpdate = false;
-
-    // Case A: Enforce 'SPACE' after '['
-    if (charBefore === '[') {
-      if (charAfter !== ' ') {
-        val = text.slice(0, cursor) + ' ' + text.slice(cursor);
-        newCursor = cursor + 1;
-        needsUpdate = true;
+    const existing = findGroups(text).find(group => group.name === name);
+    this.edit(() => {
+      if (!existing) {
+        this.input.setSelectionRange(nameEnd, end);
+        this.insert('[  ] ');
+        this.moveCaret(-3);
+        return;
       }
-    }
+      this.remove(nameStart, end);
+      const removed = existing.close > nameStart ? end - nameStart : 0;
+      this.input.setSelectionRange(
+        existing.close - removed,
+        existing.close - removed,
+      );
+      this.padBeforeBracket();
+      // Scrolls the group into view.
+      this.input.blur();
+      this.input.focus();
+    });
+    return true;
+  }
 
-    // Case B: Enforce 'SPACE' before ']'
-    // Note: usage pattern slightly differs. Usually triggers when typing before marker.
-    // If cursor is at ...|], ensure space before.
-    // Tricky part: if I type 'a' into ... |], it becomes ...a|]. Space preserved.
-    // If I paste 'text' into ...|], it becomes ...text|]. Need check.
-    else if (charAfter === ']') {
-      if (charBefore !== ' ') {
-        val = text.slice(0, cursor) + ' ' + text.slice(cursor);
-        // Keep cursor after the inserted space (relative to text content)
-        // text|] -> text |] . Cursor should stay after text.
-        // So we don't change cursor relative offset?
-        // Actually, if we insert space at cursor, cursor naturally moves +1 if we rewrite value?
-        // No, value rewrite resets cursor to end usually, so we must set it.
-        // Inserting at cursor: newCursor = cursor + 1.
-        newCursor = cursor + 1;
-        needsUpdate = true;
-      }
+  private onInput(e: InputEvent) {
+    if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
+    if (/^(delete|history)/.test(e.inputType ?? '')) {
+      this.settle();
+      return;
     }
+    if (/^insert(Composition)?Text$/.test(e.inputType ?? '')) this.onTyped();
+    else this.tidy();
+  }
 
-    if (needsUpdate) {
-      this.input.value = val;
-      this.input.setSelectionRange(newCursor, newCursor);
+  /** After a typed character, or a word from an input method. */
+  private onTyped() {
+    if (!this.checkEnabled()) return;
+    const {value: text, selectionStart: caret} = this.input;
+    // A phone's keyboard does not say which key it is, so its `[` gets here.
+    const isNewBracket =
+      text[caret - 1] === '[' &&
+      opensGroup(text, caret - 1) &&
+      !findGroups(text).some(group => group.open === caret - 1);
+    if (isNewBracket && this.openGroup(caret - 1, caret)) return;
+    if (/[^\s[]/.test(text[caret - 1] ?? '') && this.closesGroup(text, caret)) {
+      // The caret stays at the letter just typed.
+      this.edit(() => {
+        this.insert(' ');
+        this.moveCaret(-1);
+      });
     }
+    this.tidy();
   }
 
   private onSelectionChange() {
-    if (!this.checkEnabled()) return;
-    if (!this.input || document.activeElement !== this.input) return;
+    if (!this.checkEnabled() || this.isComposing) return;
+    if (document.activeElement !== this.input) return;
+    const {value: text, selectionStart: caret, selectionEnd} = this.input;
+    if (caret !== selectionEnd) return;
+    if (this.settled?.text === text && this.settled.caret === caret) return;
+    this.settled = null;
+    this.noteFinishedTags();
+    this.moveTags();
+    this.stepOffBracket();
+  }
 
-    if (this.input.selectionStart !== this.input.selectionEnd) return;
-    if (this.isDeleting) return;
-    if (this.isComposing) return; // Don't jump cursor while composing
+  /** Leaves the text as the user's deletion or undo made it. */
+  private settle() {
+    const {value: text, selectionStart: caret} = this.input;
+    this.settled = {text, caret};
+    this.waiting = [];
+    this.finished = finishedGroupTags(text, caret);
+  }
 
-    // Only handle CURSOR ADJUSTMENT here. No text changes.
-    const cursor = this.input.selectionStart;
-    const text = this.input.value;
-    const charBefore = text[cursor - 1];
-    const charAfter = text[cursor];
+  private tidy() {
+    this.settled = null;
+    this.noteFinishedTags();
+    this.moveTags();
+    this.keepSpaces();
+  }
 
-    let newCursor = cursor;
-    let needsMove = false;
-
-    // Case A: Cursor touching '[' -> Push Right
-    if (charBefore === '[') {
-      // We assume space exists (handled by onInput).
-      // If space exists, move to it.
-      if (charAfter === ' ') {
-        newCursor = cursor + 1;
-        needsMove = true;
+  /** Finds the tags finished inside a group since the last look. */
+  private noteFinishedTags() {
+    const {value: text, selectionStart: caret} = this.input;
+    const before = this.finished;
+    this.finished = finishedGroupTags(text, caret);
+    // A tag taken up again is no longer finished.
+    this.waiting = this.waiting.filter(({group, tag}) =>
+      this.finished!.get(group)?.has(tag),
+    );
+    // The groups the post came with hold nothing just typed.
+    if (!before) return;
+    for (const [group, tags] of this.finished) {
+      for (const tag of tags) {
+        if (!before.get(group)?.has(tag)) this.waiting.push({group, tag});
       }
-    }
-
-    // Case B: Cursor touching ']' -> Ensure Padding
-    // If user clicks/moves to `...|]`, ensure `... | ]` so typing doesn't break AC.
-    else if (charAfter === ']') {
-      const val = this.input.value;
-      let k = cursor - 1;
-      let spaceCount = 0;
-      while (k >= 0 && val[k] === ' ') {
-        spaceCount++;
-        k--;
-      }
-
-      if (spaceCount < 2) {
-        // Insert needed spaces
-        const needed = 2 - spaceCount;
-        const spaces = ' '.repeat(needed);
-
-        // Use execCommand to preserve Undo
-        // Note: onSelectionChange shouldn't typically loop if we check conditions carefully.
-        // But inserting text changes selection, triggering this again.
-        // We must be careful.
-        // However, inserted text will shift ']' right.
-        // New cursor will be AFTER inserted text.
-        // "tag|]" -> insert "  " -> "tag  |]"
-        // New charAfter is ']', charBefore is ' '.
-        // Next trigger: spaceCount=2. No action.
-        // We want cursor at middle? "tag | ]"
-
-        const success = document.execCommand('insertText', false, spaces);
-        if (success) {
-          // Move cursor back by 1 (center)
-          // "tag  |]" -> "tag | ]"
-          const newPos = this.input.selectionStart - 1;
-          this.input.setSelectionRange(newPos, newPos);
-        }
-      } else {
-        // If already 2 spaces: "tag  |]" (cursor at 5, ] at 5)
-        // Check if we are "tag | ]" (cursor at 4, ] at 5)
-        // If cursor is AT ']', and we have spaces.
-        // "tag  |]" -> Push Left to "tag | ]"?
-        // Yes, pushing left to the "Safe Spot" is good.
-        if (charBefore === ' ') {
-          // But we checked spaceCount scanning backwards.
-          // If we are at `tag  |]`, spaceCount=2.
-          // We prefer `tag | ]`.
-          // So pull left.
-          newCursor = cursor - 1;
-          needsMove = true;
-        }
-      }
-    }
-
-    if (needsMove) {
-      this.input.setSelectionRange(newCursor, newCursor);
     }
   }
 
-  private insertText(textToInsert: string, cursorOffset: number) {
-    if (!this.input) return;
+  /**
+   * Takes the tags just finished in a group from outside the groups, and
+   * brings along the tags they imply. What they imply may have to be asked
+   * first: then the tag itself moves now and the others when the answer is
+   * there.
+   */
+  private moveTags() {
+    if (this.waiting.length === 0) return;
+    const {value: text, selectionStart: caret, scrollTop} = this.input;
+    const edits = planMoves(text, this.waiting, tag =>
+      implications.knows(tag) ? implications.impliedBy(tag) : [],
+    );
+    this.waiting = this.waiting.filter(({tag}) => !implications.knows(tag));
+    if (this.waiting.length > 0) void this.askImplications();
+    if (edits.length === 0) return;
 
-    // Use execCommand to preserve Undo history
-    // Note: 'insertText' is technically deprecated but is the only reliable way
-    // to handle Undo stack integration in vanilla JS across browsers.
-    const success = document.execCommand('insertText', false, textToInsert);
+    this.edit(() => {
+      let target = caret;
+      for (const {start, end, text} of edits.reverse()) {
+        this.input.setSelectionRange(start, end);
+        if (text) this.insert(text);
+        else this.remove(start, end);
+        if (start < caret)
+          target += text.length - (Math.min(end, caret) - start);
+      }
+      this.input.setSelectionRange(target, target);
+      this.input.scrollTop = scrollTop;
+    });
+    this.finished = finishedGroupTags(
+      this.input.value,
+      this.input.selectionStart,
+    );
+  }
 
-    if (!success) {
-      // Fallback for environments where execCommand fails (rare for textareas)
-      const start = this.input.selectionStart;
-      const end = this.input.selectionEnd;
-      const text = this.input.value;
-      this.input.value =
-        text.substring(0, start) + textToInsert + text.substring(end);
-      this.input.dispatchEvent(new Event('input', {bubbles: true}));
+  /** Learns what the tags of the box imply, for the tags that wait for it. */
+  private async askImplications() {
+    const asked = this.waiting;
+    // Not the whole text: a word half typed is no tag to ask about.
+    await implications.load(asked.map(({tag}) => tag));
+    // No answer: these stay where they are.
+    this.waiting = this.waiting.filter(
+      entry => !asked.includes(entry) || implications.knows(entry.tag),
+    );
+    const {selectionStart, selectionEnd} = this.input;
+    // While the user writes elsewhere, selects or composes a word, the next
+    // look at the text does it.
+    if (document.activeElement !== this.input) return;
+    if (this.isComposing || selectionStart !== selectionEnd) return;
+    if (this.checkEnabled() && !this.settled) this.moveTags();
+  }
+
+  /**
+   * After the caret moved: it does not rest right after a group's `[`, where
+   * a letter typed would join the bracket and the group would be none. The
+   * caret is moved on and the text left alone, so that the arrow keys walk
+   * through a group and out of it. At the `]` nothing is needed: a letter
+   * typed before it gets its space then.
+   */
+  private stepOffBracket() {
+    const {value: text, selectionStart: caret} = this.input;
+    if (text[caret - 1] !== '[') return;
+    if (!findGroups(text).some(group => group.open === caret - 1)) return;
+    // Going left, on out of the group. Every other way leads into it.
+    if (this.lastKey === 'ArrowLeft') this.edit(() => this.moveCaret(-1));
+    else if (text[caret] === ' ') this.edit(() => this.moveCaret(1));
+  }
+
+  /** After typing: keeps the caret between spaces at a group's brackets. */
+  private keepSpaces() {
+    const {value: text, selectionStart: caret} = this.input;
+    if (text[caret - 1] === '[' && opensGroup(text, caret - 1)) {
+      this.edit(() => {
+        if (text[caret] === ' ') this.moveCaret(1);
+        else this.insert(' ');
+      });
+    } else if (text[caret] === ']' && this.closesGroup(text, caret)) {
+      this.edit(() => this.padBeforeBracket());
     }
+  }
 
-    // Adjust cursor position to the desired offset within the inserted text
-    // execCommand places cursor at the end of insertion by default.
-    // We need to move it back if cursorOffset is not the full length.
-    const newPos =
-      this.input.selectionStart - (textToInsert.length - cursorOffset);
-    this.input.setSelectionRange(newPos, newPos);
+  /** From `tag|]` or `tag  |]` to `tag | ]`. */
+  private padBeforeBracket() {
+    const {value: text, selectionStart: caret} = this.input;
+    const spaces = / *$/.exec(text.slice(0, caret))![0].length;
+    if (spaces < 2) this.insert(' '.repeat(2 - spaces));
+    this.moveCaret(-1);
+  }
+
+  /** Whether the `]` at the index ends a group, rather than a tag's name. */
+  private closesGroup(text: string, index: number): boolean {
+    return findGroups(text).some(group => group.close === index);
+  }
+
+  /** Runs an edit whose events this class does not answer. */
+  private edit(change: () => void) {
+    this.isEditing = true;
+    try {
+      change();
+    } finally {
+      this.isEditing = false;
+    }
+  }
+
+  private moveCaret(by: number) {
+    const target = this.input.selectionStart + by;
+    this.input.setSelectionRange(target, target);
+  }
+
+  private insert(text: string) {
+    if (document.execCommand('insertText', false, text)) return;
+    this.replaceSelection(text);
+  }
+
+  private remove(start: number, end: number) {
+    this.input.setSelectionRange(start, end);
+    if (!document.execCommand('delete')) this.replaceSelection('');
+  }
+
+  /** For a browser whose `execCommand` does not reach a textarea. */
+  private replaceSelection(text: string) {
+    const {selectionStart, selectionEnd} = this.input;
+    this.input.setRangeText(text, selectionStart, selectionEnd, 'end');
+    this.input.dispatchEvent(new Event('input', {bubbles: true}));
   }
 }

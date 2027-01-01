@@ -1,143 +1,84 @@
 /**
- * @fileoverview Main entry point for the GroupingTags UserScript.
- * Handles initialization, UI injection, document observation, and core logic integration.
+ * @fileoverview Where the script starts: the switch, the post's groups in
+ * the tag box, and the submit that saves them.
  * @license MIT
  */
 
-import {unsafeWindow, GM_getValue, GM_setValue} from '$';
-import {AutoSyncManager} from './core/auto-sync';
-import {SyntaxHighlighter} from './highlighter';
+import {GM_getValue, GM_setValue, GM_deleteValue} from '$';
+import {NativeOverlayMarker, SyntaxHighlighter} from './highlighter';
 import {SmartInputHandler} from './input_handler';
-import {sortGroupTags} from './core/tag-sorter';
 import {
+  findRestrictedTags,
+  readTagCategories,
+  sortGroupTags,
+} from './core/tag-sorter';
+import type {Groups} from './parser';
+import {
+  emptyGroups,
+  findBrokenGroup,
+  findGroups,
+  flattenTags,
+  normalizeGroups,
   parseGroupedTags,
   reconstructTags,
-  flattenTags,
   removeMissingTagsFromGroups,
+  splitWords,
+  unescapeBrackets,
 } from './parser';
-import {savePostTagData, getPostTagData, deletePostTagData} from './db';
-import {getPostId} from './utils';
+import {changeGroups, readGroups} from './db';
+import {mergeGroups, sameGroups} from './core/merge';
+import {getPostId, reportStoreError, showToast} from './utils';
 import {SidebarInjector} from './sidebar';
+import {GLOBAL_CSS} from './styles';
+import {TagCounter} from './tag-counter';
 
 const STORAGE_KEY_ENABLED = 'grouping_tags_enabled';
 
+/** The tag box of the edit form. */
+const TAG_BOX = '#post_tag_string';
+
+// What the Gist sync of versions up to 1.0.1 kept in the manager's storage:
+// the GitHub token, the Gist's id and the sync's own state.
+const GIST_SYNC_KEYS = [
+  'github_gist_token',
+  'my_gist_id',
+  'dta_dirty_shards',
+  'dta_last_activity_ts',
+];
+
 /**
- * Checks if the script's functionality is currently enabled.
- * Prioritizes the UI checkbox state if present, otherwise falls back to stored preference.
- * @returns {boolean} True if enabled.
+ * Whether the script is switched on: as the switch on this page shows it.
+ * Another tab may have changed the stored choice since.
  */
 function isScriptEnabled(): boolean {
-  const checkbox = document.querySelector(
+  const checkbox = document.querySelector<HTMLInputElement>(
     '.grouping-tags-switch input',
-  ) as HTMLInputElement;
-  if (checkbox) {
-    return checkbox.checked;
-  }
-  return GM_getValue(STORAGE_KEY_ENABLED, false);
+  );
+  return checkbox ? checkbox.checked : GM_getValue(STORAGE_KEY_ENABLED, false);
 }
 
 /**
- * Persists the script's enabled state.
- * @param {boolean} enabled - The state to save.
+ * The saved groups as the tag box last took them in. What the user did to the
+ * groups since is the difference between these and the box.
  */
-function setScriptEnabled(enabled: boolean): void {
-  GM_setValue(STORAGE_KEY_ENABLED, enabled);
+let syncedGroups: Groups = emptyGroups();
+/** The tag box that took them in. Danbooru may draw the form anew. */
+let syncedBox: HTMLTextAreaElement | null = null;
+
+/** The saved groups the box shows, none for a box that never got them. */
+function shownGroups(box: HTMLTextAreaElement): Groups {
+  return box === syncedBox ? syncedGroups : emptyGroups();
+}
+
+/** Notes the saved groups as the ones the box shows from now on. */
+function noteShown(box: HTMLTextAreaElement | null, groups: Groups) {
+  syncedBox = box;
+  syncedGroups = groups;
 }
 
 /**
- * Injects the CSS styles for the toggle switch UI.
- */
-function parseToggleStyle() {
-  const style = document.createElement('style');
-  style.textContent = `
-    .grouping-tags-toggle-container {
-      margin-left: 20px;
-      display: inline-flex;
-      align-items: center;
-      vertical-align: middle;
-    }
-    .grouping-tags-label {
-      margin-right: 8px;
-      font-weight: bold;
-    }
-    .grouping-tags-switch {
-      position: relative;
-      display: inline-block;
-      width: 40px;
-      height: 20px;
-    }
-    .grouping-tags-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-    .grouping-tags-slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background-color: #ccc;
-      transition: .4s;
-      border-radius: 20px;
-    }
-    .grouping-tags-slider:before {
-      position: absolute;
-      content: "";
-      height: 16px;
-      width: 16px;
-      left: 2px;
-      bottom: 2px;
-      background-color: white;
-      transition: .4s;
-      border-radius: 50%;
-    }
-    input:checked + .grouping-tags-slider {
-      background-color: #0075ff;
-    }
-    input:focus + .grouping-tags-slider {
-      box-shadow: 0 0 1px #2196F3;
-    }
-    input:checked + .grouping-tags-slider:before {
-      transform: translateX(20px);
-    }
-  `;
-  document.head.appendChild(style);
-}
-
-/**
- * Displays a temporary toast message to the user.
- * @param {string} message - Message to display.
- * @param {number} [duration=3000] - Duration in milliseconds.
- */
-function showToast(message: string, duration = 3000) {
-  const toast = document.createElement('div');
-  toast.textContent = message;
-  Object.assign(toast.style, {
-    position: 'fixed',
-    bottom: '20px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    backgroundColor: 'rgba(255, 0, 0, 0.8)',
-    color: 'white',
-    padding: '10px 20px',
-    borderRadius: '5px',
-    zIndex: '10000',
-    fontSize: '14px',
-    boxShadow: '0 2px 5px rgba(0,0,0,0.2)',
-    transition: 'opacity 0.3s',
-  });
-  document.body.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
-}
-
-/**
- * Loads grouped tag data from IndexedDB and reconstructs the grouping syntax in the textarea.
- * Triggered on page load, toggle ON, or external updates.
+ * Writes the post's saved groups into the tag box: when the page loads, when
+ * the script is switched on, and after the sidebar saved a change.
  */
 async function loadAndRestoreTags() {
   if (!isScriptEnabled()) return;
@@ -145,31 +86,36 @@ async function loadAndRestoreTags() {
   const postId = getPostId();
   if (!postId) return;
 
-  const input = document.querySelector(
-    '#post_tag_string, #upload_tag_string',
-  ) as HTMLTextAreaElement;
+  const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
   if (!input) return;
 
+  let saved: Groups;
   try {
-    const data = await getPostTagData(postId);
-    if (data && data.groups) {
-      const currentText = input.value;
-      const newText = reconstructTags(currentText, data.groups);
+    saved = await readGroups(postId);
+  } catch (error) {
+    reportStoreError('read', error);
+    return;
+  }
 
-      if (currentText !== newText) {
-        input.value = newText;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        input.dispatchEvent(new Event('change', {bubbles: true}));
-      }
-    }
-  } catch (e) {
-    console.error('GroupingTags: Failed to load/restore tags', e);
+  // Groups typed and not saved yet stay in the box when the sidebar saves.
+  const typed = normalizeGroups(parseGroupedTags(input.value).groups);
+  const groups = mergeGroups(shownGroups(input), typed, saved);
+  noteShown(input, saved);
+  // A box that shows these groups already is left alone, and so is the caret
+  // of a user who is typing in it. Without groups the text stays Danbooru's.
+  if (sameGroups(groups, typed)) return;
+
+  const newText = reconstructTags(input.value, groups);
+  if (input.value !== newText) {
+    input.value = newText;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new Event('change', {bubbles: true}));
   }
 }
 
 /**
- * Initializes the MutationObserver to detect dynamic appearance of the tag editor form.
- * Useful for "Edit" actions that load content via AJAX.
+ * Writes the groups into a tag box that is put into the page later: the
+ * edit form may be drawn anew without a page load.
  */
 function setupDynamicFormObserver() {
   const observer = new MutationObserver(mutations => {
@@ -181,8 +127,7 @@ function setupDynamicFormObserver() {
           if (node instanceof HTMLElement) {
             if (
               node.matches &&
-              (node.matches('#post_tag_string, #upload_tag_string') ||
-                node.querySelector('#post_tag_string, #upload_tag_string'))
+              (node.matches(TAG_BOX) || node.querySelector(TAG_BOX))
             ) {
               shouldRestore = true;
               break;
@@ -194,91 +139,90 @@ function setupDynamicFormObserver() {
     }
 
     if (shouldRestore) {
-      setTimeout(() => {
-        loadAndRestoreTags();
-      }, 100);
+      setTimeout(() => void loadAndRestoreTags(), 100);
     }
   });
 
   observer.observe(document.body, {childList: true, subtree: true});
 }
 
-/**
- * Creates the toggle switch element.
- * @returns {HTMLElement} The constructed toggle switch container.
- */
+/** The switch that turns the script on and off, with its label. */
 function createToggleSwitch(): HTMLElement {
-  const container = document.createElement('span');
-  container.className = 'grouping-tags-toggle-container';
-
-  const label = document.createElement('label');
-  label.className = 'grouping-tags-label';
-  label.textContent = 'Grouping Tags:';
-
-  const switchLabel = document.createElement('label');
-  switchLabel.className = 'grouping-tags-switch';
-
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
-
-  const isUploadPage = window.location.pathname.startsWith('/uploads');
-  if (isUploadPage) {
-    checkbox.checked = false;
-  } else {
-    checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
-  }
+  checkbox.id = 'grouping-tags-enabled';
+  // Danbooru's own switch, in the colors of its theme. Without that class
+  // it is a plain checkbox, which works as well.
+  checkbox.className = 'toggle-switch';
+  checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
 
   checkbox.addEventListener('change', () => {
-    setScriptEnabled(checkbox.checked);
+    GM_setValue(STORAGE_KEY_ENABLED, checkbox.checked);
 
     if (checkbox.checked) {
-      loadAndRestoreTags();
+      void loadAndRestoreTags();
     } else {
-      const input = document.querySelector(
-        '#post_tag_string, #upload_tag_string',
-      ) as HTMLTextAreaElement;
+      const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
       if (input) {
         const currentText = input.value;
-        if (/([^\s\[]+)\[\s*(.+?)\s*\]/.test(currentText)) {
+        if (findGroups(currentText).length > 0) {
           input.value = flattenTags(currentText);
           input.dispatchEvent(new Event('input', {bubbles: true}));
           input.dispatchEvent(new Event('change', {bubbles: true}));
         }
       }
+      // The box shows no groups now: switched on again, it gets them all.
+      noteShown(null, emptyGroups());
     }
   });
 
-  const slider = document.createElement('span');
-  slider.className = 'grouping-tags-slider';
+  const label = document.createElement('label');
+  label.htmlFor = checkbox.id;
+  label.textContent = 'Grouping';
 
-  switchLabel.appendChild(checkbox);
-  switchLabel.appendChild(slider);
-
-  container.appendChild(label);
-  container.appendChild(switchLabel);
-
+  const container = document.createElement('span');
+  container.className = 'grouping-tags-switch';
+  container.append(checkbox, label);
   return container;
 }
 
 /**
- * Inserts the toggle switch into the DOM, adjacent to the "Rating" section options.
+ * Puts the switch beside the heading of the tag box, whose text it changes.
+ * The heading goes along into the window that edits the tags alone.
  */
 function insertToggleButton() {
-  parseToggleStyle();
+  const heading = document.querySelector('label[for="post_tag_string"]');
+  if (!heading?.parentElement) return;
+  const toggle = createToggleSwitch();
+  heading.parentElement.append(toggle);
 
-  const labels = Array.from(document.querySelectorAll('label'));
-  const ratingLabel = labels.find(l => l.innerText.includes('Rating'));
-
-  if (ratingLabel && ratingLabel.parentElement) {
-    const parent = ratingLabel.parentElement;
-    parent.appendChild(createToggleSwitch());
-  }
+  // The form is hidden until it is opened, and has no widths to measure
+  // before that. The heading gets its size when the form is shown.
+  new ResizeObserver(() => alignWithRating(toggle)).observe(heading);
 }
 
 /**
- * Waits for the next task: past the end of the event dispatch running now.
- * @returns {Promise<void>}
+ * Starts the switch where the buttons of the Rating row start. In the window
+ * that edits the tags alone the two are one under the other, and a start
+ * slightly off looks like a mistake. Measured, as the widths follow the font.
  */
+function alignWithRating(toggle: HTMLElement) {
+  toggle.style.marginLeft = '';
+  const button = document.querySelector('.post_rating .radio');
+  const row = button?.parentElement;
+  const line = toggle.parentElement;
+  if (!button || !row || !line) return;
+
+  const startIn = (el: Element, parent: Element) =>
+    el.getBoundingClientRect().left - parent.getBoundingClientRect().left;
+  // On a phone the row can be scrolled sideways.
+  const missing = startIn(button, row) + row.scrollLeft - startIn(toggle, line);
+  if (missing <= 0) return;
+  const margin = parseFloat(getComputedStyle(toggle).marginLeft);
+  toggle.style.marginLeft = `${margin + missing}px`;
+}
+
+/** Waits for the next task: past the end of the event dispatch running now. */
 function nextTask(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -286,9 +230,7 @@ function nextTask(): Promise<void> {
 /**
  * Turns the form's submit button off while its groups are being saved, and
  * back on.
- * @param {HTMLFormElement} form - The tag form.
- * @param {HTMLElement | null} submitter - The button the submit came from.
- * @param {boolean} disabled - Whether to turn it off.
+ * @param submitter The button the submit came from.
  */
 function setSubmitDisabled(
   form: HTMLFormElement,
@@ -306,45 +248,36 @@ function setSubmitDisabled(
 /**
  * Keeps the saved groups in step with a submit that goes ahead as typed:
  * with the script off, or with no group syntax left in the text.
- * @param {number} postId - The post being edited.
- * @param {string} text - The tags the form sends.
- * @param {boolean} dropGroups - Whether to delete the post's groups (the
- *     user took every group out of the text) rather than only take out
- *     the tags the text no longer has.
+ * @param postId The post being edited.
+ * @param text The tags the form sends.
+ * @param isEmptiedByUser Whether the box shows the post's groups and the user
+ *     left none in it. Then the groups it had are taken out, and not the ones
+ *     another tab saved since, or the ones this page could not read.
+ * @param shown The saved groups the box got.
  */
 async function followPlainSubmit(
   postId: number,
   text: string,
-  dropGroups: boolean,
+  isEmptiedByUser: boolean,
+  shown: Groups,
 ): Promise<void> {
-  const dbData = await getPostTagData(postId);
-  if (!dbData || !dbData.groups) return;
-  if (dropGroups) {
-    await deletePostTagData(postId);
-    return;
-  }
-  const currentTags = text.split(/\s+/).filter(t => t.length > 0);
-  const {updatedGroups, changed} = removeMissingTagsFromGroups(
-    dbData.groups,
-    currentTags,
-  );
-  if (!changed) return;
-  if (Object.keys(updatedGroups).length > 0) {
-    await savePostTagData({
-      postId: postId,
-      updatedAt: Date.now(),
-      isImported: false,
-      groups: updatedGroups,
-    });
-  } else {
-    await deletePostTagData(postId);
-  }
+  const tags = splitWords(text);
+  await changeGroups(postId, saved => {
+    const groups = isEmptiedByUser
+      ? mergeGroups(shown, emptyGroups(), saved)
+      : saved;
+    return removeMissingTagsFromGroups(groups, tags).updatedGroups;
+  });
+}
+
+/** The tags the post had when the page was drawn, in lower case. */
+function tagsBeforeEdit(form: HTMLElement): Set<string> {
+  const old = form.querySelector('#post_old_tag_string') as HTMLInputElement;
+  return new Set(splitWords((old?.value ?? '').toLowerCase()));
 }
 
 /**
- * Sets up the submit event interception logic.
- * Handles validation of restricted tags and data persistence before form
- * submission.
+ * Listens to the submits of the tag form.
  *
  * Only a submit whose text holds groups is held back: its groups are
  * checked and saved, the text is flattened, and the submit is then sent on
@@ -362,12 +295,11 @@ function setupFormInterception() {
   let isHandingOn = false;
   // Forms whose groups were saved and text flattened on this page.
   const flattenedForms = new WeakSet<HTMLFormElement>();
+  // The text last let through for each form. Another script may hold it back
+  // and send it again, by then without the backslashes that passed the check.
+  const checkedText = new WeakMap<HTMLFormElement, string>();
 
-  /**
-   * Sends the form on after its groups were saved.
-   * @param {HTMLFormElement} form - The tag form.
-   * @param {HTMLElement | null} submitter - The button the submit came from.
-   */
+  /** Sends the form on after its groups were saved. */
   const handOn = (form: HTMLFormElement, submitter: HTMLElement | null) => {
     if (typeof form.requestSubmit !== 'function') {
       // No requestSubmit (Safari before 16): submit() sends no submit event
@@ -404,9 +336,7 @@ function setupFormInterception() {
       const target = e.target as HTMLElement;
       if (!target) return;
 
-      const input = target.querySelector(
-        '#post_tag_string, #upload_tag_string',
-      ) as HTMLTextAreaElement;
+      const input = target.querySelector<HTMLTextAreaElement>(TAG_BOX);
       if (!input) return;
 
       if (isSubmitting) {
@@ -416,20 +346,42 @@ function setupFormInterception() {
       }
 
       const form = target as HTMLFormElement;
-      const text = input.value;
-      const postId = getPostId();
       const enabled = isScriptEnabled();
-      const parsed = enabled ? parseGroupedTags(text) : null;
+      const broken =
+        enabled && checkedText.get(form) !== input.value
+          ? findBrokenGroup(input.value, tagsBeforeEdit(form))
+          : null;
+      if (broken !== null) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        showToast(
+          `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
+          'error',
+          8000,
+        );
+        return;
+      }
+
+      const typed = input.value;
+      const text = enabled ? unescapeBrackets(typed) : typed;
+      const postId = getPostId();
+      const parsed = enabled ? parseGroupedTags(typed) : null;
 
       if (!parsed || Object.keys(parsed.groups).length === 0) {
+        // Danbooru does not know the backslash before a tag's bracket.
+        if (text !== typed) input.value = text;
+        checkedText.set(form, text);
         // Nothing to flatten: the submit goes on as it is. The saved
         // groups follow it once the dispatch is over and nothing stopped
         // the submit (another script may take it and send it again).
-        const dropGroups = enabled && !flattenedForms.has(form);
+        const isEmptiedByUser = enabled && !flattenedForms.has(form);
+        const shown = shownGroups(input);
         setTimeout(() => {
           if (e.defaultPrevented || !postId) return;
-          followPlainSubmit(postId, text, dropGroups).catch(err =>
-            console.error('GroupingTags: DB Sync Failed', err),
+          // Only logged: the tags are on their way and the page is leaving.
+          // Groups that keep a tag the post lost are shown without it.
+          followPlainSubmit(postId, text, isEmptiedByUser, shown).catch(err =>
+            console.error('GroupingTags: the groups did not follow', err),
           );
         }, 0);
         return;
@@ -444,92 +396,57 @@ function setupFormInterception() {
 
       let ready = false;
       try {
-        // Validation: Artist/Copyright/Meta checks
         if (postId) {
-          try {
-            // Updated: Use Shared Sorter
-            await sortGroupTags(parsed.groups, postId);
-
-            // sortGroupTags fetches /posts/ID.json as well; the browser's
-            // cache answers this second fetch.
-            const resp = await fetch(`/posts/${postId}.json`);
-            if (resp.ok) {
-              const data = await resp.json();
-              const postData = data.post || data;
-
-              const restrictedTags = new Set([
-                ...(postData.tag_string_artist?.split(' ') || []),
-                ...(postData.tag_string_copyright?.split(' ') || []),
-                ...(postData.tag_string_meta?.split(' ') || []),
-              ]);
-
-              const invalidTags: string[] = [];
-              Object.values(parsed.groups).forEach(tags => {
-                tags.forEach(tag => {
-                  if (restrictedTags.has(tag)) {
-                    invalidTags.push(tag);
-                  }
-                });
-              });
-
-              if (invalidTags.length > 0) {
-                const msg = `Error: Cannot group Artist/Copyright/Meta tags: ${invalidTags.slice(0, 3).join(', ')}${invalidTags.length > 3 ? '...' : ''}`;
-                showToast(msg, 5000);
-                return;
-              }
-            }
-          } catch (validationErr) {
-            console.warn(
-              'GroupingTags: Validation/Sorting fetch failed.',
-              validationErr,
+          const categories = readTagCategories();
+          const restricted = findRestrictedTags(parsed.groups, categories);
+          if (restricted.length > 0) {
+            const shown = restricted.slice(0, 3).join(', ');
+            showToast(
+              `Not saved: artist, copyright and meta tags cannot be in a group: ${shown}${restricted.length > 3 ? '...' : ''}`,
+              'error',
+              5000,
             );
+            return;
           }
+          sortGroupTags(parsed.groups, categories);
 
+          const typedGroups = normalizeGroups(parsed.groups);
           try {
-            // Smart Logic: Check if content actually changed
-            let isImportedState = false; // Default: Mine
-            try {
-              const existingData = await getPostTagData(postId);
-              if (existingData) {
-                const isSame =
-                  JSON.stringify(existingData.groups) ===
-                  JSON.stringify(parsed.groups);
-                if (isSame) {
-                  // Content unchanged -> Maintain existing ownership status
-                  isImportedState = existingData.isImported || false;
-                }
-              }
-            } catch (e) {
-              console.warn(
-                'GroupingTags: Failed to check existing data for smart save',
-                e,
-              );
-            }
-
-            await savePostTagData({
-              postId: postId,
-              updatedAt: Date.now(),
-              isImported: isImportedState,
-              groups: parsed.groups,
+            const shown = shownGroups(input);
+            const kept = await changeGroups(postId, saved => {
+              const groups = mergeGroups(shown, typedGroups, saved);
+              sortGroupTags(groups, categories);
+              return groups;
             });
-          } catch (err) {
-            console.error('GroupingTags: DB Operation Failed', err);
+            noteShown(input, kept);
+          } catch (error) {
+            // The text keeps its groups, for another try.
+            console.error('GroupingTags: could not save the groups', error);
+            showToast(
+              'Not saved: the groups could not be kept in this browser. Turn Grouping Tags off to save the tags without them.',
+              'error',
+              8000,
+            );
+            return;
           }
         }
 
-        // Flatten tags for actual submission
-        const allTags = [
-          ...Object.values(parsed.groups).flat(),
-          ...parsed.originalTags,
-        ];
-        input.value = allTags.join(' ') + ' ';
-
+        // Danbooru gets the tags alone.
+        input.value = flattenTags(typed);
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
         flattenedForms.add(form);
+        checkedText.set(form, input.value);
         ready = true;
       } catch (error) {
-        console.error('GroupingTags: Error during submit handling', error);
+        // The submit stays held back, with the text as it was typed: what
+        // was done to it is not known, so nothing is sent.
+        console.error('GroupingTags: the submit failed', error);
+        showToast(
+          'Not saved: Grouping Tags failed. Turn it off to save the tags without groups.',
+          'error',
+          8000,
+        );
       } finally {
         isSubmitting = false;
         setSubmitDisabled(form, submitter, false);
@@ -544,34 +461,46 @@ function setupFormInterception() {
     {capture: true},
   );
 
-  window.addEventListener('grouping-tags-db-update', () => {
-    loadAndRestoreTags();
-  });
+  window.addEventListener(
+    'grouping-tags-db-update',
+    () => void loadAndRestoreTags(),
+  );
 }
 
 /**
- * Main initialization function.
+ * Deletes what the Gist sync left in the manager's storage. Nothing reads
+ * the token any more, so it must not stay there.
  */
+function dropGistSyncLeftovers(): void {
+  GIST_SYNC_KEYS.forEach(key => GM_deleteValue(key));
+}
+
 function main() {
-  AutoSyncManager.init();
+  dropGistSyncLeftovers();
+
+  const style = document.createElement('style');
+  style.textContent = GLOBAL_CSS;
+  document.head.appendChild(style);
 
   insertToggleButton();
   setupFormInterception();
-  loadAndRestoreTags();
+  void loadAndRestoreTags();
   setupDynamicFormObserver();
 
-  if (isScriptEnabled()) {
-    new SyntaxHighlighter('#post_tag_string, #upload_tag_string');
+  const box = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
+  if (box) {
+    if (isScriptEnabled()) {
+      const overlay = box
+        .closest('.colored-tag-input')
+        ?.querySelector<HTMLElement>('.colored-tag-input-overlay');
+      if (overlay) new NativeOverlayMarker(overlay);
+      else new SyntaxHighlighter(box);
+    }
+    new SmartInputHandler(box, isScriptEnabled);
+    new TagCounter(box, isScriptEnabled);
   }
 
-  new SmartInputHandler(
-    '#post_tag_string, #upload_tag_string',
-    isScriptEnabled,
-  );
-
-  if (window.location.pathname.startsWith('/posts/')) {
-    new SidebarInjector(isScriptEnabled);
-  }
+  new SidebarInjector(isScriptEnabled);
 }
 
 main();

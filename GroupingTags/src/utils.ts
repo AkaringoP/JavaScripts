@@ -1,43 +1,6 @@
 /**
- * Generates a consistent HSL color from a given string (e.g. group name).
- * Uses a simple hash function to determine the Hue, while keeping Saturation and Lightness
- * optimized for readability depending on the theme (Dark/Light).
- *
- * @param str The input string to hash (e.g., "GroupName").
- * @param isDark If true, generates lighter pastels suitable for dark backgrounds. If false, generates darker colors for light backgrounds.
- * @returns A CSS color string in `hsl(h, s%, l%)` format.
- */
-export function stringToColor(str: string, isDark: boolean): string {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    hash = str.charCodeAt(i) + ((hash << 5) - hash);
-  }
-
-  // Golden Ratio Hue (Even Distribution)
-  // Using the golden ratio conjugate (0.618...) to separate sequential/similar hashes widely
-  const goldenRatio = 0.618033988749895;
-
-  // Ensure positive integer for calculation
-  const seed = Math.abs(hash);
-
-  // Hue: Multiply by golden ratio and take fractional part -> Map to 0-360
-  const hue = Math.floor(((seed * goldenRatio) % 1) * 360);
-
-  // Add slight variation to Saturation/Lightness based on hash to help distinguish close hues
-  const sVar = (seed % 20) - 10; // +/- 10%
-  const lVar = (seed % 10) - 5; // +/- 5%
-
-  const saturation = (isDark ? 70 : 65) + sVar;
-  const lightness = (isDark ? 70 : 45) + lVar;
-
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
-}
-
-/**
- * Detects if the current page is using a dark theme by checking the body's background color brightness.
- * Calculates luminance using the standard formula: `0.299*R + 0.587*G + 0.114*B`.
- *
- * @returns `true` if the background is dark (brightness < 128), `false` otherwise.
+ * Whether the page is dark, by the brightness of its background: Danbooru's
+ * theme may follow the system, so no attribute of the page says it.
  */
 export function detectDarkTheme(): boolean {
   const bg = window.getComputedStyle(document.body).backgroundColor;
@@ -52,38 +15,42 @@ export function detectDarkTheme(): boolean {
   return false;
 }
 
-/**
- * Retrieves the current Post ID from the URL or the Form Action attribute.
- * Supports standard Danbooru URL usage (e.g., `/posts/12345`) and upload forms.
- *
- * @returns The Post ID as a number, or `null` if not found.
- */
+/** The id of the post the page shows, from its address (`/posts/12345`). */
 export function getPostId(): number | null {
-  // Option 1: URL (e.g., /posts/12345)
-  const match = window.location.pathname.match(/\/posts\/(\d+)/);
-  if (match) {
-    return parseInt(match[1], 10);
-  }
+  const match = window.location.pathname.match(/^\/posts\/(\d+)/);
+  return match ? parseInt(match[1], 10) : null;
+}
 
-  // Option 2: Form action (Common on Edit pages)
-  const form = document.querySelector('form#form') as HTMLFormElement;
-  if (form) {
-    const action = form.getAttribute('action');
-    const actionMatch = action?.match(/\/posts\/(\d+)/);
-    if (actionMatch) {
-      return parseInt(actionMatch[1], 10);
-    }
-  }
+/** What went wrong, in the browser's words. */
+function reasonOf(error: unknown): string {
+  if (error instanceof Error) return error.message || error.name;
+  return String(error);
+}
 
-  return null;
+let isReadErrorShown = false;
+
+/**
+ * Tells the user that the groups could not be read or saved in this browser:
+ * without a word, groups that are not there look like groups that never were.
+ * A page says once that it could not read them.
+ */
+export function reportStoreError(action: 'read' | 'save', error: unknown) {
+  console.error(`GroupingTags: could not ${action} the groups`, error);
+  if (action === 'read') {
+    if (isReadErrorShown) return;
+    isReadErrorShown = true;
+  }
+  showToast(
+    `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
+    'error',
+    6000,
+  );
 }
 
 /**
- * Displays a simple toast notification at the bottom of the screen.
+ * Shows a message at the bottom of the screen for a while.
  *
- * @param message The message to display.
- * @param type The type of toast ('info' | 'error'). Defaults to 'info'.
- * @param duration Duration in milliseconds. Defaults to 3000ms.
+ * @param duration How long, in milliseconds.
  */
 export function showToast(
   message: string,
@@ -91,40 +58,16 @@ export function showToast(
   duration = 3000,
 ) {
   const toast = document.createElement('div');
+  toast.className = 'grouping-tags-toast';
+  toast.classList.toggle('gt-error', type === 'error');
   toast.textContent = message;
-
-  // Basic Styles
-  Object.assign(toast.style, {
-    position: 'fixed',
-    bottom: '20px',
-    left: '50%',
-    transform: 'translateX(-50%) translateY(20px)',
-    backgroundColor: type === 'error' ? '#d32f2f' : '#323232',
-    color: '#fff',
-    padding: '10px 20px',
-    borderRadius: '4px',
-    fontSize: '14px',
-    boxShadow: '0 2px 5px rgba(0,0,0,0.3)',
-    opacity: '0',
-    transition: 'transform 0.3s, opacity 0.3s',
-    zIndex: '10000',
-    pointerEvents: 'none',
-  });
-
   document.body.appendChild(toast);
 
-  // Animate In
-  requestAnimationFrame(() => {
-    toast.style.opacity = '1';
-    toast.style.transform = 'translateX(-50%) translateY(0)';
-  });
-
-  // Remove after duration
+  // In the next frame, for the transition to run.
+  requestAnimationFrame(() => toast.classList.add('gt-shown'));
   setTimeout(() => {
-    toast.style.opacity = '0';
-    toast.style.transform = 'translateX(-50%) translateY(20px)';
-    setTimeout(() => {
-      toast.remove();
-    }, 300);
+    toast.classList.remove('gt-shown');
+    // As long as the transition of .grouping-tags-toast.
+    setTimeout(() => toast.remove(), 300);
   }, duration);
 }

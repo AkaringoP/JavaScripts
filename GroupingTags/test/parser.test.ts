@@ -3,7 +3,20 @@
  * Covers group extraction, nested bracket handling, and tag reconstruction logic.
  */
 import {describe, it, expect} from 'vitest';
-import {parseGroupedTags, reconstructTags} from '../src/parser';
+import {
+  emptyGroups,
+  findBrokenGroup,
+  findGroups,
+  findLooseCopies,
+  finishedGroupTags,
+  flattenTags,
+  normalizeGroups,
+  opensGroup,
+  parseGroupedTags,
+  planMoves,
+  reconstructTags,
+  removeMissingTagsFromGroups,
+} from '../src/parser';
 
 describe('Parser Logic', () => {
   describe('parseGroupedTags', () => {
@@ -29,9 +42,9 @@ describe('Parser Logic', () => {
       {
         name: 'Nested Brackets in loose tags',
         input: 'tag[3] Group[ tag4 ]',
-        // logic update: 'tag' matches valid group name regex, so it IS parsed as a group.
-        expectedGroups: {Group: ['tag4'], tag: ['3']},
-        expectedOriginal: [],
+        // No white space between the brackets: a tag's name.
+        expectedGroups: {Group: ['tag4']},
+        expectedOriginal: ['tag[3]'],
       },
       {
         name: 'Multiple Groups',
@@ -98,5 +111,228 @@ describe('Parser Logic', () => {
       // Check that last part ends with space
       expect(result.endsWith(' ')).toBe(true);
     });
+  });
+
+  describe("Danbooru's tags with brackets", () => {
+    const tags = [
+      '00_qan[t]',
+      '00_qan[t]_full_saber',
+      '00_qan[t]_(cosplay)',
+      'under_night_in-birth_exe:late[st]',
+      'under_night_in-birth_exe:late[cl-r]',
+      'ibuki_tsubasa_(doki_doki[dive!])',
+      'kaina[not_arm.]',
+      'ken_([k=k])',
+      'haison_shoujo_[ni]_gaiden_~senshi_bankou~',
+      'fearless]',
+    ];
+
+    tags.forEach(tag => {
+      it(`keeps ${tag}, loose and in a group`, () => {
+        expect(parseGroupedTags(`1girl ${tag} solo`)).toEqual({
+          groups: {},
+          originalTags: ['1girl', tag, 'solo'],
+        });
+        const loose = reconstructTags(`1girl ${tag} gem `, {G: ['gem']});
+        expect(flattenTags(loose).trim().split(/\s+/).sort()).toEqual(
+          ['1girl', tag, 'gem'].sort(),
+        );
+        const grouped = reconstructTags(`1girl ${tag} gem `, {G: [tag, 'gem']});
+        expect(parseGroupedTags(grouped)).toEqual({
+          groups: {G: [tag, 'gem']},
+          originalTags: ['1girl'],
+        });
+        expect(findBrokenGroup(grouped, new Set([tag]))).toBeNull();
+      });
+    });
+  });
+
+  it('does not take a tag before a spaced bracket as a name', () => {
+    expect(parseGroupedTags('solo [abc] 1girl').originalTags).toEqual([
+      'solo',
+      '[abc]',
+      '1girl',
+    ]);
+  });
+
+  ['constructor', 'toString', 'valueOf', '__proto__'].forEach(name => {
+    it(`takes ${name} as a group name`, () => {
+      const {groups, originalTags} = parseGroupedTags(`${name}[ a ] x`);
+      expect(Object.entries(groups)).toEqual([[name, ['a']]]);
+      expect(originalTags).toEqual(['x']);
+      const {updatedGroups} = removeMissingTagsFromGroups(groups, ['a']);
+      expect(Object.keys(updatedGroups)).toEqual([name]);
+    });
+  });
+
+  it('saves and finds tags in lower case', () => {
+    const saved = normalizeGroups(
+      parseGroupedTags('Clothes[ Shirt shirt Hat ]').groups,
+    );
+    expect(saved).toEqual({Clothes: ['shirt', 'hat']});
+    expect(reconstructTags('hat shirt ', {Clothes: ['Shirt']})).toBe(
+      'hat\n\nClothes[ shirt ] ',
+    );
+    expect(removeMissingTagsFromGroups({C: ['Shirt']}, ['shirt']).changed).toBe(
+      false,
+    );
+  });
+
+  describe('findBrokenGroup', () => {
+    const known = new Set(['shirt', 'gem', '00_qan[t]', 'odd[']);
+    const broken: [string, string][] = [
+      ['G[ gem shirt', 'G['],
+      ['G[gem shirt', 'G[gem'],
+      ['G[ gem H[ shirt ]', 'G['],
+      ['G[ gem H[ shirt ] x ]', 'H['],
+      ['Clothes [ shirt ]', '['],
+      ['a:b[ shirt ]', 'a:b['],
+      ['Clothes[shirt]', 'Clothes[shirt]'],
+    ];
+    broken.forEach(([text, word]) => {
+      it(`finds ${text}`, () => {
+        expect(findBrokenGroup(text, known)).toBe(word);
+      });
+    });
+
+    const fine = [
+      'G[ gem shirt ] 1girl',
+      '00_qan[t] els_qan[t] 1girl',
+      'odd[ 1girl',
+      'new\\[ 1girl',
+      'pool:"my a[b c]" 1girl',
+      ':] ] 1girl',
+    ];
+    fine.forEach(text => {
+      it(`accepts ${text}`, () => {
+        expect(findBrokenGroup(text, known)).toBeNull();
+      });
+    });
+  });
+
+  it('tells a group being typed from a tag', () => {
+    expect(opensGroup('1girl Clothes[', 13)).toBe(true);
+    expect(opensGroup('00_qan[t]', 6)).toBe(false);
+    expect(opensGroup('00_qan\\[', 7)).toBe(false);
+    expect(opensGroup('exe:late[', 8)).toBe(false);
+    expect(opensGroup('G[ 00_qan[ ]', 9)).toBe(false);
+  });
+
+  it('gives the place of each group', () => {
+    const text = 'x A[ 00_qan[t] b ] B[]';
+    expect(findGroups(text)).toEqual([
+      {name: 'A', start: 2, open: 3, close: 17},
+      {name: 'B', start: 19, open: 20, close: 21},
+    ]);
+    expect(Object.getPrototypeOf(emptyGroups())).toBeNull();
+  });
+
+  it("keeps Danbooru's line for each category", () => {
+    const text = 'artist \ncopyright \nmiku rin \n1girl solo smile \nhighres ';
+    const grouped = reconstructTags(text, {A: ['miku', 'smile'], B: ['rin']});
+    expect(grouped).toBe(
+      'artist \ncopyright \n1girl solo \nhighres\n\nA[ miku smile ] \n\nB[ rin ] ',
+    );
+    // Again with other groups, from a text that has some.
+    expect(reconstructTags(grouped, {A: ['miku']})).toBe(
+      'artist \ncopyright \n1girl solo \nhighres \nsmile rin\n\nA[ miku ] ',
+    );
+    expect(flattenTags(grouped)).toBe(
+      'artist \ncopyright \n1girl solo \nhighres \nmiku smile rin ',
+    );
+    expect(flattenTags(' \n ')).toBe('');
+  });
+
+  describe('tags typed into a group', () => {
+    it('are finished once the caret is off them', () => {
+      const text = 'x A[ Miku 00_qan[t] ] B[ rin ]';
+      const at = (caret: number) => [
+        ...(finishedGroupTags(text, caret).get('A') ?? []),
+      ];
+      expect(at(text.indexOf('Miku') + 4)).toEqual(['00_qan[t]']);
+      expect(at(text.indexOf('Miku') + 5)).toEqual(['miku']);
+      expect(at(text.length)).toEqual(['miku', '00_qan[t]']);
+    });
+
+    const take = (text: string, ...tags: string[]) =>
+      findLooseCopies(text, new Set(tags)).reduceRight(
+        (rest, {start, end}) => rest.slice(0, start) + rest.slice(end),
+        text,
+      );
+
+    it('are found outside the groups only', () => {
+      expect(take('a miku b \nc A[ miku ] miku d', 'miku')).toBe(
+        'a b \nc A[ miku ] d',
+      );
+      expect(take('a Miku mikumiku A[ miku ]', 'miku')).toBe(
+        'a mikumiku A[ miku ]',
+      );
+      expect(take('00_qan[t] 1girl A[ 00_qan[t] ]', '00_qan[t]')).toBe(
+        '1girl A[ 00_qan[t] ]',
+      );
+    });
+
+    it('take the line along that they leave empty', () => {
+      expect(take('art \nmiku \n1girl \n\nA[ miku ]', 'miku')).toBe(
+        'art \n1girl \n\nA[ miku ]',
+      );
+      expect(take('art \nmiku rin \n1girl', 'miku', 'rin')).toBe('art \n1girl');
+    });
+  });
+});
+
+describe('planMoves', () => {
+  const IMPLIED: Record<string, string[]> = {
+    black_jacket: ['jacket'],
+    open_jacket: ['jacket'],
+    frilled_corset: ['frills', 'corset'],
+    sub: ['fearless]'],
+  };
+  const move = (text: string, ...added: [group: string, tag: string][]) => {
+    const edits = planMoves(
+      text,
+      added.map(([group, tag]) => ({group, tag})),
+      tag => IMPLIED[tag] ?? [],
+    );
+    return edits.reduceRight(
+      (result, {start, end, text}) =>
+        result.slice(0, start) + text + result.slice(end),
+      text,
+    );
+  };
+
+  it('brings along what a tag implies', () => {
+    expect(
+      move('corset frills hat G[ frilled_corset  ] ', ['G', 'frilled_corset']),
+    ).toBe('hat G[ frilled_corset frills corset  ] ');
+  });
+
+  it('adds no tag the text does not have', () => {
+    expect(move('corset G[ frilled_corset ]', ['G', 'frilled_corset'])).toBe(
+      'G[ frilled_corset corset ]',
+    );
+  });
+
+  it('writes a shared one once in a group, and in every group', () => {
+    expect(
+      move(
+        'jacket A[ black_jacket open_jacket ] B[ open_jacket ]',
+        ['A', 'black_jacket'],
+        ['A', 'open_jacket'],
+        ['B', 'open_jacket'],
+      ),
+    ).toBe('A[ black_jacket jacket open_jacket ] B[ open_jacket jacket ]');
+  });
+
+  it('brings nothing along for the more general tag', () => {
+    expect(move('black_jacket jacket G[ jacket ]', ['G', 'jacket'])).toBe(
+      'black_jacket G[ jacket ]',
+    );
+  });
+
+  it('keeps a bracket in the name from closing the group', () => {
+    expect(move('fearless] G[ sub ]', ['G', 'sub'])).toBe(
+      'G[ sub fearless\\] ]',
+    );
   });
 });

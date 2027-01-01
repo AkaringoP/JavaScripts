@@ -5,7 +5,7 @@ Planning note, 2026-12-03. Nothing here is implemented yet.
 ## Direction
 
 - Group data is shared contribution data, like Highlight Important Tags. Many users add groups to posts and everyone reads the same set. The goal is one central store.
-- The Gist sync was a stopgap. It lets one person carry their groups between devices while no central store exists. It is not the long-term design.
+- The Gist sync was a stopgap, and it is gone (see below). Until a central store exists, groups stay in the browser they were made in.
 - Per-person device sync, like PersonalFavoritePages plans with encrypted gists, does not fit here. Group data is meant to be public, so there is nothing to hide. Per-user copies also never merge into one shared set.
 
 ## Where the central store lives (open)
@@ -31,37 +31,29 @@ Planning note, 2026-12-03. Nothing here is implemented yet.
   - KV does not fit: writes propagate slowly, and the free tier allows 1,000 writes a day.
 - **Device sync.** Comes for free, since every device reads the central store.
 
-## Until then: the current Gist sync
+## The Gist sync is removed
 
-What the code does now (checked at `92c3f6b`):
+Removed on 2027-01-01, after 1.0.1. What it did, checked at `92c3f6b`:
 
-- **Upload only.**
-  - `SyncManager.syncShard` merges local data into the gist and PATCHes it.
-  - It never writes gist data back to IndexedDB, though the settings button says "Sync Now (Upload/Download)".
-- **One gist per device.** `initializeGist` creates a new gist on any device with no stored gist id. A second device gets its own gist instead of finding the first.
-- **Deletions do not reach the gist.**
-  - Removing all groups from a post deletes the local record.
-  - Sync only walks local records, so the gist keeps the old groups. There are no tombstones.
-- **Other devices import by hand.** They use "Import External Gist" with the gist id.
+- **Upload only.** It merged local data into the gist and never wrote gist data back, though its button said "Sync Now (Upload/Download)".
+- **One gist per device.** A second device made its own gist instead of finding the first.
+- **Deletions did not reach the gist.** There were no tombstones.
+- **Other devices imported by hand**, with the gist id.
 
-Decision: keep it as it is and do not build on it.
+So it was a backup, not a sync, and it needed a classic GitHub token with the `gist` scope (every gist of the account), kept as plain text.
 
-- **Small fix, as its own task.**
-  - Rename the button to match what it does, for example "Back up to Gist (upload)".
-  - Correct the README. It promises "Cross-Device Sync" and "User Collaboration".
-  - These change visible behavior, so report before doing them.
-- **Only if the central store is far off:** make the sync two-way.
-  - Read on page open.
-  - Find the existing gist with `GET /gists` instead of creating one.
-  - Add tombstones for deletions.
-  - The connection flow from PersonalFavoritePages sync (device flow) could be reused.
-  - Not planned now.
+What is left of it:
+
+- **The user's gist** ("Danbooru Grouping Tags Data") stays in their GitHub account. They can delete it and revoke the token.
+- **The manager's storage** is cleaned by the script on its next run: the token, the gist id and the sync's state (`GIST_SYNC_KEYS` in `src/main.ts`).
+- **`isImported`** stays on rows that were imported from another user's gist and not changed since.
+- **No way to carry groups to another browser** until the central store exists.
 
 ## Moving existing data to the central store
 
-- One-time upload: on first run of the central version, send the user's IndexedDB groups as their contributions. Optionally include their gist. This matches the migration item in section 10 of the design doc.
+- One-time upload: on first run of the central version, send the user's IndexedDB groups as their contributions, without the rows marked `isImported` (another user's work). This matches the migration item in section 10 of the design doc.
 - Two users' uploads can cover the same post. This needs a rule: first upload wins and later ones go to history, or the newer `updatedAt` wins.
-- After the upload, the Gist code and the GitHub token go away (design doc section 7.2). Tell users they can delete the gist and revoke the token.
+- Tell users they can delete the gist the removed sync left and revoke its token.
 
 ## Not in scope
 
