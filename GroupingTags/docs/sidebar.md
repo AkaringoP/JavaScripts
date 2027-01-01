@@ -34,7 +34,8 @@ which tag was tapped.
 
 Beside the view switch a small line says when only this browser has the
 groups, with "Share" or "Try again" for a user who is logged in
-(`PostGroups.status`). Nothing stands there otherwise. While groups are on
+(`PostGroups.status`). "Share all…" follows on a post with old groups when
+other posts have some too ([storage.md](storage.md)). Nothing stands there otherwise. While groups are on
 their way it stays empty, so that it does not flash at every save.
 
 Touch screens (`hover: none`) get their sizes in `styles.ts` alone: lines of

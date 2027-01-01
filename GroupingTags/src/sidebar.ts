@@ -39,6 +39,9 @@ function groupsByTag(groups: Groups): Groups {
  * form. Also the view of the sidebar that lists the tags by group.
  */
 export class SidebarInjector {
+  /** Shares the old groups of every post, null when there are no others. */
+  private shareAll: (() => void) | null = null;
+
   constructor(
     private readonly checkEnabled: () => boolean,
     private readonly postGroups: PostGroups,
@@ -95,14 +98,27 @@ export class SidebarInjector {
     const {status} = this.postGroups;
     line.replaceChildren(status?.text ?? '');
     if (!status?.button) return;
-    const share = document.createElement('button');
-    share.type = 'button';
-    share.textContent = status.button;
-    share.addEventListener('click', e => {
-      // Not a click another script makes: it publishes in the user's name.
-      if (e.isTrusted) void this.save(() => this.postGroups.share());
-    });
-    line.append(share);
+    const addButton = (text: string, run: () => void) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', e => {
+        // Not a click another script makes: it publishes in the user's name.
+        if (e.isTrusted) run();
+      });
+      line.append(button);
+    };
+    addButton(
+      status.button,
+      () => void this.save(() => this.postGroups.share()),
+    );
+    if (status.isOld && this.shareAll) addButton('Share all…', this.shareAll);
+  }
+
+  /** Puts a button for all old groups beside the one for this post's. */
+  offerShareAll(run: (() => void) | null) {
+    this.shareAll = run;
+    this.showStatus();
   }
 
   /** Runs what changes the groups, and says what came in its way. */

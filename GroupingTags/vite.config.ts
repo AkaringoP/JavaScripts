@@ -22,6 +22,7 @@ export default defineConfig({
           'GM_setValue',
           'GM_getValue',
           'GM_deleteValue',
+          'GM_registerMenuCommand',
           'GM_xmlhttpRequest',
         ],
         // The groups, and the sign-in of Highlight Important Tags.

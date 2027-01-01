@@ -1,5 +1,6 @@
 import {env} from 'cloudflare:workers';
 import {describe, expect, it} from 'vitest';
+import {OUTCOMES, packUploads} from '../../src/core/uploads';
 import {ALL_UPLOADS_PER_DAY, UPLOADS_PER_DAY} from '../src/limits';
 import {ADMIN, BLOCKED, NOW, get, post, save} from './helpers';
 
@@ -55,6 +56,23 @@ describe('an upload', () => {
       cause: 'upload',
       groups: {Old: ['y']},
     });
+  });
+
+  it('takes the largest requests the script makes', async () => {
+    const tags = Array.from({length: 190}, (_, i) => `${i}_`.padEnd(160, 'x'));
+    const batches = packUploads(
+      Array.from({length: 20}, (_, i) => ({
+        postId: 100 + i,
+        groups: {Large: tags},
+      })),
+    );
+    expect(batches.length).toBeGreaterThan(1);
+    for (const batch of batches) {
+      const answers = await outcomes(
+        batch.map(({postId, groups}) => [postId, groups]),
+      );
+      expect(answers).toEqual(batch.map(() => OUTCOMES[0]));
+    }
   });
 
   it('does nothing for the same groups, or a second time', async () => {

@@ -55,16 +55,61 @@ async function read<T>(store: Store, postId: number): Promise<T | undefined> {
   });
 }
 
-/** The groups the post had in this browser before there was a server. */
-export async function readOldGroups(postId: number): Promise<OldGroups | null> {
-  const row = await read<PostTagData>(OLD, postId);
-  if (!row) return null;
+/** Everything a store has. */
+async function readAll<T>(store: Store): Promise<T[]> {
+  const db = await open(store);
+  return new Promise((resolve, reject) => {
+    const request = db
+      .transaction(store.name, 'readonly')
+      .objectStore(store.name)
+      .getAll();
+    request.onsuccess = () => resolve(request.result as T[]);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+function oldGroupsOf(row: PostTagData): OldGroups | null {
   const groups: Groups = emptyGroups();
   for (const [name, tags] of Object.entries(row.groups)) {
     if (tags.length > 0) groups[name] = tags;
   }
   if (Object.keys(groups).length === 0) return null;
   return {groups, isImported: row.isImported === true};
+}
+
+/** The groups the post had in this browser before there was a server. */
+export async function readOldGroups(postId: number): Promise<OldGroups | null> {
+  const row = await read<PostTagData>(OLD, postId);
+  return row ? oldGroupsOf(row) : null;
+}
+
+/** The old groups of every post, by the post's id. */
+export async function readAllOld(): Promise<Map<number, OldGroups>> {
+  const all = new Map<number, OldGroups>();
+  for (const row of await readAll<PostTagData>(OLD)) {
+    const old = oldGroupsOf(row);
+    if (old) all.set(row.postId, old);
+  }
+  return all;
+}
+
+/** How many posts the old database has. */
+export async function countOld(): Promise<number> {
+  const db = await open(OLD);
+  return new Promise((resolve, reject) => {
+    const request = db
+      .transaction(OLD.name, 'readonly')
+      .objectStore(OLD.name)
+      .count();
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/** What the browser keeps of every post, by the post's id. */
+export async function readAllRows(): Promise<Map<number, SharedRow>> {
+  const rows = await readAll<SharedRow & {postId: number}>(SHARED);
+  return new Map(rows.map(row => [row.postId, row]));
 }
 
 /** What the browser keeps of the post. */
@@ -74,7 +119,12 @@ export async function readRow(postId: number): Promise<SharedRow> {
 
 /** Whether a row says nothing that an empty one does not. */
 function isBlank(row: SharedRow): boolean {
-  return !row.mine && !row.isOldReplaced && (row.server?.version ?? 0) === 0;
+  return (
+    !row.mine &&
+    !row.isOldReplaced &&
+    !row.isOldSent &&
+    (row.server?.version ?? 0) === 0
+  );
 }
 
 /**

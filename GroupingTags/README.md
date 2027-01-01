@@ -88,7 +88,9 @@ people change the groups of a post at once, both changes stay.
 
 Groups you made before they were shared stay in your browser and are shown
 where the server has none. They are shared when you change the groups of that
-post or press "Share".
+post or press "Share". "Share all…" beside it, or "Share old groups…" in the
+menu of your userscript manager, shares the ones of all posts. Where others
+made groups by then, theirs stay and yours are kept in the history.
 
 A user can be blocked from sharing, together with Highlight Important Tags.
 The message says why and until when.

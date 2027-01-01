@@ -28,7 +28,7 @@ const BUNDLE = fileURLToPath(
 /** The browser installed in the cloud environment, when there. */
 const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
-const POST_ID = 9000000;
+export const POST_ID = 9000000;
 const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
 
 /** The user who is logged in on the post page. */
@@ -187,6 +187,8 @@ export interface Scenario {
   old?: Groups;
   /** The old groups came from another user. */
   isImported?: boolean;
+  /** Old groups of other posts, by their ids. */
+  oldElsewhere?: Record<number, Groups>;
   /** Who is logged in, null for nobody. */
   viewer?: number | null;
   /** The user has not verified their account. */
@@ -233,6 +235,10 @@ export interface PostPage {
   status(): Promise<string>;
   /** Opens the post again. */
   reload(): Promise<void>;
+  /** Chooses a command of the script in the userscript manager's menu. */
+  runCommand(name: string): Promise<void>;
+  /** The commands the script has there. */
+  commands(): Promise<string[]>;
   /** The messages on the screen. */
   toasts(): Promise<string[]>;
   /** The circle left of a tag in the sidebar. */
@@ -263,6 +269,10 @@ export interface ServerRequest {
   token: string | null;
 }
 
+interface UploadBody {
+  posts: Array<{post_id: number; groups: Groups}>;
+}
+
 interface ServerAnswer {
   status: number;
   body: unknown;
@@ -279,6 +289,9 @@ export class FakeServer {
   /** Answers every request, in place of the server, unless it returns null. */
   refuse: (request: ServerRequest) => ServerAnswer | 'no answer' | null = () =>
     null;
+
+  /** What becomes of an upload of another post, `applied` when not said. */
+  readonly outcomes: Record<number, string> = {};
 
   get newest(): Groups {
     return this.versions.at(-1) ?? {};
@@ -303,6 +316,20 @@ export class FakeServer {
     return this.requests.filter(r => r.path === `/v1/posts/${POST_ID}/groups`);
   }
 
+  /** The ids of each request with old groups. */
+  get uploads(): number[][] {
+    return this.requests
+      .filter(r => r.path === '/v1/uploads')
+      .map(r => (r.body as unknown as UploadBody).posts.map(p => p.post_id));
+  }
+
+  private takeUpload({post_id: id, groups}: UploadBody['posts'][number]) {
+    if (id !== POST_ID) return this.outcomes[id] ?? 'applied';
+    if (this.versions.length > 0) return 'kept';
+    this.add(groups);
+    return 'applied';
+  }
+
   answer(request: ServerRequest): ServerAnswer | 'no answer' {
     this.requests.push(request);
     const refused = this.refuse(request);
@@ -315,6 +342,14 @@ export class FakeServer {
           status: 200,
           body: {ok: true, token: 'new', role: 'user', expires_at: 4e9},
         };
+      case '/v1/uploads': {
+        const {posts} = request.body as unknown as UploadBody;
+        const answers = posts.map(post => ({
+          post_id: post.post_id,
+          outcome: this.takeUpload(post),
+        }));
+        return {status: 200, body: {posts: answers}};
+      }
       case `/v1/posts/${POST_ID}`:
         return {status: 200, body: this.state};
       case `/v1/posts/${POST_ID}/groups`: {
@@ -345,7 +380,12 @@ function gmStandIns(first: Record<string, unknown>) {
     localStorage.getItem(key) ?? JSON.stringify(first),
   );
   const keep = () => localStorage.setItem(key, JSON.stringify(values));
+  const commands: Record<string, () => void> = {};
   Object.assign(window, {
+    menuCommands: commands,
+    GM_registerMenuCommand: (name: string, run: () => void) => {
+      commands[name] = run;
+    },
     GM_xmlhttpRequest: async (details: {
       method: string;
       url: string;
@@ -381,11 +421,10 @@ function gmStandIns(first: Record<string, unknown>) {
   });
 }
 
-/** Writes the post's groups as a version from before the server did. */
-function writeOldGroups([groups, isImported]: [
-  Groups,
-  boolean,
-]): Promise<void> {
+/** Writes groups of posts as a version from before the server did. */
+function writeOldGroups(
+  rows: Array<{postId: number; isImported: boolean; groups: Groups}>,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('GroupingTagsDB', 1);
     request.onupgradeneeded = () =>
@@ -393,9 +432,9 @@ function writeOldGroups([groups, isImported]: [
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const transaction = request.result.transaction('post_tags', 'readwrite');
-      transaction
-        .objectStore('post_tags')
-        .put({postId: 9000000, updatedAt: 1, isImported, groups});
+      for (const row of rows) {
+        transaction.objectStore('post_tags').put({...row, updatedAt: 1});
+      }
       transaction.oncomplete = () => {
         request.result.close();
         resolve();
@@ -475,18 +514,21 @@ export async function openPost(
   );
   await page.addInitScript(gmStandIns, kept);
 
+  const oldRows = Object.entries(scenario.oldElsewhere ?? {}).map(
+    ([id, groups]) => ({postId: Number(id), isImported: false, groups}),
+  );
+  if (scenario.old) {
+    const isImported = scenario.isImported === true;
+    oldRows.push({postId: POST_ID, isImported, groups: scenario.old});
+  }
+
   let sentBefore = 0;
   const open = async () => {
     // A form on its way would take the page elsewhere again.
     if (sent.length > sentBefore) await page.getByText('saved').waitFor();
     sentBefore = sent.length;
     await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
-    if (scenario.old) {
-      await page.evaluate(writeOldGroups, [
-        scenario.old,
-        scenario.isImported === true,
-      ] as [Groups, boolean]);
-    }
+    if (oldRows.length > 0) await page.evaluate(writeOldGroups, oldRows);
     if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
     await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
     if (scenario.isOff) return;
@@ -532,6 +574,18 @@ export async function openPost(
     status: async () =>
       (await page.locator('.grouping-tags-status').textContent()) ?? '',
     reload: open,
+    runCommand: name =>
+      page.evaluate(
+        name =>
+          (
+            window as unknown as {menuCommands: Record<string, () => void>}
+          ).menuCommands[name](),
+        name,
+      ),
+    commands: () =>
+      page.evaluate(() =>
+        Object.keys((window as unknown as {menuCommands: object}).menuCommands),
+      ),
     toasts: () => page.locator('.grouping-tags-toast').allTextContents(),
     circle: tag =>
       page.locator(

@@ -8,13 +8,11 @@
 
 import {sameGroups} from '../../src/core/merge';
 import type {Groups} from '../../src/parser';
-import {checkGroups, groupsFrom} from '../../src/core/rules';
+import {LIMITS, checkGroups, groupsFrom} from '../../src/core/rules';
 import {Json, fail, idOf} from './http';
 import {Caller} from './identity';
 import {preflight, takeUploads} from './limits';
 import {REFUSAL_STATUS, refuseCaller} from './writes';
-
-export const POSTS_PER_UPLOAD = 50;
 
 type Outcome =
   /** The post has these groups now. */
@@ -37,7 +35,7 @@ interface Entry {
 /** The request's posts, null where one is invalid; or null for bad form. */
 function entriesOf(posts: unknown): Map<number, Entry | null> | null {
   if (!Array.isArray(posts)) return null;
-  if (posts.length === 0 || posts.length > POSTS_PER_UPLOAD) return null;
+  if (posts.length === 0 || posts.length > LIMITS.uploadPosts) return null;
   const entries = new Map<number, Entry | null>();
   for (const post of posts as unknown[]) {
     if (typeof post !== 'object' || post === null) return null;

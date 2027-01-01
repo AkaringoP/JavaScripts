@@ -2,7 +2,7 @@
 
 The script runs on `https://danbooru.donmai.us/posts/*`. Its grants are
 `GM_getValue`, `GM_setValue` and `GM_deleteValue`, for the on/off choice and
-the sign-in, and `GM_xmlhttpRequest` for two hosts: the server with the
+the sign-in, `GM_registerMenuCommand` for sharing old groups, and `GM_xmlhttpRequest` for two hosts: the server with the
 groups, and the one of Highlight Important Tags that signs users in.
 
 ## Modules
@@ -20,6 +20,9 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/db.ts` | What the browser keeps of them, in IndexedDB |
 | `src/api.ts` | Requests to the two servers |
 | `src/sign-in.ts`, `src/sign-in-dialog.ts` | The verification of the account, and its window |
+| `src/old-groups.ts`, `src/old-groups-dialog.ts` | Sharing all groups from before there was a server, and its window |
+| `src/dialog.ts` | What the two windows have in common |
+| `src/core/uploads.ts` | Which old groups are sent, and in which requests |
 | `src/core/shared.ts` | What to show of the browser's and the server's groups, and how an answer is taken in |
 | `src/core/rules.ts` | The form groups must have, for the script and the server |
 | `src/core/merge.ts` | Groups changed in two places at once |

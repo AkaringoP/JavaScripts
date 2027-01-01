@@ -39,6 +39,8 @@ export interface SharedRow {
    * before it are not shown any more.
    */
   isOldReplaced: boolean;
+  /** The server got the groups from before it. */
+  isOldSent?: boolean;
 }
 
 /** Groups this browser kept before there was a server. */
@@ -88,7 +90,7 @@ export function viewOf(row: SharedRow, old: OldGroups | null): View {
   }
   const isNewToServer = (row.server?.version ?? 0) === 0;
   if (old && isNewToServer && !row.isOldReplaced) {
-    return {groups: copyOf(old.groups), hold: null, isOld: true};
+    return {groups: copyOf(old.groups), hold: null, isOld: !row.isOldSent};
   }
   const groups = copyOf(row.server?.groups ?? emptyGroups());
   return {groups, hold: null, isOld: false};
@@ -136,6 +138,10 @@ export function takeAnswer(
 ): SharedRow {
   const version = row.server?.version ?? 0;
   if (state.version < version && version !== known) return row;
+  if (row.isOldSent && state.version === 0) {
+    // The server has nothing any more: the old groups can be shared again.
+    row = {...row, isOldSent: false};
+  }
   const base = sent ?? row.server?.groups ?? emptyGroups();
   const mine = row.mine && mergeGroups(base, row.mine, state.groups);
   if (!mine || sameGroups(mine, state.groups)) {

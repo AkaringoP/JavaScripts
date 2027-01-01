@@ -18,7 +18,6 @@ import {
   dropToken,
   getViewerId,
   keepsPrivate,
-  setKeepsPrivate,
   storedToken,
 } from './sign-in';
 import {askToSignIn} from './sign-in-dialog';
@@ -40,6 +39,8 @@ export interface Status {
   text: string;
   /** What the button beside it says, null when there is none. */
   button: 'Share' | 'Try again' | null;
+  /** They are from before there was a server, and the user's own. */
+  isOld: boolean;
 }
 
 const DONE: Outcome = {kind: 'done'};
@@ -116,15 +117,23 @@ export class PostGroups {
     if (view.isOld) {
       // Another user made imported ones: they are not this user's to share.
       const isOwn = this.old?.isImported === false;
-      return {text: 'Only in this browser', button: isOwn ? share : null};
+      return {
+        text: 'Only in this browser',
+        button: isOwn ? share : null,
+        isOld: isOwn,
+      };
     }
     switch (view.hold?.why) {
       case 'waiting':
-        return {text: 'Not shared yet', button: again};
+        return {text: 'Not shared yet', button: again, isOld: false};
       case 'private':
-        return {text: 'Only in this browser', button: share};
+        return {text: 'Only in this browser', button: share, isOld: false};
       case 'refused':
-        return {text: `Not shared: ${view.hold.message}`, button: again};
+        return {
+          text: `Not shared: ${view.hold.message}`,
+          button: again,
+          isOld: false,
+        };
       default:
         return null;
     }
@@ -152,6 +161,12 @@ export class PostGroups {
     const row = await updateRow(this.postId, change);
     this.show(row);
     return row;
+  }
+
+  /** Takes in what was written of the post without this object. */
+  async reread(): Promise<void> {
+    this.show(await readRow(this.postId));
+    await this.refresh();
   }
 
   /** Asks the server for the groups, and sends the ones that wait. */
@@ -224,7 +239,6 @@ export class PostGroups {
   private async askUser(viewerId: number): Promise<'yes' | 'keep' | 'cancel'> {
     const choice = await askToSignIn(viewerId);
     if (choice === 'cancel') return 'cancel';
-    setKeepsPrivate(viewerId, choice === 'keep');
     return choice === 'keep' ? 'keep' : 'yes';
   }
 

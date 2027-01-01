@@ -15,6 +15,7 @@ Database `GroupingTagsShared`, store `posts`, one row a post:
 | `mine` | The groups as the user wants them, when the server does not have them so |
 | `hold` | Why `mine` is not shared: `waiting`, `private` or `refused`, and whose it is |
 | `isOldReplaced` | The user changed the groups here: the old ones below are not shown any more |
+| `isOldSent` | The server got the old ones with the button for all of them |
 
 A post without groups has no row. What is shown is `mine`, or `server`
 (`viewOf` in `core/shared.ts`).
@@ -73,6 +74,29 @@ worth another try, or refused. The window keeps the reason of a failure, as
 the user still has to choose. A submit leaves the page at once, so the toast
 of a success is carried to the next page in `sessionStorage`.
 
+## Sharing all old groups
+
+"Share all…" beside the view switch and "Share old groups…" in the userscript
+manager's menu open one window (`old-groups-dialog.ts`). `core/uploads.ts`
+chooses what goes, `old-groups.ts` sends it.
+
+| Old groups of a post | Sent |
+|---|---|
+| The user's own | Yes, also when the server has others: those stay, and the server keeps these in the history |
+| `isImported` | No: another user made them |
+| Changed here since there is a server (`isOldReplaced`) | No: the newer ones took their place |
+| Against a rule on names or size | No |
+
+- A request has 50 posts and 250 KB at most. Over 15 requests, they go 2.5 s
+  apart: the server takes 30 a minute, and a save must still get through.
+- After each request its posts are marked `isOldSent`. A run that was stopped,
+  or the next day after a limit, goes on with the rest.
+- The old database is not written to. When nothing in it is left to share, its
+  number of posts is noted in the manager's storage. Every post page asks, and
+  reading 5,000 posts takes 0.4 s, counting them 2 ms.
+- When the server answers that a marked post never had groups, its database
+  was emptied: the mark goes, and "Share" comes back on that post.
+
 ## When something fails
 
 A count that did not come is unknown, and so are groups that could not be
@@ -85,6 +109,7 @@ back.**
 | The server, at a save, or a limit of it | "Not shared yet" beside the view switch | Tags are sent. The groups are sent when the post is opened again |
 | The save, as the user is blocked or the groups got too many | "Not shared", with the reason | Tags are sent. The groups stay, and "Try again" sends them |
 | A rule the script can check (50 groups, 64 characters) | A message | Nothing is sent. The box keeps its groups |
+| The server, while all old groups are sent | The window says why it stopped, and how many posts are left | What was sent stays. The button sends the rest |
 | The browser cannot read the groups | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone |
 | The browser cannot keep a change | A message | Nothing is sent. The box and the circles stay as they were |
 | Implications | Nothing: a warning in the console | The tag moves alone |

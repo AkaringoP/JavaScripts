@@ -12,6 +12,13 @@ export const LIMITS = {
   /** Danbooru's own (app/logical/tag_name_validator.rb). */
   tag: 170,
   bytes: 32 * 1024,
+  /** Posts a request with old groups can have. */
+  uploadPosts: 50,
+  /** Its size: less than every post at its largest. */
+  uploadBytes: 50 * 5 * 1024,
+  /** Room for what JSON has around the groups of a post. */
+  uploadOverhead: 64,
+  uploadsPerDay: 5000,
 } as const;
 
 export type Checked =

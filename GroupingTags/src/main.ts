@@ -4,7 +4,12 @@
  * @license MIT
  */
 
-import {GM_getValue, GM_setValue, GM_deleteValue} from '$';
+import {
+  GM_deleteValue,
+  GM_getValue,
+  GM_registerMenuCommand,
+  GM_setValue,
+} from '$';
 import {NativeOverlayMarker, SyntaxHighlighter} from './highlighter';
 import {SmartInputHandler} from './input_handler';
 import {
@@ -26,9 +31,12 @@ import {
   unescapeBrackets,
 } from './parser';
 import {mergeGroups, sameGroups} from './core/merge';
+import {findOldToShare} from './old-groups';
+import {shareOldGroups} from './old-groups-dialog';
 import {PostGroups} from './post-groups';
+import {getViewerId} from './sign-in';
 import {showCarriedToast, showToast} from './toast';
-import {getPostId} from './utils';
+import {getPostId, reportStoreError} from './utils';
 import {SidebarInjector} from './sidebar';
 import {GLOBAL_CSS} from './styles';
 import {TagCounter} from './tag-counter';
@@ -472,6 +480,31 @@ function dropGistSyncLeftovers(): void {
   GIST_SYNC_KEYS.forEach(key => GM_deleteValue(key));
 }
 
+/**
+ * Offers to share the groups from before there was a server: in the userscript
+ * manager's menu, and beside the ones of this post when others have some too.
+ */
+async function offerOldGroups(
+  posts: PostGroups,
+  sidebar: SidebarInjector,
+): Promise<void> {
+  const viewerId = getViewerId();
+  // Groups that cannot be read were told of by `load`.
+  if (viewerId === null || !(await posts.load())) return;
+  const count = async () => (await findOldToShare()).posts.length;
+  const share = async () => {
+    await shareOldGroups(viewerId);
+    await posts.reread();
+    if ((await count()) < 2) sidebar.offerShareAll(null);
+  };
+  const run = () => {
+    share().catch(error => reportStoreError('read', error));
+  };
+  const found = await count();
+  if (found > 0) GM_registerMenuCommand('Share old groups…', run);
+  if (found > 1) sidebar.offerShareAll(run);
+}
+
 function main() {
   dropGistSyncLeftovers();
 
@@ -502,7 +535,14 @@ function main() {
     new TagCounter(box, isScriptEnabled);
   }
 
-  if (postGroups) new SidebarInjector(isScriptEnabled, postGroups);
+  if (postGroups) {
+    const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
+    if (isScriptEnabled()) {
+      offerOldGroups(postGroups, sidebar).catch(error =>
+        reportStoreError('read', error),
+      );
+    }
+  }
 }
 
 main();

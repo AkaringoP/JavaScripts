@@ -4,13 +4,15 @@
  * together.
  */
 
+import {LIMITS} from '../../src/core/rules';
+
 export const REQUESTS_PER_MINUTE = 30;
 export const REQUESTS_PER_DAY = 1000;
 export const SAVES = [
   {name: 'saves_per_10_minutes', max: 30, seconds: 600},
   {name: 'saves_per_day', max: 300, seconds: 86400},
 ] as const;
-export const UPLOADS_PER_DAY = 5000;
+export const UPLOADS_PER_DAY = LIMITS.uploadsPerDay;
 /**
  * Of all users. Past 100,000 written rows a day every query of the Cloudflare
  * account fails until midnight UTC, those of hit-api too. An upload writes

@@ -61,6 +61,14 @@ export const GLOBAL_CSS = `
 .grouping-tags-status button:hover {
   text-decoration: underline;
 }
+/* Each of them publishes something: a finger must not hit the wrong one. */
+@media (hover: none) {
+  .grouping-tags-status button {
+    margin: 0 8px 0 4px;
+    padding: 6px 2px;
+    font-size: 13px;
+  }
+}
 
 /* The view of the sidebar by group. */
 .grouping-tags-heading {
@@ -401,6 +409,10 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-dialog-status.gt-error {
   color: var(--error-color, #c00004);
+}
+.grouping-tags-dialog progress {
+  width: 100%;
+  margin: 0 0 12px;
 }
 .grouping-tags-dialog-actions {
   display: flex;

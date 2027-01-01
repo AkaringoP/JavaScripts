@@ -2,7 +2,8 @@
  * @fileoverview The window that asks a user to verify their account before
  * their first groups are shared.
  */
-import {attemptWait, runVerification} from './sign-in';
+import {makeButton, makeDialog} from './dialog';
+import {attemptWait, runVerification, setKeepsPrivate} from './sign-in';
 import type {Failure, Verified} from './sign-in';
 import {showToast} from './toast';
 
@@ -26,56 +27,28 @@ function formatWait(ms: number): string {
   return `${hours} hour${hours === 1 ? '' : 's'}`;
 }
 
-function button(text: string, className: string): HTMLButtonElement {
-  const el = document.createElement('button');
-  el.type = 'button';
-  el.className = className;
-  el.textContent = text;
-  return el;
-}
-
 function tellFailure({error, isPassing}: Failure): void {
   if (isPassing) showToast(`Not verified yet. ${error}`, 'warn');
   else showToast(`Not verified. ${error}`, 'error');
 }
 
 function openDialog(userId: number): Promise<SignInChoice> {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'grouping-tags-dialog';
-  const title = document.createElement('h2');
-  title.id = 'grouping-tags-dialog-title';
-  title.textContent = 'Share your groups?';
-  dialog.setAttribute('aria-labelledby', title.id);
-  const texts = PARAGRAPHS.map(text => {
-    const p = document.createElement('p');
-    p.textContent = text;
-    return p;
-  });
-  const status = document.createElement('p');
-  status.className = 'grouping-tags-dialog-status';
-  status.setAttribute('role', 'status');
-
-  const verify = button('Verify', 'button-primary button-sm');
-  const keep = button(
-    'Keep in this browser',
-    'button-outline-primary button-sm',
+  const {dialog, setStatus, actions} = makeDialog(
+    'Share your groups?',
+    PARAGRAPHS,
   );
-  const cancel = button('Cancel', 'button-outline-primary button-sm');
-  const actions = document.createElement('div');
-  actions.className = 'grouping-tags-dialog-actions';
+  const verify = makeButton('Verify', 'primary');
+  const keep = makeButton('Keep in this browser', 'outline');
+  const cancel = makeButton('Cancel', 'outline');
   actions.append(cancel, keep, verify);
-  dialog.append(title, ...texts, status, actions);
 
-  const showError = (text: string) => {
-    status.textContent = text;
-    status.classList.add('gt-error');
-  };
-  const checkWait = () => {
+  const checkWait = (before = '') => {
     const wait = attemptWait();
     if (wait === 0) return;
     verify.remove();
-    showError(
-      `${status.textContent} You have tried several times already. Try again in ${formatWait(wait)}.`.trim(),
+    setStatus(
+      `${before} You have tried several times already. Try again in ${formatWait(wait)}.`.trim(),
+      true,
     );
   };
   checkWait();
@@ -93,10 +66,7 @@ function openDialog(userId: number): Promise<SignInChoice> {
   verify.addEventListener('click', async e => {
     if (!e.isTrusted) return;
     for (const el of [verify, keep, cancel]) el.disabled = true;
-    status.classList.remove('gt-error');
-    running = runVerification(userId, text => {
-      status.textContent = text;
-    });
+    running = runVerification(userId, text => setStatus(text));
     const result = await running;
     running = null;
     // Closed by the browser meanwhile: the listener below has the result.
@@ -107,9 +77,9 @@ function openDialog(userId: number): Promise<SignInChoice> {
     }
     for (const el of [verify, keep, cancel]) el.disabled = false;
     verify.textContent = 'Try again';
-    showError(result.error);
+    setStatus(result.error, true);
     tellFailure(result);
-    checkWait();
+    checkWait(result.error);
   });
 
   return new Promise(resolve => {
@@ -145,6 +115,7 @@ let asking: Promise<SignInChoice> | null = null;
 export function askToSignIn(userId: number): Promise<SignInChoice> {
   asking ??= openDialog(userId)
     .then(choice => {
+      if (choice !== 'cancel') setKeepsPrivate(userId, choice === 'keep');
       if (typeof choice === 'object') {
         // A submit goes on at once and leaves the page.
         showToast(

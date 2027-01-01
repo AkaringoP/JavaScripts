@@ -10,15 +10,13 @@ import {fail, idOf, readBody} from './http';
 import {IdentityService, callerOf} from './identity';
 import {deleteOldUsage} from './limits';
 import {readHistory, readState} from './store';
-import {POSTS_PER_UPLOAD, handleUpload} from './uploads';
+import {handleUpload} from './uploads';
 import {handleSave} from './writes';
 
 const POST_ROUTE = /^\/v1\/posts\/(\d{1,10})(\/history|\/groups)?$/;
 
 /** Room for the largest groups, and for what JSON may add around them. */
 const SAVE_BYTES = LIMITS.bytes + 8 * 1024;
-/** Less than every post at its largest: the script sends fewer then. */
-const UPLOAD_BYTES = POSTS_PER_UPLOAD * 5 * 1024;
 
 export interface Deps {
   hit: IdentityService;
@@ -57,7 +55,7 @@ async function route(
   const isUpload = url.pathname === '/v1/uploads';
   const body =
     method === 'POST'
-      ? await readBody(request, isUpload ? UPLOAD_BYTES : SAVE_BYTES)
+      ? await readBody(request, isUpload ? LIMITS.uploadBytes : SAVE_BYTES)
       : {};
   if (body instanceof Response) return body;
   const caller = () => callerOf(request, deps.hit);

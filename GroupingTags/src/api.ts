@@ -6,6 +6,8 @@ import {GM_xmlhttpRequest} from '$';
 
 import {checkGroups} from './core/rules';
 import type {ServerState} from './core/shared';
+import {OUTCOMES} from './core/uploads';
+import type {Outcome, Upload} from './core/uploads';
 import type {Groups} from './parser';
 
 const GROUPS_ORIGIN = 'https://groupingtags-api.akaringop.workers.dev';
@@ -13,6 +15,8 @@ const SIGN_IN_ORIGIN = 'https://hit-api.akaringop.workers.dev';
 
 /** A submit waits for a save no longer than this. */
 const TIMEOUT_MS = 5000;
+/** Nothing waits for an upload, which writes up to 50 posts. */
+const UPLOAD_TIMEOUT_MS = 20_000;
 /** The server waits for Danbooru up to 8 s, twice. */
 const SIGN_IN_TIMEOUT_MS = 20_000;
 
@@ -93,6 +97,42 @@ export async function sendGroups(
   const answer = await request('POST', url, TIMEOUT_MS, {base, groups}, token);
   const {status, body} = answer;
   return {...answer, state: stateFrom(status === 200 ? body : body['state'])};
+}
+
+/** What became of each post, null when the answer does not say. */
+function outcomesFrom(value: unknown): Map<number, Outcome> | null {
+  if (!Array.isArray(value)) return null;
+  const outcomes = new Map<number, Outcome>();
+  for (const {post_id: id, outcome} of value as Array<Answer['body']>) {
+    const known = OUTCOMES.find(name => name === outcome);
+    if (!Number.isSafeInteger(id) || !known) return null;
+    outcomes.set(id as number, known);
+  }
+  return outcomes;
+}
+
+/**
+ * Sends the groups posts had in this browser before there was a server.
+ *
+ * @returns The answer, and what became of each post when it took them.
+ */
+export async function sendUploads(
+  uploads: Upload[],
+  token: string,
+): Promise<Answer & {outcomes: Map<number, Outcome> | null}> {
+  const posts = uploads.map(({postId, groups}) => ({post_id: postId, groups}));
+  const answer = await request(
+    'POST',
+    `${GROUPS_ORIGIN}/v1/uploads`,
+    UPLOAD_TIMEOUT_MS,
+    {posts},
+    token,
+  );
+  const isTaken = answer.status === 200;
+  return {
+    ...answer,
+    outcomes: isTaken ? outcomesFrom(answer.body['posts']) : null,
+  };
 }
 
 /** A request to the server that signs users in. */
