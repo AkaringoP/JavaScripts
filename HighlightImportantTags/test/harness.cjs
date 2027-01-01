@@ -252,6 +252,13 @@ function movedRows(page) {
   });
 }
 
+/** Presses "Mark tags" unless it is on already. */
+async function markTags(page) {
+  if ((await page.textContent('#tag-list .hit-mode')) === 'Done') return;
+  await page.click('#tag-list .hit-mode');
+  await page.waitForTimeout(200);
+}
+
 /**
  * Saves a screenshot of one element when HIT_SCREENSHOTS is set. In a phone
  * context, take it last: after any screenshot, Chromium stops matching
@@ -266,4 +273,4 @@ async function shot(page, name, selector = '#tag-list') {
   await page.screenshot({path: path.join(SHOTS, `${name}.png`), clip, fullPage: true});
 }
 
-module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, movedRows, shot};
+module.exports = {SCRIPT, FIXTURE, NOW_S, openPost, marked, markTags, movedRows, shot};

@@ -9,7 +9,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const {openPost, marked, shot} = require('./harness.cjs');
+const {openPost, marked, markTags, movedRows, shot} = require('./harness.cjs');
 
 const T = 1_800_000_000;
 const UPLOADER = '1';
@@ -33,8 +33,9 @@ after(async () => {
   await browser?.close();
 });
 
-/** Clicks the control at the end of a tag's row. */
+/** Clicks the control at the end of a tag's row, in Mark tags. */
 async function clickTag(page, tag) {
+  await markTags(page);
   await page.hover(`li[data-tag-name="${tag}"]`);
   await page.click(`li[data-tag-name="${tag}"] button.hit-icon`);
   await page.waitForTimeout(80);
@@ -367,7 +368,7 @@ test('a blocked user loses the buttons and is told why', async () => {
 
 test('a quick second click on a busy row sends nothing more', async () => {
   const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
-  await page.hover('li[data-tag-name="smile"]');
+  await markTags(page);
   await page.evaluate(() => {
     const b = document.querySelector('li[data-tag-name="smile"] button.hit-icon');
     b.click();
@@ -601,7 +602,7 @@ test('on a phone, a row left hovered by a tap shows no outline outside Mark tags
   await context.close();
 });
 
-const MARK_TAGS_HINT = 'To change marks, tap "Mark tags" at the top of the tag list.';
+const MARK_TAGS_HINT = 'To change marks, turn on "Mark tags" at the top of the tag list.';
 
 /** Taps a row's icon on a phone. */
 async function tapIcon(page, tag) {
@@ -657,15 +658,94 @@ test('on a phone, the uploader opens a mark menu only in Mark tags', async () =>
   await context.close();
 });
 
-test('on a desktop, a marked icon acts without Mark tags', async () => {
+/** Opacity and visibility of a row's icon. */
+function look(page, tag) {
+  return page.$eval(`li[data-tag-name="${tag}"] .hit-icon`, e => [getComputedStyle(e).opacity, getComputedStyle(e).visibility]);
+}
+
+test('on a desktop, a click marks or unmarks only in Mark tags', async () => {
   const {page, context} = await openPost(browser, {
     viewer: ALICE,
     store: TOKEN,
     state: state([['smile', 'community', 30]]),
   });
+  await shot(page, 'desktop-mark-tags-off');
+  // Off: hovering shows no outline, and the star only says what to do.
+  await page.hover('li[data-tag-name="solo"]');
+  await page.waitForTimeout(250);
+  assert.equal((await look(page, 'solo'))[1], 'hidden');
+  const at = await page.locator('li[data-tag-name="solo"] .hit-icon').boundingBox();
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  assert.doesNotMatch(await page.getAttribute('li[data-tag-name="smile"] .hit-icon', 'title'), /click/);
+  await page.click('li[data-tag-name="smile"] button.hit-icon');
+  await page.waitForTimeout(150);
+  assert.deepEqual(await writes(page), []);
+  assert.equal(await page.textContent('.hit-toast'), MARK_TAGS_HINT);
+  await page.evaluate(() => document.querySelector('.hit-toast').remove());
+
+  await markTags(page);
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(250);
+  assert.deepEqual(await look(page, 'solo'), ['0.6', 'visible']);
+  assert.deepEqual(await movedRows(page), []);
+  await page.hover('li[data-tag-name="solo"]');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await look(page, 'solo'), ['1', 'visible']);
+  await shot(page, 'desktop-mark-tags-on');
+  await clickTag(page, 'solo');
+  assert.match(await page.getAttribute('li[data-tag-name="smile"] .hit-icon', 'title'), /click to remove/);
   await clickTag(page, 'smile');
-  assert.deepEqual(await writes(page), [{op: 'remove', tag: 'smile'}]);
+  assert.deepEqual(await writes(page), [
+    {op: 'add', tag: 'solo', slot: 'community'},
+    {op: 'remove', tag: 'smile'},
+  ]);
   assert.equal(await page.locator('.hit-toast').count(), 0);
+
+  await page.click('#tag-list .hit-mode');
+  await page.waitForTimeout(250);
+  assert.deepEqual(await look(page, 'smile'), ['0', 'hidden']);
+  await context.close();
+});
+
+test('off Mark tags, the keyboard does not reach an empty outline', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  const isFocused = () =>
+    page.$eval('li[data-tag-name="smile"] button.hit-icon', b => {
+      b.focus();
+      return document.activeElement === b;
+    });
+  assert.equal(await isFocused(), false);
+  await markTags(page);
+  assert.equal(await isFocused(), true);
+  await context.close();
+});
+
+test('the Mark tags switch moves when its heading is hidden or removed', async () => {
+  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
+  const host = () =>
+    page.$eval('#tag-list .hit-mode', e => [e.offsetParent !== null, e.closest('h3').childNodes[0].textContent.trim()]);
+  const first = await host();
+  assert.equal(first[0], true);
+  // As GroupingTags does in its view by group: its own heading, then hidden ones.
+  await page.evaluate(() => {
+    const own = document.createElement('h3');
+    own.id = 'own';
+    own.textContent = 'Ungrouped';
+    document.querySelector('#tag-list h3').before(own);
+    document.head.insertAdjacentHTML('beforeend', '<style>.off { display: none !important; }</style>');
+    document.querySelectorAll('#tag-list h3:not(#own)').forEach(h => h.classList.add('off'));
+  });
+  await page.waitForTimeout(100);
+  assert.deepEqual(await host(), [true, 'Ungrouped']);
+  await markTags(page);
+  await page.evaluate(() => {
+    document.querySelectorAll('#tag-list h3.off').forEach(h => h.classList.remove('off'));
+    document.getElementById('own').remove();
+  });
+  await page.waitForTimeout(100);
+  assert.deepEqual(await host(), first);
+  assert.equal(await page.locator('#tag-list .hit-mode').count(), 1);
+  assert.equal(await page.textContent('#tag-list .hit-mode'), 'Done', 'still on');
   await context.close();
 });
 
@@ -781,13 +861,9 @@ test('on a desktop, no dashed line is drawn', async () => {
     store: TOKEN,
     state: state([['bow', 'community', 30]]),
   });
+  await markTags(page);
   assert.equal(await leader(page, 'bow'), null);
-  await context.close();
-});
-
-test('on a desktop, the Mark tags switch is not shown', async () => {
-  const {page, context} = await openPost(browser, {viewer: ALICE, store: TOKEN});
-  assert.equal(await page.$eval('#tag-list .hit-mode', e => getComputedStyle(e).display), 'none');
+  assert.equal(await leader(page, 'smile'), null);
   await context.close();
 });
 
