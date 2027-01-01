@@ -1423,6 +1423,10 @@ markMenuButton(btn) {
   gap: 0.375rem;
   margin-left: 0.75rem;
 }
+/* As high as the letters beside it: its height is 1em. */
+.grouping-tags-switch input {
+  font-size: 0.75rem;
+}
 .grouping-tags-switch label {
   font-weight: bold;
   cursor: pointer;
@@ -1909,7 +1913,22 @@ textarea.gh-input.gh-ghost::selection {
   }
   function insertToggleButton() {
     const heading = document.querySelector('label[for="post_tag_string"]');
-    heading?.parentElement?.append(createToggleSwitch());
+    if (!heading?.parentElement) return;
+    const toggle = createToggleSwitch();
+    heading.parentElement.append(toggle);
+    new ResizeObserver(() => alignWithRating(toggle)).observe(heading);
+  }
+  function alignWithRating(toggle) {
+    toggle.style.marginLeft = "";
+    const button = document.querySelector(".post_rating .radio");
+    const row = button?.parentElement;
+    const line = toggle.parentElement;
+    if (!button || !row || !line) return;
+    const startIn = (el, parent) => el.getBoundingClientRect().left - parent.getBoundingClientRect().left;
+    const missing = startIn(button, row) + row.scrollLeft - startIn(toggle, line);
+    if (missing <= 0) return;
+    const margin = parseFloat(getComputedStyle(toggle).marginLeft);
+    toggle.style.marginLeft = `${margin + missing}px`;
   }
   function nextTask() {
     return new Promise((resolve) => setTimeout(resolve, 0));
