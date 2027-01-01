@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A group that is not closed, or whose name the syntax does not allow, stops the submit with a message. Before, `Name[` was sent to Danbooru as a tag and the post's saved groups were deleted.
 - `Name[tag]` without a space inside the brackets is a tag, not a group, and a space before the bracket (`Name [ tag ]`) stops the submit with the same message. Typing `[` after a name still adds the spaces.
 - Group colors keep away from the colors of Danbooru's tag categories, so a group no longer looks like an artist or a character, and the groups of one post keep away from each other. Most groups get a new color. They are drawn from the group's name with the random numbers of Borland C, the ones StarCraft uses: the same name rolls the same colors again, as a replay does.
-- The on/off switch stands at the right end of the Rating row, above the end of the tag box. On a phone it has a line of its own.
+- The on/off switch stands beside the heading of the tag box, "Tags", and is called "Grouping". It is Danbooru's own switch, in the colors of your theme. Before, it stood in the Rating row.
 - Saving asks Danbooru for nothing: before, it asked for the post twice.
 
 ### Fixed

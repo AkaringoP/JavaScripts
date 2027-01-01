@@ -18,7 +18,7 @@ Outfit[ black_jacket frilled_corset ]
 2. Open **[groupingtags.user.js](https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js)** and confirm.
 
 The script runs on the post pages of danbooru.donmai.us. The switch
-"Grouping Tags" at the end of the edit form's Rating row turns it on and off.
+"Grouping" beside the heading of the tag box turns it on and off.
 
 ## In the tag box
 

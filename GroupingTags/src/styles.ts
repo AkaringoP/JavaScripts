@@ -1,68 +1,16 @@
 /** All CSS of the script, put into the page once. */
 export const GLOBAL_CSS = `
-/* As wide as Danbooru's tag box (.fixed-width-container), so that the
-   toggle ends where the box does. On a phone it wraps to a line of its
-   own: the row would hide it past its edge. */
-.grouping-tags-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  max-width: 60rem;
-}
-.grouping-tags-row > * {
-  flex-shrink: 0;
-}
-.grouping-tags-toggle-container {
-  margin-left: auto;
-  padding-left: 20px;
+/* The on/off switch beside the heading of the tag box. The switch itself is
+   Danbooru's (input.toggle-switch). */
+.grouping-tags-switch {
   display: inline-flex;
   align-items: center;
+  gap: 0.375rem;
+  margin-left: 0.75rem;
 }
-.grouping-tags-label {
-  margin-right: 8px;
+.grouping-tags-switch label {
   font-weight: bold;
-}
-.grouping-tags-switch {
-  position: relative;
-  display: inline-block;
-  width: 40px;
-  height: 20px;
-}
-.grouping-tags-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.grouping-tags-slider {
-  position: absolute;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #ccc;
-  transition: .4s;
-  border-radius: 20px;
-}
-.grouping-tags-slider:before {
-  position: absolute;
-  content: "";
-  height: 16px;
-  width: 16px;
-  left: 2px;
-  bottom: 2px;
-  background-color: white;
-  transition: .4s;
-  border-radius: 50%;
-}
-input:checked + .grouping-tags-slider {
-  background-color: #0075ff;
-}
-input:focus + .grouping-tags-slider {
-  box-shadow: 0 0 1px #2196F3;
-}
-input:checked + .grouping-tags-slider:before {
-  transform: translateX(20px);
 }
 
 .grouping-tags-view-switch {

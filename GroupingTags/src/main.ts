@@ -148,18 +148,12 @@ function setupDynamicFormObserver() {
 
 /** The switch that turns the script on and off, with its label. */
 function createToggleSwitch(): HTMLElement {
-  const container = document.createElement('span');
-  container.className = 'grouping-tags-toggle-container';
-
-  const label = document.createElement('label');
-  label.className = 'grouping-tags-label';
-  label.textContent = 'Grouping Tags:';
-
-  const switchLabel = document.createElement('label');
-  switchLabel.className = 'grouping-tags-switch';
-
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
+  checkbox.id = 'grouping-tags-enabled';
+  // Danbooru's own switch, in the colors of its theme. Without that class
+  // it is a plain checkbox, which works as well.
+  checkbox.className = 'toggle-switch';
   checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
 
   checkbox.addEventListener('change', () => {
@@ -182,28 +176,23 @@ function createToggleSwitch(): HTMLElement {
     }
   });
 
-  const slider = document.createElement('span');
-  slider.className = 'grouping-tags-slider';
+  const label = document.createElement('label');
+  label.htmlFor = checkbox.id;
+  label.textContent = 'Grouping';
 
-  switchLabel.appendChild(checkbox);
-  switchLabel.appendChild(slider);
-
-  container.appendChild(label);
-  container.appendChild(switchLabel);
-
+  const container = document.createElement('span');
+  container.className = 'grouping-tags-switch';
+  container.append(checkbox, label);
   return container;
 }
 
-/** Puts the switch at the end of the form's Rating row. */
+/**
+ * Puts the switch beside the heading of the tag box, whose text it changes.
+ * The heading goes along into the window that edits the tags alone.
+ */
 function insertToggleButton() {
-  const labels = Array.from(document.querySelectorAll('label'));
-  const ratingLabel = labels.find(l => l.innerText.includes('Rating'));
-
-  if (ratingLabel && ratingLabel.parentElement) {
-    const parent = ratingLabel.parentElement;
-    parent.classList.add('grouping-tags-row');
-    parent.appendChild(createToggleSwitch());
-  }
+  const heading = document.querySelector('label[for="post_tag_string"]');
+  heading?.parentElement?.append(createToggleSwitch());
 }
 
 /** Waits for the next task: past the end of the event dispatch running now. */

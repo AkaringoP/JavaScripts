@@ -142,7 +142,10 @@ function postHtml(): string {
     <div class="input fixed-width-container">
       <div class="tag-editor">
         <div class="flex justify-between">
-          <label for="post_tag_string">Tags</label>
+          <span class="inline-flex gap-1 items-center">
+            <label for="post_tag_string">Tags</label>
+            <a href="#" id="open-edit-dialog">open</a>
+          </span>
           <span class="tag-count text-muted text-sm"></span>
         </div>
         <textarea name="post[tag_string]" id="post_tag_string" data-autocomplete="tag-edit" class="text-sm">${escapeHtml(TAG_STRING)}</textarea>

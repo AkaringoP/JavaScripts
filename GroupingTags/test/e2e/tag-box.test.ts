@@ -222,6 +222,33 @@ describe('a tag typed into a group', () => {
   });
 });
 
+describe('the on/off switch', () => {
+  it('stands beside the heading of the tag box, as a switch of Danbooru', async () => {
+    await open();
+    const place = await post.page
+      .locator('.grouping-tags-switch')
+      .evaluate(el => ({
+        before: el.previousElementSibling?.id,
+        heading: el.parentElement?.querySelector('label')?.textContent,
+        input: el.querySelector('input')?.className,
+        label: el.querySelector('label')?.textContent,
+      }));
+    expect(place).toEqual({
+      before: 'open-edit-dialog',
+      heading: 'Tags',
+      input: 'toggle-switch',
+      label: 'Grouping',
+    });
+  });
+
+  it('is switched by a click on its label', async () => {
+    await open({saved: {Mei: ['blush']}});
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+    await post.page.locator('.grouping-tags-switch label').click();
+    await expect.poll(post.text).not.toContain('Mei[');
+  });
+});
+
 describe('a submit', () => {
   it("sends the tags on Danbooru's lines and saves the groups", async () => {
     await open();
@@ -288,7 +315,7 @@ describe('a submit', () => {
   it('shows the groups again when the script is switched back on', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');
-    const slider = post.page.locator('.grouping-tags-slider');
+    const slider = post.page.locator('.grouping-tags-switch input');
     await slider.click();
     await expect.poll(post.text).not.toContain('Mei[');
     await slider.click();
@@ -298,7 +325,7 @@ describe('a submit', () => {
   it('sends the text as it is with the script switched off', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');
-    await post.page.locator('.grouping-tags-slider').click();
+    await post.page.locator('.grouping-tags-switch input').click();
     await expect.poll(post.text).not.toContain('[ ');
     await post.submit();
     await expect.poll(() => post.sent).toHaveLength(1);

@@ -45,6 +45,7 @@ Details: [tag-box.md](tag-box.md), [sidebar.md](sidebar.md),
 | From the page | For |
 |---|---|
 | `#post_tag_string` | The tag box |
+| `label[for="post_tag_string"]` and the class `toggle-switch` | The place and the look of the on/off switch |
 | `#post_old_tag_string` | The tags the post had when the page was drawn |
 | `#tag-list li.tag-type-N[data-tag-name]` | The post's tags and their categories (`readTagCategories`), and the rows of the circles |
 | `.tag-count` | Danbooru's counter |
