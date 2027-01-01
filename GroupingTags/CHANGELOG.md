@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Groups typed in the tag box and not saved yet stay there when a circle of the sidebar saves.
   - A group taken out of the tag box stays out when a circle of the sidebar saves.
   - When the browser cannot read or save the groups, a message says so. A submit whose groups cannot be saved waits, with the groups still in the box.
+- The arrow keys take the caret out of a group. Before, it was put back whenever it came to a bracket, so Ctrl with an arrow could not leave, and moving the caret there added a space.
+- The caret is visible when Ctrl with an arrow moves it in a box that was showing its colors.
 - Danbooru's line for each tag category stays when the post has groups.
 - The tag counter counts tags only, not `Hair[` and `]`.
 - The Groups view has no empty "Character" heading, and leaves no copies of tags behind.

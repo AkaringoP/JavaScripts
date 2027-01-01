@@ -77,6 +77,79 @@ describe('typing a group', () => {
   });
 });
 
+describe('the caret', () => {
+  const GROUPS = {Mei: ['blush', 'smile'], Hair: ['bow']};
+  const box = () => post.page.locator('#post_tag_string');
+
+  /** Opens the post with its groups in the box and the caret in the text. */
+  async function openAt(find: string, offset = 0) {
+    await open({saved: GROUPS});
+    await expect.poll(post.text).toContain('Hair[ bow ]');
+    await box().evaluate(
+      (el: HTMLTextAreaElement, [word, by]) => {
+        const at = el.value.indexOf(word as string) + (by as number);
+        el.focus();
+        el.setSelectionRange(at, at);
+      },
+      [find, offset] as const,
+    );
+  }
+
+  /** Presses the key until the caret stops, and gives the places it was at. */
+  async function walk(key: string, most = 80): Promise<string[]> {
+    const places: string[] = [];
+    for (let i = 0; i < most; i++) {
+      await post.press(key);
+      await post.page.waitForTimeout(20);
+      const place = await post.box();
+      if (place === places[places.length - 1]) break;
+      places.push(place);
+    }
+    return places;
+  }
+
+  it('walks right through the groups to the end of the text', async () => {
+    await openAt('blush');
+    const text = await post.text();
+    const places = await walk('ArrowRight');
+    expect(places[places.length - 1]).toBe(text + '|');
+    expect(await post.text()).toBe(text);
+  });
+
+  it('walks left out of a group, past its bracket', async () => {
+    await openAt('bow ]', 3);
+    const text = await post.text();
+    const places = await walk('ArrowLeft', 30);
+    expect(places).toContain(text.replace('Hair[', 'Hair|['));
+    // Out of the group, on the lines above it.
+    const last = places[places.length - 1];
+    expect(last.indexOf('|')).toBeLessThan(last.indexOf('Hair'));
+    // It never rests right after the bracket, where typing ends the group.
+    expect(places.filter(place => place.includes('[|'))).toEqual([]);
+    expect(await post.text()).toBe(text);
+  });
+
+  it('put right after the bracket by a click goes into the group', async () => {
+    await openAt('Hair[', 5);
+    await expect.poll(post.box).toContain('Hair[ |bow ]');
+  });
+
+  it('gets a space after a letter typed right before the bracket', async () => {
+    await openAt('bow ]', 4);
+    await post.type('x');
+    await expect.poll(post.box).toContain('Hair[ bow x| ]');
+  });
+
+  it('is visible when Ctrl and an arrow move it in a box left alone', async () => {
+    await openAt('blush');
+    const caretColor = () =>
+      box().evaluate(el => getComputedStyle(el).caretColor);
+    await expect.poll(caretColor, {timeout: 4000}).toBe('rgba(0, 0, 0, 0)');
+    await post.press('Control+ArrowRight');
+    await expect.poll(caretColor).not.toBe('rgba(0, 0, 0, 0)');
+  });
+});
+
 describe('a tag typed into a group', () => {
   it('is taken from the tags outside, and undo brings it back', async () => {
     await open();

@@ -80,11 +80,13 @@ export class SyntaxHighlighter {
     this.textarea.addEventListener('keyup', e => {
       this.onInputDebounced();
       // A modifier or a shortcut (Ctrl+C) changes nothing: waking the box for
-      // it would make the colors flicker. A paste sends an input event.
+      // it would make the colors flicker. A paste sends an input event. A key
+      // that moves the caret wakes it with any modifier: the caret is only
+      // visible in the box's own text.
       const isModifier = ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key);
-      if (!isModifier && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        this.showOwnText();
-      }
+      const isShortcut = e.ctrlKey || e.altKey || e.metaKey;
+      const movesCaret = /^(Arrow|Home|End|Page)/.test(e.key);
+      if (movesCaret || (!isModifier && !isShortcut)) this.showOwnText();
     });
     this.textarea.addEventListener('scroll', () => this.syncScroll());
     new ResizeObserver(() => this.syncStyles()).observe(this.textarea);

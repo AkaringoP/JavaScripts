@@ -30,6 +30,14 @@ Tab, and goes to the group when its name is typed again. A phone's keyboard
 does not say which key was pressed, so the `[` is also found in the `input`
 event.
 
+**The caret moves freely.** Moving it changes no text, and the arrow keys
+walk through a group and out of it, with Ctrl too. Spaces at the brackets
+are made when a letter is typed: one typed right before the `]` gets a space
+after it. The one place the caret does not rest is right after a group's
+`[`, where a letter typed would join the bracket and the group would be
+none: going left it moves on, out of the group, and a click there goes one
+step in (`stepOffBracket`).
+
 **A tag finished in a group is taken from outside the groups.** Finished
 means the caret is off it. Only tags new in a group since the last look
 count, and after a deletion or an undo the text is taken as it is, so that

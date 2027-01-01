@@ -34,6 +34,8 @@ export class SmartInputHandler {
   private finished: Map<string, Set<string>> | null = null;
   /** Tags finished in a group, not yet moved with all they imply. */
   private waiting: {group: string; tag: string}[] = [];
+  /** The key pressed last in the box, null after a click or a touch. */
+  private lastKey: string | null = null;
 
   constructor(
     private input: HTMLTextAreaElement,
@@ -42,6 +44,9 @@ export class SmartInputHandler {
     // On the document, in the capture phase: before the autocomplete's own
     // Tab handler on the tag box.
     document.addEventListener('keydown', e => this.onKeyDown(e), true);
+    input.addEventListener('pointerdown', () => {
+      this.lastKey = null;
+    });
     input.addEventListener('compositionstart', () => {
       this.isComposing = true;
     });
@@ -61,6 +66,7 @@ export class SmartInputHandler {
 
   private onKeyDown(e: KeyboardEvent) {
     if (e.target !== this.input) return;
+    this.lastKey = e.key;
     if (!this.checkEnabled() || this.isComposing) return;
 
     if (e.key === 'Tab') {
@@ -175,7 +181,10 @@ export class SmartInputHandler {
     const {value: text, selectionStart: caret, selectionEnd} = this.input;
     if (caret !== selectionEnd) return;
     if (this.settled?.text === text && this.settled.caret === caret) return;
-    this.tidy();
+    this.settled = null;
+    this.noteFinishedTags();
+    this.moveTags();
+    this.stepOffBracket();
   }
 
   /** Leaves the text as the user's deletion or undo made it. */
@@ -262,7 +271,23 @@ export class SmartInputHandler {
     if (this.checkEnabled() && !this.settled) this.moveTags();
   }
 
-  /** Keeps the caret between spaces at the brackets of a group. */
+  /**
+   * After the caret moved: it does not rest right after a group's `[`, where
+   * a letter typed would join the bracket and the group would be none. The
+   * caret is moved on and the text left alone, so that the arrow keys walk
+   * through a group and out of it. At the `]` nothing is needed: a letter
+   * typed before it gets its space then.
+   */
+  private stepOffBracket() {
+    const {value: text, selectionStart: caret} = this.input;
+    if (text[caret - 1] !== '[') return;
+    if (!findGroups(text).some(group => group.open === caret - 1)) return;
+    // Going left, on out of the group. Every other way leads into it.
+    if (this.lastKey === 'ArrowLeft') this.edit(() => this.moveCaret(-1));
+    else if (text[caret] === ' ') this.edit(() => this.moveCaret(1));
+  }
+
+  /** After typing: keeps the caret between spaces at a group's brackets. */
   private keepSpaces() {
     const {value: text, selectionStart: caret} = this.input;
     if (text[caret - 1] === '[' && opensGroup(text, caret - 1)) {

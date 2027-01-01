@@ -16,5 +16,6 @@
 | 2027-01-01 | The open menu's circle has a steady glow, and nothing else is marked | One mark is enough to show which tag was tapped. A pulse drew the eye away |
 | 2027-01-01 | Every write reads the row again in the same transaction and brings in only the user's changes | An older tab deleted the groups a newer one saved, and a circle's save took typed groups out of the box |
 | 2027-01-01 | A submit whose groups cannot be saved is not sent | Sent, it kept the tags and lost the groups without a word |
+| 2027-01-01 | The caret is not held at a group's brackets: spaces are made when a letter is typed | Held at the brackets, it could not leave a group by the arrow keys, and moving it changed the text |
 | 2027-01-01 | The scenarios run on a page made for them, not on a copy of a Danbooru page | A copy holds other people's names and comments, and goes out of date unseen |
 | 2027-01-01 | The central store waits for 1.2.0, with a Worker and a database of its own. It shares the sign-in and the block list with HighlightImportantTags | One sign-in for the user. A store of its own can be changed or emptied without the other script |
