@@ -136,34 +136,129 @@ li:has(> .grouping-tags-indicator.gt-active) {
   }
 }
 
-.grouping-tags-menu-label {
+.grouping-tags-menu {
+  --menu-muted: #888;
   position: absolute;
-  left: 24px;
-  top: 50%;
-  z-index: 1001;
-  padding: 2px 6px;
-  border-radius: 4px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-  font-size: 11px;
-  white-space: nowrap;
-  pointer-events: none;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-width: 100vw;
+  padding: 2px 4px 4px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  background-color: #eee;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  color: #222;
+  font-size: 12px;
+  line-height: 20px;
+  user-select: none;
   opacity: 0;
-  transform: translateY(-50%);
-  transition: opacity 0.1s;
+  transform: scaleY(0);
+  transform-origin: top left;
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
-
-/* More than five groups in the menu scroll, without a scrollbar.
-   Such a list cuts off what is wider than it: the sidebar gives it the width of
-   a circle. */
-.grouping-tags-scroll-container {
-  flex-shrink: 0;
-  max-height: 104px;
-  padding-top: 1px;
+.grouping-tags-menu.gt-dark {
+  --menu-muted: #777;
+  border-color: #444;
+  background-color: #222;
+  color: #eee;
+}
+.grouping-tags-menu.gt-open {
+  opacity: 1;
+  transform: none;
+}
+/* More groups than fit scroll. The half line at the end shows that there are
+   more. */
+.grouping-tags-menu-list {
+  max-height: 170px;
   overflow: hidden auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
 }
-.grouping-tags-scroll-container::-webkit-scrollbar {
+.grouping-tags-menu-list::-webkit-scrollbar {
   width: 0;
+}
+.grouping-tags-menu-close,
+.grouping-tags-menu-row {
+  border-radius: 6px;
+  cursor: pointer;
+}
+.grouping-tags-menu-close {
+  height: 14px;
+  padding-left: 4px;
+  line-height: 18px;
+}
+.grouping-tags-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding-right: 6px;
+}
+@media (hover: hover) {
+  .grouping-tags-menu-close:hover,
+  .grouping-tags-menu-row:hover {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+}
+.grouping-tags-menu-circle {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--group-color, var(--menu-muted));
+  border-radius: 50%;
+  transition: background-color 0.2s;
+}
+.grouping-tags-menu-circle.gt-selected {
+  background-color: var(--group-color);
+}
+.grouping-tags-menu-circle.gt-selected + .grouping-tags-menu-name {
+  font-weight: bold;
+}
+.grouping-tags-menu-circle.gt-plus {
+  background: linear-gradient(currentColor, currentColor) center / 8px 2px
+      no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 8px no-repeat;
+}
+.grouping-tags-menu-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+input.grouping-tags-menu-input {
+  box-sizing: border-box;
+  width: 16ch;
+  height: 18px;
+  min-width: 0;
+  padding: 0 4px;
+  border: 1px solid var(--menu-muted);
+  border-radius: 4px;
+  background-color: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+input.grouping-tags-menu-input.gt-invalid {
+  border-color: #d32f2f;
+}
+/* Lines a finger can hit. */
+@media (hover: none) {
+  .grouping-tags-menu {
+    font-size: 14px;
+  }
+  .grouping-tags-menu-close {
+    height: 20px;
+    line-height: 26px;
+  }
+  .grouping-tags-menu-row {
+    height: 30px;
+  }
+  .grouping-tags-menu-list {
+    max-height: 225px;
+  }
+  input.grouping-tags-menu-input {
+    height: 26px;
+  }
 }
 
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */

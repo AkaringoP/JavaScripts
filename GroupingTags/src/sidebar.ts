@@ -14,7 +14,7 @@ import {getPostId, detectDarkTheme, showToast} from './utils';
  * **Features**:
  * - **Caps**: Shows a colored circle for single groups, or a stacked indicator for multiple groups.
  * - **Ghost Buttons**: Shows a transparent button on hover for ungrouped tags to allow quick creation.
- * - **Pill Menu**: Clicking a cap opens a floating menu to toggle groups or create new ones.
+ * - **Menu**: Clicking a cap opens a menu with the names of the groups, to toggle them or to make a new one.
  * - **Animations**: Smooth expand/collapse effects for the menu.
  */
 export class SidebarInjector {
@@ -371,17 +371,76 @@ export class SidebarInjector {
     });
   }
 
-  /** A name shown to the right of a circle of the menu. */
-  private createMenuLabel(): HTMLElement {
-    const isDark = detectDarkTheme();
-    const label = document.createElement('div');
-    label.className = 'grouping-tags-menu-label';
-    Object.assign(label.style, {
-      backgroundColor: isDark ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.9)',
-      color: isDark ? '#fff' : '#000',
-      border: `1px solid ${isDark ? '#555' : '#ddd'}`,
+  /** A line of the menu: a circle and what stands beside it. */
+  private createMenuRow(text: string): {
+    row: HTMLElement;
+    circle: HTMLElement;
+    label: HTMLElement;
+  } {
+    const row = document.createElement('div');
+    row.className = 'grouping-tags-menu-row';
+    const circle = document.createElement('span');
+    circle.className = 'grouping-tags-menu-circle';
+    const label = document.createElement('span');
+    label.className = 'grouping-tags-menu-name';
+    label.textContent = text;
+    // A long name is cut short.
+    label.title = text;
+    row.append(circle, label);
+    return {row, circle, label};
+  }
+
+  /**
+   * The line that makes a new group: a click turns its text into a field.
+   *
+   * @param onName Called with a valid name.
+   */
+  private createNewGroupRow(onName: (name: string) => void): HTMLElement {
+    const {row, circle, label} = this.createMenuRow('New Group');
+    circle.classList.add('gt-plus');
+
+    const input = document.createElement('input');
+    input.className = 'grouping-tags-menu-input';
+    input.placeholder = 'Name';
+    const reset = () => {
+      input.value = '';
+      input.replaceWith(label);
+      circle.className = 'grouping-tags-menu-circle gt-plus';
+      row.style.removeProperty('--group-color');
+    };
+
+    row.addEventListener('click', () => {
+      if (input.isConnected) return;
+      label.replaceWith(input);
+      input.focus();
     });
-    return label;
+    input.addEventListener('input', () => {
+      input.classList.remove('gt-invalid');
+      const name = input.value.trim();
+      circle.classList.toggle('gt-plus', !name);
+      circle.classList.toggle('gt-selected', !!name);
+      // The color the group will have.
+      if (name) {
+        row.style.setProperty('--group-color', this.colors(name).get(name)!);
+      } else {
+        row.style.removeProperty('--group-color');
+      }
+    });
+    input.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') return reset();
+      const name = input.value.trim();
+      if (!name) return;
+      if (GROUP_NAME.test(name)) return onName(name);
+      input.classList.add('gt-invalid');
+      showToast(
+        'A group name has letters, numbers, _ and - only, and no spaces.',
+        'error',
+      );
+    });
+    return row;
   }
 
   /** The circle the open menu belongs to. */
@@ -403,9 +462,9 @@ export class SidebarInjector {
     if (opened === btn) return;
     this.markMenuButton(btn);
 
-    const isDark = detectDarkTheme();
     const menu = document.createElement('div');
     menu.className = 'grouping-tags-menu';
+    menu.classList.toggle('gt-dark', detectDarkTheme());
 
     // Local State for Batch Operations
     const selectedGroups = new Set<string>();
@@ -427,14 +486,12 @@ export class SidebarInjector {
       this.closeMenu = null;
       this.markMenuButton(null);
 
-      // Exit Animation
-      menu.style.opacity = '0';
-      menu.style.transform = 'scaleY(0)';
+      menu.classList.remove('gt-open');
 
       // Wait for transition to end before removing
       setTimeout(() => {
         menu.remove();
-      }, 300); // Matches CSS transition duration (0.3s)
+      }, 300); // As long as the transition of .grouping-tags-menu
 
       await implicationsReady;
 
@@ -487,7 +544,9 @@ export class SidebarInjector {
 
     // A click on a circle does not get here: it closes the menu itself.
     const outsideClickListener = (e: MouseEvent) => {
-      if (!menu.contains(e.target as Node)) void saveAndClose();
+      // The path, as the click may have taken its target out of the menu: the
+      // text of the last line becomes a field.
+      if (!e.composedPath().includes(menu)) void saveAndClose();
     };
     // Delay adding listener to prevent immediate triggering by the current click
     setTimeout(
@@ -495,285 +554,39 @@ export class SidebarInjector {
       0,
     );
 
-    // Style: Floating Pill
-    Object.assign(menu.style, {
-      position: 'absolute',
-      zIndex: '1000',
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      backgroundColor: isDark ? '#222' : '#eee',
-      borderRadius: '10px',
-      padding: '4px',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.5)',
-      border: `1px solid ${isDark ? '#444' : '#ccc'}`, // Added Border
-      // Ensure tooltips can show outside
-      overflow: 'visible',
+    // In the next frame, for the transition to run.
+    requestAnimationFrame(() => menu.classList.add('gt-open'));
 
-      // Animation Initial State
-      opacity: '0',
-      transform: 'scaleY(0)',
-      transformOrigin: 'top center',
-      // Smoother easing and slightly longer duration
-      transition:
-        'opacity 0.3s ease, transform 0.3s cubic-bezier(0.4, 0.0, 0.2, 1)',
-    });
+    const closeRow = document.createElement('div');
+    closeRow.className = 'grouping-tags-menu-close';
+    closeRow.textContent = '⌃';
+    closeRow.title = 'Save & Close';
+    closeRow.addEventListener('click', () => void saveAndClose());
 
-    // Trigger Entry Animation (Next Frame)
-    requestAnimationFrame(() => {
-      menu.style.opacity = '1';
-      menu.style.transform = 'scaleY(1)';
-    });
-
-    // 1. Collapse Button (Top) - Acts as "Done/Save"
-    const collapseBtn = document.createElement('div');
-    collapseBtn.textContent = '⌃'; // Up Arrow
-    collapseBtn.title = 'Save & Close';
-    Object.assign(collapseBtn.style, {
-      cursor: 'pointer',
-      fontSize: '12px',
-      marginBottom: '4px',
-      color: isDark ? '#ccc' : '#555',
-      userSelect: 'none',
-      lineHeight: '1',
-      textAlign: 'center',
-      width: '100%',
-    });
-    collapseBtn.onclick = e => {
-      e.stopPropagation();
-      void saveAndClose(); // Trigger Batch Save
-    };
-    menu.appendChild(collapseBtn);
-
-    // 2. Group List
-    const allGroupNames = Object.keys(this.allGroups).sort();
-    const shouldScroll = allGroupNames.length > 5;
-
-    // Container for groups (Scrollable if needed)
-    const listContainer = document.createElement('div');
-    Object.assign(listContainer.style, {
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      width: shouldScroll ? '18px' : '100%',
-    });
-
-    if (shouldScroll) {
-      listContainer.classList.add('grouping-tags-scroll-container');
+    const list = document.createElement('div');
+    list.className = 'grouping-tags-menu-list';
+    const colors = this.colors();
+    for (const name of Object.keys(this.allGroups).sort()) {
+      const {row, circle} = this.createMenuRow(name);
+      row.style.setProperty('--group-color', colors.get(name)!);
+      circle.classList.toggle('gt-selected', selectedGroups.has(name));
+      // Saved when the menu closes.
+      row.addEventListener('click', () => {
+        if (!selectedGroups.delete(name)) selectedGroups.add(name);
+        circle.classList.toggle('gt-selected', selectedGroups.has(name));
+      });
+      list.append(row);
     }
 
-    // One label for all circles, outside their list: a list that scrolls cuts
-    // off what stands beside it.
-    const nameLabel = this.createMenuLabel();
-    const hideName = () => {
-      nameLabel.style.opacity = '0';
-    };
-    listContainer.addEventListener('scroll', hideName);
-
-    const colors = this.colors();
-    allGroupNames.forEach(gName => {
-      const wrapper = document.createElement('div');
-
-      const circle = document.createElement('div');
-      const color = colors.get(gName)!;
-
-      // Helper to update circle style based on state
-      const updateCircleStyle = () => {
-        const isActive = selectedGroups.has(gName);
-        Object.assign(circle.style, {
-          width: '16px',
-          height: '16px',
-          borderRadius: '50%',
-          marginBottom: '4px',
-          cursor: 'pointer',
-          backgroundColor: isActive ? color : 'transparent',
-          border: `2px solid ${color}`, // Explicit color
-          boxSizing: 'border-box',
-          transition: 'transform 0.1s, background-color 0.2s',
-          transform: isActive ? 'scale(1.1)' : 'scale(1)',
-          flexShrink: '0', // Prevent shrinking in flex container
-        });
-      };
-
-      updateCircleStyle();
-
-      circle.onmouseenter = () => {
-        nameLabel.textContent = gName;
-        const middle = circle.getBoundingClientRect();
-        nameLabel.style.top = `${
-          middle.top + middle.height / 2 - menu.getBoundingClientRect().top
-        }px`;
-        nameLabel.style.opacity = '1';
-      };
-      circle.onmouseleave = hideName;
-
-      // CLICK HANDLER: Local toggle only
-      circle.onclick = e => {
-        e.preventDefault();
-        e.stopPropagation();
-        // Toggle Local State
-        if (selectedGroups.has(gName)) {
-          selectedGroups.delete(gName);
-        } else {
-          selectedGroups.add(gName);
-        }
-        updateCircleStyle();
-      };
-
-      wrapper.appendChild(circle);
-      listContainer.appendChild(wrapper);
+    const addRow = this.createNewGroupRow(name => {
+      this.allGroups[name] ??= [];
+      selectedGroups.add(name);
+      void saveAndClose();
     });
-
-    menu.appendChild(listContainer);
-    menu.appendChild(nameLabel);
-
-    // 3. Add Group Button (+)
-    const addWrapper = document.createElement('div');
-    addWrapper.style.position = 'relative';
-
-    const addBtn = document.createElement('div');
-    addBtn.textContent = '+';
-    Object.assign(addBtn.style, {
-      width: '16px',
-      height: '16px',
-      borderRadius: '50%',
-      // marginBottom: '4px', // Removed margin for last item
-      cursor: 'pointer',
-      backgroundColor: 'transparent',
-      border: `2px solid ${isDark ? '#555' : '#aaa'}`,
-      color: isDark ? '#ccc' : '#555',
-      boxSizing: 'border-box',
-      // Flex Center
-      display: 'flex',
-      justifyContent: 'center',
-      alignItems: 'center',
-      // textAlign: 'center', // Removed in favor of flex
-      // lineHeight: '13px', // Removed in favor of flex
-      fontSize: '14px',
-      fontWeight: 'bold',
-      transition: 'background-color 0.2s, color 0.2s',
-    });
-
-    // Tooltip / Input Area
-    const addLabel = this.createMenuLabel();
-    addLabel.textContent = 'New Group';
-
-    addBtn.onmouseenter = () => {
-      if (addLabel.tagName === 'DIV') addLabel.style.opacity = '1';
-    };
-    addBtn.onmouseleave = () => {
-      if (addLabel.tagName === 'DIV') addLabel.style.opacity = '0';
-    };
-
-    addBtn.onclick = e => {
-      e.stopPropagation();
-
-      // Switch to Input Mode
-      addBtn.style.display = 'none';
-
-      const input = document.createElement('input');
-      Object.assign(input.style, {
-        position: 'absolute',
-        // Input replaces the label position
-        left: '24px',
-        top: '50%',
-        transform: 'translateY(-50%)',
-        width: '100px',
-        fontSize: '11px',
-        padding: '2px',
-        borderRadius: '4px',
-        border: `1px solid ${isDark ? '#888' : '#ccc'}`,
-        backgroundColor: isDark ? '#333' : '#fff',
-        color: isDark ? '#fff' : '#000',
-        zIndex: '1002',
-      });
-
-      // Show a preview circle that changes color as you type
-      addBtn.style.display = 'block';
-      addBtn.textContent = ''; // Clear '+'
-      addBtn.style.border = '2px solid transparent'; // Reset border for color preview?
-
-      // Function to update preview color
-      const updatePreview = () => {
-        const val = input.value.trim();
-        const color = val
-          ? this.colors(val).get(val)!
-          : isDark
-            ? '#555'
-            : '#aaa';
-        addBtn.style.backgroundColor = val ? color : 'transparent';
-        addBtn.style.border = `2px solid ${val ? color : isDark ? '#555' : '#aaa'}`;
-      };
-
-      input.oninput = updatePreview;
-
-      input.onkeydown = async ev => {
-        if (ev.key === 'Enter') {
-          ev.preventDefault();
-          ev.stopPropagation();
-          const newName = input.value.trim();
-          if (newName) {
-            // STRICT VALIDATION: Same as parser regex
-            // Only allow letters, numbers, underscores, and hyphens.
-            if (!GROUP_NAME.test(newName)) {
-              showToast(
-                "Invalid Name: Spaces are not allowed. Use '_' instead.",
-                'error',
-              );
-              // Shake effect?
-              input.style.borderColor = '#d32f2f';
-              setTimeout(() => {
-                input.style.borderColor = isDark ? '#888' : '#ccc';
-              }, 500);
-              return;
-            }
-
-            // Create & Select
-            if (!this.allGroups[newName]) {
-              this.allGroups[newName] = [];
-            }
-
-            // DO NOT push tagName here. Let saveAndClose detect the change.
-            // if (!this.allGroups[newName].includes(tagName)) {
-            //    this.allGroups[newName].push(tagName);
-            // }
-
-            // Add to local selection just in case we continue editing
-            selectedGroups.add(newName);
-
-            // Save immediately (User expectation: Enter -> Save)
-            // Trigger batch save logic
-            await saveAndClose();
-          }
-        } else if (ev.key === 'Escape') {
-          ev.preventDefault();
-          ev.stopPropagation();
-          // Just revert child
-          if (input.parentNode === addWrapper) {
-            addWrapper.replaceChild(addLabel, input);
-          }
-          // Reset Button Style
-          addBtn.textContent = '+';
-          addBtn.style.backgroundColor = 'transparent';
-          addBtn.style.border = `2px solid ${isDark ? '#555' : '#aaa'}`;
-          addBtn.style.display = 'flex'; // Restore Flex centering
-        }
-      };
-
-      // Prevent menu closing on click inside input
-      input.onclick = ev => ev.stopPropagation();
-
-      addWrapper.replaceChild(input, addLabel);
-      input.focus();
-    };
-
-    addWrapper.appendChild(addBtn);
-    addWrapper.appendChild(addLabel);
-    menu.appendChild(addWrapper);
+    menu.append(closeRow, list, addRow);
 
     // On the body, so that no list of the page cuts it off.
     document.body.appendChild(menu);
-    menu.style.width = '20px';
 
     // Under the circle, which stays in sight to show whose menu it is. Over it
     // when the screen ends below.
@@ -783,9 +596,14 @@ export class SidebarInjector {
     const isOver =
       circle.bottom + height > window.innerHeight && circle.top > height;
     const top = isOver ? circle.top - height : circle.bottom + gap;
-    const left = circle.left + circle.width / 2 - menu.offsetWidth / 2;
+    // The circles of the menu stand in one line with the tag's.
+    const inMenu = closeRow.offsetLeft + 8;
+    const left = Math.min(
+      circle.left + circle.width / 2 - inMenu,
+      document.documentElement.clientWidth - menu.offsetWidth,
+    );
     menu.style.top = `${top + window.scrollY}px`;
     menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
-    if (isOver) menu.style.transformOrigin = 'bottom center';
+    if (isOver) menu.style.transformOrigin = 'bottom left';
   }
 }
