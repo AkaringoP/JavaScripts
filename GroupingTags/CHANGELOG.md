@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The tags a tag implies come into the group with it, when the post has them: `frilled_corset` brings `frills` and `corset`, and never the other way round. In the tag box and with the circles of the sidebar. Taking a tag out with its circle takes those out too, unless another tag of the group implies them.
 - On a touch screen the circles of the tags without a group are visible, and `[` completes the group with keyboards that do not name their keys.
 - `@updateURL` and `@downloadURL`.
+- The menu of a circle opens under it, or over it at the end of the screen, and the circle and its tag are marked: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
 
 ### Removed
 - The Gist sync and import. Groups stay in the browser they were made in. The script deletes the GitHub token it kept; the gist itself stays in your GitHub account, where you can delete it and revoke the token.

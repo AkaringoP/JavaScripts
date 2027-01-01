@@ -355,6 +355,8 @@ export class SidebarInjector {
     // But for accessibility/DOM order, appending at start is fine.
     // Actually, just append it. Position takes care of visual.
     li.insertBefore(btn, li.firstChild);
+    // Another menu's save draws the circles anew while this one's is open.
+    if (existing && existing === this.menuButton) this.markMenuButton(btn);
 
     // Add Click Listener for Grouping UI
     btn.addEventListener('click', e => {
@@ -384,16 +386,22 @@ export class SidebarInjector {
 
   /** The circle the open menu belongs to. */
   private menuButton: HTMLElement | null = null;
+  /** Saves and closes the open menu. */
+  private closeMenu: (() => void) | null = null;
+
+  /** Marks the circle the menu is about, and no other. */
+  private markMenuButton(btn: HTMLElement | null) {
+    this.menuButton?.classList.remove('gt-active');
+    btn?.classList.add('gt-active');
+    this.menuButton = btn;
+  }
 
   private toggleGroupMenu(btn: HTMLElement, tagName: string) {
-    // Check if menu already exists
-    const existingMenu = document.querySelector('.grouping-tags-menu');
-    if (existingMenu) {
-      existingMenu.remove();
-      // The same circle again only closes it.
-      if (this.menuButton === btn) return;
-    }
-    this.menuButton = btn;
+    const opened = this.menuButton;
+    this.closeMenu?.();
+    // The same circle again only closes its menu.
+    if (opened === btn) return;
+    this.markMenuButton(btn);
 
     const isDark = detectDarkTheme();
     const menu = document.createElement('div');
@@ -416,6 +424,8 @@ export class SidebarInjector {
     const saveAndClose = async () => {
       // Remove listener to prevent double fire
       document.removeEventListener('click', outsideClickListener);
+      this.closeMenu = null;
+      this.markMenuButton(null);
 
       // Exit Animation
       menu.style.opacity = '0';
@@ -473,16 +483,11 @@ export class SidebarInjector {
       }
     };
 
-    // Click Outside Listener
+    this.closeMenu = () => void saveAndClose();
+
+    // A click on a circle does not get here: it closes the menu itself.
     const outsideClickListener = (e: MouseEvent) => {
-      if (
-        !menu.contains(e.target as Node) &&
-        e.target !== btn &&
-        !btn.contains(e.target as Node)
-      ) {
-        // Clicked outside menu AND the trigger button
-        void saveAndClose();
-      }
+      if (!menu.contains(e.target as Node)) void saveAndClose();
     };
     // Delay adding listener to prevent immediate triggering by the current click
     setTimeout(
@@ -766,18 +771,21 @@ export class SidebarInjector {
     addWrapper.appendChild(addLabel);
     menu.appendChild(addWrapper);
 
-    // Positioning Logic
-    const rect = btn.getBoundingClientRect();
-    // We want it to cover the button and expand downwards.
-    // It's safest to append to body for absolute positioning to work reliably across sites.
+    // On the body, so that no list of the page cuts it off.
     document.body.appendChild(menu);
+    menu.style.width = '20px';
 
-    const scrollX = window.pageXOffset;
-    const scrollY = window.pageYOffset;
-
-    menu.style.left = `${rect.left + scrollX - 2}px`; // Align slightly left to cover border
-    menu.style.top = `${rect.top + scrollY - 2}px`; // Align slightly Top
-    // Width adjustment?
-    menu.style.width = '20px'; // Slightly wider than button (12px + padding)
+    // Under the circle, which stays in sight to show whose menu it is. Over it
+    // when the screen ends below.
+    const gap = 5;
+    const circle = btn.getBoundingClientRect();
+    const height = menu.offsetHeight + gap;
+    const isOver =
+      circle.bottom + height > window.innerHeight && circle.top > height;
+    const top = isOver ? circle.top - height : circle.bottom + gap;
+    const left = circle.left + circle.width / 2 - menu.offsetWidth / 2;
+    menu.style.top = `${top + window.scrollY}px`;
+    menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
+    if (isOver) menu.style.transformOrigin = 'bottom center';
   }
 }

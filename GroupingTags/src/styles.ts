@@ -110,6 +110,18 @@ li:hover .grouping-tags-indicator.gt-ghost {
   border-color: rgba(150, 150, 150, 0.5);
   box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.1);
 }
+/* The circle whose menu is open, and its tag. */
+.grouping-tags-indicator.gt-active,
+li:hover .grouping-tags-indicator.gt-active {
+  z-index: 11;
+  opacity: 1;
+  border-color: rgba(150, 150, 150, 0.5);
+  box-shadow: 0 0 0 3px #0075ff;
+}
+li:has(> .grouping-tags-indicator.gt-active) {
+  border-radius: 4px;
+  background-color: rgba(0, 117, 255, 0.25);
+}
 /* A touch screen has no mouse to show it, and needs more than 12px to hit.
    Sideways only: the rows are 17px apart. */
 @media (hover: none) {
