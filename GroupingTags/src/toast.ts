@@ -1,5 +1,5 @@
 /**
- * @fileoverview Short messages at the bottom of the screen, for something
+ * @fileoverview Short messages in the corner of the screen, for something
  * that just happened. A fact that stays true is written where it applies.
  */
 

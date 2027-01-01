@@ -320,22 +320,32 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-toasts {
   position: fixed;
   right: 16px;
-  bottom: 20px;
-  left: 16px;
+  bottom: 16px;
   z-index: 10000;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
+  max-width: 380px;
   pointer-events: none;
 }
-/* At the bottom it could cover the buttons of the window. */
-.grouping-tags-dialog .grouping-tags-toasts {
-  top: 20px;
-  bottom: auto;
+@media (max-width: 480px) {
+  .grouping-tags-toasts {
+    right: 8px;
+    bottom: 8px;
+    left: 8px;
+    align-items: stretch;
+    max-width: none;
+  }
+}
+/* At the bottom of a small screen it could cover the buttons of the window. */
+@media (max-width: 660px), (max-height: 560px) {
+  .grouping-tags-dialog .grouping-tags-toasts {
+    top: 8px;
+    bottom: auto;
+  }
 }
 .grouping-tags-toast {
-  max-width: 420px;
   padding: 10px 16px;
   border-radius: 6px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
