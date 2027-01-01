@@ -69,6 +69,15 @@ const EDGE = 'rgba(255, 255, 255, 0.35)';
  * and shows its words in a tip. The legend draws each state with a sample
  * bar.
  *
+ * What is drawn stays under what pixiv lays over the page (its panels, the
+ * row of reactions that sticks to the window). A desktop's line lies outside
+ * the cell, in the flow of the list, where a z-index would compete with
+ * those: it has none. Under a picture of the artwork page it has the row of
+ * reactions' own, which comes later and wins: pixiv's clear buttons lie over
+ * the pictures there and would take its clicks. What lies in a cell, over
+ * its picture, is kept in there: most of pixiv's desktop cells have a
+ * z-index of their own, and isolation does the same for the others.
+ *
  * A toast that stays (see Toaster.alert) has a red edge and a cross.
  *
  * Upload To Danbooru's buttons are hidden: this script has its own on the
@@ -109,8 +118,6 @@ export const STYLE = `
     margin: 0 12px 8px;
   }
   .${LINE_CLASS} {
-    position: relative;
-    z-index: 5;
     display: block;
     box-sizing: border-box;
     height: 16px;
@@ -122,6 +129,10 @@ export const STYLE = `
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  figure .${LINE_CLASS} {
+    position: relative;
+    z-index: 1;
   }
   .${LINE_CLASS}[data-acts] {
     cursor: pointer;
@@ -164,6 +175,7 @@ export const STYLE = `
     left: 0;
     right: 0;
     bottom: 0;
+    z-index: 5;
   }
   .${LINE_CLASS}[data-rechecking] {
     opacity: 0.7;
@@ -193,7 +205,6 @@ export const STYLE = `
     inset: -12px 0 -6px;
   }
   .${LINE_CLASS}.${SAMPLE_CLASS} {
-    position: static;
     display: inline-block;
     width: 180px;
     margin: 0 12px 0 0;
@@ -284,6 +295,9 @@ export const STYLE = `
     }
   }
   @media (hover: hover) and (pointer: fine) {
+    [data-pdsu-artwork] {
+      isolation: isolate;
+    }
     .${UPLOAD_CLASS} {
       cursor: pointer;
     }
