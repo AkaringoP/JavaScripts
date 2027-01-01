@@ -1,36 +1,136 @@
+/** Danbooru's variables for the colors of its tag categories. */
+const CATEGORY_COLORS = [
+  '--artist-tag-color',
+  '--copyright-tag-color',
+  '--character-tag-color',
+  '--general-tag-color',
+  '--meta-tag-color',
+];
+
+/** The degrees on each side of a category's hue that no group gets. */
+const CATEGORY_MARGIN = 25;
+
+/** The hues left for groups, worked out once for each theme. */
+const groupHues = new Map<boolean, number[]>();
+
+function saturationAndLightness(isDark: boolean): [number, number] {
+  return isDark ? [70, 70] : [65, 45];
+}
+
 /**
- * Generates a consistent HSL color from a given string (e.g. group name).
- * Uses a simple hash function to determine the Hue, while keeping Saturation and Lightness
- * optimized for readability depending on the theme (Dark/Light).
+ * The hue of an sRGB color on the OKLab circle, in degrees. Equal steps look
+ * equal there; on HSL's circle the greens alone take up a third.
  *
- * @param str The input string to hash (e.g., "GroupName").
- * @param isDark If true, generates lighter pastels suitable for dark backgrounds. If false, generates darker colors for light backgrounds.
- * @returns A CSS color string in `hsl(h, s%, l%)` format.
+ * @param rgb The channels, each from 0 to 255.
  */
-export function stringToColor(str: string, isDark: boolean): string {
+function perceivedHue(rgb: number[]): number {
+  const [r, g, b] = rgb.map(value => {
+    const c = value / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const greenRed = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const blueYellow = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return (Math.atan2(blueYellow, greenRed) * 180) / Math.PI;
+}
+
+/** Converts a hue in degrees and two percentages to sRGB channels. */
+function hslToRgb(
+  hue: number,
+  saturation: number,
+  lightness: number,
+): number[] {
+  const l = lightness / 100;
+  const range = (saturation / 100) * Math.min(l, 1 - l);
+  return [0, 8, 4].map(n => {
+    const k = (n + hue / 30) % 12;
+    return 255 * (l - range * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  });
+}
+
+/**
+ * The HSL hues that do not look like any of the given colors.
+ *
+ * @param categories The colors to keep away from, as sRGB channels.
+ * @param isDark Whether the page is dark, which takes lighter colors.
+ * @returns Whole degrees, or every hue when nothing is left.
+ */
+export function huesAwayFrom(
+  categories: number[][],
+  isDark: boolean,
+): number[] {
+  const [saturation, lightness] = saturationAndLightness(isDark);
+  const taken = categories.map(perceivedHue);
+  const all = Array.from({length: 360}, (_, hue) => hue);
+  const free = all.filter(hue => {
+    const own = perceivedHue(hslToRgb(hue, saturation, lightness));
+    return taken.every(other => {
+      const apart = Math.abs(own - other) % 360;
+      return Math.min(apart, 360 - apart) >= CATEGORY_MARGIN;
+    });
+  });
+  return free.length > 0 ? free : all;
+}
+
+/**
+ * Reads the category colors of the page's theme. An element has to take each
+ * one: a variable may hold any way of writing a color.
+ */
+function readCategoryColors(): number[][] {
+  const probe = document.createElement('span');
+  document.body.appendChild(probe);
+  const colors = CATEGORY_COLORS.flatMap(name => {
+    probe.style.color = `var(${name}, transparent)`;
+    const color = window.getComputedStyle(probe).color;
+    const rgb = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    return rgb ? [rgb.slice(1).map(Number)] : [];
+  });
+  probe.remove();
+  return colors;
+}
+
+/** The hues a group may have on this page. */
+function pageGroupHues(isDark: boolean): number[] {
+  let hues = groupHues.get(isDark);
+  if (!hues) {
+    hues = huesAwayFrom(readCategoryColors(), isDark);
+    groupHues.set(isDark, hues);
+  }
+  return hues;
+}
+
+/**
+ * The color of a group, always the same for the same name and theme. It keeps
+ * away from the colors of Danbooru's tag categories, next to which it stands
+ * in the sidebar and in the tag box: a red group name would read as an artist.
+ *
+ * @param str The group's name.
+ * @param isDark Whether the page is dark, which takes lighter colors.
+ * @param hues The hues to choose from.
+ * @returns A CSS color, `hsl(h, s%, l%)`.
+ */
+export function stringToColor(
+  str: string,
+  isDark: boolean,
+  hues: number[] = pageGroupHues(isDark),
+): string {
   let hash = 0;
   for (let i = 0; i < str.length; i++) {
     hash = str.charCodeAt(i) + ((hash << 5) - hash);
   }
-
-  // Golden Ratio Hue (Even Distribution)
-  // Using the golden ratio conjugate (0.618...) to separate sequential/similar hashes widely
-  const goldenRatio = 0.618033988749895;
-
-  // Ensure positive integer for calculation
   const seed = Math.abs(hash);
 
-  // Hue: Multiply by golden ratio and take fractional part -> Map to 0-360
-  const hue = Math.floor(((seed * goldenRatio) % 1) * 360);
+  // The golden ratio puts names with near hashes far apart.
+  const goldenRatio = 0.618033988749895;
+  const hue = hues[Math.floor(((seed * goldenRatio) % 1) * hues.length)];
 
-  // Add slight variation to Saturation/Lightness based on hash to help distinguish close hues
-  const sVar = (seed % 20) - 10; // +/- 10%
-  const lVar = (seed % 10) - 5; // +/- 5%
-
-  const saturation = (isDark ? 70 : 65) + sVar;
-  const lightness = (isDark ? 70 : 45) + lVar;
-
-  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+  // Groups with near hues still differ a little in these two.
+  const [saturation, lightness] = saturationAndLightness(isDark);
+  const s = saturation + (seed % 20) - 10;
+  const l = lightness + (seed % 10) - 5;
+  return `hsl(${hue}, ${s}%, ${l}%)`;
 }
 
 /**

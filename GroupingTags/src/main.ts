@@ -62,11 +62,23 @@ function setScriptEnabled(enabled: boolean): void {
 function parseToggleStyle() {
   const style = document.createElement('style');
   style.textContent = `
+    /* As wide as Danbooru's tag box (.fixed-width-container), so that the
+       toggle ends where the box does. On a phone it wraps to a line of its
+       own: the row would hide it past its edge. */
+    .grouping-tags-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      max-width: 60rem;
+    }
+    .grouping-tags-row > * {
+      flex-shrink: 0;
+    }
     .grouping-tags-toggle-container {
-      margin-left: 20px;
+      margin-left: auto;
+      padding-left: 20px;
       display: inline-flex;
       align-items: center;
-      vertical-align: middle;
     }
     .grouping-tags-label {
       margin-right: 8px;
@@ -283,6 +295,7 @@ function insertToggleButton() {
 
   if (ratingLabel && ratingLabel.parentElement) {
     const parent = ratingLabel.parentElement;
+    parent.classList.add('grouping-tags-row');
     parent.appendChild(createToggleSwitch());
   }
 }
