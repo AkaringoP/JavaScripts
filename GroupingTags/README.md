@@ -1,80 +1,84 @@
 # Danbooru Grouping Tags
 
-A UserScript that transforms the Danbooru tag input experience. It introduces a powerful grouping system, intelligent sorting, and a visual interface to help users manage complex tag lists with ease.
+A userscript for [Danbooru](https://danbooru.donmai.us) that lets you put the
+tags of a post into named groups, such as one group for each character of a
+picture with several. Danbooru gets the same tags as before: the groups are
+kept in your browser.
 
-## ✨ Key Features
+```
+1girl solo highres
 
-### 1️⃣ Smart Tag Editing & Groups Syntax
-Experience a seamless way to organize tags directly in the edit window using the `GroupName[ tag1 tag2 ]` syntax.
-- **Intelligent Syntax**: Groups are automatically parsed, highlighted, and kept visually distinct with the **Phantom UI**.
-- **Edit Assist**: Features bracket auto-completion, `Tab` key escapes, and smart merging to prevent duplicate groups.
-- **Auto-Sorting**: Character tags are prioritized at the front of each group.
-- <img width="651" height="308" alt="image" src="https://github.com/user-attachments/assets/3237a7fa-0726-4896-aa18-96d88a25a76c" />
-
-
-### 2️⃣ Integrated Sidebar Management
-Manage your groupings visually without leaving the sidebar.
-- **Quick Assignment**: Use the dedicated **circle buttons** next to tags in the sidebar to instantly add/remove tags from specific groups.
-- **Visual Feedback**: Sidebar indicators show which tags belong to which group at a glance, keeping your workflow organized.
-- <img width="400" height="445" alt="image" src="https://github.com/user-attachments/assets/1b2378a6-700e-4d89-a0e9-ac4264521a54" />
-
-
-## 📖 Usage
-
-### 1️⃣ Advanced Tag Editor
-The script enhances the standard tag input field with a powerful grouping syntax:
-- **Group Creation**: Type `GroupName[` and the script completes it to `GroupName[ | ]`, placing your cursor inside.
-- **Adding Tags**: Type your tags inside the brackets.
-- **Moving Tags**: A tag you type into a group is taken from the tags outside the groups, so there is no need to cut and paste it.
-- **Implied Tags**: What the tag implies comes along, if the post has it: `frilled_corset` brings `frills` and `corset`. The circles in the sidebar do the same, and take these out again with the tag.
-- **Tags with brackets**: `00_qan[t]` stays a tag: a group has a space inside its brackets. To type such a tag by hand, put `\` before its bracket: `00_qan\[t]`.
-- **Unfinished groups**: A group that is not closed, or whose name has other characters than letters, numbers, `_` and `-`, stops the submit with a message.
-- **Quick Exit**: Press `Tab` to jump out of the group brackets instantly.
-- **Smart Appending**: If you type `GroupName[` again for an existing group, the cursor simply jumps to the end of that group so you can append more tags.
-- **Seamless Submission**: When you click Submit, the script saves your grouping structure to the local database, but sends only the plain tags to the server (preserving Danbooru's native tag format).
-
-### 2️⃣ Sidebar Management
-On post pages, a new visual interface appears in the sidebar tag list:
-- **Group Indicators**: Tags belonging to a group are marked with colored circle indicators.
-- **Quick Actions**: Click the indicator area to:
-    - Assign the tag to an existing group.
-    - Create a completely new group for the tag.
-    - Remove the tag from its current group.
-- **Keyboard**: With the menu open, `1` to `9` choose the groups from top to bottom, `Space` starts a new group, `Enter` saves and closes, `Esc` closes without saving.
-
-### 3️⃣ Where the groups are kept
-Groups are saved in the browser you made them in (IndexedDB). They are not sent anywhere and are not shared between browsers or devices.
-
-## 🚀 Installation
-
-1.  Install a UserScript manager like [Tampermonkey](https://www.tampermonkey.net/).
-2.  Click the **[Install]** link below:
-    -   **[Install groupingtags.user.js](https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js)**
-
-## 🛠️ Development
-
-This project is built with modern web technologies:
-
-- **Language**: TypeScript
-- **Bundler**: Vite + [vite-plugin-monkey](https://github.com/lisonge/vite-plugin-monkey)
-- **Testing**: Vitest
-- **Style**: GTS (Google TypeScript Style)
-- **CI/CD**: GitHub Actions
-
-### Setup
-```bash
-npm install
+Mei[ mei_(some_series) long_hair hair_bow ]
+Outfit[ black_jacket frilled_corset ]
 ```
 
-### Build
-```bash
-npm run build
-```
+## Install
 
-### Testing
-```bash
-npm run test
-```
+1. Install a userscript manager such as [Tampermonkey](https://www.tampermonkey.net/).
+2. Open **[groupingtags.user.js](https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js)** and confirm.
 
-## 📜 License
+The script runs on the post pages of danbooru.donmai.us. The switch
+"Grouping Tags" at the end of the edit form's Rating row turns it on and off.
+
+## In the tag box
+
+<img width="651" height="308" alt="The tag box with two groups" src="https://github.com/user-attachments/assets/3237a7fa-0726-4896-aa18-96d88a25a76c" />
+
+- **A group** is a name, a bracket, tags and a closing bracket, with spaces
+  inside: `Mei[ long_hair hair_bow ]`. Type `Mei[` and the script writes the
+  rest and puts the caret inside. A name has letters, numbers, `_` and `-`.
+- **Tab** leaves the group. Typing the name of a group that is there already
+  takes you to its end.
+- **A tag the post has already** moves into the group when you type it there:
+  no need to cut and paste it. Undo brings it back.
+- **What the tag implies comes along**, if the post has it: `frilled_corset`
+  brings `frills` and `corset`.
+- **Colors**: each group has a color of its own, away from the colors of
+  Danbooru's tag categories. The names and brackets show it when you stop
+  typing for a moment.
+- **A tag with brackets** such as `00_qan[t]` stays a tag: a group has a
+  space inside its brackets. To type such a tag by hand, put `\` before its
+  bracket: `00_qan\[t]`.
+- **Artist, copyright and meta tags** cannot be in a group.
+- **A group that is not closed** stops the submit with a message, as would a
+  space between the name and the bracket.
+
+When you submit, Danbooru gets the tags alone, on the lines it wrote them.
+The groups are saved in your browser and shown again the next time you open
+the post.
+
+## In the sidebar
+
+<img width="400" height="445" alt="Circles beside the tags of the sidebar" src="https://github.com/user-attachments/assets/1b2378a6-700e-4d89-a0e9-ac4264521a54" />
+
+Each character and general tag has a circle at its left, in the color of its
+group. A tag without a group shows it under the mouse, or always on a touch
+screen. A tag in several groups has a black or white one.
+
+- **Click a circle** for a menu of the post's groups. Click a group to put
+  the tag in or take it out, or "New Group" to make one. The menu saves when
+  it closes.
+- **Keys**, while the menu is open: `1` to `9` for the groups from top to
+  bottom, `Space` for a new group, `Enter` to save and close, `Esc` to close
+  without saving.
+- **View: Groups**, in the list above the tags, shows the sidebar by group.
+
+The circles work without opening the edit form.
+
+## Where the groups are kept
+
+In the browser you made them in (IndexedDB). They are not sent anywhere and
+are not shared between browsers or devices. If the browser cannot read or
+save them, the script says so.
+
+## Development
+
+How to build and test it: [docs/development.md](docs/development.md). What
+changed in each release: [CHANGELOG.md](CHANGELOG.md).
+
+Parts of this script were written with Claude, an AI model by Anthropic. The
+commits that were say so.
+
+## License
+
 MIT

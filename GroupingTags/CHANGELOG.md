@@ -10,27 +10,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - A tag typed into a group is taken from where it stood outside the groups, as if you had cut it from there: with `mayuzumi_fuyuko` on the post, typing `Fuyuko[ mayuzumi_fuyuko` and a space moves it. Undo brings it back.
 - The tags a tag implies come into the group with it, when the post has them: `frilled_corset` brings `frills` and `corset`, and never the other way round. In the tag box and with the circles of the sidebar. Taking a tag out with its circle takes those out too, unless another tag of the group implies them.
-- On a touch screen the circles of the tags without a group are visible, and `[` completes the group with keyboards that do not name their keys.
-- `@updateURL` and `@downloadURL`.
-- The menu of a circle shows the groups' names beside their circles, long ones cut short, where it showed them one at a time under the mouse, and not at all with more than five groups. The whole line can be clicked.
-- Keys for the open menu: 1 to 9 put the tag into a group or take it out, from top to bottom, Space starts a new group, Enter saves and closes, Esc closes without saving. The menu shows the keys.
-- On a touch screen the menu has lines of 44 pixels and a Done button, which also makes the group whose name you typed, and the tags with a circle stand 24 pixels apart.
-- The menu of a circle opens under it, or over it at the end of the screen, and the circle glows: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
+- Keys for the open menu of a circle: 1 to 9 put the tag into a group or take it out, from top to bottom, Space starts a new group, Enter saves and closes, Esc closes without saving. The menu shows the keys.
+- On a touch screen the circles of the tags without a group are visible, the tags with a circle stand 24 pixels apart, and the menu has lines of 44 pixels and a Done button, which also makes the group whose name you typed. `[` completes the group with keyboards that do not name their keys.
+- The userscript manager finds new releases by itself.
 
 ### Removed
 - The Gist sync and import. Groups stay in the browser they were made in. The script deletes the GitHub token it kept; the gist itself stays in your GitHub account, where you can delete it and revoke the token.
 
 ### Changed
+- The menu of a circle shows the groups' names beside their circles, long ones cut short, and the whole line can be clicked. Before, it showed one name at a time under the mouse, and none with more than five groups.
+- The menu opens under its circle, or over it at the end of the screen, and the circle glows: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
 - A group that is not closed, or whose name the syntax does not allow, stops the submit with a message. Before, `Name[` was sent to Danbooru as a tag and the post's saved groups were deleted.
 - `Name[tag]` without a space inside the brackets is a tag, not a group, and a space before the bracket (`Name [ tag ]`) stops the submit with the same message. Typing `[` after a name still adds the spaces.
 - Group colors keep away from the colors of Danbooru's tag categories, so a group no longer looks like an artist or a character, and the groups of one post keep away from each other. Most groups get a new color. They are drawn from the group's name with the random numbers of Borland C, the ones StarCraft uses: the same name rolls the same colors again, as a replay does.
-- Saving no longer asks Danbooru for the post twice: the tags' categories are read from the sidebar.
 - The on/off switch stands at the right end of the Rating row, above the end of the tag box. On a phone it has a line of its own.
+- Saving asks Danbooru for nothing: before, it asked for the post twice.
 
 ### Fixed
 - Groups are no longer lost without a word:
   - Groups saved in another tab are kept when an older tab saves, from the tag box or from a circle.
   - Groups typed in the tag box and not saved yet stay there when a circle of the sidebar saves.
+  - A group taken out of the tag box stays out when a circle of the sidebar saves.
   - When the browser cannot read or save the groups, a message says so. A submit whose groups cannot be saved waits, with the groups still in the box.
 - Danbooru's line for each tag category stays when the post has groups.
 - The tag counter counts tags only, not `Hair[` and `]`.
