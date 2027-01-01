@@ -1,7 +1,7 @@
 # The central store
 
-For 1.2.0. **The server and the script's side are written and tested, and not
-deployed yet.** Everyone who runs the script sees and edits the same groups, as
+For 1.2.0. **The server runs since 2027-01-02. The script that uses it is not
+released yet.** Everyone who runs the script sees and edits the same groups, as
 with Highlight Important Tags (HIT). What the script does with the server's
 answers: [storage.md](storage.md).
 
@@ -244,13 +244,11 @@ of computing; the free plan allows about 10.
 4. The button that sends the browser's groups.
 5. The history, the admin's tools, the manual.
 
-The author deploys, in this order:
-
-1. In `HighlightImportantTags/server`: `npx wrangler deploy`.
-2. In `GroupingTags/server`: `npx wrangler d1 create groupingtags`, and its id
-   into `wrangler.toml`.
-3. `npx wrangler d1 migrations apply groupingtags --remote`.
-4. `npx wrangler deploy`.
+A change of the server is deployed from `GroupingTags/server` with
+`npx wrangler deploy`. A new migration goes first:
+`npx wrangler d1 migrations apply groupingtags --remote`. When `Identity`
+changes, HIT is deployed before this one. The author deploys, or Claude when
+asked, with an API token the author made for it.
 
 The script's header gets
 `GM_xmlhttpRequest` and two `@connect` lines, which the userscript manager may

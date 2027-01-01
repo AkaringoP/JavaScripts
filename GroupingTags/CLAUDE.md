@@ -90,4 +90,4 @@ not its CSS.
 | Reading or saving groups, failures of the browser | [storage.md](docs/storage.md) |
 | A test, a command, a release | [development.md](docs/development.md) |
 | Why it is this way | [decisions.md](docs/decisions.md), [CHANGELOG.md](CHANGELOG.md) |
-| The server and the central store (not deployed) | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
+| The server and the central store | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |

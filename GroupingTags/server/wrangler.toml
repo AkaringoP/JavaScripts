@@ -7,11 +7,11 @@ workers_dev = true
 [triggers]
 crons = ["41 4 * * *"]
 
-# `wrangler d1 create groupingtags` prints the id to put here.
+# Created with `wrangler d1 create groupingtags` on 2027-01-02.
 [[d1_databases]]
 binding = "DB"
 database_name = "groupingtags"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "e81065f9-40f8-4160-b167-38978fac1a2c"
 migrations_dir = "migrations"
 
 # Who a token belongs to, and whether they are blocked. Deploy hit-api first:
