@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The menu of a circle shows the groups' names beside their circles, long ones cut short, where it showed them one at a time under the mouse, and not at all with more than five groups. The whole line can be clicked.
 - Keys for the open menu: 1 to 9 put the tag into a group or take it out, from top to bottom, Space starts a new group, Enter saves and closes, Esc closes without saving. The menu shows the keys.
 - On a touch screen the menu has lines of 44 pixels and a Done button, which also makes the group whose name you typed, and the tags with a circle stand 24 pixels apart.
-- The menu of a circle opens under it, or over it at the end of the screen, and the circle glows, with a light behind its tag: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
+- The menu of a circle opens under it, or over it at the end of the screen, and the circle glows: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
 
 ### Removed
 - The Gist sync and import. Groups stay in the browser they were made in. The script deletes the GitHub token it kept; the gist itself stays in your GitHub account, where you can delete it and revoke the token.

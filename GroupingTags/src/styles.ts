@@ -110,7 +110,7 @@ li:hover .grouping-tags-indicator.gt-ghost {
   border-color: rgba(150, 150, 150, 0.5);
   box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.1);
 }
-/* The circle whose menu is open glows, and its tag has a light behind it. */
+/* The circle whose menu is open glows. */
 .grouping-tags-indicator.gt-active,
 li:hover .grouping-tags-indicator.gt-active {
   z-index: 11;
@@ -135,14 +135,6 @@ li:hover .grouping-tags-indicator.gt-active {
   li:hover .grouping-tags-indicator.gt-active {
     animation: none;
   }
-}
-li:has(> .grouping-tags-indicator.gt-active) {
-  border-radius: 10px;
-  background-image: linear-gradient(
-    to right,
-    rgba(80, 160, 255, 0.28),
-    transparent 85%
-  );
 }
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
