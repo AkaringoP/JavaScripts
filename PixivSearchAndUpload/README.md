@@ -601,7 +601,7 @@ From a DOM capture made on 2026-12-11 (Chrome on Windows, 1920x911, dark theme, 
 | 2.2.0 | `9732f6f`, `333357e`, `c2e67a1` | Lookups. The first request is sent at once (it waited 250 ms). A list thumbnail more than half a screen away is drawn on when its answer is there, once. Answers are kept for half an hour and shared between pixiv tabs and over a reload (`answers` in the manager's storage) |
 | 2.2.1 | `94bd006` | A page loaded again, or another tab, asks again at once for works missing, partly posted or revised; 2.2.0 showed the kept answer for up to 10 minutes |
 | 2.2.2 | `501bdfe` | On Danbooru's upload page, the Post button is off for a pixel-perfect duplicate from pixiv, and the reason stands above Danbooru's badge. It was a part of UploadBountyHelper before |
-| not released | | A desktop's lines, and the buttons on the home page and the ranking, stay under what pixiv opens over the page |
+| 2.2.3 | `611ff8f` | A desktop's lines, and the buttons on the home page and the ranking, stay under what pixiv opens over the page |
 
 The version is `package.json`'s: the header's `@version` and the version the script reports are both taken from it at build time.
 

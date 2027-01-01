@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv Danbooru Search and Upload
 // @namespace    https://github.com/AkaringoP
-// @version      2.2.2
+// @version      2.2.3
 // @author       AkaringoP
 // @description  Show whether pixiv artworks are on Danbooru, on thumbnails and artwork pages, and add a one-click Danbooru upload button. For the mobile and desktop pages (Tampermonkey).
 // @license      MIT
@@ -3326,12 +3326,12 @@
 			}
 		};
 		if (!runsHere(browser, desktopPages)) {
-			console.info(`[PDSU] v2.2.2 idle: the desktop pages are switched off`);
+			console.info(`[PDSU] v2.2.3 idle: the desktop pages are switched off`);
 			if (location.hostname === PIXIV_HOST) registerDesktopSwitch(false, menuHost);
 			return;
 		}
-		document.documentElement.dataset["pdsu"] = "2.2.2";
-		console.info(`[PDSU] v2.2.2 loaded`);
+		document.documentElement.dataset["pdsu"] = "2.2.3";
+		console.info(`[PDSU] v2.2.3 loaded`);
 		if (location.hostname !== PIXIV_HOST) {
 			watchUpload();
 			return;
