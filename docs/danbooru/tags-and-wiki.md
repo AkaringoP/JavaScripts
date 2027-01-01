@@ -49,6 +49,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/models/tag_relationship.rb` (`available_includes`)
 - `/tag_implications.json?search[implied_from]=tag` lists every implication reachable upward from the tag, `search[implied_to]` every one downward, in one request (recursive; the walk itself is not limited to active rows).
   Source: `app/models/tag_implication.rb` (`search`, `ancestors_of`, `descendants_of`)
+- A new implication needs both tags in one category, unless one of them is empty (an empty parent takes the child's category). Live on 2027-01-01: no active implication from a general or character tag to an artist, copyright or meta tag.
+  Source: `app/models/tag_implication.rb` (`tag_categories_are_compatible`, `process!`) at `71337cc`; live `search[antecedent_tag][category]` + `search[consequent_tag][category]`
 - One active alias per antecedent; tags added or `-`removed in an edit are replaced by their alias's consequent.
   Source: `app/models/tag_alias.rb` (`to_aliased`), `app/logical/post_edit.rb` (`user_added_tag_names`, `explicit_removed_tag_names`)
 - Approving an alias moves everything: category (a general side takes the other's), aliases to the old tag, implications (old ones set deleted, new ones made), `_(cosplay)` and `_(style)` tags, the artist entry, the wiki page, saved searches, blacklists, wiki and pool links, and retags every post.
@@ -121,6 +123,7 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 
 ## Used by
 - BottomUpTagRemoval: implication queries (`search[antecedent_name_array][]`, `search[consequent_name_array][]`, `status=active`, `upwardClosure`), Policy B+ (server re-adds implied tags), `tagNameOfToken` / `canonicalToken` (category prefixes, `-gen:`).
+- GroupingTags: `core/implications.ts` (`search[antecedent_name_array][]`, `status=active`, 100 names a request; the post has every implied tag already, so one level answers for the whole post).
 - MistypedTagFixer: `checkTag` (`/tags.json` `search[name]`, `/tag_aliases.json` `search[antecedent_name]`), slip lookup (`search[name_regex]`, `search[name_space]`, `search[fuzzy_name_matches]`), `fixTagString` (delta edit), `explicitNames` / `scanTerms` (prefixes, `-tag`).
 - Danbooru-Insights: `core/top-level-tags.ts` (`antecedent_name_comma` + `status=active`), `core/sub-tag-resolver.ts` (`consequent_name_comma`), `core/related-tag-rerank.ts` and `apps/tag-analytics-data.ts` (`/related_tag.json`; category 1 for the tag dashboard's Top Artists and the user dashboard's remote Artist pie, category 3 with `ordfav:` for Fav_Copy), At a glance's tag cards (`/tags.json` `search[name]`, `post_count`), the `*_text` translation pie (`MAX_WILDCARD_TAGS`), `core/analytics-data-manager.ts` (`/tags.json` `name_comma`, `/tag_aliases.json`).
 - Danbooru-Personal-Favorite-Pages: `features/page-status.ts` (tags `name_space`, `is_deprecated`, `post_count`; artists `search[id]`, `tag_alias[consequent_name]`), `features/wiki-alias.ts` (aliases `antecedent_name_space`, artists `name_space` + `is_deleted=false`), `integrations/alias.ts` (alias notice), `model/target.ts` (`wikiTagOf`, `wikiPathOf`), `features/tag-memo/` (lookups, artist twin, 1,250 tags), `config.ts` (`TAG_CATEGORY`, `SEARCH_LIST_MAX`).

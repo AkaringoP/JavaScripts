@@ -234,6 +234,70 @@ export function findLooseCopies(
   return copies;
 }
 
+/** A change of the text: what stands in the range becomes `text`. */
+export interface TextEdit extends TextRange {
+  text: string;
+}
+
+/** Every tag in the text, in a group or not. */
+export function tagsInText(text: string): Set<string> {
+  const {groups, originalTags} = parseGroupedTags(text);
+  return new Set(
+    [...originalTags, ...Object.values(groups).flat()].map(tag =>
+      tag.toLowerCase(),
+    ),
+  );
+}
+
+/**
+ * The edits that finish putting tags into groups: the tags they imply are
+ * written after them, when the text has these somewhere, and the copies of
+ * both outside the groups go.
+ *
+ * @param added The tags that came into a group, with the group's name.
+ * @returns The edits in the order of the text. They do not overlap.
+ */
+export function planMoves(
+  text: string,
+  added: readonly {group: string; tag: string}[],
+  impliedBy: (tag: string) => string[],
+): TextEdit[] {
+  const present = tagsInText(text);
+  const words = findGroups(text).flatMap(({name, open, close}) =>
+    wordsBetween(text, open + 1, close).map(({word, end}) => ({
+      group: name,
+      tag: tagOf(word),
+      end,
+    })),
+  );
+  const taken = new Set<string>();
+  const edits: TextEdit[] = [];
+  for (const {group, tag} of added) {
+    taken.add(tag);
+    const place = words.find(w => w.group === group && w.tag === tag);
+    if (!place) continue;
+    const implied = impliedBy(tag).filter(
+      name =>
+        present.has(name) &&
+        !words.some(w => w.group === group && w.tag === name),
+    );
+    if (implied.length === 0) continue;
+    for (const name of implied) {
+      taken.add(name);
+      words.push({group, tag: name, end: place.end});
+    }
+    edits.push({
+      start: place.end,
+      end: place.end,
+      text: implied.map(name => ' ' + escapeTag(name)).join(''),
+    });
+  }
+  const copies = findLooseCopies(text, taken);
+  return [...edits, ...copies.map(copy => ({...copy, text: ''}))].sort(
+    (a, b) => a.start - b.start,
+  );
+}
+
 /**
  * Finds a word that was meant as a group but is not one: `Name[` never
  * closed, a name the syntax does not allow, a space before the `[`, or

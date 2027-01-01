@@ -26,6 +26,7 @@ The script enhances the standard tag input field with a powerful grouping syntax
 - **Group Creation**: Type `GroupName[` and the script completes it to `GroupName[ | ]`, placing your cursor inside.
 - **Adding Tags**: Type your tags inside the brackets.
 - **Moving Tags**: A tag you type into a group is taken from the tags outside the groups, so there is no need to cut and paste it.
+- **Implied Tags**: What the tag implies comes along, if the post has it: `frilled_corset` brings `frills` and `corset`. The circles in the sidebar do the same, and take these out again with the tag.
 - **Tags with brackets**: `00_qan[t]` stays a tag: a group has a space inside its brackets. To type such a tag by hand, put `\` before its bracket: `00_qan\[t]`.
 - **Unfinished groups**: A group that is not closed, or whose name has other characters than letters, numbers, `_` and `-`, stops the submit with a message.
 - **Quick Exit**: Press `Tab` to jump out of the group brackets instantly.

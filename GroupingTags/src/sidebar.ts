@@ -1,4 +1,5 @@
 import {groupColors} from './colors';
+import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import {getPostTagData, savePostTagData} from './db';
 import {GROUP_NAME, emptyGroups} from './parser';
@@ -393,23 +394,47 @@ export class SidebarInjector {
       }
     });
 
+    const selectedBefore = new Set(selectedGroups);
+    // Asked now, so that the answer is there when the menu closes.
+    const postTags = readTagCategories();
+    const implicationsReady = implications.load(postTags.keys());
+
     // Function: Save & Close
     const saveAndClose = async () => {
       // Remove listener to prevent double fire
       document.removeEventListener('click', outsideClickListener);
 
-      // Compare & Apply Changes
+      // Exit Animation
+      menu.style.opacity = '0';
+      menu.style.transform = 'scaleY(0)';
+
+      // Wait for transition to end before removing
+      setTimeout(() => {
+        menu.remove();
+      }, 300); // Matches CSS transition duration (0.3s)
+
+      await implicationsReady;
+
+      // Compare & Apply Changes. With the menu as it opened, not with the
+      // groups: another menu may have changed these since.
       let changed = false;
       Object.keys(this.allGroups).forEach(gName => {
         const isSelected = selectedGroups.has(gName);
-        const wasSelected = this.allGroups[gName].includes(tagName);
+        const wasSelected = selectedBefore.has(gName);
 
         if (isSelected && !wasSelected) {
-          this.allGroups[gName].push(tagName);
+          this.allGroups[gName] = withImplied(
+            this.allGroups[gName],
+            tagName,
+            implications.impliedBy(tagName),
+            postTags,
+          );
           changed = true;
         } else if (!isSelected && wasSelected) {
-          this.allGroups[gName] = this.allGroups[gName].filter(
-            t => t !== tagName,
+          this.allGroups[gName] = withoutImplied(
+            this.allGroups[gName],
+            tagName,
+            tag => implications.impliedBy(tag),
           );
           changed = true;
         }
@@ -433,15 +458,6 @@ export class SidebarInjector {
         // Dispatch Event to notify Main Script
         window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
       }
-
-      // Exit Animation
-      menu.style.opacity = '0';
-      menu.style.transform = 'scaleY(0)';
-
-      // Wait for transition to end before removing
-      setTimeout(() => {
-        menu.remove();
-      }, 300); // Matches CSS transition duration (0.3s)
     };
 
     // Click Outside Listener

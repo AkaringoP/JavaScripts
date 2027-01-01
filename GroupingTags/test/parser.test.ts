@@ -13,6 +13,7 @@ import {
   normalizeGroups,
   opensGroup,
   parseGroupedTags,
+  planMoves,
   reconstructTags,
   removeMissingTagsFromGroups,
 } from '../src/parser';
@@ -277,5 +278,61 @@ describe('Parser Logic', () => {
       );
       expect(take('art \nmiku rin \n1girl', 'miku', 'rin')).toBe('art \n1girl');
     });
+  });
+});
+
+describe('planMoves', () => {
+  const IMPLIED: Record<string, string[]> = {
+    black_jacket: ['jacket'],
+    open_jacket: ['jacket'],
+    frilled_corset: ['frills', 'corset'],
+    sub: ['fearless]'],
+  };
+  const move = (text: string, ...added: [group: string, tag: string][]) => {
+    const edits = planMoves(
+      text,
+      added.map(([group, tag]) => ({group, tag})),
+      tag => IMPLIED[tag] ?? [],
+    );
+    return edits.reduceRight(
+      (result, {start, end, text}) =>
+        result.slice(0, start) + text + result.slice(end),
+      text,
+    );
+  };
+
+  it('brings along what a tag implies', () => {
+    expect(
+      move('corset frills hat G[ frilled_corset  ] ', ['G', 'frilled_corset']),
+    ).toBe('hat G[ frilled_corset frills corset  ] ');
+  });
+
+  it('adds no tag the text does not have', () => {
+    expect(move('corset G[ frilled_corset ]', ['G', 'frilled_corset'])).toBe(
+      'G[ frilled_corset corset ]',
+    );
+  });
+
+  it('writes a shared one once in a group, and in every group', () => {
+    expect(
+      move(
+        'jacket A[ black_jacket open_jacket ] B[ open_jacket ]',
+        ['A', 'black_jacket'],
+        ['A', 'open_jacket'],
+        ['B', 'open_jacket'],
+      ),
+    ).toBe('A[ black_jacket jacket open_jacket ] B[ open_jacket jacket ]');
+  });
+
+  it('brings nothing along for the more general tag', () => {
+    expect(move('black_jacket jacket G[ jacket ]', ['G', 'jacket'])).toBe(
+      'black_jacket G[ jacket ]',
+    );
+  });
+
+  it('keeps a bracket in the name from closing the group', () => {
+    expect(move('fearless] G[ sub ]', ['G', 'sub'])).toBe(
+      'G[ sub fearless\\] ]',
+    );
   });
 });

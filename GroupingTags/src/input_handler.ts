@@ -1,10 +1,12 @@
+import {implications} from './core/implications';
 import {
   GROUP_NAME,
   bracketDepth,
   findGroups,
-  findLooseCopies,
   finishedGroupTags,
   opensGroup,
+  planMoves,
+  tagsInText,
   wordStart,
 } from './parser';
 
@@ -17,7 +19,7 @@ import {
  *   autocomplete takes `tag]` for one word.
  * - Tab leaves the group.
  * - A tag finished inside a group is taken from the tags outside the groups,
- *   as if it had been cut from there.
+ *   as if it had been cut from there. The tags it implies come along.
  *
  * Edits go through `execCommand`, so that the browser's undo knows them. An
  * edit the user undoes or deletes is not made again.
@@ -30,6 +32,8 @@ export class SmartInputHandler {
   private settled: {text: string; caret: number} | null = null;
   /** The tags inside the groups at the last look. */
   private finished: Map<string, Set<string>> | null = null;
+  /** Tags finished in a group, not yet moved with all they imply. */
+  private waiting: {group: string; tag: string}[] = [];
 
   constructor(
     private input: HTMLTextAreaElement,
@@ -46,6 +50,10 @@ export class SmartInputHandler {
       this.onTyped();
     });
     input.addEventListener('input', e => this.onInput(e as InputEvent));
+    // Asked before the first tag is typed, so that the answer is there.
+    input.addEventListener('focus', () => {
+      if (this.checkEnabled()) void implications.load(tagsInText(input.value));
+    });
     document.addEventListener('selectionchange', () =>
       this.onSelectionChange(),
     );
@@ -174,42 +182,84 @@ export class SmartInputHandler {
   private settle() {
     const {value: text, selectionStart: caret} = this.input;
     this.settled = {text, caret};
+    this.waiting = [];
     this.finished = finishedGroupTags(text, caret);
   }
 
   private tidy() {
     this.settled = null;
-    this.takeLooseCopies();
+    this.noteFinishedTags();
+    this.moveTags();
     this.keepSpaces();
   }
 
-  /** Takes the tags just finished inside a group from outside the groups. */
-  private takeLooseCopies() {
-    const {value: text, selectionStart: caret, scrollTop} = this.input;
+  /** Finds the tags finished inside a group since the last look. */
+  private noteFinishedTags() {
+    const {value: text, selectionStart: caret} = this.input;
     const before = this.finished;
     this.finished = finishedGroupTags(text, caret);
+    // A tag taken up again is no longer finished.
+    this.waiting = this.waiting.filter(({group, tag}) =>
+      this.finished!.get(group)?.has(tag),
+    );
     // The groups the post came with hold nothing just typed.
     if (!before) return;
-
-    const added = new Set<string>();
-    for (const [name, tags] of this.finished) {
+    for (const [group, tags] of this.finished) {
       for (const tag of tags) {
-        if (!before.get(name)?.has(tag)) added.add(tag);
+        if (!before.get(group)?.has(tag)) this.waiting.push({group, tag});
       }
     }
-    if (added.size === 0) return;
-    const copies = findLooseCopies(text, added);
-    if (copies.length === 0) return;
+  }
+
+  /**
+   * Takes the tags just finished in a group from outside the groups, and
+   * brings along the tags they imply. What they imply may have to be asked
+   * first: then the tag itself moves now and the others when the answer is
+   * there.
+   */
+  private moveTags() {
+    if (this.waiting.length === 0) return;
+    const {value: text, selectionStart: caret, scrollTop} = this.input;
+    const edits = planMoves(text, this.waiting, tag =>
+      implications.knows(tag) ? implications.impliedBy(tag) : [],
+    );
+    this.waiting = this.waiting.filter(({tag}) => !implications.knows(tag));
+    if (this.waiting.length > 0) void this.askImplications();
+    if (edits.length === 0) return;
 
     this.edit(() => {
       let target = caret;
-      for (const {start, end} of copies.reverse()) {
-        this.remove(start, end);
-        if (start < caret) target -= Math.min(end, caret) - start;
+      for (const {start, end, text} of edits.reverse()) {
+        this.input.setSelectionRange(start, end);
+        if (text) this.insert(text);
+        else this.remove(start, end);
+        if (start < caret)
+          target += text.length - (Math.min(end, caret) - start);
       }
       this.input.setSelectionRange(target, target);
       this.input.scrollTop = scrollTop;
     });
+    this.finished = finishedGroupTags(
+      this.input.value,
+      this.input.selectionStart,
+    );
+  }
+
+  /** Learns what the tags of the box imply, for the tags that wait for it. */
+  private async askImplications() {
+    const asked = this.waiting;
+    // Not the whole text: a word half typed is no tag to ask about.
+    await implications.load(asked.map(({tag}) => tag));
+    // No answer: these stay where they are.
+    this.waiting = this.waiting.filter(
+      entry => !asked.includes(entry) || implications.knows(entry.tag),
+    );
+    const {selectionStart, selectionEnd} = this.input;
+    // While the user writes elsewhere, selects or composes a word, the next
+    // look at the text does it.
+    if (document.activeElement !== this.input) return;
+    if (this.isComposing || selectionStart !== selectionEnd) return;
+    if (this.checkEnabled() && !this.settled) this.moveTags();
   }
 
   /** Keeps the caret between spaces at the brackets of a group. */

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - A tag typed into a group is taken from where it stood outside the groups, as if you had cut it from there: with `mayuzumi_fuyuko` on the post, typing `Fuyuko[ mayuzumi_fuyuko` and a space moves it. Undo brings it back.
+- The tags a tag implies come into the group with it, when the post has them: `frilled_corset` brings `frills` and `corset`, and never the other way round. In the tag box and with the circles of the sidebar. Taking a tag out with its circle takes those out too, unless another tag of the group implies them.
 - On a touch screen the circles of the tags without a group are visible, and `[` completes the group with keyboards that do not name their keys.
 - `@updateURL` and `@downloadURL`.
 
