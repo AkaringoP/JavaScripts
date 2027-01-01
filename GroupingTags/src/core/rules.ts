@@ -19,6 +19,8 @@ export const LIMITS = {
   /** Room for what JSON has around the groups of a post. */
   uploadOverhead: 64,
   uploadsPerDay: 5000,
+  /** Versions an answer with the history has. */
+  historyPage: 20,
 } as const;
 
 export type Checked =

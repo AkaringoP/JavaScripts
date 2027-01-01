@@ -7,8 +7,7 @@ import type {OldToShare} from './core/uploads';
 import {makeButton, makeDialog} from './dialog';
 import {findOldToShare, shareOld} from './old-groups';
 import type {UploadResult} from './old-groups';
-import {storedToken} from './sign-in';
-import {askToSignIn} from './sign-in-dialog';
+import {tokenFor} from './sign-in-dialog';
 import {showToast} from './toast';
 import {reportStoreError} from './utils';
 
@@ -145,8 +144,7 @@ export async function shareOldGroups(userId: number): Promise<void> {
   if (isOpen) return;
   isOpen = true;
   try {
-    if (!storedToken(userId)) await askToSignIn(userId);
-    const token = storedToken(userId);
+    const token = await tokenFor(userId, 'share');
     if (!token) return;
     // Another tab may have shared them since this page was opened.
     const found = await findOldToShare();

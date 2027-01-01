@@ -91,3 +91,4 @@ not its CSS.
 | A test, a command, a release | [development.md](docs/development.md) |
 | Why it is this way | [decisions.md](docs/decisions.md), [CHANGELOG.md](CHANGELOG.md) |
 | The server and the central store | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
+| The history of a post, restoring, the admin's tools | [history.md](docs/history.md) |

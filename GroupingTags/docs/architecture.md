@@ -2,7 +2,7 @@
 
 The script runs on `https://danbooru.donmai.us/posts/*`. Its grants are
 `GM_getValue`, `GM_setValue` and `GM_deleteValue`, for the on/off choice and
-the sign-in, `GM_registerMenuCommand` for sharing old groups, and `GM_xmlhttpRequest` for two hosts: the server with the
+the sign-in, `GM_registerMenuCommand` for sharing old groups and for admins, and `GM_xmlhttpRequest` for two hosts: the server with the
 groups, and the one of Highlight Important Tags that signs users in.
 
 ## Modules
@@ -21,7 +21,10 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/api.ts` | Requests to the two servers |
 | `src/sign-in.ts`, `src/sign-in-dialog.ts` | The verification of the account, and its window |
 | `src/old-groups.ts`, `src/old-groups-dialog.ts` | Sharing all groups from before there was a server, and its window |
-| `src/dialog.ts` | What the two windows have in common |
+| `src/history-dialog.ts`, `src/users.ts` | The history of the post's groups, and the names of its users |
+| `src/admin.ts` | What the server lets its admins do |
+| `src/dialog.ts` | What the windows have in common |
+| `src/core/history.ts` | What each version of the groups changed |
 | `src/core/uploads.ts` | Which old groups are sent, and in which requests |
 | `src/core/shared.ts` | What to show of the browser's and the server's groups, and how an answer is taken in |
 | `src/core/rules.ts` | The form groups must have, for the script and the server |
@@ -47,7 +50,7 @@ They have the unit tests.
    and sends the form on. A menu that closes saves at once.
 
 Details: [tag-box.md](tag-box.md), [sidebar.md](sidebar.md),
-[storage.md](storage.md). Why it is this way: [decisions.md](decisions.md).
+[storage.md](storage.md), [history.md](history.md). Why it is this way: [decisions.md](decisions.md).
 
 ## What the script takes from the page
 
@@ -62,6 +65,8 @@ Details: [tag-box.md](tag-box.md), [sidebar.md](sidebar.md),
 | `.colored-tag-input` | Danbooru's own colored tag box, a beta feature |
 | `body[data-current-user-id]` | Who is logged in |
 | `--artist-tag-color` and the like | The colors to keep the groups' colors away from |
+| `#post-history ul` | The place of the link to the history |
+| `/users.json` | The names of the users in the history |
 | `/tag_implications.json` | What a tag implies |
 | `/dmails.json`, `/dmails/ID.json` and the page's CSRF token | The DMail that verifies the account |
 

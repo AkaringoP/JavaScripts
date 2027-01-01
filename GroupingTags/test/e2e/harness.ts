@@ -134,6 +134,7 @@ function postHtml(viewer: number | null): string {
 <body data-current-user-id="${viewer ?? 'null'}">
 <aside id="sidebar">
   <section id="tag-list"><div class="tag-list categorized-tag-list">${sidebarHtml()}</div></section>
+  <section id="post-history"><h2>History</h2><ul><li id="post-history-tags"><a href="/post_versions">Tags</a></li></ul></section>
 </aside>
 <section id="edit">
   <form id="form" class="simple_form edit_post" action="/posts/9000000" accept-charset="UTF-8" method="post">
@@ -193,6 +194,8 @@ export interface Scenario {
   viewer?: number | null;
   /** The user has not verified their account. */
   isUnverified?: boolean;
+  /** The user is an admin of the server. */
+  isAdmin?: boolean;
   /** The server, when the scenario is to decide how it behaves. */
   server?: FakeServer;
   /** The script is switched off. */
@@ -265,6 +268,7 @@ export async function launch(): Promise<Browser> {
 export interface ServerRequest {
   method: string;
   path: string;
+  query: string;
   body: Record<string, unknown> | null;
   token: string | null;
 }
@@ -292,6 +296,33 @@ export class FakeServer {
 
   /** What becomes of an upload of another post, `applied` when not said. */
   readonly outcomes: Record<number, string> = {};
+  /** Who made each version, user 1 when not said. */
+  readonly authors: number[] = [];
+  /** Entries of the history that are no version. */
+  readonly unshown: Array<{id: number; user_id: number; groups: Groups}> = [];
+  /** How many posts a revert changes. */
+  reverts = 0;
+  role: 'user' | 'admin' = 'user';
+
+  private historyBefore(before: number) {
+    const versions = this.versions.map((groups, i) => ({
+      id: (i + 1) * 10,
+      version: i + 1,
+      user_id: this.authors[i] ?? 1,
+      cause: 'save',
+      groups,
+    }));
+    const unshown = this.unshown.map(entry => ({
+      ...entry,
+      version: null,
+      cause: 'upload',
+    }));
+    return [...versions, ...unshown]
+      .filter(({id}) => id < before)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 20)
+      .map(entry => ({...entry, created_at: 1_798_800_000 + entry.id * 60}));
+  }
 
   get newest(): Groups {
     return this.versions.at(-1) ?? {};
@@ -340,7 +371,7 @@ export class FakeServer {
       case '/v1/auth/verify':
         return {
           status: 200,
-          body: {ok: true, token: 'new', role: 'user', expires_at: 4e9},
+          body: {ok: true, token: 'new', role: this.role, expires_at: 4e9},
         };
       case '/v1/uploads': {
         const {posts} = request.body as unknown as UploadBody;
@@ -350,6 +381,21 @@ export class FakeServer {
         }));
         return {status: 200, body: {posts: answers}};
       }
+      case `/v1/posts/${POST_ID}/history`: {
+        const before = new URLSearchParams(request.query).get('before');
+        const body = this.historyBefore(Number(before ?? Infinity));
+        return {status: 200, body};
+      }
+      case '/v1/admin/reverts':
+        return {
+          status: 200,
+          body: {
+            posts: Array.from({length: this.reverts}, (_, i) => i + 1),
+            cursor: null,
+          },
+        };
+      case '/v1/admin/freeze':
+        return {status: 200, body: {frozen: request.body?.['on']}};
       case `/v1/posts/${POST_ID}`:
         return {status: 200, body: this.state};
       case `/v1/posts/${POST_ID}/groups`: {
@@ -398,6 +444,7 @@ function gmStandIns(first: Record<string, unknown>) {
       const answer = await askServer({
         method: details.method,
         path: new URL(details.url).pathname,
+        query: new URL(details.url).search,
         body: details.data ? JSON.parse(details.data) : null,
         token:
           details.headers['Authorization']?.slice('Bearer '.length) ?? null,
@@ -488,6 +535,12 @@ export async function openPost(
       return route.fulfill({json: {id: 5, key: 'dmail-key'}});
     }
     requests.push(url.pathname);
+    if (url.pathname === '/users.json') {
+      const ids = url.searchParams.get('search[id]')?.split(',') ?? [];
+      return route.fulfill({
+        json: ids.map(id => ({id: Number(id), name: `name_${id}`})),
+      });
+    }
     if (url.pathname === '/tag_implications.json') {
       if (implications === 'no answer') return route.abort();
       const rows = url.searchParams
@@ -507,7 +560,12 @@ export async function openPost(
     grouping_tags_enabled: !scenario.isOff,
   };
   if (viewer !== null && !scenario.isUnverified) {
-    kept[`grouping_tags_token.${viewer}`] = {token: 'good', expiresAt: 4e9};
+    kept[`grouping_tags_token.${viewer}`] = {
+      token: 'good',
+      expiresAt: 4e9,
+      isAdmin: scenario.isAdmin === true,
+      verifiedAt: Date.now(),
+    };
   }
   await page.exposeFunction('askServer', (request: ServerRequest) =>
     server.answer(request),

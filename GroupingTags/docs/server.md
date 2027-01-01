@@ -241,8 +241,8 @@ of computing; the free plan allows about 10.
 1. HIT: `Identity` and its tests. Written. Deployed first: the other Worker binds to it.
 2. `GroupingTags/server/`: reading, saving, limits, uploads, the admin routes. Written.
 3. The script: reading and saving, and what it does without the server. Written.
-4. The button that sends the browser's groups.
-5. The history, the admin's tools, the manual.
+4. The button that sends the browser's groups. Written.
+5. The history and the admin's tools ([history.md](history.md)). Written.
 
 A change of the server is deployed from `GroupingTags/server` with
 `npx wrangler deploy`. A new migration goes first:

@@ -4,7 +4,8 @@
  */
 import {GM_xmlhttpRequest} from '$';
 
-import {checkGroups} from './core/rules';
+import type {HistoryEntry} from './core/history';
+import {LIMITS, checkGroups} from './core/rules';
 import type {ServerState} from './core/shared';
 import {OUTCOMES} from './core/uploads';
 import type {Outcome, Upload} from './core/uploads';
@@ -15,7 +16,7 @@ const SIGN_IN_ORIGIN = 'https://hit-api.akaringop.workers.dev';
 
 /** A submit waits for a save no longer than this. */
 const TIMEOUT_MS = 5000;
-/** Nothing waits for an upload, which writes up to 50 posts. */
+/** Nothing waits for an upload or a revert, which write up to 50 posts. */
 const UPLOAD_TIMEOUT_MS = 20_000;
 /** The server waits for Danbooru up to 8 s, twice. */
 const SIGN_IN_TIMEOUT_MS = 20_000;
@@ -25,6 +26,8 @@ export interface Answer {
   status: number;
   /** What the server said, or an empty object. */
   body: Record<string, unknown>;
+  /** What it said, when that was a list. */
+  list?: unknown[];
 }
 
 function request(
@@ -56,7 +59,11 @@ function request(
           // status says enough.
         }
         const isObject = typeof parsed === 'object' && parsed !== null;
-        resolve({status, body: isObject ? (parsed as Answer['body']) : {}});
+        resolve({
+          status,
+          body: isObject ? (parsed as Answer['body']) : {},
+          list: Array.isArray(parsed) ? parsed : undefined,
+        });
       },
       onerror: noAnswer,
       ontimeout: noAnswer,
@@ -97,6 +104,59 @@ export async function sendGroups(
   const answer = await request('POST', url, TIMEOUT_MS, {base, groups}, token);
   const {status, body} = answer;
   return {...answer, state: stateFrom(status === 200 ? body : body['state'])};
+}
+
+/** An entry of the history out of an answer, null when it is not one. */
+function entryFrom(value: Answer['body']): HistoryEntry | null {
+  const {id, version, user_id: userId, cause, created_at: createdAt} = value;
+  const checked = checkGroups(value['groups']);
+  const isGood =
+    checked.ok &&
+    [id, userId, createdAt].every(Number.isSafeInteger) &&
+    (version === null || Number.isSafeInteger(version)) &&
+    ['save', 'upload', 'revert'].includes(cause as string);
+  return isGood
+    ? ({
+        id,
+        version,
+        userId,
+        cause,
+        createdAt,
+        groups: checked.groups,
+      } as HistoryEntry)
+    : null;
+}
+
+/**
+ * Who changed the post's groups, newest first.
+ *
+ * @param before Only entries from before this one, null for the newest.
+ * @returns null when the server did not say.
+ */
+export async function fetchHistory(
+  postId: number,
+  before: number | null,
+): Promise<{entries: HistoryEntry[]; isLast: boolean} | null> {
+  const query = before === null ? '' : `?before=${before}`;
+  const url = `${GROUPS_ORIGIN}/v1/posts/${postId}/history${query}`;
+  const {status, list} = await request('GET', url, TIMEOUT_MS);
+  if (status !== 200 || !list) return null;
+  const entries = list.map(value => entryFrom(value as Answer['body']));
+  if (entries.includes(null)) return null;
+  return {
+    entries: entries as HistoryEntry[],
+    isLast: list.length < LIMITS.historyPage,
+  };
+}
+
+/** A request only admins may make. */
+export function askAdmin(
+  route: string,
+  body: object,
+  token: string,
+): Promise<Answer> {
+  const url = `${GROUPS_ORIGIN}/v1/admin/${route}`;
+  return request('POST', url, UPLOAD_TIMEOUT_MS, body, token);
 }
 
 /** What became of each post, null when the answer does not say. */

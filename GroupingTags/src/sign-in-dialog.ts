@@ -3,16 +3,46 @@
  * their first groups are shared.
  */
 import {makeButton, makeDialog} from './dialog';
-import {attemptWait, runVerification, setKeepsPrivate} from './sign-in';
+import {
+  attemptWait,
+  freshToken,
+  runVerification,
+  setKeepsPrivate,
+  storedToken,
+} from './sign-in';
 import type {Failure, Verified} from './sign-in';
 import {showToast} from './toast';
 
 /** What the user chose, or the token of a verification that passed. */
 export type SignInChoice = {token: string} | 'keep' | 'cancel';
 
-const PARAGRAPHS = [
-  'Groups are shared: everyone who uses Grouping Tags sees them and can change them. ' +
-    'What you change is kept in a public history with your Danbooru user id.',
+/** What the verification is for. */
+type Purpose = 'share' | 'restore' | 'admin';
+
+/** What the window says first, and the toast once it passed. */
+const WORDS: Record<Purpose, {title: string; text: string; done: string}> = {
+  share: {
+    title: 'Share your groups?',
+    text:
+      'Groups are shared: everyone who uses Grouping Tags sees them and can change them. ' +
+      'What you change is kept in a public history with your Danbooru user id.',
+    done: 'Account verified. Groups you change are shared from now on.',
+  },
+  restore: {
+    title: 'Verify your account',
+    text:
+      'Everyone who uses Grouping Tags sees the groups you restore. ' +
+      'The change is kept in a public history with your Danbooru user id.',
+    done: 'Account verified. Groups you change are shared from now on.',
+  },
+  admin: {
+    title: 'Verify your account',
+    text: 'The admin tools need a verification from the last 24 hours.',
+    done: 'Account verified.',
+  },
+};
+
+const HOW = [
   'To know which account you are, the script sends a DMail from your account to yourself ' +
     'with a one-time code, has the server check it, and moves it to your deleted DMails. ' +
     'If you get emails for new DMails, Danbooru also emails you a copy.',
@@ -32,15 +62,15 @@ function tellFailure({error, isPassing}: Failure): void {
   else showToast(`Not verified. ${error}`, 'error');
 }
 
-function openDialog(userId: number): Promise<SignInChoice> {
-  const {dialog, setStatus, actions} = makeDialog(
-    'Share your groups?',
-    PARAGRAPHS,
-  );
+function openDialog(userId: number, purpose: Purpose): Promise<SignInChoice> {
+  const {dialog, setStatus, actions} = makeDialog(WORDS[purpose].title, [
+    WORDS[purpose].text,
+    ...HOW,
+  ]);
   const verify = makeButton('Verify', 'primary');
   const keep = makeButton('Keep in this browser', 'outline');
   const cancel = makeButton('Cancel', 'outline');
-  actions.append(cancel, keep, verify);
+  actions.append(cancel, ...(purpose === 'share' ? [keep] : []), verify);
 
   const checkWait = (before = '') => {
     const wait = attemptWait();
@@ -112,17 +142,16 @@ function openDialog(userId: number): Promise<SignInChoice> {
 let asking: Promise<SignInChoice> | null = null;
 
 /** Asks the user, in one window however many places want to know. */
-export function askToSignIn(userId: number): Promise<SignInChoice> {
-  asking ??= openDialog(userId)
+export function askToSignIn(
+  userId: number,
+  purpose: Purpose = 'share',
+): Promise<SignInChoice> {
+  asking ??= openDialog(userId, purpose)
     .then(choice => {
       if (choice !== 'cancel') setKeepsPrivate(userId, choice === 'keep');
       if (typeof choice === 'object') {
         // A submit goes on at once and leaves the page.
-        showToast(
-          'Account verified. Groups you change are shared from now on.',
-          'success',
-          {isCarried: true},
-        );
+        showToast(WORDS[purpose].done, 'success', {isCarried: true});
       }
       return choice;
     })
@@ -130,4 +159,14 @@ export function askToSignIn(userId: number): Promise<SignInChoice> {
       asking = null;
     });
   return asking;
+}
+
+/** The user's token, after asking them when that is needed. */
+export async function tokenFor(
+  userId: number,
+  purpose: Purpose,
+): Promise<string | null> {
+  const stored = purpose === 'admin' ? freshToken : storedToken;
+  if (!stored(userId)) await askToSignIn(userId, purpose);
+  return stored(userId);
 }

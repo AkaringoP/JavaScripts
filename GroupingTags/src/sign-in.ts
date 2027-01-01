@@ -42,14 +42,47 @@ export function getViewerId(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+/** What is kept of a verification. */
+interface Saved {
+  token: string;
+  /** Unix seconds. */
+  expiresAt: number;
+  /** Shows or hides the admin tools. The server decides what they do. */
+  isAdmin: boolean;
+  /** Milliseconds. */
+  verifiedAt: number;
+}
+
+function savedOf(userId: number): Saved | null {
+  const saved = GM_getValue<Saved | null>(tokenKey(userId), null);
+  // One kept without its time does not say either whether it is an admin's.
+  if (typeof saved?.verifiedAt !== 'number') return null;
+  // A minute's margin, for a clock that is slow.
+  return saved.expiresAt > Date.now() / 1000 + 60 ? saved : null;
+}
+
 /** The account's token, null when it has none that is still good. */
 export function storedToken(userId: number): string | null {
-  const saved = GM_getValue<{token: string; expiresAt: number} | null>(
-    tokenKey(userId),
-    null,
-  );
-  // A minute's margin, for a clock that is slow.
-  return saved && saved.expiresAt > Date.now() / 1000 + 60 ? saved.token : null;
+  return savedOf(userId)?.token ?? null;
+}
+
+export function isAdmin(userId: number): boolean {
+  return savedOf(userId)?.isAdmin === true;
+}
+
+/** Admin tools need a verification of the last day; a little less, here. */
+const FRESH_MS = 23.5 * 60 * 60 * 1000;
+
+/** The account's token if it is new enough for the admin tools. */
+export function freshToken(userId: number): string | null {
+  const saved = savedOf(userId);
+  return saved && Date.now() - saved.verifiedAt < FRESH_MS ? saved.token : null;
+}
+
+/** Notes that the server found the token too old for the admin tools. */
+export function noteStale(userId: number): void {
+  const saved = savedOf(userId);
+  if (saved) GM_setValue(tokenKey(userId), {...saved, verifiedAt: 0});
 }
 
 /** Forgets a token the server refused, unless a newer one took its place. */
@@ -243,11 +276,17 @@ export async function runVerification(
       answer = await askSignIn('verify', proof);
     }
     if (answer.status !== 200) return failureOf(answer);
-    const {token, expires_at: expiresAt} = answer.body;
+    const {token, role, expires_at: expiresAt} = answer.body;
     if (typeof token !== 'string' || !Number.isInteger(expiresAt)) {
       return failure('unreadable');
     }
-    GM_setValue(tokenKey(userId), {token, expiresAt});
+    const saved: Saved = {
+      token,
+      expiresAt: expiresAt as number,
+      isAdmin: role === 'admin',
+      verifiedAt: Date.now(),
+    };
+    GM_setValue(tokenKey(userId), saved);
     return {token};
   } finally {
     // Whether or not the check passed, and even if the tab closes now.

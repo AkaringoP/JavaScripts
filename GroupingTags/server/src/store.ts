@@ -4,7 +4,7 @@
  */
 
 import type {Groups} from '../../src/parser';
-import {groupsFrom} from '../../src/core/rules';
+import {LIMITS, groupsFrom} from '../../src/core/rules';
 
 export interface VersionRow {
   version: number;
@@ -25,7 +25,7 @@ export interface PostState {
 }
 
 /** How many versions one answer of the history has. */
-export const HISTORY_PAGE = 20;
+export const HISTORY_PAGE = LIMITS.historyPage;
 
 export function stateOf(
   postId: number,

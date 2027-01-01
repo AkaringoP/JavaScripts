@@ -6,6 +6,7 @@
  * with the server loses it. See docs/storage.md.
  */
 import {fetchState, sendGroups} from './api';
+import type {Answer} from './api';
 import {sameGroups} from './core/merge';
 import {LIMITS, checkGroups} from './core/rules';
 import {changeRow, takeAnswer, viewOf} from './core/shared';
@@ -62,6 +63,22 @@ function ruleBroken(groups: Groups): string | null {
   }
 }
 
+/** Why the server did not take groups. */
+function refusalOf({status, body}: Answer): string {
+  switch (status) {
+    case 403:
+      return blockMessage(body);
+    case 422:
+      return 'together with what others added, the groups are too many or too long';
+    case 429:
+      return 'you reached a limit of the server';
+    default:
+      return body['error'] === 'writes_frozen'
+        ? 'the server takes no changes at the moment'
+        : 'the server did not take them';
+  }
+}
+
 export class PostGroups {
   /** The groups as they are shown. */
   groups: Groups = emptyGroups();
@@ -76,7 +93,7 @@ export class PostGroups {
   /** The newest version of the server this page has seen. */
   private knownVersion = 0;
 
-  constructor(private readonly postId: number) {}
+  constructor(readonly postId: number) {}
 
   /** Calls the listener when the groups or their status changed. */
   onChange(listener: () => void): void {
@@ -270,7 +287,7 @@ export class PostGroups {
 
     const base = server?.version ?? 0;
     const answer = await sendGroups(postId, base, mine, token);
-    const {status, body, state} = answer;
+    const {status, state} = answer;
     if (state) {
       const taken = status === 200 ? mine : undefined;
       await this.update(row => takeAnswer(row, state, base, taken));
@@ -285,19 +302,34 @@ export class PostGroups {
       if (choice === 'keep') await this.holdBack({why: 'private'});
       return {kind: 'not-shared', message: 'your account is not verified'};
     }
+    const message = refusalOf(answer);
     if (status === 403 || status === 422) {
-      const message =
-        status === 403
-          ? blockMessage(body)
-          : 'together with what others added, the groups are too many or too long';
       await this.holdBack({why: 'refused', message});
+    }
+    return {kind: 'not-shared', message};
+  }
+
+  /**
+   * Makes the groups of an earlier version the newest ones, for everyone.
+   *
+   * @param base The version the user saw: what others changed since stays.
+   */
+  async restore(
+    base: number,
+    {groups}: {groups: Groups},
+    token: string,
+  ): Promise<Outcome> {
+    const known = this.knownVersion;
+    const answer = await sendGroups(this.postId, base, groups, token);
+    const {status, state} = answer;
+    if (state) await this.update(row => takeAnswer(row, state, known));
+    if (status === 200) return DONE;
+    if (status === 401) {
+      dropToken(this.viewerId!, token);
+      const message = 'your account has to be verified again';
       return {kind: 'not-shared', message};
     }
-    const message =
-      status === 429
-        ? 'you reached a limit of the server'
-        : 'the server did not take them';
-    return {kind: 'not-shared', message};
+    return {kind: 'not-shared', message: refusalOf(answer)};
   }
 
   /** Notes why the groups are not sent by themselves any more. */

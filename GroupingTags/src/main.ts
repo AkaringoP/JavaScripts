@@ -31,6 +31,8 @@ import {
   unescapeBrackets,
 } from './parser';
 import {mergeGroups, sameGroups} from './core/merge';
+import {addAdminCommands} from './admin';
+import {addHistoryLink} from './history-dialog';
 import {findOldToShare} from './old-groups';
 import {shareOldGroups} from './old-groups-dialog';
 import {PostGroups} from './post-groups';
@@ -538,6 +540,8 @@ function main() {
   if (postGroups) {
     const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
     if (isScriptEnabled()) {
+      addHistoryLink(postGroups);
+      addAdminCommands(getViewerId());
       offerOldGroups(postGroups, sidebar).catch(error =>
         reportStoreError('read', error),
       );

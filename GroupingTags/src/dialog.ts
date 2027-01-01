@@ -18,6 +18,8 @@ export function makeButton(
 export interface Dialog {
   dialog: HTMLDialogElement;
   title: HTMLHeadingElement;
+  /** What stands between the title and the status. */
+  body: HTMLDivElement;
   /** Replaces the paragraphs. */
   setTexts(texts: string[]): void;
   /** A line under the paragraphs, which is read out when it changes. */
@@ -26,12 +28,15 @@ export interface Dialog {
   actions: HTMLDivElement;
 }
 
+let made = 0;
+
 /** Makes a window, and does not open it yet. */
 export function makeDialog(heading: string, texts: string[]): Dialog {
   const dialog = document.createElement('dialog');
   dialog.className = 'grouping-tags-dialog';
   const title = document.createElement('h2');
-  title.id = 'grouping-tags-dialog-title';
+  // One window can open over another.
+  title.id = `grouping-tags-dialog-title-${++made}`;
   title.textContent = heading;
   dialog.setAttribute('aria-labelledby', title.id);
   const body = document.createElement('div');
@@ -55,6 +60,7 @@ export function makeDialog(heading: string, texts: string[]): Dialog {
   return {
     dialog,
     title,
+    body,
     setTexts,
     setStatus: (text, isError = false) => {
       status.textContent = text;

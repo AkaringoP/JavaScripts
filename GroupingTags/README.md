@@ -79,6 +79,8 @@ people change the groups of a post at once, both changes stay.
   alone asks for nothing.
 - **What you change is public**: the server keeps each change with your
   Danbooru user id and the time. It gets no password, no API key and no cookie.
+- **The history** of a post's groups is under "Tag groups" in the sidebar's
+  History list. "Restore…" beside an earlier state brings it back, for everyone.
 - **To keep groups to yourself**, answer the window with "Keep in this
   browser". A small line above the tags then says "Only in this browser", with
   a "Share" button for when you change your mind.
@@ -93,7 +95,8 @@ menu of your userscript manager, shares the ones of all posts. Where others
 made groups by then, theirs stay and yours are kept in the history.
 
 A user can be blocked from sharing, together with Highlight Important Tags.
-The message says why and until when.
+The message says why and until when. An admin can also take back what a user
+changed, and stop all changes for a while.
 
 ## Development
 

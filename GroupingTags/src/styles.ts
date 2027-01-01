@@ -414,6 +414,53 @@ input.grouping-tags-menu-input.gt-invalid {
   width: 100%;
   margin: 0 0 12px;
 }
+.grouping-tags-dialog.grouping-tags-wide {
+  width: min(44rem, calc(100vw - 16px));
+}
+/* The history scrolls, and its buttons stay in sight. */
+.grouping-tags-history {
+  max-height: 60vh;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.grouping-tags-history > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--default-border-color, #ccc);
+}
+.grouping-tags-history-head {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+}
+.grouping-tags-changes {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+/* As Danbooru draws its own changes. */
+.grouping-tags-changes ins {
+  color: var(--diff-list-added-color, #00882c);
+  text-decoration: none;
+}
+.grouping-tags-changes del {
+  color: var(--diff-list-removed-color, #c00004);
+  text-decoration: none;
+}
+.grouping-tags-history-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+.grouping-tags-question {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 4px;
+}
 .grouping-tags-dialog-actions {
   display: flex;
   flex-wrap: wrap;

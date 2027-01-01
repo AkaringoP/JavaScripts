@@ -27,8 +27,8 @@ interface Carried {
 
 /** Where toasts go. Everything outside an open window cannot be used. */
 function container(): HTMLElement {
-  const parent =
-    document.querySelector('.grouping-tags-dialog[open]') ?? document.body;
+  const windows = document.querySelectorAll('.grouping-tags-dialog[open]');
+  const parent = windows[windows.length - 1] ?? document.body;
   const found = parent.querySelector<HTMLElement>(
     ':scope > .grouping-tags-toasts',
   );
