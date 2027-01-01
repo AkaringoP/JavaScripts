@@ -5,7 +5,7 @@
  */
 
 import {mergeGroups, sameGroups} from '../../src/core/merge';
-import {groupsFrom} from './groups';
+import {groupsFrom} from '../../src/core/rules';
 import {Json, fail, idOf} from './http';
 import {Caller} from './identity';
 import {isVersionTaken} from './store';

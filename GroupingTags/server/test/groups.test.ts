@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {LIMITS, checkGroups, groupsFrom} from '../src/groups';
+import {LIMITS, checkGroups, groupsFrom} from '../../src/core/rules';
 
 describe('checkGroups', () => {
   it('takes groups as they are, without doubles and empty groups', () => {

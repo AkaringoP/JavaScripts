@@ -4,7 +4,7 @@
  */
 
 import type {Groups} from '../../src/parser';
-import {groupsFrom} from './groups';
+import {groupsFrom} from '../../src/core/rules';
 
 export interface VersionRow {
   version: number;

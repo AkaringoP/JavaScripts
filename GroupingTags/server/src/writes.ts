@@ -8,7 +8,7 @@
 
 import {mergeGroups, sameGroups} from '../../src/core/merge';
 import type {Groups} from '../../src/parser';
-import {checkGroups, checkSize, groupsFrom} from './groups';
+import {checkGroups, checkSize, groupsFrom} from '../../src/core/rules';
 import {Json, fail} from './http';
 import {Caller} from './identity';
 import {Refusal, maySaveSql, preflight, saveLimitReached} from './limits';

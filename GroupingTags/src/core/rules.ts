@@ -1,10 +1,10 @@
 /**
- * @fileoverview The form groups must have to be stored. They are merged by
- * the script's own `mergeGroups`, so both use its `Groups`.
+ * @fileoverview The form groups must have to be shared. The server refuses
+ * others, and the script asks the same rules before it sends any.
  */
 
-import {GROUP_NAME, emptyGroups} from '../../src/parser';
-import type {Groups} from '../../src/parser';
+import {GROUP_NAME, emptyGroups} from '../parser';
+import type {Groups} from '../parser';
 
 export const LIMITS = {
   groups: 50,
@@ -15,7 +15,8 @@ export const LIMITS = {
 } as const;
 
 export type Checked =
-  {ok: true; groups: Groups; text: string} | {ok: false; detail: string};
+  | {ok: true; groups: Groups; text: string}
+  | {ok: false; detail: string};
 
 function isTag(tag: unknown): tag is string {
   return (
@@ -27,7 +28,7 @@ function isTag(tag: unknown): tag is string {
   );
 }
 
-/** Groups as the database has them. */
+/** Groups as the server's database has them. */
 export function groupsFrom(text: string | undefined): Groups {
   const groups = emptyGroups();
   // `Object.entries`, as a group may be called `__proto__`.

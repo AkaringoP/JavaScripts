@@ -5,7 +5,7 @@
  */
 
 import {handleAdmin} from './admin';
-import {LIMITS} from './groups';
+import {LIMITS} from '../../src/core/rules';
 import {fail, idOf, readBody} from './http';
 import {IdentityService, callerOf} from './identity';
 import {deleteOldUsage} from './limits';

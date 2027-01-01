@@ -8,7 +8,7 @@
 
 import {sameGroups} from '../../src/core/merge';
 import type {Groups} from '../../src/parser';
-import {checkGroups, groupsFrom} from './groups';
+import {checkGroups, groupsFrom} from '../../src/core/rules';
 import {Json, fail, idOf} from './http';
 import {Caller} from './identity';
 import {preflight, takeUploads} from './limits';
