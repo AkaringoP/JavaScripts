@@ -123,6 +123,7 @@ function postHtml(): string {
   .flex { display: flex; }
   #edit { flex: 1; max-width: 50rem; }
   textarea { width: 100%; height: 12rem; }
+  .inline-flex { display: inline-flex; gap: 0.25rem; align-items: center; }
 </style></head>
 <body>
 <aside id="sidebar">
@@ -133,7 +134,7 @@ function postHtml(): string {
     <input type="hidden" name="post[old_tag_string]" id="post_old_tag_string" value="${escapeHtml(TAG_STRING.trim())}">
     <div class="input radio_buttons optional post_rating">
       <label class="radio_buttons optional">Rating <a href="/wiki_pages/howto:rate">?</a></label>
-      <label><input type="radio" name="post[rating]" value="g" checked> General</label>
+      <span class="radio"><label><input type="radio" name="post[rating]" value="g" checked> General</label></span>
     </div>
     <div class="input string optional post_source">
       <label for="post_source">Source</label>

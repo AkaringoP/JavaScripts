@@ -241,6 +241,30 @@ describe('the on/off switch', () => {
     });
   });
 
+  it('starts where the buttons of the Rating row start', async () => {
+    await open();
+    // The fonts of the machine must not decide whether there is a gap.
+    await post.page.addStyleTag({
+      content: '.post_rating > label {display: inline-block; width: 200px}',
+    });
+    const start = (selector: string) =>
+      post.page
+        .locator(selector)
+        .first()
+        .evaluate(el => Math.round(el.getBoundingClientRect().left));
+    // Hidden and shown again, as when the form is opened.
+    const show = (isShown: boolean) =>
+      post.page.evaluate(value => {
+        document.querySelector<HTMLElement>('#form')!.hidden = !value;
+        return new Promise(resolve => requestAnimationFrame(resolve));
+      }, isShown);
+    await show(false);
+    await show(true);
+    await expect
+      .poll(() => start('.grouping-tags-switch'))
+      .toBe(await start('.post_rating .radio'));
+  });
+
   it('is switched by a click on its label', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');

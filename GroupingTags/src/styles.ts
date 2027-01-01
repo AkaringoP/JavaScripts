@@ -8,6 +8,10 @@ export const GLOBAL_CSS = `
   gap: 0.375rem;
   margin-left: 0.75rem;
 }
+/* As high as the letters beside it: its height is 1em. */
+.grouping-tags-switch input {
+  font-size: 0.75rem;
+}
 .grouping-tags-switch label {
   font-weight: bold;
   cursor: pointer;

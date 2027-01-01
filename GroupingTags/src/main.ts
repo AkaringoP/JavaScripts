@@ -192,7 +192,34 @@ function createToggleSwitch(): HTMLElement {
  */
 function insertToggleButton() {
   const heading = document.querySelector('label[for="post_tag_string"]');
-  heading?.parentElement?.append(createToggleSwitch());
+  if (!heading?.parentElement) return;
+  const toggle = createToggleSwitch();
+  heading.parentElement.append(toggle);
+
+  // The form is hidden until it is opened, and has no widths to measure
+  // before that. The heading gets its size when the form is shown.
+  new ResizeObserver(() => alignWithRating(toggle)).observe(heading);
+}
+
+/**
+ * Starts the switch where the buttons of the Rating row start. In the window
+ * that edits the tags alone the two are one under the other, and a start
+ * slightly off looks like a mistake. Measured, as the widths follow the font.
+ */
+function alignWithRating(toggle: HTMLElement) {
+  toggle.style.marginLeft = '';
+  const button = document.querySelector('.post_rating .radio');
+  const row = button?.parentElement;
+  const line = toggle.parentElement;
+  if (!button || !row || !line) return;
+
+  const startIn = (el: Element, parent: Element) =>
+    el.getBoundingClientRect().left - parent.getBoundingClientRect().left;
+  // On a phone the row can be scrolled sideways.
+  const missing = startIn(button, row) + row.scrollLeft - startIn(toggle, line);
+  if (missing <= 0) return;
+  const margin = parseFloat(getComputedStyle(toggle).marginLeft);
+  toggle.style.marginLeft = `${margin + missing}px`;
 }
 
 /** Waits for the next task: past the end of the event dispatch running now. */
