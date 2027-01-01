@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99
+// @version      1.1.99.1
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -370,6 +370,73 @@
     }
     return { updatedGroups, changed };
   }
+  const MIN_MS = 5e3;
+  const MAX_MS = 1e4;
+  const MS_PER_CHARACTER = 80;
+  const REST_MS = 2e3;
+  const LEAVE_MS = 300;
+  const CARRIED_KEY = "grouping_tags_toast";
+  const CARRIED_MS = 3e4;
+  function container() {
+    const parent = document.querySelector(".grouping-tags-dialog[open]") ?? document.body;
+    const found = parent.querySelector(
+      ":scope > .grouping-tags-toasts"
+    );
+    if (found) return found;
+    const el = document.createElement("div");
+    el.className = "grouping-tags-toasts";
+    parent.append(el);
+    return el;
+  }
+  function showToast(message, type, { isCarried = false } = {}) {
+    const parent = container();
+    for (const shown of parent.children) {
+      if (shown.textContent === message) shown.remove();
+    }
+    const toast = document.createElement("div");
+    toast.className = `grouping-tags-toast gt-${type}`;
+    if (parent.parentElement === document.body) {
+      toast.setAttribute("role", type === "error" ? "alert" : "status");
+    }
+    toast.textContent = message;
+    parent.append(toast);
+    requestAnimationFrame(() => toast.classList.add("gt-shown"));
+    const carry = () => {
+      const carried = { message, type, at: Date.now() };
+      sessionStorage.setItem(CARRIED_KEY, JSON.stringify(carried));
+    };
+    if (isCarried) window.addEventListener("pagehide", carry);
+    let timer = 0;
+    const closeIn = (ms) => {
+      clearTimeout(timer);
+      timer = window.setTimeout(close, ms);
+    };
+    const close = () => {
+      clearTimeout(timer);
+      if (document.hidden) {
+        document.addEventListener("visibilitychange", () => closeIn(REST_MS), {
+          once: true
+        });
+        return;
+      }
+      window.removeEventListener("pagehide", carry);
+      toast.classList.remove("gt-shown");
+      setTimeout(() => toast.remove(), LEAVE_MS);
+    };
+    toast.addEventListener("click", close);
+    toast.addEventListener("pointerenter", () => clearTimeout(timer));
+    toast.addEventListener("pointerleave", () => closeIn(REST_MS));
+    closeIn(
+      Math.min(MAX_MS, Math.max(MIN_MS, message.length * MS_PER_CHARACTER))
+    );
+  }
+  function showCarriedToast() {
+    const saved = sessionStorage.getItem(CARRIED_KEY);
+    if (!saved) return;
+    sessionStorage.removeItem(CARRIED_KEY);
+    const { message, type, at } = JSON.parse(saved);
+    if (Date.now() - at < CARRIED_MS) showToast(message, type);
+  }
   function detectDarkTheme() {
     const bg = window.getComputedStyle(document.body).backgroundColor;
     const rgb = bg.match(/\d+/g);
@@ -398,21 +465,8 @@
     }
     showToast(
       `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
-      "error",
-      6e3
+      "error"
     );
-  }
-  function showToast(message, type = "info", duration = 3e3) {
-    const toast = document.createElement("div");
-    toast.className = "grouping-tags-toast";
-    toast.classList.toggle("gt-error", type === "error");
-    toast.textContent = message;
-    document.body.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add("gt-shown"));
-    setTimeout(() => {
-      toast.classList.remove("gt-shown");
-      setTimeout(() => toast.remove(), 300);
-    }, duration);
   }
   const IDLE_DELAY_MS = 2e3;
   const COPIED_STYLES = [
@@ -1175,6 +1229,15 @@ anonymous: true,
   const DAY_MS = ATTEMPTS[1][1];
   const ATTEMPTS_KEY = "grouping_tags_verify_attempts";
   const RETRY_MS = [2e3, 5e3, 15e3];
+  const PASSING = new Set([
+    "dmail_limit",
+    "dmail_failed",
+    "danbooru_unavailable",
+    "no_answer",
+    "challenge_expired",
+    "invalid_challenge",
+    "too_many_attempts"
+  ]);
   const CODE = /^[\w.-]{1,200}$/;
   const tokenKey = (userId) => `grouping_tags_token.${userId}`;
   const privateKey = (userId) => `grouping_tags_private.${userId}`;
@@ -1230,10 +1293,10 @@ anonymous: true,
     challenge_expired: "The code expired before it was checked. Start again.",
     invalid_challenge: "The code was not valid. Start again.",
     dmail_rejected: "The DMail did not match. Please report this on GitHub.",
+    unreadable: "The answer of the server could not be read.",
     too_many_attempts: "Too many attempts. Try again later."
   };
-  function messageOf({ status, body }) {
-    const error = status === 0 ? "no_answer" : String(body["error"] ?? status);
+  function messageOf(error, body) {
     if (error === "account_too_new") {
       const from = body["eligible_at"];
       const rule = "Accounts can share groups seven days after sign-up.";
@@ -1244,6 +1307,13 @@ anonymous: true,
       return `${message[0].toUpperCase()}${message.slice(1)}.`;
     }
     return MESSAGES[error] ?? `The verification failed (${error}).`;
+  }
+  function failure(error, body = {}) {
+    return { error: messageOf(error, body), isPassing: PASSING.has(error) };
+  }
+  function failureOf({ status, body }) {
+    const error = status === 0 ? "no_answer" : String(body["error"] ?? status);
+    return failure(error, body);
   }
   function danbooruFetch(path, init) {
     const pageFetch = typeof content !== "undefined" && typeof content?.fetch === "function" ? content.fetch.bind(content) : fetch;
@@ -1274,9 +1344,9 @@ hit-verify:${code}`
           }
         })
       });
-      if (res.status === 429) return MESSAGES["dmail_limit"];
+      if (res.status === 429) return failure("dmail_limit");
       if (res.status === 401 || res.status === 403 || res.redirected) {
-        return MESSAGES["not_logged_in"];
+        return failure("not_logged_in");
       }
       const dmail = res.ok ? await res.json() : null;
       if (Number.isInteger(dmail?.id) && typeof dmail?.key === "string") {
@@ -1285,20 +1355,20 @@ hit-verify:${code}`
     } catch (error) {
       console.error("GroupingTags: the DMail could not be sent", error);
     }
-    return MESSAGES["dmail_failed"];
+    return failure("dmail_failed");
   }
   async function runVerification(userId, progress) {
     progress("Getting a one-time code…");
     const challenge = await askSignIn("challenge", { user_id: userId });
-    if (challenge.status !== 200) return { error: messageOf(challenge) };
+    if (challenge.status !== 200) return failureOf(challenge);
     const code = challenge.body["challenge"];
     if (typeof code !== "string" || !CODE.test(code)) {
-      return { error: MESSAGES["invalid_challenge"] };
+      return failure("invalid_challenge");
     }
     progress("Sending the DMail to yourself…");
     _GM_setValue(ATTEMPTS_KEY, [...recentAttempts(), Date.now()]);
     const dmail = await sendDmail(userId, code);
-    if (typeof dmail === "string") return { error: dmail };
+    if ("error" in dmail) return dmail;
     try {
       progress("Checking the DMail…");
       const proof = { challenge: code, dmail_id: dmail.id, dmail_key: dmail.key };
@@ -1309,10 +1379,10 @@ hit-verify:${code}`
         await new Promise((resolve) => setTimeout(resolve, wait));
         answer = await askSignIn("verify", proof);
       }
-      if (answer.status !== 200) return { error: messageOf(answer) };
+      if (answer.status !== 200) return failureOf(answer);
       const { token, expires_at: expiresAt } = answer.body;
       if (typeof token !== "string" || !Number.isInteger(expiresAt)) {
-        return { error: "The answer could not be read." };
+        return failure("unreadable");
       }
       _GM_setValue(tokenKey(userId), { token, expiresAt });
       return { token };
@@ -1343,6 +1413,10 @@ hit-verify:${code}`
     el.className = className;
     el.textContent = text;
     return el;
+  }
+  function tellFailure({ error, isPassing }) {
+    if (isPassing) showToast(`Not verified yet. ${error}`, "warn");
+    else showToast(`Not verified. ${error}`, "error");
   }
   function openDialog(userId) {
     const dialog = document.createElement("dialog");
@@ -1407,6 +1481,7 @@ hit-verify:${code}`
       for (const el of [verify, keep, cancel]) el.disabled = false;
       verify.textContent = "Try again";
       showError(result.error);
+      tellFailure(result);
       checkWait();
     });
     return new Promise((resolve) => {
@@ -1424,7 +1499,7 @@ hit-verify:${code}`
             resolve(result);
             return;
           }
-          showToast(result.error, "error", 6e3);
+          tellFailure(result);
           resolve("cancel");
         });
       });
@@ -1434,7 +1509,16 @@ hit-verify:${code}`
   }
   let asking = null;
   function askToSignIn(userId) {
-    asking ??= openDialog(userId).finally(() => {
+    asking ??= openDialog(userId).then((choice) => {
+      if (typeof choice === "object") {
+        showToast(
+          "Account verified. Groups you change are shared from now on.",
+          "success",
+          { isCarried: true }
+        );
+      }
+      return choice;
+    }).finally(() => {
       asking = null;
     });
     return asking;
@@ -1673,12 +1757,12 @@ addViewSwitch(tagList) {
         if (select.value === "groups") this.renderGroupView();
         else this.renderDefaultView();
       });
-      const container = document.createElement("div");
-      container.className = "grouping-tags-view-switch";
+      const container2 = document.createElement("div");
+      container2.className = "grouping-tags-view-switch";
       const status = document.createElement("span");
       status.className = "grouping-tags-status";
-      container.append(select, status);
-      tagList.prepend(container);
+      container2.append(select, status);
+      tagList.prepend(container2);
     }
 showStatus() {
       const line = document.querySelector(".grouping-tags-status");
@@ -1698,12 +1782,11 @@ async save(run) {
       try {
         const outcome = await run();
         if (outcome.kind === "invalid") {
-          showToast(`Not saved: ${outcome.message}.`, "error", 6e3);
+          showToast(`Not saved: ${outcome.message}.`, "error");
         } else if (outcome.kind === "not-shared") {
           showToast(
             `Kept in this browser, but not shared: ${outcome.message}.`,
-            "error",
-            6e3
+            "error"
           );
         }
       } catch (error) {
@@ -1733,12 +1816,12 @@ injectIndicators() {
     }
     originalParents = new Map();
 nativeSections() {
-      const container = document.getElementById("grouping-tags-custom-list");
+      const container2 = document.getElementById("grouping-tags-custom-list");
       return [
         ...document.querySelectorAll(
           "#tag-list .character-tag-list, #tag-list .general-tag-list"
         )
-      ].filter((section) => !container?.contains(section));
+      ].filter((section) => !container2?.contains(section));
     }
 renderDefaultView() {
       for (const [li, { parent, nextSibling }] of [
@@ -1756,11 +1839,11 @@ renderGroupView() {
       this.renderDefaultView();
       const groups = this.allGroups;
       const colors = this.colors();
-      const container = document.createElement("div");
-      container.id = "grouping-tags-custom-list";
+      const container2 = document.createElement("div");
+      container2.id = "grouping-tags-custom-list";
       const first = this.nativeSections()[0];
-      if (first) first.before(container);
-      else document.querySelector("#tag-list")?.append(container);
+      if (first) first.before(container2);
+      else document.querySelector("#tag-list")?.append(container2);
       const moved = new Set();
       const moveOrCopy = (tag, list) => {
         const row = document.querySelector(
@@ -1793,7 +1876,7 @@ renderGroupView() {
         const list = document.createElement("ul");
         list.className = "general-tag-list";
         const shown = tags.filter((tag) => moveOrCopy(tag, list));
-        if (shown.length > 0) container.append(header, list);
+        if (shown.length > 0) container2.append(header, list);
       };
       for (const name of Object.keys(groups).sort()) {
         addSection(name, groups[name], colors.get(name));
@@ -2347,29 +2430,52 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
-.grouping-tags-toast {
+/* One above the other, the newest nearest to the edge. */
+.grouping-tags-toasts {
   position: fixed;
+  right: 16px;
   bottom: 20px;
-  left: 50%;
+  left: 16px;
   z-index: 10000;
-  max-width: 90vw;
-  padding: 10px 20px;
-  border-radius: 4px;
-  background-color: #323232;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+/* At the bottom it could cover the buttons of the window. */
+.grouping-tags-dialog .grouping-tags-toasts {
+  top: 20px;
+  bottom: auto;
+}
+.grouping-tags-toast {
+  max-width: 420px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   color: #fff;
   font-size: 14px;
-  pointer-events: none;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  pointer-events: auto;
   opacity: 0;
-  transform: translateX(-50%) translateY(20px);
+  transform: translateY(20px);
   transition: transform 0.3s, opacity 0.3s;
 }
+/* White on each has a contrast of 4.5 or more. */
+.grouping-tags-toast.gt-success {
+  background-color: #006e19;
+}
+.grouping-tags-toast.gt-warn {
+  background-color: #8d4f00;
+}
 .grouping-tags-toast.gt-error {
-  background-color: #d32f2f;
+  background-color: #c93c37;
 }
 .grouping-tags-toast.gt-shown {
   opacity: 1;
-  transform: translateX(-50%);
+  transform: none;
 }
 
 /* The window that asks to verify the account. */
@@ -2582,10 +2688,10 @@ textarea.gh-input.gh-ghost::selection {
     const label = document.createElement("label");
     label.htmlFor = checkbox.id;
     label.textContent = "Grouping";
-    const container = document.createElement("span");
-    container.className = "grouping-tags-switch";
-    container.append(checkbox, label);
-    return container;
+    const container2 = document.createElement("span");
+    container2.className = "grouping-tags-switch";
+    container2.append(checkbox, label);
+    return container2;
   }
   function insertToggleButton() {
     const heading = document.querySelector('label[for="post_tag_string"]');
@@ -2673,8 +2779,7 @@ textarea.gh-input.gh-ghost::selection {
           e.stopImmediatePropagation();
           showToast(
             `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
-            "error",
-            8e3
+            "error"
           );
           return;
         }
@@ -2703,8 +2808,7 @@ textarea.gh-input.gh-ghost::selection {
               const first = restricted.slice(0, 3).join(", ");
               showToast(
                 `Not saved: artist, copyright and meta tags cannot be in a group: ${first}${restricted.length > 3 ? "..." : ""}`,
-                "error",
-                5e3
+                "error"
               );
               return;
             }
@@ -2717,15 +2821,14 @@ textarea.gh-input.gh-ghost::selection {
               });
               if (outcome.kind === "cancelled") return;
               if (outcome.kind === "invalid") {
-                showToast(`Not saved: ${outcome.message}.`, "error", 8e3);
+                showToast(`Not saved: ${outcome.message}.`, "error");
                 return;
               }
             } catch (error) {
               console.error("GroupingTags: could not save the groups", error);
               showToast(
                 "Not saved: the groups could not be kept in this browser. Turn Grouping Tags off to save the tags without them.",
-                "error",
-                8e3
+                "error"
               );
               return;
             }
@@ -2741,8 +2844,7 @@ textarea.gh-input.gh-ghost::selection {
           console.error("GroupingTags: the submit failed", error);
           showToast(
             "Not saved: Grouping Tags failed. Turn it off to save the tags without groups.",
-            "error",
-            8e3
+            "error"
           );
         } finally {
           isSubmitting = false;
@@ -2763,6 +2865,7 @@ textarea.gh-input.gh-ghost::selection {
     const style = document.createElement("style");
     style.textContent = GLOBAL_CSS;
     document.head.appendChild(style);
+    showCarriedToast();
     const postId = getPostId();
     postGroups = postId ? new PostGroups(postId) : null;
     postGroups?.onChange(() => void loadAndRestoreTags());
