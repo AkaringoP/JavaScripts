@@ -257,7 +257,7 @@ async function followPlainSubmit(
 /** The tags the post had when the page was drawn, in lower case. */
 function tagsBeforeEdit(form: HTMLElement): Set<string> {
   const old = form.querySelector('#post_old_tag_string') as HTMLInputElement;
-  return new Set((old?.value ?? '').toLowerCase().split(/\s+/));
+  return new Set(splitWords((old?.value ?? '').toLowerCase()));
 }
 
 /**
@@ -423,7 +423,14 @@ function setupFormInterception() {
         checkedText.set(form, input.value);
         ready = true;
       } catch (error) {
-        console.error('GroupingTags: Error during submit handling', error);
+        // The submit stays held back, with the text as it was typed: what
+        // was done to it is not known, so nothing is sent.
+        console.error('GroupingTags: the submit failed', error);
+        showToast(
+          'Not saved: Grouping Tags failed. Turn it off to save the tags without groups.',
+          'error',
+          8000,
+        );
       } finally {
         isSubmitting = false;
         setSubmitDisabled(form, submitter, false);

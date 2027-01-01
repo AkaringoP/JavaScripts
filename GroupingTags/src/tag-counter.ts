@@ -1,4 +1,4 @@
-import {flattenTags} from './parser';
+import {flattenTags, splitWords} from './parser';
 
 /**
  * Danbooru's tag counter ("59 / 20 tags") counts every word of the tag box,
@@ -29,8 +29,8 @@ export class TagCounter {
 
   private update(counter: Element) {
     if (!this.checkEnabled()) return;
-    const tags = flattenTags(this.input.value).toLowerCase().split(/\s+/);
-    const count = new Set(tags.filter(tag => tag !== '')).size;
+    const tags = splitWords(flattenTags(this.input.value).toLowerCase());
+    const count = new Set(tags).size;
     const shown = counter.textContent ?? '';
     const right = shown.replace(/^\s*\d+/, String(count));
     // Writing the same text again would wake the observer for ever.

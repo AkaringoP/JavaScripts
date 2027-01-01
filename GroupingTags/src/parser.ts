@@ -318,7 +318,7 @@ export function findBrokenGroup(
     splitWords,
   );
   const isBroken = (word: string): boolean => {
-    if (knownTags.has(unescapeBrackets(word).toLowerCase())) return false;
+    if (knownTags.has(tagOf(word))) return false;
     // Part of a quoted name with spaces (pool:"a [b c]") is no group.
     if (word.includes('"')) return false;
     if (word === '[') return true;
