@@ -27,7 +27,8 @@ import {
 } from './parser';
 import {mergeGroups, sameGroups} from './core/merge';
 import {PostGroups} from './post-groups';
-import {getPostId, showToast} from './utils';
+import {showCarriedToast, showToast} from './toast';
+import {getPostId} from './utils';
 import {SidebarInjector} from './sidebar';
 import {GLOBAL_CSS} from './styles';
 import {TagCounter} from './tag-counter';
@@ -366,7 +367,6 @@ function setupFormInterception() {
         showToast(
           `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
           'error',
-          8000,
         );
         return;
       }
@@ -403,7 +403,6 @@ function setupFormInterception() {
             showToast(
               `Not saved: artist, copyright and meta tags cannot be in a group: ${first}${restricted.length > 3 ? '...' : ''}`,
               'error',
-              5000,
             );
             return;
           }
@@ -417,7 +416,7 @@ function setupFormInterception() {
             });
             if (outcome.kind === 'cancelled') return;
             if (outcome.kind === 'invalid') {
-              showToast(`Not saved: ${outcome.message}.`, 'error', 8000);
+              showToast(`Not saved: ${outcome.message}.`, 'error');
               return;
             }
             // Groups that were not shared do not hold the tags back. The
@@ -428,7 +427,6 @@ function setupFormInterception() {
             showToast(
               'Not saved: the groups could not be kept in this browser. Turn Grouping Tags off to save the tags without them.',
               'error',
-              8000,
             );
             return;
           }
@@ -450,7 +448,6 @@ function setupFormInterception() {
         showToast(
           'Not saved: Grouping Tags failed. Turn it off to save the tags without groups.',
           'error',
-          8000,
         );
       } finally {
         isSubmitting = false;
@@ -481,6 +478,7 @@ function main() {
   const style = document.createElement('style');
   style.textContent = GLOBAL_CSS;
   document.head.appendChild(style);
+  showCarriedToast();
 
   const postId = getPostId();
   postGroups = postId ? new PostGroups(postId) : null;

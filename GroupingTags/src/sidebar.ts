@@ -4,7 +4,8 @@ import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import type {Outcome, PostGroups} from './post-groups';
 import {GROUP_NAME, emptyGroups} from './parser';
 import type {Groups} from './parser';
-import {detectDarkTheme, reportStoreError, showToast} from './utils';
+import {showToast} from './toast';
+import {detectDarkTheme, reportStoreError} from './utils';
 
 /** The line of the menu that makes a new group. */
 interface NewGroupRow {
@@ -109,12 +110,11 @@ export class SidebarInjector {
     try {
       const outcome = await run();
       if (outcome.kind === 'invalid') {
-        showToast(`Not saved: ${outcome.message}.`, 'error', 6000);
+        showToast(`Not saved: ${outcome.message}.`, 'error');
       } else if (outcome.kind === 'not-shared') {
         showToast(
           `Kept in this browser, but not shared: ${outcome.message}.`,
           'error',
-          6000,
         );
       }
     } catch (error) {

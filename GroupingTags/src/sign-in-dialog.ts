@@ -3,8 +3,8 @@
  * their first groups are shared.
  */
 import {attemptWait, runVerification} from './sign-in';
-import type {Verified} from './sign-in';
-import {showToast} from './utils';
+import type {Failure, Verified} from './sign-in';
+import {showToast} from './toast';
 
 /** What the user chose, or the token of a verification that passed. */
 export type SignInChoice = {token: string} | 'keep' | 'cancel';
@@ -32,6 +32,11 @@ function button(text: string, className: string): HTMLButtonElement {
   el.className = className;
   el.textContent = text;
   return el;
+}
+
+function tellFailure({error, isPassing}: Failure): void {
+  if (isPassing) showToast(`Not verified yet. ${error}`, 'warn');
+  else showToast(`Not verified. ${error}`, 'error');
 }
 
 function openDialog(userId: number): Promise<SignInChoice> {
@@ -103,6 +108,7 @@ function openDialog(userId: number): Promise<SignInChoice> {
     for (const el of [verify, keep, cancel]) el.disabled = false;
     verify.textContent = 'Try again';
     showError(result.error);
+    tellFailure(result);
     checkWait();
   });
 
@@ -124,7 +130,7 @@ function openDialog(userId: number): Promise<SignInChoice> {
           resolve(result);
           return;
         }
-        showToast(result.error, 'error', 6000);
+        tellFailure(result);
         resolve('cancel');
       });
     });
@@ -137,8 +143,20 @@ let asking: Promise<SignInChoice> | null = null;
 
 /** Asks the user, in one window however many places want to know. */
 export function askToSignIn(userId: number): Promise<SignInChoice> {
-  asking ??= openDialog(userId).finally(() => {
-    asking = null;
-  });
+  asking ??= openDialog(userId)
+    .then(choice => {
+      if (typeof choice === 'object') {
+        // A submit goes on at once and leaves the page.
+        showToast(
+          'Account verified. Groups you change are shared from now on.',
+          'success',
+          {isCarried: true},
+        );
+      }
+      return choice;
+    })
+    .finally(() => {
+      asking = null;
+    });
   return asking;
 }

@@ -68,6 +68,11 @@ keeps the token per account in the userscript manager for 90 days. The window
 | Keep in this browser | The change is kept as `private`. The window does not come by itself again, only with "Share" |
 | Cancel | Nothing is changed, and a submit waits |
 
+A toast (`toast.ts`) says how the verification ended: passed, not passed but
+worth another try, or refused. The window keeps the reason of a failure, as
+the user still has to choose. A submit leaves the page at once, so the toast
+of a success is carried to the next page in `sessionStorage`.
+
 ## When something fails
 
 A count that did not come is unknown, and so are groups that could not be

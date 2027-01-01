@@ -19,6 +19,17 @@ const ATTEMPTS_KEY = 'grouping_tags_verify_attempts';
 /** Waits before the server is asked again about the same DMail. */
 const RETRY_MS = [2000, 5000, 15000];
 
+/** Failures that pass: the same user can get through a little later. */
+const PASSING = new Set([
+  'dmail_limit',
+  'dmail_failed',
+  'danbooru_unavailable',
+  'no_answer',
+  'challenge_expired',
+  'invalid_challenge',
+  'too_many_attempts',
+]);
+
 /** What a one-time code of the server looks like. */
 const CODE = /^[\w.-]{1,200}$/;
 
@@ -98,11 +109,11 @@ const MESSAGES: Record<string, string> = {
   challenge_expired: 'The code expired before it was checked. Start again.',
   invalid_challenge: 'The code was not valid. Start again.',
   dmail_rejected: 'The DMail did not match. Please report this on GitHub.',
+  unreadable: 'The answer of the server could not be read.',
   too_many_attempts: 'Too many attempts. Try again later.',
 };
 
-function messageOf({status, body}: Answer): string {
-  const error = status === 0 ? 'no_answer' : String(body['error'] ?? status);
+function messageOf(error: string, body: Answer['body']): string {
   if (error === 'account_too_new') {
     const from = body['eligible_at'];
     const rule = 'Accounts can share groups seven days after sign-up.';
@@ -115,6 +126,22 @@ function messageOf({status, body}: Answer): string {
     return `${message[0].toUpperCase()}${message.slice(1)}.`;
   }
   return MESSAGES[error] ?? `The verification failed (${error}).`;
+}
+
+/** Why a verification did not pass. */
+export interface Failure {
+  error: string;
+  /** Another try can help. */
+  isPassing: boolean;
+}
+
+function failure(error: string, body: Answer['body'] = {}): Failure {
+  return {error: messageOf(error, body), isPassing: PASSING.has(error)};
+}
+
+function failureOf({status, body}: Answer): Failure {
+  const error = status === 0 ? 'no_answer' : String(body['error'] ?? status);
+  return failure(error, body);
 }
 
 /** The page of a Firefox content script. */
@@ -150,11 +177,11 @@ interface Dmail {
   key: string;
 }
 
-/** Sends the DMail with the code. A text is why it did not go. */
+/** Sends the DMail with the code. */
 async function sendDmail(
   userId: number,
   code: string,
-): Promise<Dmail | string> {
+): Promise<Dmail | Failure> {
   try {
     const res = await danbooruFetch('/dmails.json', {
       method: 'POST',
@@ -170,9 +197,9 @@ async function sendDmail(
         },
       }),
     });
-    if (res.status === 429) return MESSAGES['dmail_limit'];
+    if (res.status === 429) return failure('dmail_limit');
     if (res.status === 401 || res.status === 403 || res.redirected) {
-      return MESSAGES['not_logged_in'];
+      return failure('not_logged_in');
     }
     const dmail = res.ok ? ((await res.json()) as Partial<Dmail>) : null;
     if (Number.isInteger(dmail?.id) && typeof dmail?.key === 'string') {
@@ -181,11 +208,11 @@ async function sendDmail(
   } catch (error) {
     console.error('GroupingTags: the DMail could not be sent', error);
   }
-  return MESSAGES['dmail_failed'];
+  return failure('dmail_failed');
 }
 
 /** How a verification ended. */
-export type Verified = {token: string} | {error: string};
+export type Verified = {token: string} | Failure;
 
 /** Sends the DMail, has the server check it, and deletes it. */
 export async function runVerification(
@@ -194,16 +221,16 @@ export async function runVerification(
 ): Promise<Verified> {
   progress('Getting a one-time code…');
   const challenge = await askSignIn('challenge', {user_id: userId});
-  if (challenge.status !== 200) return {error: messageOf(challenge)};
+  if (challenge.status !== 200) return failureOf(challenge);
   const code = challenge.body['challenge'];
   if (typeof code !== 'string' || !CODE.test(code)) {
-    return {error: MESSAGES['invalid_challenge']};
+    return failure('invalid_challenge');
   }
 
   progress('Sending the DMail to yourself…');
   GM_setValue(ATTEMPTS_KEY, [...recentAttempts(), Date.now()]);
   const dmail = await sendDmail(userId, code);
-  if (typeof dmail === 'string') return {error: dmail};
+  if ('error' in dmail) return dmail;
 
   try {
     progress('Checking the DMail…');
@@ -215,10 +242,10 @@ export async function runVerification(
       await new Promise(resolve => setTimeout(resolve, wait));
       answer = await askSignIn('verify', proof);
     }
-    if (answer.status !== 200) return {error: messageOf(answer)};
+    if (answer.status !== 200) return failureOf(answer);
     const {token, expires_at: expiresAt} = answer.body;
     if (typeof token !== 'string' || !Number.isInteger(expiresAt)) {
-      return {error: 'The answer could not be read.'};
+      return failure('unreadable');
     }
     GM_setValue(tokenKey(userId), {token, expiresAt});
     return {token};

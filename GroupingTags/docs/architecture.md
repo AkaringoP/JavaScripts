@@ -26,7 +26,8 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/core/implications.ts` | Danbooru's tag implications |
 | `src/core/tag-sorter.ts` | The categories of the post's tags, and the order of tags in a group |
 | `src/styles.ts` | All CSS, in `GLOBAL_CSS` |
-| `src/utils.ts` | The post's id, the theme, messages |
+| `src/toast.ts` | The messages at the bottom of the screen |
+| `src/utils.ts` | The post's id, the theme, the message of a failed read or save |
 
 `parser.ts`, `colors.ts` and `core/` do not touch the page, apart from the
 request for implications and the reading of the sidebar in `tag-sorter.ts`.

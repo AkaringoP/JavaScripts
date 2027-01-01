@@ -316,29 +316,52 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
-.grouping-tags-toast {
+/* One above the other, the newest nearest to the edge. */
+.grouping-tags-toasts {
   position: fixed;
+  right: 16px;
   bottom: 20px;
-  left: 50%;
+  left: 16px;
   z-index: 10000;
-  max-width: 90vw;
-  padding: 10px 20px;
-  border-radius: 4px;
-  background-color: #323232;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+/* At the bottom it could cover the buttons of the window. */
+.grouping-tags-dialog .grouping-tags-toasts {
+  top: 20px;
+  bottom: auto;
+}
+.grouping-tags-toast {
+  max-width: 420px;
+  padding: 10px 16px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   color: #fff;
   font-size: 14px;
-  pointer-events: none;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  pointer-events: auto;
   opacity: 0;
-  transform: translateX(-50%) translateY(20px);
+  transform: translateY(20px);
   transition: transform 0.3s, opacity 0.3s;
 }
+/* White on each has a contrast of 4.5 or more. */
+.grouping-tags-toast.gt-success {
+  background-color: #006e19;
+}
+.grouping-tags-toast.gt-warn {
+  background-color: #8d4f00;
+}
 .grouping-tags-toast.gt-error {
-  background-color: #d32f2f;
+  background-color: #c93c37;
 }
 .grouping-tags-toast.gt-shown {
   opacity: 1;
-  transform: translateX(-50%);
+  transform: none;
 }
 
 /* The window that asks to verify the account. */

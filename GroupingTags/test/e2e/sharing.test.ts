@@ -47,6 +47,12 @@ const dialog = () => post.page.locator('.grouping-tags-dialog');
 const press = (name: string) =>
   dialog().getByRole('button', {name, exact: true}).click();
 
+const toast = () => post.page.locator('.grouping-tags-toast');
+async function expectToast(type: 'success' | 'warn' | 'error', text = '') {
+  await expect.poll(() => toast().textContent()).toContain(text);
+  expect(await toast().getAttribute('class')).toContain(`gt-${type}`);
+}
+
 describe('the groups of the server', () => {
   it('come into the box and the circles of a page already drawn', async () => {
     await open({saved: {Face: ['blush']}});
@@ -191,6 +197,14 @@ describe('a user who is not verified', () => {
     });
     expect(post.server.saves).toMatchObject([{token: 'new'}]);
     expect(post.groups()).toEqual({Face: ['blush']});
+    // The submit left the page before the toast could be read.
+    await post.reload();
+    await expect
+      .poll(post.toasts)
+      .toEqual([expect.stringContaining('Account verified')]);
+    await expectToast('success');
+    await post.reload();
+    expect(await post.toasts()).toEqual([]);
   });
 
   it('may cancel: nothing is sent and the box stays as it is', async () => {
@@ -253,10 +267,28 @@ describe('a user who is not verified', () => {
     await expect
       .poll(() => dialog().locator('[role=status]').textContent())
       .toContain('seven days after sign-up');
+    await expectToast('error', 'Not verified. Accounts can share groups');
     // The DMail goes all the same.
     await expect.poll(() => post.dmails).toHaveLength(2);
     await press('Keep in this browser');
     await expectSent();
+  });
+
+  it('is told when another try can help', async () => {
+    const server = new FakeServer();
+    server.refuse = ({path}) =>
+      path === '/v1/auth/challenge' ? 'no answer' : null;
+    await open({server, isUnverified: true});
+    await post.newGroup('blush', 'Face');
+    await press('Verify');
+    await expectToast('warn', 'Not verified yet. The server did not answer');
+    // A click closes it, with the window still open.
+    await toast().click();
+    await toast().waitFor({state: 'detached'});
+    server.refuse = () => null;
+    await press('Try again');
+    await expectToast('success', 'Account verified');
+    await expect.poll(post.groups).toEqual({Face: ['blush']});
   });
 
   it('keeps groups in this browser without an account', async () => {
