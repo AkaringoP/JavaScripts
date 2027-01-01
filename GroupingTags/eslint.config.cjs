@@ -12,4 +12,12 @@ if (hasIgnoresFile) {
   customConfig = [{ignores}];
 }
 
-module.exports = [...customConfig, ...require('gts')];
+// The scripts run in Node: its globals are theirs.
+const nodeScripts = {
+  files: ['scripts/**/*.mjs'],
+  languageOptions: {
+    globals: {console: 'readonly', process: 'readonly'},
+  },
+};
+
+module.exports = [...customConfig, ...require('gts'), nodeScripts];

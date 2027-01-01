@@ -40,21 +40,33 @@ function split(text) {
 }
 
 function brokenLinks(file, text) {
-  const links = text.replace(/`{3}[^]*?`{3}/g, '')
+  const links = text
+    .replace(/`{3}[^]*?`{3}/g, '')
     .matchAll(/\]\((?!\w+:|#|\/)([^)#\s]+)/g);
-  return [...links].filter(([, to]) =>
-    !existsSync(path.join(path.dirname(file), decodeURI(to)))).length;
+  return [...links].filter(
+    ([, to]) => !existsSync(path.join(path.dirname(file), decodeURI(to))),
+  ).length;
 }
 
 function countsOf(file) {
   const text = readFileSync(file, 'utf8');
-  const emDash = count(text.replace(/(['"`>|]\s*)\u2014(?=\s*['"`<|])/g, ''), /\u2014/g);
-  if (file.endsWith('.md')) return {emDash, brokenLink: brokenLinks(file, text)};
+  const emDash = count(
+    text.replace(/(['"`>|]\s*)\u2014(?=\s*['"`<|])/g, ''),
+    /\u2014/g,
+  );
+  if (file.endsWith('.md'))
+    return {emDash, brokenLink: brokenLinks(file, text)};
   const {comments, code} = split(text);
   const inTest = /(^|\/)tests?\//.test(file);
-  const task = new RegExp(`(?<![\\w-])(?:${TASK_PREFIXES})-\\d+\\b(?!\\s*-?\\d)`, 'g');
-  const emoji = [...code.matchAll(/\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f|[\u2605\u2713]/gu)]
-    .filter(([e]) => !ALLOWED_EMOJI.includes(e.replace('\ufe0f', '')));
+  const task = new RegExp(
+    `(?<![\\w-])(?:${TASK_PREFIXES})-\\d+\\b(?!\\s*-?\\d)`,
+    'g',
+  );
+  const emoji = [
+    ...code.matchAll(
+      /\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f|[\u2605\u2713]/gu,
+    ),
+  ].filter(([e]) => !ALLOWED_EMOJI.includes(e.replace('\ufe0f', '')));
   return {
     emDash,
     taskNumber: count(comments, task),
@@ -64,7 +76,11 @@ function countsOf(file) {
   };
 }
 
-const files = execFileSync('git', ['ls-files', '-z', '*.md', '*.js', '*.mjs', '*.ts'], {encoding: 'utf8'})
+const files = execFileSync(
+  'git',
+  ['ls-files', '-z', '*.md', '*.js', '*.mjs', '*.ts'],
+  {encoding: 'utf8'},
+)
   .split('\0')
   .filter(f => f && existsSync(f) && !NOT_CHECKED.some(re => re.test(f)));
 
@@ -84,15 +100,24 @@ if (process.argv.includes('--init')) {
   process.exit();
 }
 
-const budget = existsSync(BUDGET) ? JSON.parse(readFileSync(BUDGET, 'utf8')) : {};
+const budget = existsSync(BUDGET)
+  ? JSON.parse(readFileSync(BUDGET, 'utf8'))
+  : {};
 const wrong = [];
 for (const [kind, remedy] of Object.entries(REMEDY)) {
-  const names = new Set([...Object.keys(now[kind] ?? {}), ...Object.keys(budget[kind] ?? {})]);
+  const names = new Set([
+    ...Object.keys(now[kind] ?? {}),
+    ...Object.keys(budget[kind] ?? {}),
+  ]);
   for (const file of names) {
     const n = now[kind]?.[file] ?? 0;
     const most = budget[kind]?.[file] ?? 0;
-    if (n > most) wrong.push(`${file}: ${kind} ${n}, at most ${most}: ${remedy}`);
-    if (n < most) wrong.push(`${file}: ${kind} is down to ${n}: lower ${most} in ${BUDGET}`);
+    if (n > most)
+      wrong.push(`${file}: ${kind} ${n}, at most ${most}: ${remedy}`);
+    if (n < most)
+      wrong.push(
+        `${file}: ${kind} is down to ${n}: lower ${most} in ${BUDGET}`,
+      );
   }
 }
 if (wrong.length) {
