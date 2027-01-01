@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - A group that is not closed, or whose name the syntax does not allow, stops the submit with a message. Before, `Name[` was sent to Danbooru as a tag and the post's saved groups were deleted.
-- `Name[tag]` without a space inside the brackets is a tag, not a group, and so is a name with a space before the bracket (`Name [ tag ]`). Typing `[` after a name still adds the spaces.
+- `Name[tag]` without a space inside the brackets is a tag, not a group, and a space before the bracket (`Name [ tag ]`) stops the submit with the same message. Typing `[` after a name still adds the spaces.
 
 ### Fixed
 - Editing a post that has a tag with brackets (`00_qan[t]`, `under_night_in-birth_exe:late[st]`) no longer removes that tag and adds a piece of it.
