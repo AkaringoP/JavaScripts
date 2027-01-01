@@ -55,5 +55,4 @@ deletes what that kept in the manager's storage (`GIST_SYNC_KEYS`: the
 GitHub token, the Gist's id, the sync's state). `isImported` stays on the
 rows, so that a later move to a central store can leave out groups that
 another user made. The plans for that store are
-[central-sharing-plan.md](../central-sharing-plan.md) and
-[groupingtags-server-integration-design.md](../groupingtags-server-integration-design.md).
+[server.md](server.md).

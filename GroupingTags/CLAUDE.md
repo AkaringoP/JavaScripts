@@ -88,4 +88,4 @@ not its CSS.
 | Reading or saving groups, failures of the browser | [storage.md](docs/storage.md) |
 | A test, a command, a release | [development.md](docs/development.md) |
 | Why it is this way | [decisions.md](docs/decisions.md), [CHANGELOG.md](CHANGELOG.md) |
-| The central store (not built) | [central-sharing-plan.md](central-sharing-plan.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
+| The central store (not built) | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
