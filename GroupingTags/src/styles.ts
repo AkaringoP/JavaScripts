@@ -304,6 +304,31 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
+.grouping-tags-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 10000;
+  max-width: 90vw;
+  padding: 10px 20px;
+  border-radius: 4px;
+  background-color: #323232;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font-size: 14px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(20px);
+  transition: transform 0.3s, opacity 0.3s;
+}
+.grouping-tags-toast.gt-error {
+  background-color: #d32f2f;
+}
+.grouping-tags-toast.gt-shown {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */
 .gh-container {
   position: relative;
