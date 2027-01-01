@@ -4,8 +4,7 @@
  * @license MIT
  */
 
-import {unsafeWindow, GM_getValue, GM_setValue} from '$';
-import {AutoSyncManager} from './core/auto-sync';
+import {GM_getValue, GM_setValue, GM_deleteValue} from '$';
 import {SyntaxHighlighter} from './highlighter';
 import {SmartInputHandler} from './input_handler';
 import {sortGroupTags} from './core/tag-sorter';
@@ -20,6 +19,15 @@ import {getPostId} from './utils';
 import {SidebarInjector} from './sidebar';
 
 const STORAGE_KEY_ENABLED = 'grouping_tags_enabled';
+
+// What the Gist sync of versions up to 1.0.1 kept in the manager's storage:
+// the GitHub token, the Gist's id and the sync's own state.
+const GIST_SYNC_KEYS = [
+  'github_gist_token',
+  'my_gist_id',
+  'dta_dirty_shards',
+  'dta_last_activity_ts',
+];
 
 /**
  * Checks if the script's functionality is currently enabled.
@@ -550,10 +558,18 @@ function setupFormInterception() {
 }
 
 /**
+ * Deletes what the Gist sync left in the manager's storage. Nothing reads
+ * the token any more, so it must not stay there.
+ */
+function dropGistSyncLeftovers(): void {
+  GIST_SYNC_KEYS.forEach(key => GM_deleteValue(key));
+}
+
+/**
  * Main initialization function.
  */
 function main() {
-  AutoSyncManager.init();
+  dropGistSyncLeftovers();
 
   insertToggleButton();
   setupFormInterception();

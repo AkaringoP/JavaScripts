@@ -6,7 +6,10 @@ export interface PostTagData {
   postId: number;
   /** Unix timestamp of the last update. */
   updatedAt: number;
-  /** Flag to indicate if data was imported from an external source (default: false). */
+  /**
+   * True on a row that versions up to 1.0.1 imported from another user's
+   * Gist and that was not changed since.
+   */
   isImported?: boolean;
   /**
    * Map of Group Name to list of Tags.
@@ -15,22 +18,5 @@ export interface PostTagData {
    */
   groups: {
     [groupName: string]: string[];
-  };
-}
-
-// Gist Manifest Structure
-export interface GistManifest {
-  schemaVersion: number; // e.g. 1
-  lastSynced: number; // Unix Timestamp
-  device: string; // e.g. "PC-Chrome"
-  totalGroups: number; // Statistic
-}
-
-// Shard File Structure (Inside Gist)
-export interface ShardData {
-  [postId: string]: {
-    updatedAt: number;
-    isImported?: boolean;
-    groups: Record<string, string[]>;
   };
 }

@@ -160,46 +160,6 @@ export class SidebarInjector {
 
       switchContainer.appendChild(select);
 
-      // Settings Button (Cloud Sync)
-      const settingsBtn = document.createElement('div');
-      settingsBtn.innerHTML = '☁️';
-      Object.assign(settingsBtn.style, {
-        cursor: 'pointer',
-        fontSize: '16px',
-        padding: '2px 4px',
-        marginLeft: '4px',
-        userSelect: 'none',
-      });
-      settingsBtn.title = 'Data Sync & Import';
-
-      settingsBtn.onclick = async () => {
-        const { AuthManager } = await import('./core/auth');
-        const token = await AuthManager.getToken(true);
-
-        const openSettings = async () => {
-          // Initialize Gist (Checks for Gist ID or creates one)
-          const { initializeGist } = await import('./core/gist-init');
-          await initializeGist();
-
-          // Open Panel
-          const { SettingsPanel } = await import('./ui/settings-panel');
-          SettingsPanel.show();
-        };
-
-        if (!token) {
-          // Show Rich Login UI
-          const { LoginModal } = await import('./ui/components/login-modal');
-          LoginModal.show(async () => {
-            // On Success
-            await openSettings();
-          });
-        } else {
-          await openSettings();
-        }
-      };
-
-      switchContainer.appendChild(settingsBtn);
-
       // Prepend to top
       if (tagListContainer.firstChild) {
         tagListContainer.insertBefore(
@@ -658,7 +618,6 @@ export class SidebarInjector {
         // Dispatch Event to notify Main Script
         window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
 
-        // Auto-Sync is now handled globally in db.ts via AutoSyncManager.notifyChange
       }
 
       // Exit Animation
@@ -1034,27 +993,5 @@ export class SidebarInjector {
     menu.style.top = `${rect.top + scrollY - 2}px`; // Align slightly Top
     // Width adjustment?
     menu.style.width = '20px'; // Slightly wider than button (12px + padding)
-  }
-
-  // --- Auto-Sync Logic ---
-  private syncTimeout: any = null;
-  private async triggerAutoSync(postId: string) {
-    // Debounce: Wait 3 seconds to avoid spamming Gist
-    if (this.syncTimeout) clearTimeout(this.syncTimeout);
-
-    this.syncTimeout = setTimeout(async () => {
-      // Dynamic Import to avoid circular deps or heavy load
-      const { SyncManager } = await import('./core/sync-manager');
-      const { getLocalDataByShard } = await import('./db');
-
-      try {
-        const shardIdx = SyncManager.getShardIndex(postId);
-        // We need ALL data for that shard to sync properly (full replace)
-        const localData = await getLocalDataByShard(shardIdx);
-        await SyncManager.syncShard(shardIdx, localData);
-      } catch (e) {
-        console.error('❌ Auto-Sync Failed:', e);
-      }
-    }, 3000);
   }
 }

@@ -19,12 +19,6 @@ Manage your groupings visually without leaving the sidebar.
 - <img width="400" height="445" alt="image" src="https://github.com/user-attachments/assets/1b2378a6-700e-4d89-a0e9-ac4264521a54" />
 
 
-### 3️⃣ Universal Gist Synchronization
-Your data, everywhere. Sync your entire configuration and grouping data using a private GitHub Gist.
-- **Cross-Device Sync**: Seamlessly move between different browsers or devices while keeping your groups intact.
-- **User Collaboration**: Share your Gist ID to sync grouping logic across different users or team members.
-- **Reliable Storage**: High-capacity syncing via "Sharding" ensures even massive tag lists are backed up safely.
-
 ## � Usage
 
 ### 1️⃣ Advanced Tag Editor
@@ -43,18 +37,8 @@ On post pages, a new visual interface appears in the sidebar tag list:
     - Create a completely new group for the tag.
     - Remove the tag from its current group.
 
-### 3️⃣ Cloud Sync (Gist)
-Sync your group definitions across devices and share them with other users using GitHub Gist.
-> **Note**: This feature requires a GitHub Personal Access Token (PAT).
-
-#### 🔑 How to get a Personal Access Token (PAT)
-1.  Log in to GitHub and go to **Settings > Developer settings > Personal access tokens > Tokens (classic)**.
-2.  Click **Generate new token (classic)**.
-3.  **Note**: Give it a recognizable name (e.g., `Danbooru Grouping Tags`).
-4.  **Expiration**: Choose "No expiration" (recommended) or your preferred duration.
-5.  **Scopes**: Check only **`gist`** (Create gists). ✅
-6.  Click **Generate token** and **copy the code** starting with `ghp_...`.
-7.  In the script's settings (Cloud icon), paste this token when prompted.
+### 3️⃣ Where the groups are kept
+Groups are saved in the browser you made them in (IndexedDB). They are not sent anywhere and are not shared between browsers or devices.
 
 ## �🚀 Installation
 

@@ -1,5 +1,7 @@
 # GroupingTags — Server Integration Design
 
+> Written while the userscript still had its Gist sync, removed on 2027-01-01: sections 1 and 9 describe the userscript of that time.
+>
 > This document captures the complete design for migrating GroupingTags from a client-side userscript with Gist sync to a native Danbooru server feature. It is intended as a reference for Claude Code implementation.
 
 ## Table of Contents
@@ -703,22 +705,12 @@ export class TagGroupAPI {
 }
 ```
 
-### 7.2 Files to Delete (13 files)
+### 7.2 Files to Delete
 
-All Gist/IndexedDB/GitHub-related code:
+The Gist sync and its files (`core/auth.ts`, `auto-sync.ts`, `gist-init.ts`, `import-manager.ts`, `network.ts`, `security.ts`, `sync-manager.ts`, `ui/settings-panel.ts`, `ui/components/conflict-modal.ts`, `login-modal.ts`) were removed on 2027-01-01, ahead of this migration. What is left to delete:
 
 - `db.ts` — IndexedDB layer
 - `types.ts` — local data types
-- `core/auth.ts` — GitHub authentication
-- `core/auto-sync.ts` — auto-sync timer
-- `core/gist-init.ts` — Gist initialization
-- `core/import-manager.ts` — Gist import
-- `core/network.ts` — GitHub API wrapper
-- `core/security.ts` — PAT encryption
-- `core/sync-manager.ts` — sync state machine
-- `ui/settings-panel.ts` — ☁️ settings UI
-- `ui/components/conflict-modal.ts` — merge conflict dialog
-- `ui/components/login-modal.ts` — GitHub login dialog
 
 ### 7.3 Files to Keep (Modified)
 
@@ -735,9 +727,9 @@ All Gist/IndexedDB/GitHub-related code:
 ```javascript
 // vite.config.ts — Tampermonkey metadata
 grant: [],          // No GM_* APIs needed
-connect: [],        // No external connections
-// Remove lz-string dependency
 ```
+
+`connect` and the `lz-string` dependency went with the Gist sync.
 
 ---
 
@@ -819,8 +811,8 @@ History → Groups link in post sidebar.
 - [ ] `src/api.ts` — TagGroupAPI class
 - [ ] `main.ts` — submit handler → `TagGroupAPI.bulkUpdate()`
 - [ ] `sidebar.ts` — modular split + API integration
-- [ ] Delete 13 Gist/IndexedDB/GitHub files
-- [ ] Remove `lz-string` dependency, clear `grant`/`connect`
+- [x] Delete the Gist/GitHub files, `lz-string` and `connect` (done 2027-01-01)
+- [ ] Delete the IndexedDB files, clear `grant`
 - [ ] Highlighter hybrid mode implementation
 
 ### Migration & Testing

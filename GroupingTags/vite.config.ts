@@ -13,13 +13,7 @@ export default defineConfig({
         description: 'Grouping Tags for Danbooru',
         author: 'AkaringoP',
         match: ['https://danbooru.donmai.us/posts/*'],
-        grant: [
-          'GM_setValue',
-          'GM_getValue',
-          'GM_deleteValue',
-          'GM_xmlhttpRequest',
-        ],
-        connect: ['api.github.com'],
+        grant: ['GM_setValue', 'GM_getValue', 'GM_deleteValue'],
         icon: 'https://danbooru.donmai.us/favicon.ico',
       },
       build: {
