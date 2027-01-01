@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.2
+// @version      1.1.99.3
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -12,6 +12,7 @@
 // @connect      hit-api.akaringop.workers.dev
 // @grant        GM_deleteValue
 // @grant        GM_getValue
+// @grant        GM_registerMenuCommand
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
 // ==/UserScript==
@@ -21,6 +22,7 @@
 
   var _GM_deleteValue = (() => typeof GM_deleteValue != "undefined" ? GM_deleteValue : void 0)();
   var _GM_getValue = (() => typeof GM_getValue != "undefined" ? GM_getValue : void 0)();
+  var _GM_registerMenuCommand = (() => typeof GM_registerMenuCommand != "undefined" ? GM_registerMenuCommand : void 0)();
   var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
   var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
   const CATEGORY_COLORS = [
@@ -452,7 +454,7 @@
     const match = window.location.pathname.match(/^\/posts\/(\d+)/);
     return match ? parseInt(match[1], 10) : null;
   }
-  function reasonOf(error) {
+  function reasonOf$1(error) {
     if (error instanceof Error) return error.message || error.name;
     return String(error);
   }
@@ -464,7 +466,7 @@
       isReadErrorShown = true;
     }
     showToast(
-      `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
+      `Grouping Tags could not ${action} this post's groups: ${reasonOf$1(error)}`,
       "error"
     );
   }
@@ -1018,7 +1020,11 @@ replaceSelection(text) {
     groups: 50,
     name: 64,
 tag: 170,
-    bytes: 32 * 1024
+    bytes: 32 * 1024,
+uploadPosts: 50,
+uploadBytes: 50 * 5 * 1024,
+uploadOverhead: 64,
+    uploadsPerDay: 5e3
   };
   function isTag(tag) {
     return typeof tag === "string" && tag.length > 0 && tag.length <= LIMITS.tag && !/[\s\p{Cc}]/u.test(tag) && tag === tag.toLowerCase();
@@ -1048,9 +1054,59 @@ tag: 170,
     }
     return checkSize(groups);
   }
+  const OUTCOMES = ["applied", "kept", "same", "done", "invalid"];
+  function chooseUploads(old, rows) {
+    const found = {
+      posts: [],
+      imported: 0,
+      isPrivate: 0,
+      broken: 0
+    };
+    for (const row of rows.values()) {
+      if (row.hold?.why === "private") found.isPrivate++;
+    }
+    for (const [postId, { groups, isImported }] of old) {
+      const row = rows.get(postId);
+      if (row?.isOldSent || row?.isOldReplaced) continue;
+      if (isImported) {
+        found.imported++;
+        continue;
+      }
+      const checked = checkGroups(groups);
+      if (checked.ok) found.posts.push({ postId, groups: checked.groups });
+      else found.broken++;
+    }
+    return found;
+  }
+  function packUploads(posts) {
+    const encoder = new TextEncoder();
+    const batches = [];
+    let bytes = Infinity;
+    for (const post of posts) {
+      const size = encoder.encode(JSON.stringify(post.groups)).byteLength + LIMITS.uploadOverhead;
+      const last = batches.at(-1);
+      if (!last || last.length === LIMITS.uploadPosts || bytes + size > LIMITS.uploadBytes) {
+        batches.push([post]);
+        bytes = LIMITS.uploadOverhead + size;
+      } else {
+        last.push(post);
+        bytes += size;
+      }
+    }
+    return batches;
+  }
+  function afterUpload(row, groups, outcome) {
+    const isKnown = outcome === "applied" && (row.server?.version ?? 0) === 0;
+    return {
+      ...row,
+      server: isKnown ? { version: 1, groups } : row.server,
+      isOldSent: true
+    };
+  }
   const GROUPS_ORIGIN = "https://groupingtags-api.akaringop.workers.dev";
   const SIGN_IN_ORIGIN = "https://hit-api.akaringop.workers.dev";
   const TIMEOUT_MS = 5e3;
+  const UPLOAD_TIMEOUT_MS = 2e4;
   const SIGN_IN_TIMEOUT_MS = 2e4;
   function request(method, url, timeout, body, token) {
     const headers = {};
@@ -1098,6 +1154,31 @@ anonymous: true,
     const { status, body } = answer;
     return { ...answer, state: stateFrom(status === 200 ? body : body["state"]) };
   }
+  function outcomesFrom(value) {
+    if (!Array.isArray(value)) return null;
+    const outcomes = new Map();
+    for (const { post_id: id, outcome } of value) {
+      const known = OUTCOMES.find((name) => name === outcome);
+      if (!Number.isSafeInteger(id) || !known) return null;
+      outcomes.set(id, known);
+    }
+    return outcomes;
+  }
+  async function sendUploads(uploads, token) {
+    const posts = uploads.map(({ postId, groups }) => ({ post_id: postId, groups }));
+    const answer = await request(
+      "POST",
+      `${GROUPS_ORIGIN}/v1/uploads`,
+      UPLOAD_TIMEOUT_MS,
+      { posts },
+      token
+    );
+    const isTaken = answer.status === 200;
+    return {
+      ...answer,
+      outcomes: isTaken ? outcomesFrom(answer.body["posts"]) : null
+    };
+  }
   function askSignIn(route, body) {
     const url = `${SIGN_IN_ORIGIN}/v1/auth/${route}`;
     return request("POST", url, SIGN_IN_TIMEOUT_MS, body);
@@ -1123,7 +1204,7 @@ anonymous: true,
     }
     const isNewToServer = (row.server?.version ?? 0) === 0;
     if (old && isNewToServer && !row.isOldReplaced) {
-      return { groups: copyOf(old.groups), hold: null, isOld: true };
+      return { groups: copyOf(old.groups), hold: null, isOld: !row.isOldSent };
     }
     const groups = copyOf(row.server?.groups ?? emptyGroups());
     return { groups, hold: null, isOld: false };
@@ -1143,6 +1224,9 @@ anonymous: true,
   function takeAnswer(row, state, known, sent) {
     const version = row.server?.version ?? 0;
     if (state.version < version && version !== known) return row;
+    if (row.isOldSent && state.version === 0) {
+      row = { ...row, isOldSent: false };
+    }
     const base = sent ?? row.server?.groups ?? emptyGroups();
     const mine = row.mine && mergeGroups(base, row.mine, state.groups);
     if (!mine || sameGroups(mine, state.groups)) {
@@ -1181,9 +1265,15 @@ anonymous: true,
       request2.onerror = () => reject(request2.error);
     });
   }
-  async function readOldGroups(postId) {
-    const row = await read(OLD, postId);
-    if (!row) return null;
+  async function readAll(store) {
+    const db = await open(store);
+    return new Promise((resolve, reject) => {
+      const request2 = db.transaction(store.name, "readonly").objectStore(store.name).getAll();
+      request2.onsuccess = () => resolve(request2.result);
+      request2.onerror = () => reject(request2.error);
+    });
+  }
+  function oldGroupsOf(row) {
     const groups = emptyGroups();
     for (const [name, tags] of Object.entries(row.groups)) {
       if (tags.length > 0) groups[name] = tags;
@@ -1191,11 +1281,35 @@ anonymous: true,
     if (Object.keys(groups).length === 0) return null;
     return { groups, isImported: row.isImported === true };
   }
+  async function readOldGroups(postId) {
+    const row = await read(OLD, postId);
+    return row ? oldGroupsOf(row) : null;
+  }
+  async function readAllOld() {
+    const all = new Map();
+    for (const row of await readAll(OLD)) {
+      const old = oldGroupsOf(row);
+      if (old) all.set(row.postId, old);
+    }
+    return all;
+  }
+  async function countOld() {
+    const db = await open(OLD);
+    return new Promise((resolve, reject) => {
+      const request2 = db.transaction(OLD.name, "readonly").objectStore(OLD.name).count();
+      request2.onsuccess = () => resolve(request2.result);
+      request2.onerror = () => reject(request2.error);
+    });
+  }
+  async function readAllRows() {
+    const rows = await readAll(SHARED);
+    return new Map(rows.map((row) => [row.postId, row]));
+  }
   async function readRow(postId) {
     return await read(SHARED, postId) ?? emptyRow();
   }
   function isBlank(row) {
-    return !row.mine && !row.isOldReplaced && (row.server?.version ?? 0) === 0;
+    return !row.mine && !row.isOldReplaced && !row.isOldSent && (row.server?.version ?? 0) === 0;
   }
   async function updateRow(postId, change) {
     const db = await open(SHARED);
@@ -1228,7 +1342,7 @@ anonymous: true,
   ];
   const DAY_MS = ATTEMPTS[1][1];
   const ATTEMPTS_KEY = "grouping_tags_verify_attempts";
-  const RETRY_MS = [2e3, 5e3, 15e3];
+  const RETRY_MS$1 = [2e3, 5e3, 15e3];
   const PASSING = new Set([
     "dmail_limit",
     "dmail_failed",
@@ -1373,10 +1487,10 @@ hit-verify:${code}`
       progress("Checking the DMail…");
       const proof = { challenge: code, dmail_id: dmail.id, dmail_key: dmail.key };
       let answer = await askSignIn("verify", proof);
-      for (const wait of RETRY_MS) {
+      for (const wait2 of RETRY_MS$1) {
         if (answer.status !== 0 && answer.status !== 502) break;
         progress("Danbooru is slow to answer, trying again…");
-        await new Promise((resolve) => setTimeout(resolve, wait));
+        await new Promise((resolve) => setTimeout(resolve, wait2));
         answer = await askSignIn("verify", proof);
       }
       if (answer.status !== 200) return failureOf(answer);
@@ -1396,6 +1510,123 @@ hit-verify:${code}`
       );
     }
   }
+  const NONE_LEFT_KEY = "grouping_tags_none_left_of";
+  const NOTHING = { posts: [], imported: 0, isPrivate: 0, broken: 0 };
+  async function findOldToShare() {
+    const total = await countOld();
+    if (total === 0 || _GM_getValue(NONE_LEFT_KEY, 0) === total) return NOTHING;
+    const [old, rows] = await Promise.all([readAllOld(), readAllRows()]);
+    const found = chooseUploads(old, rows);
+    if (found.posts.length === 0) _GM_setValue(NONE_LEFT_KEY, total);
+    return found;
+  }
+  const REQUESTS_AT_ONCE = 15;
+  const PAUSE_MS = 2500;
+  const TRIES = 3;
+  const RETRY_MS = 3e3;
+  function wait(ms, signal) {
+    return new Promise((resolve) => {
+      if (signal.aborted) return resolve();
+      const timer = setTimeout(resolve, ms);
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  }
+  async function sendOne(posts, token, signal) {
+    for (let tries = 1; ; tries++) {
+      const answer = await sendUploads(posts, token);
+      const { status, body } = answer;
+      const isTooFast = status === 429 && body["limit"] === "requests_per_minute";
+      const canRetry = status === 0 || status >= 500 || isTooFast;
+      if (!canRetry || tries === TRIES || signal.aborted) return answer;
+      const seconds = Number(body["retry_after"]);
+      await wait(isTooFast && seconds ? seconds * 1e3 : RETRY_MS, signal);
+      if (signal.aborted) return answer;
+    }
+  }
+  function reasonOf({ status, body }) {
+    if (status === 401) return "your account has to be verified again";
+    if (status === 403) return blockMessage(body);
+    if (status === 429) {
+      return "the server takes no more today. Share the rest tomorrow";
+    }
+    if (body["error"] === "writes_frozen") {
+      return "the server takes no changes at the moment";
+    }
+    return "the server did not answer";
+  }
+  async function shareOld(posts, user, progress, signal) {
+    const counts = { applied: 0, kept: 0, same: 0, done: 0, invalid: 0 };
+    const batches = packUploads(posts);
+    let sent = 0;
+    for (const [i, batch] of batches.entries()) {
+      if (i > 0 && batches.length > REQUESTS_AT_ONCE) {
+        await wait(PAUSE_MS, signal);
+      }
+      if (signal.aborted) return { counts, stopped: "you stopped it" };
+      const answer = await sendOne(batch, user.token, signal);
+      const { outcomes } = answer;
+      if (!outcomes) {
+        if (answer.status === 401) dropToken(user.id, user.token);
+        return { counts, stopped: reasonOf(answer) };
+      }
+      await Promise.all(
+        batch.map(async ({ postId, groups }) => {
+          const outcome = outcomes.get(postId) ?? "invalid";
+          counts[outcome]++;
+          if (outcome === "invalid") return;
+          await updateRow(postId, (row) => afterUpload(row, groups, outcome));
+        })
+      );
+      sent += batch.length;
+      progress(sent);
+    }
+    return { counts, stopped: null };
+  }
+  function makeButton(text, kind) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = kind === "primary" ? "button-primary button-sm" : "button-outline-primary button-sm";
+    el.textContent = text;
+    return el;
+  }
+  function makeDialog(heading, texts) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "grouping-tags-dialog";
+    const title = document.createElement("h2");
+    title.id = "grouping-tags-dialog-title";
+    title.textContent = heading;
+    dialog.setAttribute("aria-labelledby", title.id);
+    const body = document.createElement("div");
+    const status = document.createElement("p");
+    status.className = "grouping-tags-dialog-status";
+    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "grouping-tags-dialog-actions";
+    dialog.append(title, body, status, actions);
+    const setTexts = (paragraphs) => {
+      body.replaceChildren(
+        ...paragraphs.map((text) => {
+          const p = document.createElement("p");
+          p.textContent = text;
+          return p;
+        })
+      );
+    };
+    setTexts(texts);
+    return {
+      dialog,
+      title,
+      setTexts,
+      setStatus: (text, isError = false) => {
+        status.textContent = text;
+        status.classList.toggle("gt-error", isError);
+      },
+      actions
+    };
+  }
   const PARAGRAPHS = [
     "Groups are shared: everyone who uses Grouping Tags sees them and can change them. What you change is kept in a public history with your Danbooru user id.",
     "To know which account you are, the script sends a DMail from your account to yourself with a one-time code, has the server check it, and moves it to your deleted DMails. If you get emails for new DMails, Danbooru also emails you a copy.",
@@ -1407,52 +1638,26 @@ hit-verify:${code}`
     const hours = Math.ceil(minutes / 60);
     return `${hours} hour${hours === 1 ? "" : "s"}`;
   }
-  function button(text, className) {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = className;
-    el.textContent = text;
-    return el;
-  }
   function tellFailure({ error, isPassing }) {
     if (isPassing) showToast(`Not verified yet. ${error}`, "warn");
     else showToast(`Not verified. ${error}`, "error");
   }
-  function openDialog(userId) {
-    const dialog = document.createElement("dialog");
-    dialog.className = "grouping-tags-dialog";
-    const title = document.createElement("h2");
-    title.id = "grouping-tags-dialog-title";
-    title.textContent = "Share your groups?";
-    dialog.setAttribute("aria-labelledby", title.id);
-    const texts = PARAGRAPHS.map((text) => {
-      const p = document.createElement("p");
-      p.textContent = text;
-      return p;
-    });
-    const status = document.createElement("p");
-    status.className = "grouping-tags-dialog-status";
-    status.setAttribute("role", "status");
-    const verify = button("Verify", "button-primary button-sm");
-    const keep = button(
-      "Keep in this browser",
-      "button-outline-primary button-sm"
+  function openDialog$1(userId) {
+    const { dialog, setStatus, actions } = makeDialog(
+      "Share your groups?",
+      PARAGRAPHS
     );
-    const cancel = button("Cancel", "button-outline-primary button-sm");
-    const actions = document.createElement("div");
-    actions.className = "grouping-tags-dialog-actions";
+    const verify = makeButton("Verify", "primary");
+    const keep = makeButton("Keep in this browser", "outline");
+    const cancel = makeButton("Cancel", "outline");
     actions.append(cancel, keep, verify);
-    dialog.append(title, ...texts, status, actions);
-    const showError = (text) => {
-      status.textContent = text;
-      status.classList.add("gt-error");
-    };
-    const checkWait = () => {
-      const wait = attemptWait();
-      if (wait === 0) return;
+    const checkWait = (before = "") => {
+      const wait2 = attemptWait();
+      if (wait2 === 0) return;
       verify.remove();
-      showError(
-        `${status.textContent} You have tried several times already. Try again in ${formatWait(wait)}.`.trim()
+      setStatus(
+        `${before} You have tried several times already. Try again in ${formatWait(wait2)}.`.trim(),
+        true
       );
     };
     checkWait();
@@ -1467,10 +1672,7 @@ hit-verify:${code}`
     verify.addEventListener("click", async (e) => {
       if (!e.isTrusted) return;
       for (const el of [verify, keep, cancel]) el.disabled = true;
-      status.classList.remove("gt-error");
-      running = runVerification(userId, (text) => {
-        status.textContent = text;
-      });
+      running = runVerification(userId, (text) => setStatus(text));
       const result = await running;
       running = null;
       if (!dialog.open) return;
@@ -1480,9 +1682,9 @@ hit-verify:${code}`
       }
       for (const el of [verify, keep, cancel]) el.disabled = false;
       verify.textContent = "Try again";
-      showError(result.error);
+      setStatus(result.error, true);
       tellFailure(result);
-      checkWait();
+      checkWait(result.error);
     });
     return new Promise((resolve) => {
       dialog.addEventListener("cancel", (e) => {
@@ -1509,7 +1711,8 @@ hit-verify:${code}`
   }
   let asking = null;
   function askToSignIn(userId) {
-    asking ??= openDialog(userId).then((choice) => {
+    asking ??= openDialog$1(userId).then((choice) => {
+      if (choice !== "cancel") setKeepsPrivate(userId, choice === "keep");
       if (typeof choice === "object") {
         showToast(
           "Account verified. Groups you change are shared from now on.",
@@ -1522,6 +1725,131 @@ hit-verify:${code}`
       asking = null;
     });
     return asking;
+  }
+  const postsOf = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? "post" : "posts"}`;
+  function textsBefore(found) {
+    const { posts, imported, isPrivate, broken } = found;
+    const texts = [
+      `This browser has groups of ${postsOf(posts.length)} from before groups were shared. Everyone who uses Grouping Tags will see them and can change them. They are kept in a public history with your Danbooru user id.`,
+      "Where a post has other groups by now, those stay, and yours are only in its history. Nothing is deleted from this browser."
+    ];
+    const leftOut = [
+      imported && `${postsOf(imported)} with groups another user made`,
+      isPrivate && `${postsOf(isPrivate)} you chose to keep in this browser`,
+      broken && `${postsOf(broken)} with groups the server does not take`
+    ].filter(Boolean);
+    if (leftOut.length > 0) texts.push(`Left out: ${leftOut.join(", ")}.`);
+    if (posts.length > LIMITS.uploadsPerDay) {
+      texts.push(
+        `The server takes ${postsOf(LIMITS.uploadsPerDay)} a day. The rest can go tomorrow.`
+      );
+    }
+    return texts;
+  }
+  function textsAfter({ counts }) {
+    const { applied, kept, invalid } = counts;
+    const there = counts.same + counts.done;
+    return [
+      applied && `${postsOf(applied)}: everyone sees your groups now.`,
+      there && `${postsOf(there)}: the groups were there already.`,
+      kept && `${postsOf(kept)}: other groups were there and stay. Yours are in the history.`,
+      invalid && `${postsOf(invalid)}: the server did not take the groups.`
+    ].filter((text) => Boolean(text));
+  }
+  function openDialog(found, user) {
+    const { posts } = found;
+    const { dialog, title, setTexts, setStatus, actions } = makeDialog(
+      "Share your old groups?",
+      textsBefore(found)
+    );
+    const close = makeButton("Cancel", "outline");
+    const share = makeButton(`Share ${postsOf(posts.length)}`, "primary");
+    actions.append(close, share);
+    const stop = new AbortController();
+    let running = null;
+    const run = async () => {
+      const bar = document.createElement("progress");
+      bar.max = posts.length;
+      bar.value = 0;
+      bar.setAttribute("aria-label", "Posts shared");
+      actions.before(bar);
+      share.remove();
+      close.textContent = "Stop";
+      const progress = (sent) => {
+        bar.value = sent;
+        setStatus(`${sent} of ${postsOf(posts.length)}`);
+      };
+      progress(0);
+      let result;
+      try {
+        result = await shareOld(posts, user, progress, stop.signal);
+      } catch (error) {
+        reportStoreError("save", error);
+        dialog.close();
+        return;
+      }
+      const { counts, stopped } = result;
+      const through = Object.values(counts).reduce((sum, n) => sum + n, 0);
+      const left = `Stopped: ${stopped}. ${postsOf(posts.length - through)} left to share.`;
+      if (!dialog.open) {
+        if (stopped) showToast(left, "warn");
+        else showToast("Your old groups are shared.", "success");
+        return;
+      }
+      bar.remove();
+      title.textContent = stopped ? "Not all old groups are shared yet" : "Your old groups are shared";
+      setTexts(textsAfter(result));
+      setStatus(stopped ? left : "", stopped !== null);
+      close.disabled = false;
+      close.textContent = "Close";
+      close.focus();
+    };
+    const halt = () => {
+      stop.abort();
+      close.disabled = true;
+      setStatus("Stopping…");
+    };
+    share.addEventListener("click", (e) => {
+      if (!e.isTrusted || running) return;
+      running = run().finally(() => {
+        running = null;
+      });
+    });
+    close.addEventListener("click", () => running ? halt() : dialog.close());
+    dialog.addEventListener("cancel", (e) => {
+      if (!running) return;
+      e.preventDefault();
+      halt();
+    });
+    return new Promise((resolve) => {
+      dialog.addEventListener("close", () => {
+        stop.abort();
+        dialog.remove();
+        void (running ?? Promise.resolve()).then(() => resolve());
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  let isOpen = false;
+  async function shareOldGroups(userId) {
+    if (isOpen) return;
+    isOpen = true;
+    try {
+      if (!storedToken(userId)) await askToSignIn(userId);
+      const token = storedToken(userId);
+      if (!token) return;
+      const found = await findOldToShare();
+      if (found.posts.length === 0) {
+        showToast("There are no old groups left to share.", "success");
+        return;
+      }
+      await openDialog(found, { id: userId, token });
+    } catch (error) {
+      reportStoreError("read", error);
+    } finally {
+      isOpen = false;
+    }
   }
   const DONE = { kind: "done" };
   function ruleBroken(groups) {
@@ -1581,15 +1909,23 @@ get status() {
       const again = viewerId === null ? null : "Try again";
       if (view.isOld) {
         const isOwn = this.old?.isImported === false;
-        return { text: "Only in this browser", button: isOwn ? share : null };
+        return {
+          text: "Only in this browser",
+          button: isOwn ? share : null,
+          isOld: isOwn
+        };
       }
       switch (view.hold?.why) {
         case "waiting":
-          return { text: "Not shared yet", button: again };
+          return { text: "Not shared yet", button: again, isOld: false };
         case "private":
-          return { text: "Only in this browser", button: share };
+          return { text: "Only in this browser", button: share, isOld: false };
         case "refused":
-          return { text: `Not shared: ${view.hold.message}`, button: again };
+          return {
+            text: `Not shared: ${view.hold.message}`,
+            button: again,
+            isOld: false
+          };
         default:
           return null;
       }
@@ -1609,6 +1945,10 @@ async update(change) {
       const row = await updateRow(this.postId, change);
       this.show(row);
       return row;
+    }
+async reread() {
+      this.show(await readRow(this.postId));
+      await this.refresh();
     }
 async refresh() {
       const known = this.knownVersion;
@@ -1662,7 +2002,6 @@ async mayShare(ask) {
     async askUser(viewerId) {
       const choice = await askToSignIn(viewerId);
       if (choice === "cancel") return "cancel";
-      setKeepsPrivate(viewerId, choice === "keep");
       return choice === "keep" ? "keep" : "yes";
     }
 send(options) {
@@ -1732,6 +2071,7 @@ async holdBack(why) {
       this.postGroups = postGroups2;
       void this.init();
     }
+shareAll = null;
 get allGroups() {
       return this.postGroups.groups;
     }
@@ -1770,13 +2110,24 @@ showStatus() {
       const { status } = this.postGroups;
       line.replaceChildren(status?.text ?? "");
       if (!status?.button) return;
-      const share = document.createElement("button");
-      share.type = "button";
-      share.textContent = status.button;
-      share.addEventListener("click", (e) => {
-        if (e.isTrusted) void this.save(() => this.postGroups.share());
-      });
-      line.append(share);
+      const addButton = (text, run) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = text;
+        button.addEventListener("click", (e) => {
+          if (e.isTrusted) run();
+        });
+        line.append(button);
+      };
+      addButton(
+        status.button,
+        () => void this.save(() => this.postGroups.share())
+      );
+      if (status.isOld && this.shareAll) addButton("Share all…", this.shareAll);
+    }
+offerShareAll(run) {
+      this.shareAll = run;
+      this.showStatus();
     }
 async save(run) {
       try {
@@ -2175,6 +2526,14 @@ markMenuButton(btn) {
 .grouping-tags-status button:hover {
   text-decoration: underline;
 }
+/* Each of them publishes something: a finger must not hit the wrong one. */
+@media (hover: none) {
+  .grouping-tags-status button {
+    margin: 0 8px 0 4px;
+    padding: 6px 2px;
+    font-size: 13px;
+  }
+}
 
 /* The view of the sidebar by group. */
 .grouping-tags-heading {
@@ -2516,6 +2875,10 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-dialog-status.gt-error {
   color: var(--error-color, #c00004);
 }
+.grouping-tags-dialog progress {
+  width: 100%;
+  margin: 0 0 12px;
+}
 .grouping-tags-dialog-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2712,12 +3075,12 @@ textarea.gh-input.gh-ghost::selection {
   }
   function alignWithRating(toggle) {
     toggle.style.marginLeft = "";
-    const button2 = document.querySelector(".post_rating .radio");
-    const row = button2?.parentElement;
+    const button = document.querySelector(".post_rating .radio");
+    const row = button?.parentElement;
     const line = toggle.parentElement;
-    if (!button2 || !row || !line) return;
+    if (!button || !row || !line) return;
     const startIn = (el, parent) => el.getBoundingClientRect().left - parent.getBoundingClientRect().left;
-    const missing = startIn(button2, row) + row.scrollLeft - startIn(toggle, line);
+    const missing = startIn(button, row) + row.scrollLeft - startIn(toggle, line);
     if (missing <= 0) return;
     const margin = parseFloat(getComputedStyle(toggle).marginLeft);
     toggle.style.marginLeft = `${margin + missing}px`;
@@ -2726,8 +3089,8 @@ textarea.gh-input.gh-ghost::selection {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
   function setSubmitDisabled(form, submitter, disabled) {
-    const button2 = submitter instanceof HTMLInputElement || submitter instanceof HTMLButtonElement ? submitter : form.querySelector('input[type="submit"]');
-    if (button2) button2.disabled = disabled;
+    const button = submitter instanceof HTMLInputElement || submitter instanceof HTMLButtonElement ? submitter : form.querySelector('input[type="submit"]');
+    if (button) button.disabled = disabled;
   }
   function onlyTagsOf(groups, text) {
     const tags = splitWords(flattenTags(text));
@@ -2746,12 +3109,12 @@ textarea.gh-input.gh-ghost::selection {
     const checkedText = new WeakMap();
     const handOn = (form, submitter) => {
       if (typeof form.requestSubmit !== "function") {
-        const button2 = submitter;
-        if (button2 && button2.name) {
+        const button = submitter;
+        if (button && button.name) {
           const hiddenInput = document.createElement("input");
           hiddenInput.type = "hidden";
-          hiddenInput.name = button2.name;
-          hiddenInput.value = button2.value;
+          hiddenInput.name = button.name;
+          hiddenInput.value = button.value;
           form.appendChild(hiddenInput);
         }
         form.submit();
@@ -2870,6 +3233,22 @@ textarea.gh-input.gh-ghost::selection {
   function dropGistSyncLeftovers() {
     GIST_SYNC_KEYS.forEach((key) => _GM_deleteValue(key));
   }
+  async function offerOldGroups(posts, sidebar) {
+    const viewerId = getViewerId();
+    if (viewerId === null || !await posts.load()) return;
+    const count = async () => (await findOldToShare()).posts.length;
+    const share = async () => {
+      await shareOldGroups(viewerId);
+      await posts.reread();
+      if (await count() < 2) sidebar.offerShareAll(null);
+    };
+    const run = () => {
+      share().catch((error) => reportStoreError("read", error));
+    };
+    const found = await count();
+    if (found > 0) _GM_registerMenuCommand("Share old groups…", run);
+    if (found > 1) sidebar.offerShareAll(run);
+  }
   function main() {
     dropGistSyncLeftovers();
     const style = document.createElement("style");
@@ -2893,7 +3272,14 @@ textarea.gh-input.gh-ghost::selection {
       new SmartInputHandler(box, isScriptEnabled);
       new TagCounter(box, isScriptEnabled);
     }
-    if (postGroups) new SidebarInjector(isScriptEnabled, postGroups);
+    if (postGroups) {
+      const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
+      if (isScriptEnabled()) {
+        offerOldGroups(postGroups, sidebar).catch(
+          (error) => reportStoreError("read", error)
+        );
+      }
+    }
   }
   main();
 
