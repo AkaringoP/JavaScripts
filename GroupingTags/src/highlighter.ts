@@ -2,29 +2,48 @@ import {groupColors} from './colors';
 import {findGroups} from './parser';
 import {detectDarkTheme} from './utils';
 
+/** How long the box waits after the last key before it shows its colors. */
+const IDLE_DELAY_MS = 2000;
+
+/** What the text of the backdrop takes from the tag box, to lie under it. */
+const COPIED_STYLES = [
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-stretch',
+  'font-kerning',
+  'font-variant-ligatures',
+  'line-height',
+  'letter-spacing',
+  'text-transform',
+  'text-indent',
+  'text-rendering',
+  'text-align',
+  'tab-size',
+  'word-spacing',
+  'padding-top',
+  'padding-bottom',
+  'padding-left',
+  'border-width',
+  'box-sizing',
+];
+
 /**
- * SyntaxHighlighter
+ * Colors the names and brackets of the groups in the tag box. A textarea
+ * has one color, so the colored text is in a backdrop behind it.
  *
- * Provides syntax highlighting for the `Group[ ... ]` syntax by overlaying a
- * customized "Backdrop" element behind the transparent Textarea.
- *
- * **Mechanism**:
- * 1. Creates a container wrapping the textarea.
- * 2. Inserts a backdrop div behind the textarea.
- * 3. Syncs font, size, padding, and scroll position perfectly.
- * 4. Parses the text and injects colored HTML spans into the backdrop.
- *
- * **Features**:
- * - **Phantom Mode**: Fades out the text and shows the backdrop when idle to provide beautiful highlighting without affecting typing performance.
- * - **Active Mode**: Shows the raw text while typing for maximum responsiveness.
+ * While the user types, the box shows its own text: the backdrop, drawn a
+ * moment later, would lag behind the letters. Left alone for two seconds, or
+ * without the focus, its text turns transparent and the backdrop shows.
  */
 export class SyntaxHighlighter {
-  private textarea!: HTMLTextAreaElement;
+  private textarea: HTMLTextAreaElement;
   private container!: HTMLElement;
   private backdrop!: HTMLElement;
   private debounceTimer: number | null = null;
   private idleTimer: number | null = null;
-  private readonly IDLE_DELAY = 2000; // 2 seconds
+  private boxMargin: string | null = null;
 
   constructor(textarea: HTMLTextAreaElement) {
     this.textarea = textarea;
@@ -32,23 +51,17 @@ export class SyntaxHighlighter {
   }
 
   private init() {
-    if (this.textarea.parentElement?.classList.contains('gh-container')) return;
+    const parent = this.textarea.parentElement;
+    if (!parent || parent.classList.contains('gh-container')) return;
 
-    // 1. Create DOM Structure
     this.container = document.createElement('div');
     this.container.className = 'gh-container';
-
     this.backdrop = document.createElement('div');
     this.backdrop.className = 'gh-backdrop';
+    parent.insertBefore(this.container, this.textarea);
+    this.container.append(this.backdrop, this.textarea);
 
-    const parent = this.textarea.parentElement;
-    if (parent) {
-      parent.insertBefore(this.container, this.textarea);
-      this.container.appendChild(this.backdrop);
-      this.container.appendChild(this.textarea);
-    }
-
-    // 2. Sync Styles
+    // The container shows the background the transparent box had.
     const {backgroundColor, borderRadius} = window.getComputedStyle(
       this.textarea,
     );
@@ -57,119 +70,57 @@ export class SyntaxHighlighter {
     this.textarea.classList.add('gh-input');
     this.syncStyles();
 
-    // 3. Event Listeners
-    // Input: Update content and Reset Idle Timer
-    this.textarea.addEventListener('input', () => {
+    const redraw = () => {
       this.onInputDebounced();
-      this.resetIdleTimer();
-    });
-
-    // Keyup: Detect missed updates, but ignore modifiers
+      this.showOwnText();
+    };
+    this.textarea.addEventListener('input', redraw);
+    this.textarea.addEventListener('change', redraw);
+    // Text set by a script, such as the autocomplete, sends no input event.
     this.textarea.addEventListener('keyup', e => {
       this.onInputDebounced();
-      this.resetIdleTimer(e);
+      // A modifier or a shortcut (Ctrl+C) changes nothing: waking the box for
+      // it would make the colors flicker. A paste sends an input event.
+      const isModifier = ['Control', 'Alt', 'Shift', 'Meta'].includes(e.key);
+      if (!isModifier && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        this.showOwnText();
+      }
     });
-
-    // Change
-    this.textarea.addEventListener('change', () => {
-      this.onInputDebounced();
-      this.resetIdleTimer();
-    });
-
-    // Scroll: Sync immediately
     this.textarea.addEventListener('scroll', () => this.syncScroll());
-
-    // Resize: Resync styles
     new ResizeObserver(() => this.syncStyles()).observe(this.textarea);
+    this.textarea.addEventListener('focus', () => this.showOwnText());
+    // A click into a box that has the focus already.
+    this.textarea.addEventListener('mousedown', () => this.showOwnText());
+    this.textarea.addEventListener('blur', () => this.showBackdrop());
 
-    // Focus: Wake up immediately
-    this.textarea.addEventListener('focus', () => {
-      this.resetIdleTimer();
-    });
-
-    // Click/Mousedown: Wake up immediately (even if already focused)
-    this.textarea.addEventListener('mousedown', () => {
-      this.resetIdleTimer();
-    });
-
-    // Blur: Phantom Mode immediately (if valid)
-    this.textarea.addEventListener('blur', () => {
-      this.activatePhantomMode();
-    });
-
-    // Initial Render
     this.update();
-    this.resetIdleTimer(); // Start in Active mode
+    this.showOwnText();
   }
 
+  /** Gives the backdrop the box's text metrics, and both the theme's colors. */
   private syncStyles() {
     const computed = window.getComputedStyle(this.textarea);
-    const props = [
-      'font-family',
-      'font-size',
-      'font-weight',
-      'font-style',
-      'font-stretch',
-      'font-kerning',
-      'font-variant-ligatures',
-      'line-height',
-      'letter-spacing',
-      'text-transform',
-      'text-indent',
-      'text-rendering',
-      'tab-size',
-      'word-spacing',
-      'padding-top',
-      'padding-bottom',
-      'padding-left',
-      'border-width',
-      'box-sizing',
-    ];
-
-    props.forEach(prop => {
+    for (const prop of COPIED_STYLES) {
       this.backdrop.style.setProperty(prop, computed.getPropertyValue(prop));
-    });
-
-    // Margin Handling
-    this.container.style.marginTop = computed.marginTop;
-    this.container.style.marginBottom = computed.marginBottom;
-    this.container.style.marginLeft = computed.marginLeft;
-    this.container.style.marginRight = computed.marginRight;
-
-    this.textarea.style.margin = '0';
-    this.backdrop.style.margin = '0';
-
-    this.backdrop.style.textAlign = computed.textAlign;
-    this.backdrop.style.whiteSpace = 'pre-wrap';
-    this.backdrop.style.wordBreak = 'break-word';
-
-    // Scrollbar Compensation
-    const borderLeft = parseFloat(computed.borderLeftWidth) || 0;
-    const borderRight = parseFloat(computed.borderRightWidth) || 0;
-    const padRight = parseFloat(computed.paddingRight) || 0;
-
-    const scrollbarWidth =
-      this.textarea.offsetWidth -
-      this.textarea.clientWidth -
-      borderLeft -
-      borderRight;
-
-    if (scrollbarWidth > 0) {
-      this.backdrop.style.paddingRight = `${padRight + scrollbarWidth}px`;
-    } else {
-      this.backdrop.style.paddingRight = `${padRight}px`;
     }
 
-    // Theme Handling
-    const isDark = detectDarkTheme();
-    const textColor = isDark ? '#eee' : '#333';
-    const caretColor = isDark ? '#fff' : '#000';
+    // The container stands where the box stood, margins included.
+    // Read once: in the container the box has no margins left to read.
+    this.boxMargin ??= computed.margin;
+    this.container.style.margin = this.boxMargin;
 
-    this.backdrop.style.color = textColor;
+    // The box's scrollbar takes room from its text: the backdrop has none.
+    const borders =
+      (parseFloat(computed.borderLeftWidth) || 0) +
+      (parseFloat(computed.borderRightWidth) || 0);
+    const scrollbar = Math.max(
+      0,
+      this.textarea.offsetWidth - this.textarea.clientWidth - borders,
+    );
+    const padRight = parseFloat(computed.paddingRight) || 0;
+    this.backdrop.style.paddingRight = `${padRight + scrollbar}px`;
 
-    // Ensure textarea text color matches theme in Active Mode
-    this.textarea.style.color = textColor;
-    this.textarea.style.caretColor = caretColor;
+    this.container.classList.toggle('gh-dark', detectDarkTheme());
   }
 
   private syncScroll() {
@@ -185,38 +136,24 @@ export class SyntaxHighlighter {
     }, 30);
   }
 
-  // --- PHANTOM MODE LOGIC ---
-
-  private resetIdleTimer(e?: KeyboardEvent) {
-    // Prevent flicker on modifier keys (Ctrl, Alt, Shift, Meta)
-    // If user is just holding Ctrl+C, we don't want to wake up.
-    // Wake up only on actual content changes or navigation.
-    if (e) {
-      // Ignore modifier keys themselves
-      if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
-      // Ignore combinations (e.g. Ctrl+C)
-      // Note: Ctrl+V will trigger 'input' event, which calls this without event, so it WILL wake up.
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
-    }
-
-    // 1. Switch to Active Mode immediately
+  /** Shows the box's own text, until it is left alone for a while. */
+  private showOwnText() {
     this.textarea.classList.remove('gh-ghost');
     this.backdrop.classList.remove('gh-visible');
 
-    // 2. Reset Timer
     if (this.idleTimer) clearTimeout(this.idleTimer);
-    this.idleTimer = window.setTimeout(() => {
-      this.activatePhantomMode();
-    }, this.IDLE_DELAY);
+    this.idleTimer = window.setTimeout(
+      () => this.showBackdrop(),
+      IDLE_DELAY_MS,
+    );
   }
 
-  private activatePhantomMode() {
+  /** Shows the colored text in place of the box's own. */
+  private showBackdrop() {
     this.update();
     this.textarea.classList.add('gh-ghost');
     this.backdrop.classList.add('gh-visible');
   }
-
-  // --------------------------
 
   private update() {
     const text = this.textarea.value;

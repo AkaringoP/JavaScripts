@@ -1,8 +1,6 @@
 /**
- * Detects if the current page is using a dark theme by checking the body's background color brightness.
- * Calculates luminance using the standard formula: `0.299*R + 0.587*G + 0.114*B`.
- *
- * @returns `true` if the background is dark (brightness < 128), `false` otherwise.
+ * Whether the page is dark, by the brightness of its background: Danbooru's
+ * theme may follow the system, so no attribute of the page says it.
  */
 export function detectDarkTheme(): boolean {
   const bg = window.getComputedStyle(document.body).backgroundColor;

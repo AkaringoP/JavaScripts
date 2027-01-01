@@ -143,6 +143,22 @@ describe('the menu of a circle', () => {
 });
 
 describe('the Groups view', () => {
+  it('has a group made since the page was drawn', async () => {
+    post = await openPost(browser);
+    await post.newGroup('blush', 'Face');
+    await post.page
+      .locator('.grouping-tags-view-switch select')
+      .selectOption('groups');
+    expect(
+      await post.page.locator('#tag-list h3:visible').allTextContents(),
+    ).toEqual(['Artist', 'Copyright', 'Face', 'Ungrouped', 'Meta']);
+
+    await post.newGroup('smile', 'Mood');
+    await expect
+      .poll(() => post.page.locator('#tag-list h3:visible').allTextContents())
+      .toEqual(['Artist', 'Copyright', 'Face', 'Mood', 'Ungrouped', 'Meta']);
+  });
+
   it('shows the tags by group, and Default puts them back', async () => {
     post = await openPost(browser, {
       saved: {Hair: ['bow', 'long_hair'], Outfit: ['bow', 'corset']},

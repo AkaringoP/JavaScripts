@@ -1,6 +1,6 @@
 /**
- * @fileoverview Main entry point for the GroupingTags UserScript.
- * Handles initialization, UI injection, document observation, and core logic integration.
+ * @fileoverview Where the script starts: the switch, the post's groups in
+ * the tag box, and the submit that saves them.
  * @license MIT
  */
 
@@ -47,26 +47,14 @@ const GIST_SYNC_KEYS = [
 ];
 
 /**
- * Checks if the script's functionality is currently enabled.
- * Prioritizes the UI checkbox state if present, otherwise falls back to stored preference.
- * @returns {boolean} True if enabled.
+ * Whether the script is switched on: as the switch on this page shows it.
+ * Another tab may have changed the stored choice since.
  */
 function isScriptEnabled(): boolean {
-  const checkbox = document.querySelector(
+  const checkbox = document.querySelector<HTMLInputElement>(
     '.grouping-tags-switch input',
-  ) as HTMLInputElement;
-  if (checkbox) {
-    return checkbox.checked;
-  }
-  return GM_getValue(STORAGE_KEY_ENABLED, false);
-}
-
-/**
- * Persists the script's enabled state.
- * @param {boolean} enabled - The state to save.
- */
-function setScriptEnabled(enabled: boolean): void {
-  GM_setValue(STORAGE_KEY_ENABLED, enabled);
+  );
+  return checkbox ? checkbox.checked : GM_getValue(STORAGE_KEY_ENABLED, false);
 }
 
 /**
@@ -114,8 +102,8 @@ async function loadAndRestoreTags() {
 }
 
 /**
- * Initializes the MutationObserver to detect dynamic appearance of the tag editor form.
- * Useful for "Edit" actions that load content via AJAX.
+ * Writes the groups into a tag box that is put into the page later: the
+ * edit form may be drawn anew without a page load.
  */
 function setupDynamicFormObserver() {
   const observer = new MutationObserver(mutations => {
@@ -146,10 +134,7 @@ function setupDynamicFormObserver() {
   observer.observe(document.body, {childList: true, subtree: true});
 }
 
-/**
- * Creates the toggle switch element.
- * @returns {HTMLElement} The constructed toggle switch container.
- */
+/** The switch that turns the script on and off, with its label. */
 function createToggleSwitch(): HTMLElement {
   const container = document.createElement('span');
   container.className = 'grouping-tags-toggle-container';
@@ -166,7 +151,7 @@ function createToggleSwitch(): HTMLElement {
   checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
 
   checkbox.addEventListener('change', () => {
-    setScriptEnabled(checkbox.checked);
+    GM_setValue(STORAGE_KEY_ENABLED, checkbox.checked);
 
     if (checkbox.checked) {
       void loadAndRestoreTags();
@@ -195,9 +180,7 @@ function createToggleSwitch(): HTMLElement {
   return container;
 }
 
-/**
- * Inserts the toggle switch into the DOM, adjacent to the "Rating" section options.
- */
+/** Puts the switch at the end of the form's Rating row. */
 function insertToggleButton() {
   const labels = Array.from(document.querySelectorAll('label'));
   const ratingLabel = labels.find(l => l.innerText.includes('Rating'));
@@ -209,10 +192,7 @@ function insertToggleButton() {
   }
 }
 
-/**
- * Waits for the next task: past the end of the event dispatch running now.
- * @returns {Promise<void>}
- */
+/** Waits for the next task: past the end of the event dispatch running now. */
 function nextTask(): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, 0));
 }
@@ -220,9 +200,7 @@ function nextTask(): Promise<void> {
 /**
  * Turns the form's submit button off while its groups are being saved, and
  * back on.
- * @param {HTMLFormElement} form - The tag form.
- * @param {HTMLElement | null} submitter - The button the submit came from.
- * @param {boolean} disabled - Whether to turn it off.
+ * @param submitter The button the submit came from.
  */
 function setSubmitDisabled(
   form: HTMLFormElement,
@@ -260,20 +238,14 @@ async function followPlainSubmit(
   });
 }
 
-/**
- * The tags the post had when the page was drawn, in lower case.
- * @param {HTMLElement} form - The tag form.
- * @returns {Set<string>}
- */
+/** The tags the post had when the page was drawn, in lower case. */
 function tagsBeforeEdit(form: HTMLElement): Set<string> {
   const old = form.querySelector('#post_old_tag_string') as HTMLInputElement;
   return new Set((old?.value ?? '').toLowerCase().split(/\s+/));
 }
 
 /**
- * Sets up the submit event interception logic.
- * Handles validation of restricted tags and data persistence before form
- * submission.
+ * Listens to the submits of the tag form.
  *
  * Only a submit whose text holds groups is held back: its groups are
  * checked and saved, the text is flattened, and the submit is then sent on
@@ -295,11 +267,7 @@ function setupFormInterception() {
   // and send it again, by then without the backslashes that passed the check.
   const checkedText = new WeakMap<HTMLFormElement, string>();
 
-  /**
-   * Sends the form on after its groups were saved.
-   * @param {HTMLFormElement} form - The tag form.
-   * @param {HTMLElement | null} submitter - The button the submit came from.
-   */
+  /** Sends the form on after its groups were saved. */
   const handOn = (form: HTMLFormElement, submitter: HTMLElement | null) => {
     if (typeof form.requestSubmit !== 'function') {
       // No requestSubmit (Safari before 16): submit() sends no submit event
@@ -428,7 +396,7 @@ function setupFormInterception() {
           }
         }
 
-        // Flatten tags for actual submission
+        // Danbooru gets the tags alone.
         input.value = flattenTags(typed);
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
@@ -465,9 +433,6 @@ function dropGistSyncLeftovers(): void {
   GIST_SYNC_KEYS.forEach(key => GM_deleteValue(key));
 }
 
-/**
- * Main initialization function.
- */
 function main() {
   dropGistSyncLeftovers();
 

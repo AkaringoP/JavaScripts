@@ -76,7 +76,33 @@ input:checked + .grouping-tags-slider:before {
   padding: 2px 4px;
   border: 1px solid #ccc;
   border-radius: 4px;
+  background-color: #fff;
+  color: #000;
   font-size: 14px;
+}
+.grouping-tags-dark .grouping-tags-view-switch select {
+  background-color: #333;
+  color: #fff;
+}
+
+/* The view of the sidebar by group. */
+.grouping-tags-heading {
+  margin-top: 10px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid #777;
+  color: #555;
+}
+.grouping-tags-dark .grouping-tags-heading {
+  color: #aaa;
+}
+#tag-list .grouping-tags-hidden {
+  display: none;
+}
+
+/* A row of the sidebar with a circle: the circle is placed in it. */
+li.grouping-tags-item {
+  position: relative;
+  padding-left: 20px;
 }
 
 /* The circle left of a tag in the sidebar. */
@@ -94,9 +120,14 @@ input:checked + .grouping-tags-slider:before {
   border-radius: 50%;
   cursor: pointer;
 }
+/* A tag in several groups: black or white, a color no group has. */
 .grouping-tags-indicator.gt-multi {
+  background-color: #000;
   box-shadow: 2px -2px 0 rgba(0, 0, 0, 0.2);
   z-index: 10;
+}
+.grouping-tags-dark .grouping-tags-indicator.gt-multi {
+  background-color: #fff;
 }
 /* A tag without a group shows its circle only under the mouse. */
 .grouping-tags-indicator.gt-ghost {
@@ -346,19 +377,33 @@ input.grouping-tags-menu-input.gt-invalid {
   z-index: 1;
   pointer-events: none;
   overflow: hidden;
+  margin: 0;
+  color: #333;
   white-space: pre-wrap;
+  word-break: break-word;
   word-wrap: break-word;
   box-sizing: border-box;
   opacity: 0;
+}
+.gh-dark .gh-backdrop {
+  color: #eee;
 }
 .gh-backdrop.gh-visible {
   opacity: 1;
   transition: opacity 0.8s ease-in-out;
 }
-textarea.gh-input {
+/* Twice the class: over the color Danbooru gives its text fields. */
+textarea.gh-input.gh-input {
   position: relative;
   z-index: 2;
+  margin: 0;
   background-color: transparent !important;
+  color: #333;
+  caret-color: #000;
+}
+.gh-dark textarea.gh-input.gh-input {
+  color: #eee;
+  caret-color: #fff;
 }
 textarea.gh-input.gh-ghost {
   color: transparent !important;
