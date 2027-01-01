@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "npm run test && vite build",
     "preview": "vite preview",
-    "lint": "gts lint",
+    "lint": "node scripts/check-writing.mjs && gts lint",
     "compile": "tsc",
     "fix": "gts fix",
     "pretest": "npm run compile",
