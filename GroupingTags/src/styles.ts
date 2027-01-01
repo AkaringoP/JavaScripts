@@ -118,23 +118,6 @@ li:hover .grouping-tags-indicator.gt-active {
   border-color: rgba(110, 180, 255, 0.9);
   box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
     0 0 10px 3px rgba(80, 160, 255, 0.4);
-  animation: grouping-tags-glow 1.4s ease-in-out infinite alternate;
-}
-@keyframes grouping-tags-glow {
-  from {
-    box-shadow: 0 0 3px 0 rgba(80, 160, 255, 0.55),
-      0 0 6px 1px rgba(80, 160, 255, 0.25);
-  }
-  to {
-    box-shadow: 0 0 5px 2px rgba(80, 160, 255, 0.85),
-      0 0 13px 5px rgba(80, 160, 255, 0.45);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .grouping-tags-indicator.gt-active,
-  li:hover .grouping-tags-indicator.gt-active {
-    animation: none;
-  }
 }
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
