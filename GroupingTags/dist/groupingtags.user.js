@@ -1,0 +1,2787 @@
+// ==UserScript==
+// @name         Danbooru Grouping Tags
+// @namespace    http://tampermonkey.net/
+// @version      1.1.99
+// @author       AkaringoP
+// @description  Grouping Tags for Danbooru
+// @icon         https://danbooru.donmai.us/favicon.ico
+// @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
+// @updateURL    https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
+// @match        https://danbooru.donmai.us/posts/*
+// @connect      groupingtags-api.akaringop.workers.dev
+// @connect      hit-api.akaringop.workers.dev
+// @grant        GM_deleteValue
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_xmlhttpRequest
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  var _GM_deleteValue = (() => typeof GM_deleteValue != "undefined" ? GM_deleteValue : void 0)();
+  var _GM_getValue = (() => typeof GM_getValue != "undefined" ? GM_getValue : void 0)();
+  var _GM_setValue = (() => typeof GM_setValue != "undefined" ? GM_setValue : void 0)();
+  var _GM_xmlhttpRequest = (() => typeof GM_xmlhttpRequest != "undefined" ? GM_xmlhttpRequest : void 0)();
+  const CATEGORY_COLORS = [
+    "--artist-tag-color",
+    "--copyright-tag-color",
+    "--character-tag-color",
+    "--general-tag-color",
+    "--meta-tag-color"
+  ];
+  const CATEGORY_MARGIN = 25;
+  const groupHues = new Map();
+  function saturationAndLightness(isDark) {
+    return isDark ? [70, 70] : [65, 45];
+  }
+  function perceivedHue(rgb) {
+    const [r, g, b] = rgb.map((value) => {
+      const c = value / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    const greenRed = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+    const blueYellow = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+    return Math.atan2(blueYellow, greenRed) * 180 / Math.PI;
+  }
+  function hslToRgb(hue, saturation, lightness) {
+    const l = lightness / 100;
+    const range = saturation / 100 * Math.min(l, 1 - l);
+    return [0, 8, 4].map((n) => {
+      const k = (n + hue / 30) % 12;
+      return 255 * (l - range * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+    });
+  }
+  function huesAwayFrom(categories, isDark) {
+    const [saturation, lightness] = saturationAndLightness(isDark);
+    const taken = categories.map(perceivedHue);
+    const all = Array.from({ length: 360 }, (_, hue) => hue);
+    const free = all.filter((hue) => {
+      const own = perceivedHue(hslToRgb(hue, saturation, lightness));
+      return taken.every((other) => hueDistance(own, other) >= CATEGORY_MARGIN);
+    });
+    return free.length > 0 ? free : all;
+  }
+  function readCategoryColors() {
+    const probe = document.createElement("span");
+    document.body.appendChild(probe);
+    const colors = CATEGORY_COLORS.flatMap((name) => {
+      probe.style.color = `var(${name}, transparent)`;
+      const color = window.getComputedStyle(probe).color;
+      const rgb = color.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+      return rgb ? [rgb.slice(1).map(Number)] : [];
+    });
+    probe.remove();
+    return colors;
+  }
+  function pageGroupHues(isDark) {
+    let hues = groupHues.get(isDark);
+    if (!hues) {
+      hues = huesAwayFrom(readCategoryColors(), isDark);
+      groupHues.set(isDark, hues);
+    }
+    return hues;
+  }
+  const GROUP_GAP = 20;
+  const MAX_DRAWS = 60;
+  function* borlandRand(seed) {
+    let state = seed;
+    for (; ; ) {
+      state = Math.imul(state, 22695477) + 1 & 2147483647;
+      yield state >>> 16;
+    }
+  }
+  function hashName(name) {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+      hash = name.charCodeAt(i) + ((hash << 5) - hash);
+    }
+    return Math.abs(hash);
+  }
+  function hueDistance(one, other) {
+    const apart = Math.abs(one - other) % 360;
+    return Math.min(apart, 360 - apart);
+  }
+  function groupColors(names, isDark, hues = pageGroupHues(isDark)) {
+    const [saturation, lightness] = saturationAndLightness(isDark);
+    const colors = new Map();
+    const taken = [];
+    for (const name of new Set(names)) {
+      const seed = hashName(name);
+      const draws = borlandRand(seed);
+      for (let i = 0; i < 3; i++) draws.next();
+      let hue = 0;
+      let seen = 0;
+      let gap = -1;
+      for (let i = 0; i < MAX_DRAWS && gap < GROUP_GAP; i++) {
+        const drawn = hues[draws.next().value * hues.length >> 15];
+        const look = perceivedHue(hslToRgb(drawn, saturation, lightness));
+        const distance = Math.min(
+          360,
+          ...taken.map((other) => hueDistance(look, other))
+        );
+        if (distance > gap) [hue, seen, gap] = [drawn, look, distance];
+      }
+      taken.push(seen);
+      const s = saturation + seed % 20 - 10;
+      const l = lightness + seed % 10 - 5;
+      colors.set(name, `hsl(${hue}, ${s}%, ${l}%)`);
+    }
+    return colors;
+  }
+  const GROUP_NAME = /^[a-zA-Z0-9_-]+$/;
+  function emptyGroups() {
+    return Object.create(null);
+  }
+  function isBracket(text, index, bracket) {
+    return text[index] === bracket && text[index - 1] !== "\\";
+  }
+  function bracketDepth(text, index) {
+    let depth = 0;
+    for (let i = 0; i < index; i++) {
+      if (isBracket(text, i, "[")) depth++;
+      else if (isBracket(text, i, "]") && depth > 0) depth--;
+    }
+    return depth;
+  }
+  function closingBracket(text, open2) {
+    let depth = 0;
+    for (let i = open2; i < text.length; i++) {
+      if (isBracket(text, i, "[")) depth++;
+      else if (isBracket(text, i, "]") && --depth === 0) return i;
+    }
+    return -1;
+  }
+  function wordStart(text, index) {
+    let start = index;
+    while (start > 0 && /\S/.test(text[start - 1])) start--;
+    return start;
+  }
+  function findGroups(text) {
+    const found = [];
+    let i = 0;
+    while ((i = text.indexOf("[", i)) !== -1) {
+      const open2 = i++;
+      if (!isBracket(text, open2, "[")) continue;
+      const start = wordStart(text, open2);
+      const name = text.slice(start, open2);
+      if (!GROUP_NAME.test(name)) continue;
+      const close = closingBracket(text, open2);
+      if (close === -1) continue;
+      const content2 = text.slice(open2 + 1, close);
+      if (content2 === "" || /\s/.test(content2)) {
+        found.push({ name, start, open: open2, close });
+      }
+      i = close + 1;
+    }
+    return found;
+  }
+  function opensGroup(text, open2) {
+    if (!isBracket(text, open2, "[") || bracketDepth(text, open2) > 0) return false;
+    if (!GROUP_NAME.test(text.slice(wordStart(text, open2), open2))) return false;
+    const close = closingBracket(text, open2);
+    return close === -1 || findGroups(text).some((group) => group.open === open2);
+  }
+  function splitWords(text) {
+    return text.split(/\s+/).filter((word) => word.length > 0);
+  }
+  function unescapeBrackets(text) {
+    return text.replace(/\\([[\]])/g, "$1");
+  }
+  function isUnbalanced(word) {
+    let depth = 0;
+    for (let i = 0; i < word.length; i++) {
+      if (isBracket(word, i, "[")) depth++;
+      else if (isBracket(word, i, "]") && --depth < 0) return true;
+    }
+    return depth !== 0;
+  }
+  function escapeTag(tag) {
+    return isUnbalanced(tag) ? tag.replace(/[[\]]/g, "\\$&") : tag;
+  }
+  function cutGroups(text) {
+    let loose = "";
+    let cursor = 0;
+    const groups = findGroups(text).map(({ name, start, open: open2, close }) => {
+      loose += text.slice(cursor, start) + " ";
+      cursor = close + 1;
+      return { name, content: text.slice(open2 + 1, close) };
+    });
+    return { loose: loose + text.slice(cursor), groups };
+  }
+  function parseGroupedTags(text) {
+    const { loose, groups: cut } = cutGroups(text);
+    const groups = emptyGroups();
+    for (const { name, content: content2 } of cut) {
+      const tags = splitWords(content2).map(unescapeBrackets);
+      groups[name] = groups[name] ? Array.from( new Set([...groups[name], ...tags])) : tags;
+    }
+    return { groups, originalTags: splitWords(loose).map(unescapeBrackets) };
+  }
+  function wordsBetween(text, from, to) {
+    return [...text.slice(from, to).matchAll(/\S+/g)].map(({ 0: word, index }) => ({
+      word,
+      start: from + index,
+      end: from + index + word.length
+    }));
+  }
+  function tagOf(word) {
+    return unescapeBrackets(word).toLowerCase();
+  }
+  function finishedGroupTags(text, caret) {
+    const finished = new Map();
+    for (const { name, open: open2, close } of findGroups(text)) {
+      const tags = finished.get(name) ?? new Set();
+      finished.set(name, tags);
+      for (const { word, start, end } of wordsBetween(text, open2 + 1, close)) {
+        if (caret < start || caret > end) tags.add(tagOf(word));
+      }
+    }
+    return finished;
+  }
+  function findLooseCopies(text, tags) {
+    const copies = [];
+    let startsLine = false;
+    let from = 0;
+    const end = { start: text.length, close: text.length };
+    for (const { start: to, close } of [...findGroups(text), end]) {
+      for (const { word, start, end: end2 } of wordsBetween(text, from, to)) {
+        if (!tags.has(tagOf(word))) continue;
+        let after = end2;
+        while (after < to && /[ \t]/.test(text[after])) after++;
+        startsLine = start === 0 || text[start - 1] === "\n" || startsLine && copies.at(-1)?.end === start;
+        if (startsLine && text[after] === "\n") after++;
+        copies.push({ start, end: after });
+      }
+      from = close + 1;
+    }
+    return copies;
+  }
+  function tagsInText(text) {
+    const { groups, originalTags } = parseGroupedTags(text);
+    return new Set(
+      [...originalTags, ...Object.values(groups).flat()].map(
+        (tag) => tag.toLowerCase()
+      )
+    );
+  }
+  function planMoves(text, added, impliedBy) {
+    const present = tagsInText(text);
+    const words = findGroups(text).flatMap(
+      ({ name, open: open2, close }) => wordsBetween(text, open2 + 1, close).map(({ word, end }) => ({
+        group: name,
+        tag: tagOf(word),
+        end
+      }))
+    );
+    const taken = new Set();
+    const edits = [];
+    for (const { group, tag } of added) {
+      taken.add(tag);
+      const place = words.find((w) => w.group === group && w.tag === tag);
+      if (!place) continue;
+      const implied = impliedBy(tag).filter(
+        (name) => present.has(name) && !words.some((w) => w.group === group && w.tag === name)
+      );
+      if (implied.length === 0) continue;
+      for (const name of implied) {
+        taken.add(name);
+        words.push({ group, tag: name, end: place.end });
+      }
+      edits.push({
+        start: place.end,
+        end: place.end,
+        text: implied.map((name) => " " + escapeTag(name)).join("")
+      });
+    }
+    const copies = findLooseCopies(text, taken);
+    return [...edits, ...copies.map((copy) => ({ ...copy, text: "" }))].sort(
+      (a, b) => a.start - b.start
+    );
+  }
+  function findBrokenGroup(text, knownTags) {
+    const { loose, groups } = cutGroups(text);
+    const words = [loose, ...groups.map((group) => group.content)].flatMap(
+      splitWords
+    );
+    const isBroken = (word) => {
+      if (knownTags.has(tagOf(word))) return false;
+      if (word.includes('"')) return false;
+      if (word === "[") return true;
+      const open2 = [...word].findIndex((_, i) => isBracket(word, i, "["));
+      if (open2 < 1) return false;
+      const close = closingBracket(word, open2);
+      if (close === -1) return true;
+      return close === word.length - 1 && GROUP_NAME.test(word.slice(0, open2)) && knownTags.has(word.slice(open2 + 1, close).toLowerCase());
+    };
+    return words.find(isBroken) ?? null;
+  }
+  function looseLines(text) {
+    return cutGroups(text).loose.split("\n").map((line) => splitWords(line).map(unescapeBrackets)).filter((line) => line.length > 0);
+  }
+  function dropRepeated(lines) {
+    const seen = new Set();
+    return lines.map((line) => line.filter((tag) => !seen.has(tag) && seen.add(tag))).filter((line) => line.length > 0);
+  }
+  function joinLines(lines) {
+    return lines.map((line) => line.join(" ")).join(" \n");
+  }
+  function flattenTags(text) {
+    const grouped = Object.values(parseGroupedTags(text).groups).flat();
+    const lines = dropRepeated([...looseLines(text), grouped]);
+    return lines.length > 0 ? joinLines(lines) + " " : "";
+  }
+  function normalizeGroups(groups) {
+    const normalized = emptyGroups();
+    for (const [name, tags] of Object.entries(groups)) {
+      normalized[name] = [...new Set(tags.map((tag) => tag.toLowerCase()))];
+    }
+    return normalized;
+  }
+  function reconstructTags(currentText, groupData) {
+    const lines = flattenTags(currentText).split("\n").map(splitWords);
+    const currentTags = lines.flat();
+    const byName = new Map(currentTags.map((tag) => [tag.toLowerCase(), tag]));
+    const used = new Set();
+    const formedGroups = [];
+    for (const [name, tags] of Object.entries(groupData)) {
+      const present = tags.map((t) => t.toLowerCase()).filter((t) => byName.has(t));
+      if (present.length === 0) continue;
+      present.forEach((tag) => used.add(tag));
+      const words = present.map((tag) => escapeTag(byName.get(tag)));
+      formedGroups.push(`${name}[ ${words.join(" ")} ] `);
+    }
+    const loose = joinLines(
+      lines.map((line) => line.filter((tag) => !used.has(tag.toLowerCase()))).filter((line) => line.length > 0).map((line) => line.map(escapeTag))
+    );
+    return [loose, ...formedGroups].filter((part) => part !== "").join("\n\n");
+  }
+  function removeMissingTagsFromGroups(groups, currentTags) {
+    const current = new Set(currentTags.map((tag) => tag.toLowerCase()));
+    const updatedGroups = emptyGroups();
+    let changed = false;
+    for (const [name, tags] of Object.entries(groups)) {
+      const kept = tags.filter((tag) => current.has(tag.toLowerCase()));
+      if (kept.length !== tags.length || kept.length === 0) changed = true;
+      if (kept.length > 0) updatedGroups[name] = kept;
+    }
+    return { updatedGroups, changed };
+  }
+  function detectDarkTheme() {
+    const bg = window.getComputedStyle(document.body).backgroundColor;
+    const rgb = bg.match(/\d+/g);
+    if (rgb) {
+      const r = parseInt(rgb[0]);
+      const g = parseInt(rgb[1]);
+      const b = parseInt(rgb[2]);
+      return (r * 299 + g * 587 + b * 114) / 1e3 < 128;
+    }
+    return false;
+  }
+  function getPostId() {
+    const match = window.location.pathname.match(/^\/posts\/(\d+)/);
+    return match ? parseInt(match[1], 10) : null;
+  }
+  function reasonOf(error) {
+    if (error instanceof Error) return error.message || error.name;
+    return String(error);
+  }
+  let isReadErrorShown = false;
+  function reportStoreError(action, error) {
+    console.error(`GroupingTags: could not ${action} the groups`, error);
+    if (action === "read") {
+      if (isReadErrorShown) return;
+      isReadErrorShown = true;
+    }
+    showToast(
+      `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
+      "error",
+      6e3
+    );
+  }
+  function showToast(message, type = "info", duration = 3e3) {
+    const toast = document.createElement("div");
+    toast.className = "grouping-tags-toast";
+    toast.classList.toggle("gt-error", type === "error");
+    toast.textContent = message;
+    document.body.appendChild(toast);
+    requestAnimationFrame(() => toast.classList.add("gt-shown"));
+    setTimeout(() => {
+      toast.classList.remove("gt-shown");
+      setTimeout(() => toast.remove(), 300);
+    }, duration);
+  }
+  const IDLE_DELAY_MS = 2e3;
+  const COPIED_STYLES = [
+    "font-family",
+    "font-size",
+    "font-weight",
+    "font-style",
+    "font-stretch",
+    "font-kerning",
+    "font-variant-ligatures",
+    "line-height",
+    "letter-spacing",
+    "text-transform",
+    "text-indent",
+    "text-rendering",
+    "text-align",
+    "tab-size",
+    "word-spacing",
+    "padding-top",
+    "padding-bottom",
+    "padding-left",
+    "border-width",
+    "box-sizing"
+  ];
+  class SyntaxHighlighter {
+    textarea;
+    container;
+    backdrop;
+    debounceTimer = null;
+    idleTimer = null;
+    boxMargin = null;
+    constructor(textarea) {
+      this.textarea = textarea;
+      this.init();
+    }
+    init() {
+      const parent = this.textarea.parentElement;
+      if (!parent || parent.classList.contains("gh-container")) return;
+      this.container = document.createElement("div");
+      this.container.className = "gh-container";
+      this.backdrop = document.createElement("div");
+      this.backdrop.className = "gh-backdrop";
+      parent.insertBefore(this.container, this.textarea);
+      this.container.append(this.backdrop, this.textarea);
+      const { backgroundColor, borderRadius } = window.getComputedStyle(
+        this.textarea
+      );
+      this.container.style.backgroundColor = backgroundColor;
+      this.container.style.borderRadius = borderRadius;
+      this.textarea.classList.add("gh-input");
+      this.syncStyles();
+      const redraw = () => {
+        this.onInputDebounced();
+        this.showOwnText();
+      };
+      this.textarea.addEventListener("input", redraw);
+      this.textarea.addEventListener("change", redraw);
+      this.textarea.addEventListener("keyup", (e) => {
+        this.onInputDebounced();
+        const isModifier = ["Control", "Alt", "Shift", "Meta"].includes(e.key);
+        const isShortcut = e.ctrlKey || e.altKey || e.metaKey;
+        const movesCaret = /^(Arrow|Home|End|Page)/.test(e.key);
+        if (movesCaret || !isModifier && !isShortcut) this.showOwnText();
+      });
+      this.textarea.addEventListener("scroll", () => this.syncScroll());
+      new ResizeObserver(() => this.syncStyles()).observe(this.textarea);
+      this.textarea.addEventListener("focus", () => this.showOwnText());
+      this.textarea.addEventListener("mousedown", () => this.showOwnText());
+      this.textarea.addEventListener("blur", () => this.showBackdrop());
+      this.update();
+      this.showOwnText();
+    }
+syncStyles() {
+      const computed = window.getComputedStyle(this.textarea);
+      for (const prop of COPIED_STYLES) {
+        this.backdrop.style.setProperty(prop, computed.getPropertyValue(prop));
+      }
+      this.boxMargin ??= computed.margin;
+      this.container.style.margin = this.boxMargin;
+      const borders = (parseFloat(computed.borderLeftWidth) || 0) + (parseFloat(computed.borderRightWidth) || 0);
+      const scrollbar = Math.max(
+        0,
+        this.textarea.offsetWidth - this.textarea.clientWidth - borders
+      );
+      const padRight = parseFloat(computed.paddingRight) || 0;
+      this.backdrop.style.paddingRight = `${padRight + scrollbar}px`;
+      this.container.classList.toggle("gh-dark", detectDarkTheme());
+    }
+    syncScroll() {
+      this.backdrop.scrollTop = this.textarea.scrollTop;
+      this.backdrop.scrollLeft = this.textarea.scrollLeft;
+    }
+    onInputDebounced() {
+      if (this.debounceTimer) clearTimeout(this.debounceTimer);
+      this.debounceTimer = window.setTimeout(() => {
+        this.update();
+        this.debounceTimer = null;
+      }, 30);
+    }
+showOwnText() {
+      this.textarea.classList.remove("gh-ghost");
+      this.backdrop.classList.remove("gh-visible");
+      if (this.idleTimer) clearTimeout(this.idleTimer);
+      this.idleTimer = window.setTimeout(
+        () => this.showBackdrop(),
+        IDLE_DELAY_MS
+      );
+    }
+showBackdrop() {
+      this.update();
+      this.textarea.classList.add("gh-ghost");
+      this.backdrop.classList.add("gh-visible");
+    }
+    update() {
+      const text = this.textarea.value;
+      const html = this.parseText(text);
+      this.backdrop.innerHTML = text.endsWith("\n") ? html + " <br>" : html;
+      this.syncScroll();
+    }
+    parseText(text) {
+      const escapeHtml = (str) => str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      let html = "";
+      let cursor = 0;
+      const groups = findGroups(text);
+      const colors = groupColors(
+        groups.map((group) => group.name),
+        detectDarkTheme()
+      );
+      for (const { name, start, open: open2, close } of groups) {
+        const style = `style="color: ${colors.get(name)}; font-weight: bold;"`;
+        html += escapeHtml(text.slice(cursor, start));
+        html += `<span ${style}>${escapeHtml(name)}[</span>`;
+        html += escapeHtml(text.slice(open2 + 1, close));
+        html += `<span ${style}>]</span>`;
+        cursor = close + 1;
+      }
+      return html + escapeHtml(text.slice(cursor));
+    }
+  }
+  class NativeOverlayMarker {
+    constructor(overlay) {
+      this.overlay = overlay;
+      this.observer = new MutationObserver(() => this.mark());
+      this.mark();
+    }
+    observer;
+    mark() {
+      this.observer.disconnect();
+      const groups = findGroups(this.overlay.textContent ?? "");
+      const colors = groupColors(
+        groups.map((group) => group.name),
+        detectDarkTheme()
+      );
+      for (const group of groups) {
+        const color = colors.get(group.name);
+        this.color(group.start, group.open + 1, color);
+        this.color(group.close, group.close + 1, color);
+      }
+      this.observer.observe(this.overlay, { childList: true });
+    }
+color(from, to, color) {
+      const walker = document.createTreeWalker(
+        this.overlay,
+        NodeFilter.SHOW_TEXT
+      );
+      const nodes = [];
+      let offset = 0;
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (offset < to && offset + node.length > from) {
+          nodes.push({ node, start: offset });
+        }
+        offset += node.length;
+      }
+      for (const { node, start } of nodes) {
+        const range = document.createRange();
+        range.setStart(node, Math.max(0, from - start));
+        range.setEnd(node, Math.min(node.length, to - start));
+        const span = document.createElement("span");
+        span.style.color = color;
+        range.surroundContents(span);
+      }
+    }
+  }
+  const CHUNK_SIZE = 100;
+  const PAGE_LIMIT = 1e3;
+  const TIMEOUT_MS$1 = 8e3;
+  async function fetchDirect(names) {
+    const params = new URLSearchParams({
+      "search[status]": "active",
+      only: "antecedent_name,consequent_name",
+      limit: String(PAGE_LIMIT)
+    });
+    for (const name of names) {
+      params.append("search[antecedent_name_array][]", name);
+    }
+    const response = await fetch(`/tag_implications.json?${params}`, {
+      signal: AbortSignal.timeout(TIMEOUT_MS$1)
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const rows = await response.json();
+    const direct = new Map(names.map((name) => [name, []]));
+    for (const row of rows) {
+      direct.get(row.antecedent_name)?.push(row.consequent_name);
+    }
+    return direct;
+  }
+  class Implications {
+    constructor(fetchNames = fetchDirect) {
+      this.fetchNames = fetchNames;
+    }
+    direct = new Map();
+    asked = new Map();
+async load(tags) {
+      const seen = new Set();
+      let level = [...new Set(tags)];
+      while (level.length > 0) {
+        level.forEach((tag) => seen.add(tag));
+        this.ask(level.filter((tag) => !this.asked.has(tag)));
+        await Promise.all(level.map((tag) => this.asked.get(tag)));
+        const next = level.flatMap((tag) => this.direct.get(tag) ?? []);
+        level = [...new Set(next)].filter((tag) => !seen.has(tag));
+      }
+    }
+    ask(names) {
+      for (let i = 0; i < names.length; i += CHUNK_SIZE) {
+        const chunk = names.slice(i, i + CHUNK_SIZE);
+        const answer = this.fetchNames(chunk).then(
+          (direct) => direct.forEach((to, from) => this.direct.set(from, to)),
+          (error) => {
+            console.warn("GroupingTags: no implications", error);
+            chunk.forEach((name) => this.asked.delete(name));
+          }
+        );
+        chunk.forEach((name) => this.asked.set(name, answer));
+      }
+    }
+knows(tag) {
+      return [tag, ...this.impliedBy(tag)].every((name) => this.direct.has(name));
+    }
+impliedBy(tag) {
+      const found = new Set([tag]);
+      for (const name of found) {
+        this.direct.get(name)?.forEach((implied) => found.add(implied));
+      }
+      found.delete(tag);
+      return [...found];
+    }
+  }
+  function withImplied(group, tag, implied, postTags) {
+    const onPost = implied.filter((name) => postTags.has(name));
+    return [... new Set([...group, tag, ...onPost])];
+  }
+  function withoutImplied(group, tag, impliedBy) {
+    const rest = group.filter((name) => name !== tag);
+    const implied = new Set(impliedBy(tag));
+    const needed = new Set(
+      rest.filter((name) => !implied.has(name)).flatMap(impliedBy)
+    );
+    return rest.filter((name) => !implied.has(name) || needed.has(name));
+  }
+  const implications = new Implications();
+  class SmartInputHandler {
+    constructor(input, checkEnabled) {
+      this.input = input;
+      this.checkEnabled = checkEnabled;
+      document.addEventListener("keydown", (e) => this.onKeyDown(e), true);
+      input.addEventListener("pointerdown", () => {
+        this.lastKey = null;
+      });
+      input.addEventListener("compositionstart", () => {
+        this.isComposing = true;
+      });
+      input.addEventListener("compositionend", () => {
+        this.isComposing = false;
+        this.onTyped();
+      });
+      input.addEventListener("input", (e) => this.onInput(e));
+      input.addEventListener("focus", () => {
+        if (this.checkEnabled()) void implications.load(tagsInText(input.value));
+      });
+      document.addEventListener(
+        "selectionchange",
+        () => this.onSelectionChange()
+      );
+    }
+    isComposing = false;
+isEditing = false;
+settled = null;
+finished = null;
+waiting = [];
+lastKey = null;
+    onKeyDown(e) {
+      if (e.target !== this.input) return;
+      this.lastKey = e.key;
+      if (!this.checkEnabled() || this.isComposing) return;
+      if (e.key === "Tab") {
+        this.leaveGroup(e);
+      } else if (e.key === "[") {
+        if (this.openGroup(this.input.selectionStart, this.input.selectionEnd)) {
+          e.preventDefault();
+        }
+      } else if (e.key === "]") {
+        const caret = this.input.selectionStart;
+        if (this.input.value[caret] === "]") {
+          e.preventDefault();
+          this.input.setSelectionRange(caret + 1, caret + 1);
+        }
+      }
+    }
+leaveGroup(e) {
+      const { value: text, selectionStart: caret } = this.input;
+      if (caret > 0 && /[^\s[]/.test(text[caret - 1])) return;
+      const match = /^[ \t]*\]([ \t]*)/.exec(text.slice(caret));
+      if (!match || !this.closesGroup(text, caret + match[0].indexOf("]"))) {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const target = caret + match[0].length;
+      this.input.setSelectionRange(target, target);
+      if (match[1] === "") this.edit(() => this.insert(" "));
+    }
+openGroup(nameEnd, end) {
+      const text = this.input.value;
+      if (bracketDepth(text, nameEnd) > 0) return false;
+      const nameStart = wordStart(text, nameEnd);
+      const name = text.slice(nameStart, nameEnd);
+      if (!GROUP_NAME.test(name)) return false;
+      const existing = findGroups(text).find((group) => group.name === name);
+      this.edit(() => {
+        if (!existing) {
+          this.input.setSelectionRange(nameEnd, end);
+          this.insert("[  ] ");
+          this.moveCaret(-3);
+          return;
+        }
+        this.remove(nameStart, end);
+        const removed = existing.close > nameStart ? end - nameStart : 0;
+        this.input.setSelectionRange(
+          existing.close - removed,
+          existing.close - removed
+        );
+        this.padBeforeBracket();
+        this.input.blur();
+        this.input.focus();
+      });
+      return true;
+    }
+    onInput(e) {
+      if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
+      if (/^(delete|history)/.test(e.inputType ?? "")) {
+        this.settle();
+        return;
+      }
+      if (/^insert(Composition)?Text$/.test(e.inputType ?? "")) this.onTyped();
+      else this.tidy();
+    }
+onTyped() {
+      if (!this.checkEnabled()) return;
+      const { value: text, selectionStart: caret } = this.input;
+      const isNewBracket = text[caret - 1] === "[" && opensGroup(text, caret - 1) && !findGroups(text).some((group) => group.open === caret - 1);
+      if (isNewBracket && this.openGroup(caret - 1, caret)) return;
+      if (/[^\s[]/.test(text[caret - 1] ?? "") && this.closesGroup(text, caret)) {
+        this.edit(() => {
+          this.insert(" ");
+          this.moveCaret(-1);
+        });
+      }
+      this.tidy();
+    }
+    onSelectionChange() {
+      if (!this.checkEnabled() || this.isComposing) return;
+      if (document.activeElement !== this.input) return;
+      const { value: text, selectionStart: caret, selectionEnd } = this.input;
+      if (caret !== selectionEnd) return;
+      if (this.settled?.text === text && this.settled.caret === caret) return;
+      this.settled = null;
+      this.noteFinishedTags();
+      this.moveTags();
+      this.stepOffBracket();
+    }
+settle() {
+      const { value: text, selectionStart: caret } = this.input;
+      this.settled = { text, caret };
+      this.waiting = [];
+      this.finished = finishedGroupTags(text, caret);
+    }
+    tidy() {
+      this.settled = null;
+      this.noteFinishedTags();
+      this.moveTags();
+      this.keepSpaces();
+    }
+noteFinishedTags() {
+      const { value: text, selectionStart: caret } = this.input;
+      const before = this.finished;
+      this.finished = finishedGroupTags(text, caret);
+      this.waiting = this.waiting.filter(
+        ({ group, tag }) => this.finished.get(group)?.has(tag)
+      );
+      if (!before) return;
+      for (const [group, tags] of this.finished) {
+        for (const tag of tags) {
+          if (!before.get(group)?.has(tag)) this.waiting.push({ group, tag });
+        }
+      }
+    }
+moveTags() {
+      if (this.waiting.length === 0) return;
+      const { value: text, selectionStart: caret, scrollTop } = this.input;
+      const edits = planMoves(
+        text,
+        this.waiting,
+        (tag) => implications.knows(tag) ? implications.impliedBy(tag) : []
+      );
+      this.waiting = this.waiting.filter(({ tag }) => !implications.knows(tag));
+      if (this.waiting.length > 0) void this.askImplications();
+      if (edits.length === 0) return;
+      this.edit(() => {
+        let target = caret;
+        for (const { start, end, text: text2 } of edits.reverse()) {
+          this.input.setSelectionRange(start, end);
+          if (text2) this.insert(text2);
+          else this.remove(start, end);
+          if (start < caret)
+            target += text2.length - (Math.min(end, caret) - start);
+        }
+        this.input.setSelectionRange(target, target);
+        this.input.scrollTop = scrollTop;
+      });
+      this.finished = finishedGroupTags(
+        this.input.value,
+        this.input.selectionStart
+      );
+    }
+async askImplications() {
+      const asked = this.waiting;
+      await implications.load(asked.map(({ tag }) => tag));
+      this.waiting = this.waiting.filter(
+        (entry) => !asked.includes(entry) || implications.knows(entry.tag)
+      );
+      const { selectionStart, selectionEnd } = this.input;
+      if (document.activeElement !== this.input) return;
+      if (this.isComposing || selectionStart !== selectionEnd) return;
+      if (this.checkEnabled() && !this.settled) this.moveTags();
+    }
+stepOffBracket() {
+      const { value: text, selectionStart: caret } = this.input;
+      if (text[caret - 1] !== "[") return;
+      if (!findGroups(text).some((group) => group.open === caret - 1)) return;
+      if (this.lastKey === "ArrowLeft") this.edit(() => this.moveCaret(-1));
+      else if (text[caret] === " ") this.edit(() => this.moveCaret(1));
+    }
+keepSpaces() {
+      const { value: text, selectionStart: caret } = this.input;
+      if (text[caret - 1] === "[" && opensGroup(text, caret - 1)) {
+        this.edit(() => {
+          if (text[caret] === " ") this.moveCaret(1);
+          else this.insert(" ");
+        });
+      } else if (text[caret] === "]" && this.closesGroup(text, caret)) {
+        this.edit(() => this.padBeforeBracket());
+      }
+    }
+padBeforeBracket() {
+      const { value: text, selectionStart: caret } = this.input;
+      const spaces = / *$/.exec(text.slice(0, caret))[0].length;
+      if (spaces < 2) this.insert(" ".repeat(2 - spaces));
+      this.moveCaret(-1);
+    }
+closesGroup(text, index) {
+      return findGroups(text).some((group) => group.close === index);
+    }
+edit(change) {
+      this.isEditing = true;
+      try {
+        change();
+      } finally {
+        this.isEditing = false;
+      }
+    }
+    moveCaret(by) {
+      const target = this.input.selectionStart + by;
+      this.input.setSelectionRange(target, target);
+    }
+    insert(text) {
+      if (document.execCommand("insertText", false, text)) return;
+      this.replaceSelection(text);
+    }
+    remove(start, end) {
+      this.input.setSelectionRange(start, end);
+      if (!document.execCommand("delete")) this.replaceSelection("");
+    }
+replaceSelection(text) {
+      const { selectionStart, selectionEnd } = this.input;
+      this.input.setRangeText(text, selectionStart, selectionEnd, "end");
+      this.input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+  const CHARACTER = 4;
+  const RESTRICTED = [1, 3, 5];
+  function readTagCategories() {
+    const categories = new Map();
+    document.querySelectorAll("#tag-list li[data-tag-name]").forEach((li) => {
+      const type = /(?:^|\s)tag-type-(\d)/.exec(li.className);
+      if (type) categories.set(li.dataset.tagName, Number(type[1]));
+    });
+    return categories;
+  }
+  function findRestrictedTags(groups, categories) {
+    return Object.values(groups).flat().filter(
+      (tag) => RESTRICTED.includes(categories.get(tag.toLowerCase()) ?? -1)
+    );
+  }
+  function sortGroupTags(groups, categories) {
+    const rank = (tag) => categories.get(tag.toLowerCase()) === CHARACTER ? 0 : 1;
+    for (const tags of Object.values(groups)) {
+      tags.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    }
+  }
+  function canonical(groups) {
+    const names = Object.keys(groups).sort();
+    return JSON.stringify(names.map((name) => [name, [...groups[name]].sort()]));
+  }
+  function tagsOf(groups, name) {
+    return Object.prototype.hasOwnProperty.call(groups, name) ? groups[name] : [];
+  }
+  function sameGroups(a, b) {
+    return canonical(a) === canonical(b);
+  }
+  function mergeGroups(base, mine, theirs) {
+    if (sameGroups(base, theirs)) return mine;
+    const merged = emptyGroups();
+    const names = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
+    for (const name of names) {
+      const was = tagsOf(base, name);
+      const now = tagsOf(mine, name);
+      const kept = tagsOf(theirs, name).filter(
+        (tag) => !was.includes(tag) || now.includes(tag)
+      );
+      const added = now.filter((tag) => !was.includes(tag));
+      const tags = [... new Set([...kept, ...added])];
+      if (tags.length > 0) merged[name] = tags;
+    }
+    return merged;
+  }
+  const LIMITS = {
+    groups: 50,
+    name: 64,
+tag: 170,
+    bytes: 32 * 1024
+  };
+  function isTag(tag) {
+    return typeof tag === "string" && tag.length > 0 && tag.length <= LIMITS.tag && !/[\s\p{Cc}]/u.test(tag) && tag === tag.toLowerCase();
+  }
+  function checkSize(groups) {
+    const count = Object.keys(groups).length;
+    if (count > LIMITS.groups) return { ok: false, detail: "too_many_groups" };
+    const text = JSON.stringify(groups);
+    return new TextEncoder().encode(text).byteLength > LIMITS.bytes ? { ok: false, detail: "too_large" } : { ok: true, groups, text };
+  }
+  function checkGroups(value) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      return { ok: false, detail: "not_groups" };
+    }
+    const groups = emptyGroups();
+    for (const [name, tags] of Object.entries(value)) {
+      if (!GROUP_NAME.test(name) || name.length > LIMITS.name) {
+        return { ok: false, detail: `name: ${name.slice(0, LIMITS.name)}` };
+      }
+      if (!Array.isArray(tags)) return { ok: false, detail: `tags: ${name}` };
+      const wrong = tags.findIndex((tag) => !isTag(tag));
+      if (wrong !== -1) {
+        const tag = String(tags[wrong]).slice(0, LIMITS.tag);
+        return { ok: false, detail: `tag: ${tag}` };
+      }
+      if (tags.length > 0) groups[name] = [...new Set(tags)];
+    }
+    return checkSize(groups);
+  }
+  const GROUPS_ORIGIN = "https://groupingtags-api.akaringop.workers.dev";
+  const SIGN_IN_ORIGIN = "https://hit-api.akaringop.workers.dev";
+  const TIMEOUT_MS = 5e3;
+  const SIGN_IN_TIMEOUT_MS = 2e4;
+  function request(method, url, timeout, body, token) {
+    const headers = {};
+    if (body) headers["Content-Type"] = "application/json";
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return new Promise((resolve) => {
+      const noAnswer = () => resolve({ status: 0, body: {} });
+      _GM_xmlhttpRequest({
+        method,
+        url,
+        headers,
+        data: body && JSON.stringify(body),
+        timeout,
+anonymous: true,
+        onload: ({ status, responseText }) => {
+          let parsed;
+          try {
+            parsed = JSON.parse(responseText);
+          } catch {
+          }
+          const isObject = typeof parsed === "object" && parsed !== null;
+          resolve({ status, body: isObject ? parsed : {} });
+        },
+        onerror: noAnswer,
+        ontimeout: noAnswer,
+        onabort: noAnswer
+      });
+    });
+  }
+  function stateFrom(value) {
+    if (typeof value !== "object" || value === null) return null;
+    const { version, groups } = value;
+    const checked = checkGroups(groups);
+    if (!Number.isSafeInteger(version) || !checked.ok) return null;
+    return { version, groups: checked.groups };
+  }
+  async function fetchState(postId) {
+    const url = `${GROUPS_ORIGIN}/v1/posts/${postId}`;
+    const { status, body } = await request("GET", url, TIMEOUT_MS);
+    return status === 200 ? stateFrom(body) : null;
+  }
+  async function sendGroups(postId, base, groups, token) {
+    const url = `${GROUPS_ORIGIN}/v1/posts/${postId}/groups`;
+    const answer = await request("POST", url, TIMEOUT_MS, { base, groups }, token);
+    const { status, body } = answer;
+    return { ...answer, state: stateFrom(status === 200 ? body : body["state"]) };
+  }
+  function askSignIn(route, body) {
+    const url = `${SIGN_IN_ORIGIN}/v1/auth/${route}`;
+    return request("POST", url, SIGN_IN_TIMEOUT_MS, body);
+  }
+  function emptyRow() {
+    return { server: null, mine: null, hold: null, isOldReplaced: false };
+  }
+  function copyOf(groups) {
+    const copy = emptyGroups();
+    for (const [name, tags] of Object.entries(groups)) copy[name] = [...tags];
+    return copy;
+  }
+  function withoutEmpty(groups) {
+    const kept = emptyGroups();
+    for (const [name, tags] of Object.entries(groups)) {
+      if (tags.length > 0) kept[name] = tags;
+    }
+    return kept;
+  }
+  function viewOf(row, old) {
+    if (row.mine) {
+      return { groups: copyOf(row.mine), hold: row.hold, isOld: false };
+    }
+    const isNewToServer = (row.server?.version ?? 0) === 0;
+    if (old && isNewToServer && !row.isOldReplaced) {
+      return { groups: copyOf(old.groups), hold: null, isOld: true };
+    }
+    const groups = copyOf(row.server?.groups ?? emptyGroups());
+    return { groups, hold: null, isOld: false };
+  }
+  function changeRow(row, old, change, hold) {
+    const { groups: before } = viewOf(row, old);
+    const after = withoutEmpty(change(copyOf(before)));
+    if (sameGroups(before, after)) return row;
+    const isShared = sameGroups(after, row.server?.groups ?? emptyGroups());
+    return {
+      server: row.server,
+      mine: isShared ? null : after,
+      hold: isShared ? null : hold,
+      isOldReplaced: true
+    };
+  }
+  function takeAnswer(row, state, known, sent) {
+    const version = row.server?.version ?? 0;
+    if (state.version < version && version !== known) return row;
+    const base = sent ?? row.server?.groups ?? emptyGroups();
+    const mine = row.mine && mergeGroups(base, row.mine, state.groups);
+    if (!mine || sameGroups(mine, state.groups)) {
+      return { ...row, server: state, mine: null, hold: null };
+    }
+    return { ...row, server: state, mine };
+  }
+  const OLD = { database: "GroupingTagsDB", name: "post_tags" };
+  const SHARED = { database: "GroupingTagsShared", name: "posts" };
+  const opened = new Map();
+  function open(store) {
+    const before = opened.get(store);
+    if (before) return before;
+    const opening = new Promise((resolve, reject) => {
+      const request2 = indexedDB.open(store.database, 1);
+      request2.onupgradeneeded = () => {
+        request2.result.createObjectStore(store.name, { keyPath: "postId" });
+      };
+      request2.onsuccess = () => {
+        request2.result.onclose = () => opened.delete(store);
+        resolve(request2.result);
+      };
+      request2.onerror = () => {
+        opened.delete(store);
+        reject(request2.error);
+      };
+    });
+    opened.set(store, opening);
+    return opening;
+  }
+  async function read(store, postId) {
+    const db = await open(store);
+    return new Promise((resolve, reject) => {
+      const request2 = db.transaction(store.name, "readonly").objectStore(store.name).get(postId);
+      request2.onsuccess = () => resolve(request2.result);
+      request2.onerror = () => reject(request2.error);
+    });
+  }
+  async function readOldGroups(postId) {
+    const row = await read(OLD, postId);
+    if (!row) return null;
+    const groups = emptyGroups();
+    for (const [name, tags] of Object.entries(row.groups)) {
+      if (tags.length > 0) groups[name] = tags;
+    }
+    if (Object.keys(groups).length === 0) return null;
+    return { groups, isImported: row.isImported === true };
+  }
+  async function readRow(postId) {
+    return await read(SHARED, postId) ?? emptyRow();
+  }
+  function isBlank(row) {
+    return !row.mine && !row.isOldReplaced && (row.server?.version ?? 0) === 0;
+  }
+  async function updateRow(postId, change) {
+    const db = await open(SHARED);
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(SHARED.name, "readwrite");
+      const store = transaction.objectStore(SHARED.name);
+      let after;
+      const fail = (error) => reject(error ?? new Error("The groups were not saved."));
+      const request2 = store.get(postId);
+      request2.onsuccess = () => {
+        const before = request2.result ?? emptyRow();
+        try {
+          after = change(before);
+          if (after === before) return;
+          if (isBlank(after)) store.delete(postId);
+          else store.put({ ...after, postId });
+        } catch (error) {
+          fail(error);
+          transaction.abort();
+        }
+      };
+      transaction.oncomplete = () => resolve(after);
+      transaction.onerror = () => fail(transaction.error);
+      transaction.onabort = () => fail(transaction.error);
+    });
+  }
+  const ATTEMPTS = [
+    [3, 60 * 60 * 1e3],
+    [6, 24 * 60 * 60 * 1e3]
+  ];
+  const DAY_MS = ATTEMPTS[1][1];
+  const ATTEMPTS_KEY = "grouping_tags_verify_attempts";
+  const RETRY_MS = [2e3, 5e3, 15e3];
+  const CODE = /^[\w.-]{1,200}$/;
+  const tokenKey = (userId) => `grouping_tags_token.${userId}`;
+  const privateKey = (userId) => `grouping_tags_private.${userId}`;
+  function getViewerId() {
+    const id = Number(document.body.dataset["currentUserId"]);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+  function storedToken(userId) {
+    const saved = _GM_getValue(
+      tokenKey(userId),
+      null
+    );
+    return saved && saved.expiresAt > Date.now() / 1e3 + 60 ? saved.token : null;
+  }
+  function dropToken(userId, token) {
+    if (storedToken(userId) === token) _GM_deleteValue(tokenKey(userId));
+  }
+  function keepsPrivate(userId) {
+    return _GM_getValue(privateKey(userId), false);
+  }
+  function setKeepsPrivate(userId, keeps) {
+    if (keeps) _GM_setValue(privateKey(userId), true);
+    else _GM_deleteValue(privateKey(userId));
+  }
+  function recentAttempts() {
+    const now = Date.now();
+    return _GM_getValue(ATTEMPTS_KEY, []).filter((t) => now - t < DAY_MS);
+  }
+  function attemptWait() {
+    const now = Date.now();
+    const times = recentAttempts().sort((a, b) => a - b);
+    const waits = ATTEMPTS.map(([max, span]) => {
+      const inSpan = times.filter((t) => now - t < span);
+      return inSpan.length < max ? 0 : inSpan[inSpan.length - max] + span - now;
+    });
+    return Math.max(0, ...waits);
+  }
+  function formatDay(seconds) {
+    return new Date(seconds * 1e3).toISOString().slice(0, 10);
+  }
+  function blockMessage(body) {
+    const { reason, expires_at: end } = body;
+    const why = typeof reason === "string" ? ` (${reason})` : "";
+    const until = Number.isInteger(end) ? `until ${formatDay(end)}` : "until lifted";
+    return `your account is blocked from sharing${why}, ${until}`;
+  }
+  const MESSAGES = {
+    not_logged_in: "Danbooru refused to send the DMail. Check that you are logged in and that your account can send DMails.",
+    dmail_limit: "Danbooru's DMail limit was reached. Try again in a few minutes.",
+    dmail_failed: "The DMail could not be sent. Try again later.",
+    danbooru_unavailable: "The server could not reach Danbooru. Try again later.",
+    no_answer: "The server did not answer. Try again later.",
+    challenge_expired: "The code expired before it was checked. Start again.",
+    invalid_challenge: "The code was not valid. Start again.",
+    dmail_rejected: "The DMail did not match. Please report this on GitHub.",
+    too_many_attempts: "Too many attempts. Try again later."
+  };
+  function messageOf({ status, body }) {
+    const error = status === 0 ? "no_answer" : String(body["error"] ?? status);
+    if (error === "account_too_new") {
+      const from = body["eligible_at"];
+      const rule = "Accounts can share groups seven days after sign-up.";
+      return Number.isInteger(from) ? `${rule} Yours can from ${formatDay(from)}.` : rule;
+    }
+    if (error === "blocked") {
+      const message = blockMessage(body);
+      return `${message[0].toUpperCase()}${message.slice(1)}.`;
+    }
+    return MESSAGES[error] ?? `The verification failed (${error}).`;
+  }
+  function danbooruFetch(path, init) {
+    const pageFetch = typeof content !== "undefined" && typeof content?.fetch === "function" ? content.fetch.bind(content) : fetch;
+    const csrf = document.querySelector(
+      'meta[name="csrf-token"]'
+    );
+    return pageFetch(`${location.origin}${path}`, {
+      credentials: "same-origin",
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-CSRF-Token": csrf?.content ?? ""
+      }
+    });
+  }
+  async function sendDmail(userId, code) {
+    try {
+      const res = await danbooruFetch("/dmails.json", {
+        method: "POST",
+        body: JSON.stringify({
+          dmail: {
+            to_id: userId,
+            title: "Grouping Tags verification",
+            body: `This DMail verifies your account for the Grouping Tags userscript. It is moved to your deleted DMails right after the check.
+
+hit-verify:${code}`
+          }
+        })
+      });
+      if (res.status === 429) return MESSAGES["dmail_limit"];
+      if (res.status === 401 || res.status === 403 || res.redirected) {
+        return MESSAGES["not_logged_in"];
+      }
+      const dmail = res.ok ? await res.json() : null;
+      if (Number.isInteger(dmail?.id) && typeof dmail?.key === "string") {
+        return dmail;
+      }
+    } catch (error) {
+      console.error("GroupingTags: the DMail could not be sent", error);
+    }
+    return MESSAGES["dmail_failed"];
+  }
+  async function runVerification(userId, progress) {
+    progress("Getting a one-time code…");
+    const challenge = await askSignIn("challenge", { user_id: userId });
+    if (challenge.status !== 200) return { error: messageOf(challenge) };
+    const code = challenge.body["challenge"];
+    if (typeof code !== "string" || !CODE.test(code)) {
+      return { error: MESSAGES["invalid_challenge"] };
+    }
+    progress("Sending the DMail to yourself…");
+    _GM_setValue(ATTEMPTS_KEY, [...recentAttempts(), Date.now()]);
+    const dmail = await sendDmail(userId, code);
+    if (typeof dmail === "string") return { error: dmail };
+    try {
+      progress("Checking the DMail…");
+      const proof = { challenge: code, dmail_id: dmail.id, dmail_key: dmail.key };
+      let answer = await askSignIn("verify", proof);
+      for (const wait of RETRY_MS) {
+        if (answer.status !== 0 && answer.status !== 502) break;
+        progress("Danbooru is slow to answer, trying again…");
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        answer = await askSignIn("verify", proof);
+      }
+      if (answer.status !== 200) return { error: messageOf(answer) };
+      const { token, expires_at: expiresAt } = answer.body;
+      if (typeof token !== "string" || !Number.isInteger(expiresAt)) {
+        return { error: "The answer could not be read." };
+      }
+      _GM_setValue(tokenKey(userId), { token, expiresAt });
+      return { token };
+    } finally {
+      danbooruFetch(`/dmails/${dmail.id}.json`, {
+        method: "PUT",
+        body: JSON.stringify({ dmail: { is_deleted: true } }),
+        keepalive: true
+      }).catch(
+        (error) => console.error("GroupingTags: the DMail was not deleted", error)
+      );
+    }
+  }
+  const PARAGRAPHS = [
+    "Groups are shared: everyone who uses Grouping Tags sees them and can change them. What you change is kept in a public history with your Danbooru user id.",
+    "To know which account you are, the script sends a DMail from your account to yourself with a one-time code, has the server check it, and moves it to your deleted DMails. If you get emails for new DMails, Danbooru also emails you a copy.",
+    "For this the server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
+  ];
+  function formatWait(ms) {
+    const minutes = Math.ceil(ms / 6e4);
+    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+    const hours = Math.ceil(minutes / 60);
+    return `${hours} hour${hours === 1 ? "" : "s"}`;
+  }
+  function button(text, className) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+  function openDialog(userId) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "grouping-tags-dialog";
+    const title = document.createElement("h2");
+    title.id = "grouping-tags-dialog-title";
+    title.textContent = "Share your groups?";
+    dialog.setAttribute("aria-labelledby", title.id);
+    const texts = PARAGRAPHS.map((text) => {
+      const p = document.createElement("p");
+      p.textContent = text;
+      return p;
+    });
+    const status = document.createElement("p");
+    status.className = "grouping-tags-dialog-status";
+    status.setAttribute("role", "status");
+    const verify = button("Verify", "button-primary button-sm");
+    const keep = button(
+      "Keep in this browser",
+      "button-outline-primary button-sm"
+    );
+    const cancel = button("Cancel", "button-outline-primary button-sm");
+    const actions = document.createElement("div");
+    actions.className = "grouping-tags-dialog-actions";
+    actions.append(cancel, keep, verify);
+    dialog.append(title, ...texts, status, actions);
+    const showError = (text) => {
+      status.textContent = text;
+      status.classList.add("gt-error");
+    };
+    const checkWait = () => {
+      const wait = attemptWait();
+      if (wait === 0) return;
+      verify.remove();
+      showError(
+        `${status.textContent} You have tried several times already. Try again in ${formatWait(wait)}.`.trim()
+      );
+    };
+    checkWait();
+    let choice = "cancel";
+    let running = null;
+    const closeWith = (chosen) => {
+      choice = chosen;
+      dialog.close();
+    };
+    keep.addEventListener("click", (e) => e.isTrusted && closeWith("keep"));
+    cancel.addEventListener("click", () => closeWith("cancel"));
+    verify.addEventListener("click", async (e) => {
+      if (!e.isTrusted) return;
+      for (const el of [verify, keep, cancel]) el.disabled = true;
+      status.classList.remove("gt-error");
+      running = runVerification(userId, (text) => {
+        status.textContent = text;
+      });
+      const result = await running;
+      running = null;
+      if (!dialog.open) return;
+      if ("token" in result) {
+        closeWith(result);
+        return;
+      }
+      for (const el of [verify, keep, cancel]) el.disabled = false;
+      verify.textContent = "Try again";
+      showError(result.error);
+      checkWait();
+    });
+    return new Promise((resolve) => {
+      dialog.addEventListener("cancel", (e) => {
+        if (running) e.preventDefault();
+      });
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        if (!running) {
+          resolve(choice);
+          return;
+        }
+        void running.then((result) => {
+          if ("token" in result) {
+            resolve(result);
+            return;
+          }
+          showToast(result.error, "error", 6e3);
+          resolve("cancel");
+        });
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  let asking = null;
+  function askToSignIn(userId) {
+    asking ??= openDialog(userId).finally(() => {
+      asking = null;
+    });
+    return asking;
+  }
+  const DONE = { kind: "done" };
+  function ruleBroken(groups) {
+    const checked = checkGroups(groups);
+    if (checked.ok) return null;
+    const [what, name] = checked.detail.split(": ");
+    switch (what) {
+      case "too_many_groups":
+        return `a post can have ${LIMITS.groups} groups at most`;
+      case "too_large":
+        return "the groups of this post are too long";
+      case "name":
+        return `a group's name can have ${LIMITS.name} characters at most: ${name}`;
+      default:
+        return `this cannot be a tag: ${name}`;
+    }
+  }
+  class PostGroups {
+    constructor(postId) {
+      this.postId = postId;
+    }
+groups = emptyGroups();
+    view = null;
+    old = null;
+    loading = null;
+sending = Promise.resolve();
+    isSending = false;
+    listeners = [];
+    viewerId = getViewerId();
+knownVersion = 0;
+onChange(listener) {
+      this.listeners.push(listener);
+    }
+load() {
+      this.loading ??= this.readBoth();
+      return this.loading;
+    }
+    async readBoth() {
+      try {
+        const [old, row] = await Promise.all([
+          readOldGroups(this.postId),
+          readRow(this.postId)
+        ]);
+        this.old = old;
+        this.show(row);
+      } catch (error) {
+        reportStoreError("read", error);
+        return false;
+      }
+      void this.refresh();
+      return true;
+    }
+get status() {
+      const { view, viewerId } = this;
+      if (!view || this.isSending) return null;
+      const share = viewerId === null ? null : "Share";
+      const again = viewerId === null ? null : "Try again";
+      if (view.isOld) {
+        const isOwn = this.old?.isImported === false;
+        return { text: "Only in this browser", button: isOwn ? share : null };
+      }
+      switch (view.hold?.why) {
+        case "waiting":
+          return { text: "Not shared yet", button: again };
+        case "private":
+          return { text: "Only in this browser", button: share };
+        case "refused":
+          return { text: `Not shared: ${view.hold.message}`, button: again };
+        default:
+          return null;
+      }
+    }
+    show(row) {
+      const before = this.view;
+      this.knownVersion = row.server?.version ?? 0;
+      this.view = viewOf(row, this.old);
+      this.groups = this.view.groups;
+      const isSame = before !== null && sameGroups(before.groups, this.view.groups) && before.isOld === this.view.isOld && JSON.stringify(before.hold) === JSON.stringify(this.view.hold);
+      if (!isSame) this.notify();
+    }
+    notify() {
+      for (const listener of this.listeners) listener();
+    }
+async update(change) {
+      const row = await updateRow(this.postId, change);
+      this.show(row);
+      return row;
+    }
+async refresh() {
+      const known = this.knownVersion;
+      const state = await fetchState(this.postId);
+      if (!state) return;
+      try {
+        const { hold } = await this.update((row) => takeAnswer(row, state, known));
+        if (hold?.why === "waiting" && hold.userId === this.viewerId) {
+          await this.send({ ask: false });
+        }
+      } catch (error) {
+        reportStoreError("save", error);
+      }
+    }
+async change(change) {
+      await this.load();
+      const hold = { why: "waiting", userId: this.viewerId };
+      const row = await readRow(this.postId);
+      const changed = changeRow(row, this.old, change, hold);
+      if (changed === row) return DONE;
+      const message = ruleBroken(changed.mine ?? emptyGroups());
+      if (message) return { kind: "invalid", message };
+      if (changed.mine) {
+        const choice = await this.mayShare(true);
+        if (choice === "cancel") return { kind: "cancelled" };
+        if (choice === "keep") hold.why = "private";
+      }
+      await this.update((now) => changeRow(now, this.old, change, hold));
+      return hold.why === "private" ? DONE : this.send({ ask: true });
+    }
+async share() {
+      if (this.viewerId === null) return DONE;
+      const choice = storedToken(this.viewerId) ? "yes" : await this.askUser(this.viewerId);
+      if (choice === "cancel") return { kind: "cancelled" };
+      if (choice === "keep") return DONE;
+      const hold = { why: "waiting", userId: this.viewerId };
+      await this.update((row) => {
+        const { groups } = viewOf(row, this.old);
+        return { ...row, mine: groups, hold, isOldReplaced: true };
+      });
+      return this.send({ ask: true });
+    }
+async mayShare(ask) {
+      const { viewerId } = this;
+      if (viewerId === null) return "keep";
+      if (storedToken(viewerId)) return "yes";
+      if (keepsPrivate(viewerId)) return "keep";
+      if (!ask) return "yes";
+      return this.askUser(viewerId);
+    }
+    async askUser(viewerId) {
+      const choice = await askToSignIn(viewerId);
+      if (choice === "cancel") return "cancel";
+      setKeepsPrivate(viewerId, choice === "keep");
+      return choice === "keep" ? "keep" : "yes";
+    }
+send(options) {
+      const sent = this.sending.then(async () => {
+        this.isSending = true;
+        try {
+          return await this.sendNow(options);
+        } finally {
+          this.isSending = false;
+          this.notify();
+        }
+      });
+      this.sending = sent.catch(() => void 0);
+      return sent;
+    }
+    async sendNow({ ask }) {
+      const { viewerId, postId } = this;
+      const { mine, server } = await readRow(postId);
+      if (!mine || viewerId === null) return DONE;
+      const token = storedToken(viewerId);
+      if (!token) {
+        return { kind: "not-shared", message: "your account is not verified" };
+      }
+      const base = server?.version ?? 0;
+      const answer = await sendGroups(postId, base, mine, token);
+      const { status, body, state } = answer;
+      if (state) {
+        const taken = status === 200 ? mine : void 0;
+        await this.update((row) => takeAnswer(row, state, base, taken));
+        if (status === 200) return DONE;
+      }
+      if (status === 401) {
+        dropToken(viewerId, token);
+        const choice = await this.mayShare(ask);
+        if (choice === "yes" && storedToken(viewerId)) {
+          return this.sendNow({ ask: false });
+        }
+        if (choice === "keep") await this.holdBack({ why: "private" });
+        return { kind: "not-shared", message: "your account is not verified" };
+      }
+      if (status === 403 || status === 422) {
+        const message2 = status === 403 ? blockMessage(body) : "together with what others added, the groups are too many or too long";
+        await this.holdBack({ why: "refused", message: message2 });
+        return { kind: "not-shared", message: message2 };
+      }
+      const message = status === 429 ? "you reached a limit of the server" : "the server did not take them";
+      return { kind: "not-shared", message };
+    }
+async holdBack(why) {
+      const hold = { ...why, userId: this.viewerId };
+      await this.update((row) => row.mine ? { ...row, hold } : row);
+    }
+  }
+  function isTextField(target) {
+    return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+  }
+  function groupsByTag(groups) {
+    const byTag = emptyGroups();
+    for (const [name, tags] of Object.entries(groups)) {
+      for (const tag of tags) (byTag[tag] ??= []).push(name);
+    }
+    return byTag;
+  }
+  class SidebarInjector {
+    constructor(checkEnabled, postGroups2) {
+      this.checkEnabled = checkEnabled;
+      this.postGroups = postGroups2;
+      void this.init();
+    }
+get allGroups() {
+      return this.postGroups.groups;
+    }
+    async init() {
+      if (!this.checkEnabled()) return;
+      if (!await this.postGroups.load()) return;
+      this.injectIndicators();
+      this.postGroups.onChange(() => this.injectIndicators());
+    }
+addViewSwitch(tagList) {
+      if (tagList.querySelector(".grouping-tags-view-switch")) return;
+      const select = document.createElement("select");
+      for (const [value, text] of [
+        ["default", "View: Default"],
+        ["groups", "View: Groups"]
+      ]) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = text;
+        select.append(option);
+      }
+      select.addEventListener("change", () => {
+        if (select.value === "groups") this.renderGroupView();
+        else this.renderDefaultView();
+      });
+      const container = document.createElement("div");
+      container.className = "grouping-tags-view-switch";
+      const status = document.createElement("span");
+      status.className = "grouping-tags-status";
+      container.append(select, status);
+      tagList.prepend(container);
+    }
+showStatus() {
+      const line = document.querySelector(".grouping-tags-status");
+      if (!line) return;
+      const { status } = this.postGroups;
+      line.replaceChildren(status?.text ?? "");
+      if (!status?.button) return;
+      const share = document.createElement("button");
+      share.type = "button";
+      share.textContent = status.button;
+      share.addEventListener("click", (e) => {
+        if (e.isTrusted) void this.save(() => this.postGroups.share());
+      });
+      line.append(share);
+    }
+async save(run) {
+      try {
+        const outcome = await run();
+        if (outcome.kind === "invalid") {
+          showToast(`Not saved: ${outcome.message}.`, "error", 6e3);
+        } else if (outcome.kind === "not-shared") {
+          showToast(
+            `Kept in this browser, but not shared: ${outcome.message}.`,
+            "error",
+            6e3
+          );
+        }
+      } catch (error) {
+        reportStoreError("save", error);
+      }
+    }
+injectIndicators() {
+      const tagList = document.querySelector("#tag-list");
+      if (tagList) {
+        tagList.classList.toggle("grouping-tags-dark", detectDarkTheme());
+        this.addViewSwitch(tagList);
+        this.showStatus();
+      }
+      const byTag = groupsByTag(this.allGroups);
+      const colors = this.colors();
+      const rows = document.querySelectorAll(
+        "li[data-tag-name]:is(.tag-type-0, .tag-type-4)"
+      );
+      for (const row of rows) {
+        row.classList.add("grouping-tags-item");
+        this.createButton(row, byTag[row.dataset.tagName] ?? [], colors);
+      }
+      const select = document.querySelector(
+        ".grouping-tags-view-switch select"
+      );
+      if (select?.value === "groups") this.renderGroupView();
+    }
+    originalParents = new Map();
+nativeSections() {
+      const container = document.getElementById("grouping-tags-custom-list");
+      return [
+        ...document.querySelectorAll(
+          "#tag-list .character-tag-list, #tag-list .general-tag-list"
+        )
+      ].filter((section) => !container?.contains(section));
+    }
+renderDefaultView() {
+      for (const [li, { parent, nextSibling }] of [
+        ...this.originalParents
+      ].reverse()) {
+        parent.insertBefore(li, nextSibling);
+      }
+      this.originalParents.clear();
+      document.getElementById("grouping-tags-custom-list")?.remove();
+      for (const section of this.nativeSections()) {
+        section.classList.remove("grouping-tags-hidden");
+      }
+    }
+renderGroupView() {
+      this.renderDefaultView();
+      const groups = this.allGroups;
+      const colors = this.colors();
+      const container = document.createElement("div");
+      container.id = "grouping-tags-custom-list";
+      const first = this.nativeSections()[0];
+      if (first) first.before(container);
+      else document.querySelector("#tag-list")?.append(container);
+      const moved = new Set();
+      const moveOrCopy = (tag, list) => {
+        const row = document.querySelector(
+          `#tag-list li[data-tag-name="${CSS.escape(tag)}"]`
+        );
+        if (!row?.matches(".tag-type-0, .tag-type-4")) return false;
+        if (!moved.has(tag)) {
+          this.originalParents.set(row, {
+            parent: row.parentElement,
+            nextSibling: row.nextSibling
+          });
+          list.append(row);
+          moved.add(tag);
+          return true;
+        }
+        const copy = row.cloneNode(true);
+        const names = Object.keys(groups).filter((g) => groups[g].includes(tag));
+        this.createButton(copy, names, colors);
+        list.append(copy);
+        return true;
+      };
+      const addSection = (heading, tags, color) => {
+        const header = document.createElement("h3");
+        header.className = "grouping-tags-heading";
+        header.textContent = heading;
+        if (color) {
+          header.style.color = color;
+          header.style.borderBottomColor = color;
+        }
+        const list = document.createElement("ul");
+        list.className = "general-tag-list";
+        const shown = tags.filter((tag) => moveOrCopy(tag, list));
+        if (shown.length > 0) container.append(header, list);
+      };
+      for (const name of Object.keys(groups).sort()) {
+        addSection(name, groups[name], colors.get(name));
+      }
+      const grouped = new Set(Object.values(groups).flat());
+      const ungrouped = [
+        ...document.querySelectorAll("li[data-tag-name]")
+      ].map((row) => row.dataset.tagName).filter((tag) => !grouped.has(tag));
+      addSection("Ungrouped", ungrouped);
+      for (const section of this.nativeSections()) {
+        section.classList.add("grouping-tags-hidden");
+      }
+    }
+colors(newName) {
+      const names = Object.keys(this.allGroups);
+      if (newName) names.push(newName);
+      return groupColors(names, detectDarkTheme());
+    }
+createButton(li, groupNames, colors) {
+      const existing = li.querySelector(".grouping-tags-indicator");
+      existing?.remove();
+      const btn = document.createElement("span");
+      btn.className = "grouping-tags-indicator";
+      if (groupNames.length === 0) {
+        btn.classList.add("gt-ghost");
+        btn.title = "No Group (Click to add?)";
+      } else if (groupNames.length > 1) {
+        btn.classList.add("gt-multi");
+        btn.title = `Groups: ${groupNames.join(", ")}`;
+      } else {
+        btn.classList.add("gt-single");
+        btn.title = `Group: ${groupNames[0]}`;
+        btn.style.backgroundColor = colors.get(groupNames[0]);
+      }
+      li.prepend(btn);
+      if (existing && existing === this.menuButton) this.markMenuButton(btn);
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const tagName = li.dataset.tagName;
+        if (tagName) this.toggleGroupMenu(btn, tagName);
+      });
+    }
+createMenuRow(text, key) {
+      const row = document.createElement("div");
+      row.className = "grouping-tags-menu-row";
+      const circle = document.createElement("span");
+      circle.className = "grouping-tags-menu-circle";
+      const label = document.createElement("span");
+      label.className = "grouping-tags-menu-name";
+      label.textContent = text;
+      label.title = text;
+      const hint = document.createElement("kbd");
+      hint.className = "grouping-tags-menu-key";
+      hint.textContent = key;
+      row.append(circle, label, hint);
+      return { row, circle, label };
+    }
+createNewGroupRow(onName) {
+      const { row, circle, label } = this.createMenuRow("New Group", "Space");
+      circle.classList.add("gt-plus");
+      const input = document.createElement("input");
+      input.className = "grouping-tags-menu-input";
+      input.placeholder = "Name";
+      input.autocomplete = "off";
+      input.autocapitalize = "off";
+      input.spellcheck = false;
+      input.enterKeyHint = "done";
+      const open2 = () => {
+        if (input.isConnected) return;
+        label.replaceWith(input);
+        input.focus();
+      };
+      const reset = () => {
+        input.value = "";
+        input.replaceWith(label);
+        circle.className = "grouping-tags-menu-circle gt-plus";
+        row.style.removeProperty("--group-color");
+      };
+      const submit = () => {
+        const name = input.value.trim();
+        if (!name) return true;
+        if (GROUP_NAME.test(name)) {
+          onName(name);
+          return true;
+        }
+        input.classList.add("gt-invalid");
+        showToast(
+          "A group name has letters, numbers, _ and - only, and no spaces.",
+          "error"
+        );
+        return false;
+      };
+      row.addEventListener("click", open2);
+      input.addEventListener("input", () => {
+        input.classList.remove("gt-invalid");
+        const name = input.value.trim();
+        circle.classList.toggle("gt-plus", !name);
+        circle.classList.toggle("gt-selected", !!name);
+        if (name) {
+          row.style.setProperty("--group-color", this.colors(name).get(name));
+        } else {
+          row.style.removeProperty("--group-color");
+        }
+      });
+      input.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.key !== "Enter" && e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.key === "Escape") reset();
+        else if (input.value.trim() && submit()) this.closeMenu?.();
+      });
+      return { row, open: open2, submit };
+    }
+menuButton = null;
+closeMenu = null;
+markMenuButton(btn) {
+      this.menuButton?.classList.remove("gt-active");
+      btn?.classList.add("gt-active");
+      this.menuButton = btn;
+    }
+    toggleGroupMenu(btn, tagName) {
+      const opened2 = this.menuButton;
+      this.closeMenu?.();
+      if (opened2 === btn) return;
+      this.markMenuButton(btn);
+      const menu = document.createElement("div");
+      menu.className = "grouping-tags-menu";
+      menu.classList.toggle("gt-dark", detectDarkTheme());
+      const selectedGroups = new Set(
+        Object.keys(this.allGroups).filter(
+          (name) => this.allGroups[name].includes(tagName)
+        )
+      );
+      const selectedBefore = new Set(selectedGroups);
+      const postTags = readTagCategories();
+      const implicationsReady = implications.load(postTags.keys());
+      const saveAndClose = async () => {
+        document.removeEventListener("click", outsideClickListener);
+        document.removeEventListener("keydown", onKeyDown, true);
+        this.closeMenu = null;
+        this.markMenuButton(null);
+        menu.classList.remove("gt-open");
+        setTimeout(() => menu.remove(), 300);
+        await implicationsReady;
+        const toggled = [
+          ... new Set([...selectedGroups, ...selectedBefore])
+        ].filter((name) => selectedGroups.has(name) !== selectedBefore.has(name));
+        if (toggled.length === 0) return;
+        const change = (saved) => {
+          for (const name of toggled) {
+            const tags = saved[name] ?? [];
+            saved[name] = selectedGroups.has(name) ? withImplied(
+              tags,
+              tagName,
+              implications.impliedBy(tagName),
+              postTags
+            ) : withoutImplied(tags, tagName, (tag) => implications.impliedBy(tag));
+          }
+          sortGroupTags(saved, postTags);
+          return saved;
+        };
+        await this.save(() => this.postGroups.change(change));
+      };
+      this.closeMenu = () => void saveAndClose();
+      const outsideClickListener = (e) => {
+        if (!e.composedPath().includes(menu)) void saveAndClose();
+      };
+      setTimeout(
+        () => document.addEventListener("click", outsideClickListener),
+        0
+      );
+      requestAnimationFrame(() => menu.classList.add("gt-open"));
+      const list = document.createElement("div");
+      list.className = "grouping-tags-menu-list";
+      const colors = this.colors();
+      const names = Object.keys(this.allGroups).sort();
+      const rows = names.map((name, i) => {
+        const { row, circle: circle2 } = this.createMenuRow(name, i < 9 ? `${i + 1}` : "");
+        row.style.setProperty("--group-color", colors.get(name));
+        circle2.classList.toggle("gt-selected", selectedGroups.has(name));
+        row.addEventListener("click", () => {
+          if (!selectedGroups.delete(name)) selectedGroups.add(name);
+          circle2.classList.toggle("gt-selected", selectedGroups.has(name));
+        });
+        return row;
+      });
+      list.append(...rows);
+      const newGroup = this.createNewGroupRow((name) => {
+        selectedGroups.add(name);
+      });
+      const closeRow = document.createElement("div");
+      closeRow.className = "grouping-tags-menu-close";
+      closeRow.title = "Save & Close";
+      closeRow.addEventListener("click", () => {
+        if (newGroup.submit()) void saveAndClose();
+      });
+      menu.append(closeRow, list, newGroup.row);
+      const onKeyDown = (e) => {
+        if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return;
+        const row = /^[1-9]$/.test(e.key) ? rows[Number(e.key) - 1] : void 0;
+        if (row) {
+          if (!e.repeat) row.click();
+          row.scrollIntoView({ block: "nearest" });
+        } else if (e.key === " ") {
+          newGroup.open();
+        } else if (e.key === "Enter") {
+          void saveAndClose();
+        } else if (e.key === "Escape") {
+          selectedGroups.clear();
+          selectedBefore.forEach((name) => selectedGroups.add(name));
+          void saveAndClose();
+        } else {
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      document.addEventListener("keydown", onKeyDown, true);
+      document.body.appendChild(menu);
+      const gap = 5;
+      const circle = btn.getBoundingClientRect();
+      const height = menu.offsetHeight + gap;
+      const isOver = circle.bottom + height > window.innerHeight && circle.top > height;
+      const top = isOver ? circle.top - height : circle.bottom + gap;
+      const first = newGroup.row.firstElementChild;
+      const inMenu = first.offsetLeft + first.offsetWidth / 2;
+      const left = Math.min(
+        circle.left + circle.width / 2 - inMenu,
+        document.documentElement.clientWidth - menu.offsetWidth
+      );
+      menu.style.top = `${top + window.scrollY}px`;
+      menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
+      menu.classList.toggle("gt-over", isOver);
+    }
+  }
+  const GLOBAL_CSS = `
+/* The on/off switch beside the heading of the tag box. The switch itself is
+   Danbooru's (input.toggle-switch). */
+.grouping-tags-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-left: 0.75rem;
+}
+/* As high as the letters beside it: its height is 1em. */
+.grouping-tags-switch input {
+  font-size: 0.75rem;
+}
+.grouping-tags-switch label {
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.grouping-tags-view-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
+  margin: 5px 0 10px;
+}
+.grouping-tags-view-switch select {
+  width: auto;
+  min-width: 80px;
+  height: 24px;
+  padding: 2px 4px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background-color: #fff;
+  color: #000;
+  font-size: 14px;
+}
+.grouping-tags-dark .grouping-tags-view-switch select {
+  background-color: #333;
+  color: #fff;
+}
+/* Groups that only this browser has. */
+.grouping-tags-status {
+  color: var(--muted-text-color, #777);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.grouping-tags-status:empty {
+  display: none;
+}
+/* Danbooru styles every button: this one is a link. */
+.grouping-tags-status button {
+  margin: 0 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link-color, #0075f8);
+  font: inherit;
+  cursor: pointer;
+}
+.grouping-tags-status button:hover {
+  text-decoration: underline;
+}
+
+/* The view of the sidebar by group. */
+.grouping-tags-heading {
+  margin-top: 10px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid #777;
+  color: #555;
+}
+.grouping-tags-dark .grouping-tags-heading {
+  color: #aaa;
+}
+#tag-list .grouping-tags-hidden {
+  display: none;
+}
+
+/* A row of the sidebar with a circle: the circle is placed in it. */
+li.grouping-tags-item {
+  position: relative;
+  padding-left: 20px;
+}
+
+/* The circle left of a tag in the sidebar. */
+.grouping-tags-indicator {
+  display: block;
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 12px;
+  height: 12px;
+  margin: 0;
+  box-sizing: border-box;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  border-radius: 50%;
+  cursor: pointer;
+}
+/* A tag in several groups: black or white, a color no group has. */
+.grouping-tags-indicator.gt-multi {
+  background-color: #000;
+  box-shadow: 2px -2px 0 rgba(0, 0, 0, 0.2);
+  z-index: 10;
+}
+.grouping-tags-dark .grouping-tags-indicator.gt-multi {
+  background-color: #fff;
+}
+/* A tag without a group shows its circle only under the mouse. */
+.grouping-tags-indicator.gt-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  opacity: 0;
+  transition: opacity 0.2s ease-in-out, border-color 0.2s;
+}
+li:hover .grouping-tags-indicator.gt-ghost {
+  opacity: 1;
+  border-color: rgba(150, 150, 150, 0.5);
+  box-shadow: inset 0 0 4px rgba(0, 0, 0, 0.1);
+}
+/* The circle whose menu is open glows. */
+.grouping-tags-indicator.gt-active,
+li:hover .grouping-tags-indicator.gt-active {
+  z-index: 11;
+  opacity: 1;
+  border-color: rgba(110, 180, 255, 0.9);
+  box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
+    0 0 10px 3px rgba(80, 160, 255, 0.4);
+}
+/* A touch screen has no mouse to show it, and needs more than 12px to hit. */
+@media (hover: none) {
+  .grouping-tags-indicator.gt-ghost {
+    opacity: 1;
+    border-color: rgba(150, 150, 150, 0.5);
+  }
+  /* 24px from row to row, the least a finger hits well. */
+  li.grouping-tags-item {
+    padding-block: 3px;
+  }
+  .grouping-tags-indicator {
+    width: 14px;
+    height: 14px;
+  }
+  .grouping-tags-indicator::after {
+    content: '';
+    position: absolute;
+    inset: -5px -5px -5px -14px;
+  }
+}
+
+.grouping-tags-menu {
+  --menu-muted: #888;
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-width: 100vw;
+  padding: 2px 4px 4px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  background-color: #eee;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  color: #222;
+  font-size: 12px;
+  line-height: 20px;
+  user-select: none;
+  opacity: 0;
+  transform: scaleY(0);
+  transform-origin: top left;
+  transition: opacity 0.3s ease, transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.grouping-tags-menu.gt-dark {
+  --menu-muted: #777;
+  border-color: #444;
+  background-color: #222;
+  color: #eee;
+}
+.grouping-tags-menu.gt-open {
+  opacity: 1;
+  transform: none;
+}
+/* Over its circle, it grows from its lower end. */
+.grouping-tags-menu.gt-over {
+  transform-origin: bottom left;
+}
+/* More groups than fit scroll. The half line at the end shows that there are
+   more. */
+.grouping-tags-menu-list {
+  max-height: 170px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.grouping-tags-menu-list::-webkit-scrollbar {
+  width: 0;
+}
+.grouping-tags-menu-close,
+.grouping-tags-menu-row {
+  border-radius: 6px;
+  cursor: pointer;
+}
+.grouping-tags-menu-close {
+  height: 14px;
+  padding-left: 4px;
+  line-height: 18px;
+}
+.grouping-tags-menu-close::before {
+  content: '⌃';
+}
+/* The key that does the same as a click on the line. */
+.grouping-tags-menu-key {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--menu-muted);
+  font: inherit;
+  font-size: 10px;
+}
+.grouping-tags-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding-right: 6px;
+}
+@media (hover: hover) {
+  .grouping-tags-menu-close:hover,
+  .grouping-tags-menu-row:hover {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+}
+.grouping-tags-menu-circle {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--group-color, var(--menu-muted));
+  border-radius: 50%;
+  transition: background-color 0.2s;
+}
+.grouping-tags-menu-circle.gt-selected {
+  background-color: var(--group-color);
+}
+.grouping-tags-menu-circle.gt-selected + .grouping-tags-menu-name {
+  font-weight: bold;
+}
+.grouping-tags-menu-circle.gt-plus {
+  background: linear-gradient(currentColor, currentColor) center / 8px 2px
+      no-repeat,
+    linear-gradient(currentColor, currentColor) center / 2px 8px no-repeat;
+}
+.grouping-tags-menu-name {
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+input.grouping-tags-menu-input {
+  box-sizing: border-box;
+  width: 16ch;
+  height: 18px;
+  min-width: 0;
+  padding: 0 4px;
+  border: 1px solid var(--menu-muted);
+  border-radius: 4px;
+  background-color: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+input.grouping-tags-menu-input.gt-invalid {
+  border-color: #d32f2f;
+}
+/* Lines a finger can hit, and the way out at the end, under the thumb. */
+@media (hover: none) {
+  .grouping-tags-menu {
+    min-width: 190px;
+    font-size: 16px;
+    touch-action: manipulation;
+  }
+  .grouping-tags-menu-row {
+    gap: 10px;
+    height: 44px;
+    padding: 0 10px 0 6px;
+  }
+  .grouping-tags-menu-row:active,
+  .grouping-tags-menu-close:active {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+  .grouping-tags-menu-circle {
+    width: 24px;
+    height: 24px;
+  }
+  .grouping-tags-menu-list {
+    max-height: 286px;
+  }
+  .grouping-tags-menu-key {
+    display: none;
+  }
+  input.grouping-tags-menu-input {
+    flex: 1;
+    height: 34px;
+  }
+  .grouping-tags-menu-close {
+    order: 1;
+    height: 44px;
+    margin-top: 4px;
+    padding: 0;
+    background-color: #0075ff;
+    color: #fff;
+    font-weight: bold;
+    line-height: 44px;
+    text-align: center;
+  }
+  .grouping-tags-menu-close::before {
+    content: 'Done';
+  }
+}
+
+.grouping-tags-toast {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  z-index: 10000;
+  max-width: 90vw;
+  padding: 10px 20px;
+  border-radius: 4px;
+  background-color: #323232;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.3);
+  color: #fff;
+  font-size: 14px;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(20px);
+  transition: transform 0.3s, opacity 0.3s;
+}
+.grouping-tags-toast.gt-error {
+  background-color: #d32f2f;
+}
+.grouping-tags-toast.gt-shown {
+  opacity: 1;
+  transform: translateX(-50%);
+}
+
+/* The window that asks to verify the account. */
+.grouping-tags-dialog {
+  width: min(30rem, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 6px;
+  background: var(--body-background-color, #fff);
+  color: var(--text-color, #000);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.grouping-tags-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+.grouping-tags-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.grouping-tags-dialog p {
+  margin: 0 0 8px;
+}
+.grouping-tags-dialog-status {
+  min-height: 1.5em;
+  color: var(--muted-text-color, #777);
+}
+.grouping-tags-dialog-status.gt-error {
+  color: var(--error-color, #c00004);
+}
+.grouping-tags-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+/* The highlighting of the tag box: a backdrop behind a transparent textarea. */
+.gh-container {
+  position: relative;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.gh-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  margin: 0;
+  color: #333;
+  white-space: pre-wrap;
+  word-break: break-word;
+  word-wrap: break-word;
+  box-sizing: border-box;
+  opacity: 0;
+}
+.gh-dark .gh-backdrop {
+  color: #eee;
+}
+.gh-backdrop.gh-visible {
+  opacity: 1;
+  transition: opacity 0.8s ease-in-out;
+}
+/* Twice the class: over the color Danbooru gives its text fields. */
+textarea.gh-input.gh-input {
+  position: relative;
+  z-index: 2;
+  margin: 0;
+  background-color: transparent !important;
+  color: #333;
+  caret-color: #000;
+}
+.gh-dark textarea.gh-input.gh-input {
+  color: #eee;
+  caret-color: #fff;
+}
+textarea.gh-input.gh-ghost {
+  color: transparent !important;
+  caret-color: transparent !important;
+  transition: color 0.8s ease-in-out;
+}
+textarea.gh-input.gh-ghost::selection {
+  background-color: rgba(0, 117, 255, 0.3);
+  color: transparent;
+}
+`;
+  class TagCounter {
+    constructor(input, checkEnabled) {
+      this.input = input;
+      this.checkEnabled = checkEnabled;
+      const counter = input.closest(".tag-editor")?.querySelector(".tag-count");
+      if (!counter) return;
+      const update = () => this.update(counter);
+      new MutationObserver(update).observe(counter, {
+        childList: true,
+        characterData: true,
+        subtree: true
+      });
+      input.addEventListener("input", update);
+      document.addEventListener("selectionchange", update);
+      update();
+    }
+    update(counter) {
+      if (!this.checkEnabled()) return;
+      const tags = splitWords(flattenTags(this.input.value).toLowerCase());
+      const count = new Set(tags).size;
+      const shown = counter.textContent ?? "";
+      const right = shown.replace(/^\s*\d+/, String(count));
+      if (right !== shown) counter.textContent = right;
+    }
+  }
+  const STORAGE_KEY_ENABLED = "grouping_tags_enabled";
+  const TAG_BOX = "#post_tag_string";
+  const GIST_SYNC_KEYS = [
+    "github_gist_token",
+    "my_gist_id",
+    "dta_dirty_shards",
+    "dta_last_activity_ts"
+  ];
+  function isScriptEnabled() {
+    const checkbox = document.querySelector(
+      ".grouping-tags-switch input"
+    );
+    return checkbox ? checkbox.checked : _GM_getValue(STORAGE_KEY_ENABLED, false);
+  }
+  let syncedGroups = emptyGroups();
+  let syncedBox = null;
+  const flattenedBoxes = new WeakSet();
+  let postGroups = null;
+  function shownGroups(box) {
+    return box === syncedBox ? syncedGroups : emptyGroups();
+  }
+  function noteShown(box, groups) {
+    syncedBox = box;
+    syncedGroups = groups;
+  }
+  async function loadAndRestoreTags() {
+    if (!isScriptEnabled()) return;
+    if (!postGroups || !await postGroups.load()) return;
+    const input = document.querySelector(TAG_BOX);
+    if (!input || flattenedBoxes.has(input)) return;
+    if (input === syncedBox && input === document.activeElement) {
+      input.addEventListener("blur", restoreLater, { once: true });
+      return;
+    }
+    const saved = onlyTagsOf(postGroups.groups, input.value);
+    const typed = normalizeGroups(parseGroupedTags(input.value).groups);
+    const groups = mergeGroups(shownGroups(input), typed, saved);
+    noteShown(input, saved);
+    if (sameGroups(groups, typed)) return;
+    const newText = reconstructTags(input.value, groups);
+    if (input.value !== newText) {
+      input.value = newText;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  }
+  function restoreLater() {
+    void loadAndRestoreTags();
+  }
+  function setupDynamicFormObserver() {
+    const observer = new MutationObserver((mutations) => {
+      let shouldRestore = false;
+      for (const mutation of mutations) {
+        if (mutation.addedNodes.length > 0) {
+          for (const node of Array.from(mutation.addedNodes)) {
+            if (node instanceof HTMLElement) {
+              if (node.matches && (node.matches(TAG_BOX) || node.querySelector(TAG_BOX))) {
+                shouldRestore = true;
+                break;
+              }
+            }
+          }
+        }
+        if (shouldRestore) break;
+      }
+      if (shouldRestore) {
+        setTimeout(() => void loadAndRestoreTags(), 100);
+      }
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  function createToggleSwitch() {
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.id = "grouping-tags-enabled";
+    checkbox.className = "toggle-switch";
+    checkbox.checked = _GM_getValue(STORAGE_KEY_ENABLED, false);
+    checkbox.addEventListener("change", () => {
+      _GM_setValue(STORAGE_KEY_ENABLED, checkbox.checked);
+      const box = document.querySelector(TAG_BOX);
+      if (checkbox.checked) {
+        if (box) flattenedBoxes.delete(box);
+        void loadAndRestoreTags();
+      } else {
+        if (box && findGroups(box.value).length > 0) {
+          box.value = flattenTags(box.value);
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+          box.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        noteShown(null, emptyGroups());
+      }
+    });
+    const label = document.createElement("label");
+    label.htmlFor = checkbox.id;
+    label.textContent = "Grouping";
+    const container = document.createElement("span");
+    container.className = "grouping-tags-switch";
+    container.append(checkbox, label);
+    return container;
+  }
+  function insertToggleButton() {
+    const heading = document.querySelector('label[for="post_tag_string"]');
+    if (!heading?.parentElement) return;
+    const toggle = createToggleSwitch();
+    heading.parentElement.append(toggle);
+    new ResizeObserver(() => alignWithRating(toggle)).observe(heading);
+  }
+  function alignWithRating(toggle) {
+    toggle.style.marginLeft = "";
+    const button2 = document.querySelector(".post_rating .radio");
+    const row = button2?.parentElement;
+    const line = toggle.parentElement;
+    if (!button2 || !row || !line) return;
+    const startIn = (el, parent) => el.getBoundingClientRect().left - parent.getBoundingClientRect().left;
+    const missing = startIn(button2, row) + row.scrollLeft - startIn(toggle, line);
+    if (missing <= 0) return;
+    const margin = parseFloat(getComputedStyle(toggle).marginLeft);
+    toggle.style.marginLeft = `${margin + missing}px`;
+  }
+  function nextTask() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  function setSubmitDisabled(form, submitter, disabled) {
+    const button2 = submitter instanceof HTMLInputElement || submitter instanceof HTMLButtonElement ? submitter : form.querySelector('input[type="submit"]');
+    if (button2) button2.disabled = disabled;
+  }
+  function onlyTagsOf(groups, text) {
+    const tags = splitWords(flattenTags(text));
+    return removeMissingTagsFromGroups(groups, tags).updatedGroups;
+  }
+  function areGroupsChanged(shown, typed, text) {
+    return !sameGroups(onlyTagsOf(shown, text), typed);
+  }
+  function tagsBeforeEdit(form) {
+    const old = form.querySelector("#post_old_tag_string");
+    return new Set(splitWords((old?.value ?? "").toLowerCase()));
+  }
+  function setupFormInterception() {
+    let isSubmitting = false;
+    let isHandingOn = false;
+    const checkedText = new WeakMap();
+    const handOn = (form, submitter) => {
+      if (typeof form.requestSubmit !== "function") {
+        const button2 = submitter;
+        if (button2 && button2.name) {
+          const hiddenInput = document.createElement("input");
+          hiddenInput.type = "hidden";
+          hiddenInput.name = button2.name;
+          hiddenInput.value = button2.value;
+          form.appendChild(hiddenInput);
+        }
+        form.submit();
+        return;
+      }
+      isHandingOn = true;
+      try {
+        try {
+          form.requestSubmit(submitter);
+        } catch {
+          form.requestSubmit();
+        }
+      } finally {
+        isHandingOn = false;
+      }
+    };
+    document.addEventListener(
+      "submit",
+      async (e) => {
+        if (isHandingOn) return;
+        const target = e.target;
+        if (!target) return;
+        const input = target.querySelector(TAG_BOX);
+        if (!input) return;
+        if (isSubmitting) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          return;
+        }
+        const form = target;
+        const enabled = isScriptEnabled();
+        const broken = enabled && checkedText.get(form) !== input.value ? findBrokenGroup(input.value, tagsBeforeEdit(form)) : null;
+        if (broken !== null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          showToast(
+            `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
+            "error",
+            8e3
+          );
+          return;
+        }
+        const typed = input.value;
+        const text = enabled ? unescapeBrackets(typed) : typed;
+        const groups = enabled ? parseGroupedTags(typed).groups : emptyGroups();
+        const shown = shownGroups(input);
+        const typedGroups = normalizeGroups(groups);
+        const isChanged = enabled && areGroupsChanged(shown, typedGroups, typed);
+        if (!isChanged && Object.keys(groups).length === 0) {
+          if (text !== typed) input.value = text;
+          checkedText.set(form, text);
+          return;
+        }
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        isSubmitting = true;
+        const submitter = e.submitter;
+        setSubmitDisabled(form, submitter, true);
+        let ready = false;
+        try {
+          if (postGroups) {
+            const categories = readTagCategories();
+            const restricted = findRestrictedTags(groups, categories);
+            if (restricted.length > 0) {
+              const first = restricted.slice(0, 3).join(", ");
+              showToast(
+                `Not saved: artist, copyright and meta tags cannot be in a group: ${first}${restricted.length > 3 ? "..." : ""}`,
+                "error",
+                5e3
+              );
+              return;
+            }
+            try {
+              const outcome = await postGroups.change((saved) => {
+                if (!isChanged) return saved;
+                const merged = mergeGroups(shown, typedGroups, saved);
+                sortGroupTags(merged, categories);
+                return merged;
+              });
+              if (outcome.kind === "cancelled") return;
+              if (outcome.kind === "invalid") {
+                showToast(`Not saved: ${outcome.message}.`, "error", 8e3);
+                return;
+              }
+            } catch (error) {
+              console.error("GroupingTags: could not save the groups", error);
+              showToast(
+                "Not saved: the groups could not be kept in this browser. Turn Grouping Tags off to save the tags without them.",
+                "error",
+                8e3
+              );
+              return;
+            }
+          }
+          flattenedBoxes.add(input);
+          noteShown(input, emptyGroups());
+          input.value = flattenTags(typed);
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+          checkedText.set(form, input.value);
+          ready = true;
+        } catch (error) {
+          console.error("GroupingTags: the submit failed", error);
+          showToast(
+            "Not saved: Grouping Tags failed. Turn it off to save the tags without groups.",
+            "error",
+            8e3
+          );
+        } finally {
+          isSubmitting = false;
+          setSubmitDisabled(form, submitter, false);
+        }
+        if (!ready) return;
+        await nextTask();
+        handOn(form, submitter);
+      },
+      { capture: true }
+    );
+  }
+  function dropGistSyncLeftovers() {
+    GIST_SYNC_KEYS.forEach((key) => _GM_deleteValue(key));
+  }
+  function main() {
+    dropGistSyncLeftovers();
+    const style = document.createElement("style");
+    style.textContent = GLOBAL_CSS;
+    document.head.appendChild(style);
+    const postId = getPostId();
+    postGroups = postId ? new PostGroups(postId) : null;
+    postGroups?.onChange(() => void loadAndRestoreTags());
+    insertToggleButton();
+    setupFormInterception();
+    void loadAndRestoreTags();
+    setupDynamicFormObserver();
+    const box = document.querySelector(TAG_BOX);
+    if (box) {
+      if (isScriptEnabled()) {
+        const overlay = box.closest(".colored-tag-input")?.querySelector(".colored-tag-input-overlay");
+        if (overlay) new NativeOverlayMarker(overlay);
+        else new SyntaxHighlighter(box);
+      }
+      new SmartInputHandler(box, isScriptEnabled);
+      new TagCounter(box, isScriptEnabled);
+    }
+    if (postGroups) new SidebarInjector(isScriptEnabled, postGroups);
+  }
+  main();
+
+})();
