@@ -1098,8 +1098,6 @@
     margin: 0 12px 8px;
   }
   .${LINE_CLASS} {
-    position: relative;
-    z-index: 5;
     display: block;
     box-sizing: border-box;
     height: 16px;
@@ -1111,6 +1109,10 @@
     text-align: center;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  figure .${LINE_CLASS} {
+    position: relative;
+    z-index: 1;
   }
   .${LINE_CLASS}[data-acts] {
     cursor: pointer;
@@ -1153,6 +1155,7 @@
     left: 0;
     right: 0;
     bottom: 0;
+    z-index: 5;
   }
   .${LINE_CLASS}[data-rechecking] {
     opacity: 0.7;
@@ -1182,7 +1185,6 @@
     inset: -12px 0 -6px;
   }
   .${LINE_CLASS}.${SAMPLE_CLASS} {
-    position: static;
     display: inline-block;
     width: 180px;
     margin: 0 12px 0 0;
@@ -1273,6 +1275,9 @@
     }
   }
   @media (hover: hover) and (pointer: fine) {
+    [data-pdsu-artwork] {
+      isolation: isolate;
+    }
     .${UPLOAD_CLASS} {
       cursor: pointer;
     }

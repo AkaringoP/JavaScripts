@@ -9,7 +9,12 @@ import {fileURLToPath} from 'node:url';
 export interface FixtureNode {
   readonly t?: string;
   readonly a?: Readonly<Record<string, unknown>>;
-  readonly s?: {readonly d?: string; readonly p?: string; readonly o?: string};
+  readonly s?: {
+    readonly d?: string;
+    readonly p?: string;
+    readonly o?: string;
+    readonly z?: string;
+  };
   readonly r?: readonly [number, number, number, number];
   readonly c?: readonly FixtureNode[];
   readonly '#'?: unknown;
@@ -117,6 +122,10 @@ function styleOf(node: FixtureNode, positioned: FixtureNode | null): string {
   const position = node.s?.p;
   if (position !== undefined) {
     declarations.push(`position:${position}`);
+  }
+  const layer = node.s?.z;
+  if (layer !== undefined) {
+    declarations.push(`z-index:${layer}`);
   }
   if (node.s?.o?.includes('hidden') === true) {
     declarations.push('overflow:hidden');

@@ -474,6 +474,36 @@ describe('the desktop lists, with the desktop pages switched on', () => {
     await answered.close();
   });
 
+  it.each(PC_LAYOUTS)(
+    'leave their lines and buttons under what pixiv lays over the page: $name',
+    async layout => {
+      const session = await run(browser, layout.body, {
+        path: '/bookmark_new_illust.php',
+        profile: CHROME_PC,
+        store: SWITCHED_ON,
+      });
+      // A panel over the list, as weak as one can be: pixiv's own had its
+      // z-index below the lines' 5 (the owner's picture, 2027-01-01).
+      const above = await session.page.evaluate(() => {
+        const cover = document.createElement('div');
+        cover.style.cssText = 'position:fixed;inset:0;background:#fff';
+        document.body.append(cover);
+        return [...document.querySelectorAll('.pdsu-line, .pdsu-upload')].map(
+          own => {
+            const {left, top, width, height} = own.getBoundingClientRect();
+            return (
+              document.elementFromPoint(left + width / 2, top + height / 2) ===
+              cover
+            );
+          },
+        );
+      });
+      expect(above).toHaveLength(2 * layout.ids.length);
+      expect(new Set(above)).toEqual(new Set([true]));
+      await session.close();
+    },
+  );
+
   it('put the line between a picture and its title, moving the title down by its height at most', async () => {
     for (const layout of PC_LAYOUTS) {
       const tops = async (session: Session): Promise<[boolean, number][]> =>
@@ -748,6 +778,43 @@ describe('a desktop artwork page, with the desktop pages switched on', () => {
       [0, 0],
       [0, 0],
     ]);
+    await session.close();
+  });
+
+  it("lets pixiv's row of reactions pass over the lines of the pages as the page scrolls", async () => {
+    const {body, path} = pcArtworkPage(PC_VIEWS.expanded, 9800);
+    const session = await run(browser, body, {
+      path,
+      profile: CHROME_PC,
+      store: SWITCHED_ON,
+    });
+    // The row sticks to the bottom of the window, over the pictures. The
+    // excerpt has no scroll to do that with: the row is put over the line.
+    const over = await session.page.evaluate(() => {
+      const row = document
+        .querySelector('main .gtm-main-bookmark')
+        ?.closest<HTMLElement>('[style*="sticky"]');
+      const line = document.querySelector('.pdsu-line');
+      if (row === null || row === undefined || line === null) {
+        return null;
+      }
+      const middle = (element: Element): number => {
+        const {top, height} = element.getBoundingClientRect();
+        return top + height / 2;
+      };
+      row.style.marginTop = `${String(middle(line) - middle(row))}px`;
+      line.scrollIntoView({block: 'center'});
+      const at = line.getBoundingClientRect();
+      const top = document.elementFromPoint(
+        at.left + at.width / 2,
+        at.top + at.height / 2,
+      );
+      return {
+        apart: Math.round(Math.abs(middle(line) - middle(row))),
+        covered: row.contains(top),
+      };
+    });
+    expect(over).toEqual({apart: 0, covered: true});
     await session.close();
   });
 
