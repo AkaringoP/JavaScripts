@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The tags a tag implies come into the group with it, when the post has them: `frilled_corset` brings `frills` and `corset`, and never the other way round. In the tag box and with the circles of the sidebar. Taking a tag out with its circle takes those out too, unless another tag of the group implies them.
 - On a touch screen the circles of the tags without a group are visible, and `[` completes the group with keyboards that do not name their keys.
 - `@updateURL` and `@downloadURL`.
-- The menu of a circle shows the groups' names beside their circles, long ones cut short, where it showed them one at a time under the mouse, and not at all with more than five groups. The whole line can be clicked, and on a touch screen the lines are higher.
+- The menu of a circle shows the groups' names beside their circles, long ones cut short, where it showed them one at a time under the mouse, and not at all with more than five groups. The whole line can be clicked.
+- Keys for the open menu: 1 to 9 put the tag into a group or take it out, from top to bottom, Space starts a new group, Enter saves and closes, Esc closes without saving. The menu shows the keys.
+- On a touch screen the menu has lines of 44 pixels and a Done button, which also makes the group whose name you typed, and the tags with a circle stand 24 pixels apart.
 - The menu of a circle opens under it, or over it at the end of the screen, and the circle and its tag are marked: on a phone you see which tag you tapped. A second tap on the circle saves and closes the menu, as does a tap on another circle, which opens its own.
 
 ### Removed

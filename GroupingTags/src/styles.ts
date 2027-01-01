@@ -122,22 +122,31 @@ li:has(> .grouping-tags-indicator.gt-active) {
   border-radius: 4px;
   background-color: rgba(0, 117, 255, 0.25);
 }
-/* A touch screen has no mouse to show it, and needs more than 12px to hit.
-   Sideways only: the rows are 17px apart. */
+/* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
   .grouping-tags-indicator.gt-ghost {
     opacity: 1;
     border-color: rgba(150, 150, 150, 0.5);
   }
+  /* 24px from row to row, the least a finger hits well. */
+  li.grouping-tags-item {
+    padding-block: 3px;
+  }
+  .grouping-tags-indicator {
+    width: 14px;
+    height: 14px;
+  }
   .grouping-tags-indicator::after {
     content: '';
     position: absolute;
-    inset: -2px -6px -2px -14px;
+    inset: -5px -5px -5px -14px;
   }
 }
 
 .grouping-tags-menu {
   --menu-muted: #888;
+  display: flex;
+  flex-direction: column;
   position: absolute;
   z-index: 1000;
   box-sizing: border-box;
@@ -186,6 +195,17 @@ li:has(> .grouping-tags-indicator.gt-active) {
   height: 14px;
   padding-left: 4px;
   line-height: 18px;
+}
+.grouping-tags-menu-close::before {
+  content: '⌃';
+}
+/* The key that does the same as a click on the line. */
+.grouping-tags-menu-key {
+  margin-left: auto;
+  padding-left: 8px;
+  color: var(--menu-muted);
+  font: inherit;
+  font-size: 10px;
 }
 .grouping-tags-menu-row {
   display: flex;
@@ -241,23 +261,49 @@ input.grouping-tags-menu-input {
 input.grouping-tags-menu-input.gt-invalid {
   border-color: #d32f2f;
 }
-/* Lines a finger can hit. */
+/* Lines a finger can hit, and the way out at the end, under the thumb. */
 @media (hover: none) {
   .grouping-tags-menu {
-    font-size: 14px;
-  }
-  .grouping-tags-menu-close {
-    height: 20px;
-    line-height: 26px;
+    min-width: 190px;
+    font-size: 16px;
+    touch-action: manipulation;
   }
   .grouping-tags-menu-row {
-    height: 30px;
+    gap: 10px;
+    height: 44px;
+    padding: 0 10px 0 6px;
+  }
+  .grouping-tags-menu-row:active,
+  .grouping-tags-menu-close:active {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+  .grouping-tags-menu-circle {
+    width: 24px;
+    height: 24px;
   }
   .grouping-tags-menu-list {
-    max-height: 225px;
+    max-height: 286px;
+  }
+  .grouping-tags-menu-key {
+    display: none;
   }
   input.grouping-tags-menu-input {
-    height: 26px;
+    flex: 1;
+    height: 34px;
+  }
+  .grouping-tags-menu-close {
+    order: 1;
+    height: 44px;
+    margin-top: 4px;
+    padding: 0;
+    background-color: #0075ff;
+    color: #fff;
+    font-weight: bold;
+    line-height: 44px;
+    text-align: center;
+  }
+  .grouping-tags-menu-close::before {
+    content: 'Done';
   }
 }
 

@@ -5,6 +5,23 @@ import {getPostTagData, savePostTagData} from './db';
 import {GROUP_NAME, emptyGroups} from './parser';
 import {getPostId, detectDarkTheme, showToast} from './utils';
 
+/** The line of the menu that makes a new group. */
+interface NewGroupRow {
+  row: HTMLElement;
+  /** Turns the line's text into a field. */
+  open: () => void;
+  /** Makes the group of the name in the field: false when it is no name. */
+  submit: () => boolean;
+}
+
+/** Whether keys typed at the element are text. */
+function isTextField(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || target.matches('input, textarea, select'))
+  );
+}
+
 /**
  * SidebarInjector
  *
@@ -125,6 +142,7 @@ export class SidebarInjector {
 
       // Ensure LI is positioned for absolute child
       const liEl = li as HTMLElement;
+      liEl.classList.add('grouping-tags-item');
       liEl.style.position = 'relative';
       if (!liEl.style.paddingLeft || parseInt(liEl.style.paddingLeft) < 20) {
         liEl.style.paddingLeft = '20px';
@@ -371,8 +389,15 @@ export class SidebarInjector {
     });
   }
 
-  /** A line of the menu: a circle and what stands beside it. */
-  private createMenuRow(text: string): {
+  /**
+   * A line of the menu: a circle and what stands beside it.
+   *
+   * @param key The key that does the same as a click, if there is one.
+   */
+  private createMenuRow(
+    text: string,
+    key: string,
+  ): {
     row: HTMLElement;
     circle: HTMLElement;
     label: HTMLElement;
@@ -386,7 +411,10 @@ export class SidebarInjector {
     label.textContent = text;
     // A long name is cut short.
     label.title = text;
-    row.append(circle, label);
+    const hint = document.createElement('kbd');
+    hint.className = 'grouping-tags-menu-key';
+    hint.textContent = key;
+    row.append(circle, label, hint);
     return {row, circle, label};
   }
 
@@ -395,25 +423,45 @@ export class SidebarInjector {
    *
    * @param onName Called with a valid name.
    */
-  private createNewGroupRow(onName: (name: string) => void): HTMLElement {
-    const {row, circle, label} = this.createMenuRow('New Group');
+  private createNewGroupRow(onName: (name: string) => void): NewGroupRow {
+    const {row, circle, label} = this.createMenuRow('New Group', 'Space');
     circle.classList.add('gt-plus');
 
     const input = document.createElement('input');
     input.className = 'grouping-tags-menu-input';
     input.placeholder = 'Name';
+    input.autocomplete = 'off';
+    input.autocapitalize = 'off';
+    input.spellcheck = false;
+    input.enterKeyHint = 'done';
+
+    const open = () => {
+      if (input.isConnected) return;
+      label.replaceWith(input);
+      input.focus();
+    };
     const reset = () => {
       input.value = '';
       input.replaceWith(label);
       circle.className = 'grouping-tags-menu-circle gt-plus';
       row.style.removeProperty('--group-color');
     };
+    const submit = () => {
+      const name = input.value.trim();
+      if (!name) return true;
+      if (GROUP_NAME.test(name)) {
+        onName(name);
+        return true;
+      }
+      input.classList.add('gt-invalid');
+      showToast(
+        'A group name has letters, numbers, _ and - only, and no spaces.',
+        'error',
+      );
+      return false;
+    };
 
-    row.addEventListener('click', () => {
-      if (input.isConnected) return;
-      label.replaceWith(input);
-      input.focus();
-    });
+    row.addEventListener('click', open);
     input.addEventListener('input', () => {
       input.classList.remove('gt-invalid');
       const name = input.value.trim();
@@ -427,20 +475,13 @@ export class SidebarInjector {
       }
     });
     input.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' && e.key !== 'Escape') return;
+      if (e.isComposing || (e.key !== 'Enter' && e.key !== 'Escape')) return;
       e.preventDefault();
       e.stopPropagation();
-      if (e.key === 'Escape') return reset();
-      const name = input.value.trim();
-      if (!name) return;
-      if (GROUP_NAME.test(name)) return onName(name);
-      input.classList.add('gt-invalid');
-      showToast(
-        'A group name has letters, numbers, _ and - only, and no spaces.',
-        'error',
-      );
+      if (e.key === 'Escape') reset();
+      else if (input.value.trim() && submit()) this.closeMenu?.();
     });
-    return row;
+    return {row, open, submit};
   }
 
   /** The circle the open menu belongs to. */
@@ -483,6 +524,7 @@ export class SidebarInjector {
     const saveAndClose = async () => {
       // Remove listener to prevent double fire
       document.removeEventListener('click', outsideClickListener);
+      document.removeEventListener('keydown', onKeyDown, true);
       this.closeMenu = null;
       this.markMenuButton(null);
 
@@ -557,17 +599,12 @@ export class SidebarInjector {
     // In the next frame, for the transition to run.
     requestAnimationFrame(() => menu.classList.add('gt-open'));
 
-    const closeRow = document.createElement('div');
-    closeRow.className = 'grouping-tags-menu-close';
-    closeRow.textContent = '⌃';
-    closeRow.title = 'Save & Close';
-    closeRow.addEventListener('click', () => void saveAndClose());
-
     const list = document.createElement('div');
     list.className = 'grouping-tags-menu-list';
     const colors = this.colors();
-    for (const name of Object.keys(this.allGroups).sort()) {
-      const {row, circle} = this.createMenuRow(name);
+    const names = Object.keys(this.allGroups).sort();
+    const rows = names.map((name, i) => {
+      const {row, circle} = this.createMenuRow(name, i < 9 ? `${i + 1}` : '');
       row.style.setProperty('--group-color', colors.get(name)!);
       circle.classList.toggle('gt-selected', selectedGroups.has(name));
       // Saved when the menu closes.
@@ -575,15 +612,47 @@ export class SidebarInjector {
         if (!selectedGroups.delete(name)) selectedGroups.add(name);
         circle.classList.toggle('gt-selected', selectedGroups.has(name));
       });
-      list.append(row);
-    }
+      return row;
+    });
+    list.append(...rows);
 
-    const addRow = this.createNewGroupRow(name => {
+    const newGroup = this.createNewGroupRow(name => {
       this.allGroups[name] ??= [];
       selectedGroups.add(name);
-      void saveAndClose();
     });
-    menu.append(closeRow, list, addRow);
+
+    // An arrow above the groups, or "Done" under them on a touch screen.
+    const closeRow = document.createElement('div');
+    closeRow.className = 'grouping-tags-menu-close';
+    closeRow.title = 'Save & Close';
+    closeRow.addEventListener('click', () => {
+      // A phone's keyboard may have no Enter: a name typed counts too.
+      if (newGroup.submit()) void saveAndClose();
+    });
+    menu.append(closeRow, list, newGroup.row);
+
+    // Before the page's own shortcuts, which wait while the menu is open.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || isTextField(e.target)) return;
+      const row = /^[1-9]$/.test(e.key) ? rows[Number(e.key) - 1] : undefined;
+      if (row) {
+        if (!e.repeat) row.click();
+        row.scrollIntoView({block: 'nearest'});
+      } else if (e.key === ' ') {
+        newGroup.open();
+      } else if (e.key === 'Enter') {
+        void saveAndClose();
+      } else if (e.key === 'Escape') {
+        selectedGroups.clear();
+        selectedBefore.forEach(name => selectedGroups.add(name));
+        void saveAndClose();
+      } else {
+        return;
+      }
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    document.addEventListener('keydown', onKeyDown, true);
 
     // On the body, so that no list of the page cuts it off.
     document.body.appendChild(menu);
@@ -597,7 +666,8 @@ export class SidebarInjector {
       circle.bottom + height > window.innerHeight && circle.top > height;
     const top = isOver ? circle.top - height : circle.bottom + gap;
     // The circles of the menu stand in one line with the tag's.
-    const inMenu = closeRow.offsetLeft + 8;
+    const first = newGroup.row.firstElementChild as HTMLElement;
+    const inMenu = first.offsetLeft + first.offsetWidth / 2;
     const left = Math.min(
       circle.left + circle.width / 2 - inMenu,
       document.documentElement.clientWidth - menu.offsetWidth,
