@@ -105,7 +105,8 @@ export function opensGroup(text: string, open: number): boolean {
   return close === -1 || findGroups(text).some(group => group.open === open);
 }
 
-function splitWords(text: string): string[] {
+/** The words of a text: its tags, when it has no groups. */
+export function splitWords(text: string): string[] {
   return text.split(/\s+/).filter(word => word.length > 0);
 }
 

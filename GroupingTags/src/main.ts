@@ -12,7 +12,9 @@ import {
   readTagCategories,
   sortGroupTags,
 } from './core/tag-sorter';
+import type {Groups} from './parser';
 import {
+  emptyGroups,
   findBrokenGroup,
   findGroups,
   flattenTags,
@@ -20,10 +22,12 @@ import {
   parseGroupedTags,
   reconstructTags,
   removeMissingTagsFromGroups,
+  splitWords,
   unescapeBrackets,
 } from './parser';
-import {savePostTagData, getPostTagData, deletePostTagData} from './db';
-import {getPostId, showToast} from './utils';
+import {changeGroups, readGroups} from './db';
+import {mergeGroups} from './core/merge';
+import {getPostId, reportStoreError, showToast} from './utils';
 import {SidebarInjector} from './sidebar';
 import {GLOBAL_CSS} from './styles';
 import {TagCounter} from './tag-counter';
@@ -66,8 +70,14 @@ function setScriptEnabled(enabled: boolean): void {
 }
 
 /**
- * Loads grouped tag data from IndexedDB and reconstructs the grouping syntax in the textarea.
- * Triggered on page load, toggle ON, or external updates.
+ * The saved groups as the tag box last took them in. What the user did to the
+ * groups since is the difference between these and the box.
+ */
+let syncedGroups: Groups = emptyGroups();
+
+/**
+ * Writes the post's saved groups into the tag box: when the page loads, when
+ * the script is switched on, and after the sidebar saved a change.
  */
 async function loadAndRestoreTags() {
   if (!isScriptEnabled()) return;
@@ -78,20 +88,27 @@ async function loadAndRestoreTags() {
   const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
   if (!input) return;
 
+  let saved: Groups;
   try {
-    const data = await getPostTagData(postId);
-    if (data && data.groups) {
-      const currentText = input.value;
-      const newText = reconstructTags(currentText, data.groups);
+    saved = await readGroups(postId);
+  } catch (error) {
+    reportStoreError('read', error);
+    return;
+  }
 
-      if (currentText !== newText) {
-        input.value = newText;
-        input.dispatchEvent(new Event('input', {bubbles: true}));
-        input.dispatchEvent(new Event('change', {bubbles: true}));
-      }
-    }
-  } catch (e) {
-    console.error('GroupingTags: Failed to load/restore tags', e);
+  // Groups typed and not saved yet stay in the box when the sidebar saves.
+  const typed = normalizeGroups(parseGroupedTags(input.value).groups);
+  const isTyped = Object.keys(typed).length > 0;
+  const groups = isTyped ? mergeGroups(syncedGroups, typed, saved) : saved;
+  syncedGroups = saved;
+  // Without groups the text stays as Danbooru wrote it.
+  if (!isTyped && Object.keys(saved).length === 0) return;
+
+  const newText = reconstructTags(input.value, groups);
+  if (input.value !== newText) {
+    input.value = newText;
+    input.dispatchEvent(new Event('input', {bubbles: true}));
+    input.dispatchEvent(new Event('change', {bubbles: true}));
   }
 }
 
@@ -222,39 +239,24 @@ function setSubmitDisabled(
 /**
  * Keeps the saved groups in step with a submit that goes ahead as typed:
  * with the script off, or with no group syntax left in the text.
- * @param {number} postId - The post being edited.
- * @param {string} text - The tags the form sends.
- * @param {boolean} dropGroups - Whether to delete the post's groups (the
- *     user took every group out of the text) rather than only take out
- *     the tags the text no longer has.
+ * @param postId The post being edited.
+ * @param text The tags the form sends.
+ * @param isEmptiedByUser Whether the box shows the post's groups and the user
+ *     left none in it. Then the groups it had are taken out, and not the ones
+ *     another tab saved since, or the ones this page could not read.
  */
 async function followPlainSubmit(
   postId: number,
   text: string,
-  dropGroups: boolean,
+  isEmptiedByUser: boolean,
 ): Promise<void> {
-  const dbData = await getPostTagData(postId);
-  if (!dbData || !dbData.groups) return;
-  if (dropGroups) {
-    await deletePostTagData(postId);
-    return;
-  }
-  const currentTags = text.split(/\s+/).filter(t => t.length > 0);
-  const {updatedGroups, changed} = removeMissingTagsFromGroups(
-    dbData.groups,
-    currentTags,
-  );
-  if (!changed) return;
-  if (Object.keys(updatedGroups).length > 0) {
-    await savePostTagData({
-      postId: postId,
-      updatedAt: Date.now(),
-      isImported: false,
-      groups: updatedGroups,
-    });
-  } else {
-    await deletePostTagData(postId);
-  }
+  const tags = splitWords(text);
+  await changeGroups(postId, saved => {
+    const groups = isEmptiedByUser
+      ? mergeGroups(syncedGroups, emptyGroups(), saved)
+      : saved;
+    return removeMissingTagsFromGroups(groups, tags).updatedGroups;
+  });
 }
 
 /**
@@ -371,11 +373,13 @@ function setupFormInterception() {
         // Nothing to flatten: the submit goes on as it is. The saved
         // groups follow it once the dispatch is over and nothing stopped
         // the submit (another script may take it and send it again).
-        const dropGroups = enabled && !flattenedForms.has(form);
+        const isEmptiedByUser = enabled && !flattenedForms.has(form);
         setTimeout(() => {
           if (e.defaultPrevented || !postId) return;
-          followPlainSubmit(postId, text, dropGroups).catch(err =>
-            console.error('GroupingTags: DB Sync Failed', err),
+          // Only logged: the tags are on their way and the page is leaving.
+          // Groups that keep a tag the post lost are shown without it.
+          followPlainSubmit(postId, text, isEmptiedByUser).catch(err =>
+            console.error('GroupingTags: the groups did not follow', err),
           );
         }, 0);
         return;
@@ -404,36 +408,22 @@ function setupFormInterception() {
           }
           sortGroupTags(parsed.groups, categories);
 
-          const savedGroups = normalizeGroups(parsed.groups);
+          const typedGroups = normalizeGroups(parsed.groups);
           try {
-            // Smart Logic: Check if content actually changed
-            let isImportedState = false; // Default: Mine
-            try {
-              const existingData = await getPostTagData(postId);
-              if (existingData) {
-                const isSame =
-                  JSON.stringify(existingData.groups) ===
-                  JSON.stringify(savedGroups);
-                if (isSame) {
-                  // Content unchanged -> Maintain existing ownership status
-                  isImportedState = existingData.isImported || false;
-                }
-              }
-            } catch (e) {
-              console.warn(
-                'GroupingTags: Failed to check existing data for smart save',
-                e,
-              );
-            }
-
-            await savePostTagData({
-              postId: postId,
-              updatedAt: Date.now(),
-              isImported: isImportedState,
-              groups: savedGroups,
+            syncedGroups = await changeGroups(postId, saved => {
+              const groups = mergeGroups(syncedGroups, typedGroups, saved);
+              sortGroupTags(groups, categories);
+              return groups;
             });
-          } catch (err) {
-            console.error('GroupingTags: DB Operation Failed', err);
+          } catch (error) {
+            // The text keeps its groups, for another try.
+            console.error('GroupingTags: could not save the groups', error);
+            showToast(
+              'Not saved: the groups could not be kept in this browser. Turn Grouping Tags off to save the tags without them.',
+              'error',
+              8000,
+            );
+            return;
           }
         }
 

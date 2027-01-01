@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The on/off switch stands at the right end of the Rating row, above the end of the tag box. On a phone it has a line of its own.
 
 ### Fixed
+- Groups are no longer lost without a word:
+  - Groups saved in another tab are kept when an older tab saves, from the tag box or from a circle.
+  - Groups typed in the tag box and not saved yet stay there when a circle of the sidebar saves.
+  - When the browser cannot read or save the groups, a message says so. A submit whose groups cannot be saved waits, with the groups still in the box.
 - Danbooru's line for each tag category stays when the post has groups.
 - The tag counter counts tags only, not `Hair[` and `]`.
 - The Groups view has no empty "Character" heading, and leaves no copies of tags behind.

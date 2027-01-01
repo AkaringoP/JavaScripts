@@ -1,9 +1,9 @@
 import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
-import {getPostTagData, savePostTagData} from './db';
+import {changeGroups, readGroups} from './db';
 import {GROUP_NAME, emptyGroups} from './parser';
-import {getPostId, detectDarkTheme, showToast} from './utils';
+import {detectDarkTheme, getPostId, reportStoreError, showToast} from './utils';
 
 /** The line of the menu that makes a new group. */
 interface NewGroupRow {
@@ -51,13 +51,13 @@ export class SidebarInjector {
     if (!postId) return;
 
     try {
-      const data = await getPostTagData(postId);
-      this.allGroups = Object.assign(emptyGroups(), data?.groups);
-      // Always inject indicators, even if empty (to show Ghost buttons for creation)
-      this.injectIndicators(this.allGroups);
-    } catch (e) {
-      console.error('GroupingTags: Failed to load sidebar data', e);
+      this.allGroups = await readGroups(postId);
+    } catch (error) {
+      // No circles: they would show a post without groups.
+      reportStoreError('read', error);
+      return;
     }
+    this.injectIndicators(this.allGroups);
   }
 
   private injectIndicators(groups: {[key: string]: string[]}) {
@@ -537,49 +537,39 @@ export class SidebarInjector {
 
       await implicationsReady;
 
-      // Compare & Apply Changes. With the menu as it opened, not with the
-      // groups: another menu may have changed these since.
-      let changed = false;
-      Object.keys(this.allGroups).forEach(gName => {
-        const isSelected = selectedGroups.has(gName);
-        const wasSelected = selectedBefore.has(gName);
+      // What the user changed in the menu, whatever the groups are by now:
+      // another menu or another tab may have saved since it opened.
+      const toggled = [
+        ...new Set([...selectedGroups, ...selectedBefore]),
+      ].filter(name => selectedGroups.has(name) !== selectedBefore.has(name));
+      const postId = getPostId();
+      if (toggled.length === 0 || !postId) return;
 
-        if (isSelected && !wasSelected) {
-          this.allGroups[gName] = withImplied(
-            this.allGroups[gName],
-            tagName,
-            implications.impliedBy(tagName),
-            postTags,
-          );
-          changed = true;
-        } else if (!isSelected && wasSelected) {
-          this.allGroups[gName] = withoutImplied(
-            this.allGroups[gName],
-            tagName,
-            tag => implications.impliedBy(tag),
-          );
-          changed = true;
-        }
-      });
-
-      if (changed) {
-        // Sort before saving
-        const postId = getPostId();
-        if (postId) {
-          sortGroupTags(this.allGroups, readTagCategories());
-          await savePostTagData({
-            postId: postId,
-            updatedAt: Date.now(),
-            isImported: false,
-            groups: this.allGroups,
-          });
-        }
-        // Refresh UI
-        this.injectIndicators(this.allGroups);
-
-        // Dispatch Event to notify Main Script
-        window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
+      try {
+        this.allGroups = await changeGroups(postId, saved => {
+          for (const name of toggled) {
+            const tags = saved[name] ?? [];
+            saved[name] = selectedGroups.has(name)
+              ? withImplied(
+                  tags,
+                  tagName,
+                  implications.impliedBy(tagName),
+                  postTags,
+                )
+              : withoutImplied(tags, tagName, tag =>
+                  implications.impliedBy(tag),
+                );
+          }
+          sortGroupTags(saved, postTags);
+          return saved;
+        });
+      } catch (error) {
+        reportStoreError('save', error);
+        return;
       }
+      this.injectIndicators(this.allGroups);
+      // The tag box shows the groups too.
+      window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
     };
 
     this.closeMenu = () => void saveAndClose();
@@ -617,7 +607,6 @@ export class SidebarInjector {
     list.append(...rows);
 
     const newGroup = this.createNewGroupRow(name => {
-      this.allGroups[name] ??= [];
       selectedGroups.add(name);
     });
 

@@ -23,6 +23,32 @@ export function getPostId(): number | null {
   return match ? parseInt(match[1], 10) : null;
 }
 
+/** What went wrong, in the browser's words. */
+function reasonOf(error: unknown): string {
+  if (error instanceof Error) return error.message || error.name;
+  return String(error);
+}
+
+let isReadErrorShown = false;
+
+/**
+ * Tells the user that the groups could not be read or saved in this browser:
+ * without a word, groups that are not there look like groups that never were.
+ * A page says once that it could not read them.
+ */
+export function reportStoreError(action: 'read' | 'save', error: unknown) {
+  console.error(`GroupingTags: could not ${action} the groups`, error);
+  if (action === 'read') {
+    if (isReadErrorShown) return;
+    isReadErrorShown = true;
+  }
+  showToast(
+    `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
+    'error',
+    6000,
+  );
+}
+
 /**
  * Displays a simple toast notification at the bottom of the screen.
  *
