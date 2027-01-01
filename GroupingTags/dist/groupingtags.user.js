@@ -469,9 +469,9 @@
       this.textarea.addEventListener("keyup", (e) => {
         this.onInputDebounced();
         const isModifier = ["Control", "Alt", "Shift", "Meta"].includes(e.key);
-        if (!isModifier && !e.ctrlKey && !e.altKey && !e.metaKey) {
-          this.showOwnText();
-        }
+        const isShortcut = e.ctrlKey || e.altKey || e.metaKey;
+        const movesCaret = /^(Arrow|Home|End|Page)/.test(e.key);
+        if (movesCaret || !isModifier && !isShortcut) this.showOwnText();
       });
       this.textarea.addEventListener("scroll", () => this.syncScroll());
       new ResizeObserver(() => this.syncStyles()).observe(this.textarea);
@@ -676,6 +676,9 @@ impliedBy(tag) {
       this.input = input;
       this.checkEnabled = checkEnabled;
       document.addEventListener("keydown", (e) => this.onKeyDown(e), true);
+      input.addEventListener("pointerdown", () => {
+        this.lastKey = null;
+      });
       input.addEventListener("compositionstart", () => {
         this.isComposing = true;
       });
@@ -697,8 +700,10 @@ isEditing = false;
 settled = null;
 finished = null;
 waiting = [];
+lastKey = null;
     onKeyDown(e) {
       if (e.target !== this.input) return;
+      this.lastKey = e.key;
       if (!this.checkEnabled() || this.isComposing) return;
       if (e.key === "Tab") {
         this.leaveGroup(e);
@@ -781,7 +786,10 @@ onTyped() {
       const { value: text, selectionStart: caret, selectionEnd } = this.input;
       if (caret !== selectionEnd) return;
       if (this.settled?.text === text && this.settled.caret === caret) return;
-      this.tidy();
+      this.settled = null;
+      this.noteFinishedTags();
+      this.moveTags();
+      this.stepOffBracket();
     }
 settle() {
       const { value: text, selectionStart: caret } = this.input;
@@ -847,6 +855,13 @@ async askImplications() {
       if (document.activeElement !== this.input) return;
       if (this.isComposing || selectionStart !== selectionEnd) return;
       if (this.checkEnabled() && !this.settled) this.moveTags();
+    }
+stepOffBracket() {
+      const { value: text, selectionStart: caret } = this.input;
+      if (text[caret - 1] !== "[") return;
+      if (!findGroups(text).some((group) => group.open === caret - 1)) return;
+      if (this.lastKey === "ArrowLeft") this.edit(() => this.moveCaret(-1));
+      else if (text[caret] === " ") this.edit(() => this.moveCaret(1));
     }
 keepSpaces() {
       const { value: text, selectionStart: caret } = this.input;
