@@ -26,7 +26,7 @@ import {
   unescapeBrackets,
 } from './parser';
 import {changeGroups, readGroups} from './db';
-import {mergeGroups} from './core/merge';
+import {mergeGroups, sameGroups} from './core/merge';
 import {getPostId, reportStoreError, showToast} from './utils';
 import {SidebarInjector} from './sidebar';
 import {GLOBAL_CSS} from './styles';
@@ -101,8 +101,9 @@ async function loadAndRestoreTags() {
   const isTyped = Object.keys(typed).length > 0;
   const groups = isTyped ? mergeGroups(syncedGroups, typed, saved) : saved;
   syncedGroups = saved;
-  // Without groups the text stays as Danbooru wrote it.
-  if (!isTyped && Object.keys(saved).length === 0) return;
+  // A box that shows these groups already is left alone, and so is the caret
+  // of a user who is typing in it. Without groups the text stays Danbooru's.
+  if (sameGroups(groups, typed)) return;
 
   const newText = reconstructTags(input.value, groups);
   if (input.value !== newText) {
