@@ -1,8 +1,8 @@
-# The central store: server design
+# The central store
 
-Planned for 1.2.0. **Nothing of it is built or deployed yet.** Everyone who
-runs the script sees and edits the same groups, as with Highlight Important
-Tags (HIT).
+For 1.2.0. **The server is written and tested, and not deployed yet. The
+script does not use it yet.** Everyone who runs the script will see and edit
+the same groups, as with Highlight Important Tags (HIT).
 
 ## The parts
 
@@ -18,7 +18,7 @@ with a DMail to itself.
 
 ## Sign-in and blocks come from HIT
 
-HIT gets one new class, `Identity`, that only another Worker of the same
+HIT has a class, `Identity`, that only another Worker of the same
 account can call (a service binding). It has one method:
 
 ```ts
@@ -57,7 +57,7 @@ CREATE TABLE versions (
   created_at INTEGER NOT NULL    -- unix seconds
 );
 CREATE UNIQUE INDEX versions_post ON versions (post_id, version);
-CREATE INDEX versions_user ON versions (user_id, created_at);
+CREATE INDEX versions_user ON versions (user_id, cause, created_at);
 
 CREATE TABLE usage (             -- one row per user and day; user 0: everyone
   user_id    INTEGER NOT NULL,
@@ -151,7 +151,7 @@ another user made, are not sent.
 | The groups of a post, as JSON | 32 KB |
 | Saves of a user | 30 in 10 minutes, 300 a day |
 | Write requests of a user, refused ones included | 30 a minute, 1,000 a day |
-| Uploaded posts | 3,000 a day for a user, 10,000 a day for everyone together |
+| Uploaded posts | 5,000 a day for a user, 20,000 a day for everyone together |
 
 Admins have no limits of their own, but count toward the total of uploads.
 The save limits are a condition of the `INSERT`, so requests sent together
@@ -159,8 +159,8 @@ cannot pass them.
 
 **Why a total for uploads.** Cloudflare's free plan allows 100,000 written
 rows a day for the whole account. Past that, every query fails until midnight
-UTC, HIT's too. An upload writes 3 rows a post, so the total takes 30,000 of
-them at most.
+UTC, HIT's too. An upload writes 3 rows a post, so the total takes 60,000 of
+them at most. HIT writes about 40 rows a day (December 2026).
 
 ## Taking changes back
 
@@ -197,9 +197,10 @@ No CORS headers: only a userscript can call it. Every answer has
 | An uploaded post | 1 for 50 | 2 | 3 |
 | Allowed a day, for the whole account | 100,000 | 5,000,000 | 100,000 |
 
-Post pages are what runs out first, and they share the 100,000 with HIT. So
-the script asks only while it is switched on, and uses its copy of a post for
-10 minutes. A database holds 500 MB, about half a million versions.
+Post pages share the 100,000 with HIT, which gets about 450 a day (December
+2026). So the script may ask at every page: it shows its copy of the groups
+first and the server's when they come. A database holds 500 MB, about half a
+million versions.
 
 Cloudflare's numbers are from its documentation, through a web search on
 2027-01-01 ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/),
@@ -212,32 +213,45 @@ count too was not stated.
 ## What is stored about people
 
 Danbooru user ids with their changes and times, which everyone can read. No
-addresses and no names. HIT keeps what it keeps for a verification today.
+addresses and no names: the logs keep the Worker's own errors, not the
+requests. HIT keeps what it keeps for a verification today.
 
-## Tried out
+## The code
 
-A prototype of both Workers, started locally from their `wrangler.toml` on
-2027-01-01, did the following. It is not in the repository.
+| File in `server/src/` | What it holds |
+|---|---|
+| `index.ts` | The routes, and the daily clean-up |
+| `http.ts` | Reading a request's body, refusing |
+| `identity.ts` | Asking HIT who sends a request |
+| `groups.ts` | The form groups must have |
+| `store.ts` | Reading groups and the history |
+| `limits.ts` | The freeze and every limit |
+| `writes.ts`, `uploads.ts`, `admin.ts` | Saving, sending a browser's groups, the admin routes |
 
-- HIT's `Identity` refused a forged token and a blocked user.
-- Saves from an old `base` kept both users' changes. Five saves at once on one
-  post all came through, after four tries at most.
-- Six saves at once with a limit of three: three came through.
-- An upload became version 1 on a new post, was kept on a taken one, and did
-  nothing the second time.
-- The newest version was read with 1 row, and a save wrote 3 rows, to which
-  `usage` adds one.
+It uses `mergeGroups` and the rule for names from the script's own `src/`, so
+the two cannot differ. From `server/`: `npm ci`, then `npm run check` (lint,
+types, tests). The tests answer for HIT. Both Workers together were started
+from their `wrangler.toml` on 2027-01-01: saving, a forged token and a block
+set in HIT did what this page says. The largest upload, 221 KB, took 2 to 5 ms
+of computing; the free plan allows about 10.
 
 ## Order of work
 
-1. HIT: `Identity` and its tests. Deployed first: the other Worker binds to it.
-2. `GroupingTags/server/`: reading, saving, limits, uploads, the admin routes.
+1. HIT: `Identity` and its tests. Written. Deployed first: the other Worker binds to it.
+2. `GroupingTags/server/`: reading, saving, limits, uploads, the admin routes. Written.
 3. The script: reading and saving, and what it does without the server.
 4. The button that sends the browser's groups.
 5. The history, the admin's tools, the manual.
 
-The author deploys: `wrangler d1 create groupingtags`, the migrations, then
-`wrangler deploy`, HIT before this one. The script's header gets
+The author deploys, in this order:
+
+1. In `HighlightImportantTags/server`: `npx wrangler deploy`.
+2. In `GroupingTags/server`: `npx wrangler d1 create groupingtags`, and its id
+   into `wrangler.toml`.
+3. `npx wrangler d1 migrations apply groupingtags --remote`.
+4. `npx wrangler deploy`.
+
+The script's header gets
 `GM_xmlhttpRequest` and two `@connect` lines, which the userscript manager may
 ask its user to allow.
 

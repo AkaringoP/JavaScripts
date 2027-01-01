@@ -67,6 +67,7 @@ Work is done when all pass. CI runs them before a release is deployed.
 | 2 | Writing, lint and style | `npm run lint` |
 | 3 | Unit tests and the build | `npm run build` |
 | 4 | Scenarios | `npm run test:e2e` |
+| 5 | The server, after a change to it, to `src/core/merge.ts` or `src/parser.ts` | `npm run check` in `server/` |
 
 A visible change is also looked at in a browser, light and dark, with a
 mouse and on a touch screen. The scenarios' page is a model of Danbooru's,
@@ -88,4 +89,4 @@ not its CSS.
 | Reading or saving groups, failures of the browser | [storage.md](docs/storage.md) |
 | A test, a command, a release | [development.md](docs/development.md) |
 | Why it is this way | [decisions.md](docs/decisions.md), [CHANGELOG.md](CHANGELOG.md) |
-| The central store (not built) | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
+| The server and the central store (not deployed) | [server.md](docs/server.md), [groupingtags-server-integration-design.md](groupingtags-server-integration-design.md) |
