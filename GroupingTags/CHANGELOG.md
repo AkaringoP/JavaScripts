@@ -5,7 +5,7 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.1.0] - Unreleased
+## [1.1.0] - 2027-01-01
 
 ### Added
 - A tag typed into a group is taken from where it stood outside the groups, as if you had cut it from there: with `mayuzumi_fuyuko` on the post, typing `Fuyuko[ mayuzumi_fuyuko` and a space moves it. Undo brings it back.
