@@ -369,6 +369,19 @@ export class SidebarInjector {
     });
   }
 
+  /** A name shown to the right of a circle of the menu. */
+  private createMenuLabel(): HTMLElement {
+    const isDark = detectDarkTheme();
+    const label = document.createElement('div');
+    label.className = 'grouping-tags-menu-label';
+    Object.assign(label.style, {
+      backgroundColor: isDark ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.9)',
+      color: isDark ? '#fff' : '#000',
+      border: `1px solid ${isDark ? '#555' : '#ddd'}`,
+    });
+    return label;
+  }
+
   /** The circle the open menu belongs to. */
   private menuButton: HTMLElement | null = null;
 
@@ -537,17 +550,24 @@ export class SidebarInjector {
       display: 'flex',
       flexDirection: 'column',
       alignItems: 'center',
-      width: '100%',
+      width: shouldScroll ? '18px' : '100%',
     });
 
     if (shouldScroll) {
       listContainer.classList.add('grouping-tags-scroll-container');
     }
 
+    // One label for all circles, outside their list: a list that scrolls cuts
+    // off what stands beside it.
+    const nameLabel = this.createMenuLabel();
+    const hideName = () => {
+      nameLabel.style.opacity = '0';
+    };
+    listContainer.addEventListener('scroll', hideName);
+
     const colors = this.colors();
     allGroupNames.forEach(gName => {
       const wrapper = document.createElement('div');
-      wrapper.style.position = 'relative'; // For absolute tooltip positioning
 
       const circle = document.createElement('div');
       const color = colors.get(gName)!;
@@ -572,35 +592,15 @@ export class SidebarInjector {
 
       updateCircleStyle();
 
-      // Custom Tooltip Label
-      const label = document.createElement('div');
-      label.textContent = gName;
-      Object.assign(label.style, {
-        position: 'absolute',
-        left: '24px', // Right of the circle (16px + gap)
-        top: '50%',
-        transform: 'translateY(-50%)',
-        backgroundColor: isDark ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.9)',
-        color: isDark ? '#fff' : '#000',
-        padding: '2px 6px',
-        borderRadius: '4px',
-        fontSize: '11px',
-        whiteSpace: 'nowrap',
-        pointerEvents: 'none', // Don't block clicks underneath
-        opacity: '0',
-        transition: 'opacity 0.1s',
-        boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-        zIndex: '1001',
-        border: `1px solid ${isDark ? '#555' : '#ddd'}`,
-      });
-
-      // Hover Events
       circle.onmouseenter = () => {
-        label.style.opacity = '1';
+        nameLabel.textContent = gName;
+        const middle = circle.getBoundingClientRect();
+        nameLabel.style.top = `${
+          middle.top + middle.height / 2 - menu.getBoundingClientRect().top
+        }px`;
+        nameLabel.style.opacity = '1';
       };
-      circle.onmouseleave = () => {
-        label.style.opacity = '0';
-      };
+      circle.onmouseleave = hideName;
 
       // CLICK HANDLER: Local toggle only
       circle.onclick = e => {
@@ -616,11 +616,11 @@ export class SidebarInjector {
       };
 
       wrapper.appendChild(circle);
-      wrapper.appendChild(label);
       listContainer.appendChild(wrapper);
     });
 
     menu.appendChild(listContainer);
+    menu.appendChild(nameLabel);
 
     // 3. Add Group Button (+)
     const addWrapper = document.createElement('div');
@@ -650,26 +650,8 @@ export class SidebarInjector {
     });
 
     // Tooltip / Input Area
-    const addLabel = document.createElement('div');
+    const addLabel = this.createMenuLabel();
     addLabel.textContent = 'New Group';
-    Object.assign(addLabel.style, {
-      position: 'absolute',
-      left: '24px',
-      top: '50%',
-      transform: 'translateY(-50%)',
-      backgroundColor: isDark ? 'rgba(0,0,0,0.9)' : 'rgba(255,255,255,0.9)',
-      color: isDark ? '#fff' : '#000',
-      padding: '2px 6px',
-      borderRadius: '4px',
-      fontSize: '11px',
-      whiteSpace: 'nowrap',
-      pointerEvents: 'none',
-      opacity: '0',
-      transition: 'opacity 0.1s',
-      boxShadow: '0 1px 4px rgba(0,0,0,0.2)',
-      zIndex: '1001',
-      border: `1px solid ${isDark ? '#555' : '#ddd'}`,
-    });
 
     addBtn.onmouseenter = () => {
       if (addLabel.tagName === 'DIV') addLabel.style.opacity = '1';

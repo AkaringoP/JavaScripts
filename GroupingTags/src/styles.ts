@@ -124,9 +124,29 @@ li:hover .grouping-tags-indicator.gt-ghost {
   }
 }
 
-/* More than five groups in the menu scroll, without a scrollbar. */
+.grouping-tags-menu-label {
+  position: absolute;
+  left: 24px;
+  top: 50%;
+  z-index: 1001;
+  padding: 2px 6px;
+  border-radius: 4px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  font-size: 11px;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.1s;
+}
+
+/* More than five groups in the menu scroll, without a scrollbar.
+   Such a list cuts off what is wider than it: the sidebar gives it the width of
+   a circle. */
 .grouping-tags-scroll-container {
+  flex-shrink: 0;
   max-height: 104px;
+  padding-top: 1px;
   overflow: hidden auto;
   scrollbar-width: none;
 }

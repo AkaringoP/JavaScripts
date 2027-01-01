@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The tag counter counts tags only, not `Hair[` and `]`.
 - The Groups view has no empty "Character" heading, and leaves no copies of tags behind.
 - A letter typed right after Tab lands outside the group.
+- The circle menu of a post with more than five groups shows the groups' names again on hover, and its circles are no longer cut off at the sides.
 - Editing a post that has a tag with brackets (`00_qan[t]`, `under_night_in-birth_exe:late[st]`) no longer removes that tag and adds a piece of it.
 - The tag box works with Danbooru's "Colored tag input" beta feature: it was two lines high with the text drawn twice.
 - Typing `[`, `]` or Tab in another field (Source, a comment) is left alone.
