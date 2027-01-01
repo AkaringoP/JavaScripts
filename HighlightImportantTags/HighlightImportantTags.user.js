@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Highlight Important Tags
 // @namespace    https://github.com/AkaringoP
-// @version      1.0.2
+// @version      1.1.0
 // @description  Highlights the tags marked as important on a Danbooru post: up to three chosen by the uploader and seven by other users, shared by everyone who runs the script.
 // @author       AkaringoP
 // @license      MIT
@@ -139,13 +139,13 @@
     }
     #tag-list li.hit-community .hit-icon { background: var(--hit-star-bg); }
     #tag-list li.hit-uploader .hit-icon { background: var(--hit-lock-bg); }
-    #tag-list button.hit-icon { cursor: pointer; }
+    #tag-list.hit-editing button.hit-icon { cursor: pointer; }
     #tag-list button.hit-icon::before {
       content: "";
       position: absolute;
       inset: 0 -2px;
     }
-    #tag-list button.hit-icon:hover svg { transform: scale(1.2); }
+    #tag-list.hit-editing button.hit-icon:hover svg { transform: scale(1.2); }
     #tag-list button.hit-icon:focus-visible {
       outline: 2px solid var(--link-color, #0075f8);
       outline-offset: 1px;
@@ -153,25 +153,51 @@
     #tag-list .hit-icon svg { width: 13px; height: 13px; }
     #tag-list li.hit-community .hit-icon { color: var(--hit-star-ink); }
     #tag-list li.hit-uploader .hit-icon { color: var(--hit-lock-ink); }
-    #tag-list .hit-add,
     #tag-list li.hit-tight .hit-icon { opacity: 0; }
+    /*
+     * Empty outlines show only after "Mark tags" in the first heading is
+     * pressed: on every row they read as "all marked", and shown on hover
+     * they get marks from stray clicks. Hidden, not only clear, so the
+     * keyboard does not reach them either. A tapped row stays :hover on a
+     * phone, so nothing there depends on hover.
+     */
+    #tag-list .hit-add { opacity: 0; visibility: hidden; pointer-events: none; }
+    #tag-list.hit-editing li .hit-add { opacity: 0.6; visibility: visible; pointer-events: auto; }
     @media (hover: hover) {
       #tag-list li:hover .hit-add,
       #tag-list li.hit-tight:hover .hit-icon { opacity: 1; }
+      #tag-list li.hit-tight:not(:hover, .hit-open) .hit-add:not(:focus-visible) { opacity: 0; }
     }
-    #tag-list .hit-icon:focus-visible,
+    #tag-list li .hit-icon:focus-visible,
     #tag-list li.hit-open .hit-icon { opacity: 1; }
-    /*
-     * Without hover (phones), empty outlines on every row would read as
-     * "all marked", so they show only after "Mark tags" in the first
-     * heading is tapped. A tapped row stays :hover on a phone, so nothing
-     * here depends on hover.
-     */
-    #tag-list .hit-mode { display: none; }
+    #tag-list h3.hit-mode-host { position: relative; }
+    #tag-list .hit-mode {
+      position: absolute;
+      right: 0;
+      top: 50%;
+      transform: translateY(-50%);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 7px;
+      border: 1px solid var(--default-border-color, #ccc);
+      border-radius: 999px;
+      background: var(--body-background-color, #fff);
+      color: var(--muted-text-color, #777892);
+      box-shadow: none;
+      cursor: pointer;
+      font-size: var(--text-xs, 11px);
+      font-weight: normal;
+      line-height: 1.6;
+    }
+    #tag-list .hit-mode svg { width: 11px; height: 11px; }
+    #tag-list .hit-mode:hover,
+    #tag-list.hit-editing .hit-mode {
+      border-color: var(--link-color, #0075f8);
+      color: var(--link-color, #0075f8);
+    }
     @media (hover: none) {
-      #tag-list .hit-add { opacity: 0; pointer-events: none; }
       #tag-list li.hit-tight .hit-icon:not(.hit-add) { opacity: 1; }
-      #tag-list.hit-editing li .hit-add { opacity: 0.6; pointer-events: auto; }
       #tag-list button.hit-icon::before { inset: 0 -6px; }
       /*
        * In Mark tags, a sparse dashed line from each tag to its outline,
@@ -194,30 +220,6 @@
         pointer-events: none;
       }
       #tag-list li.hit-tight .hit-add::after { content: none; }
-      #tag-list h3.hit-mode-host { position: relative; }
-      #tag-list .hit-mode {
-        position: absolute;
-        right: 0;
-        top: 50%;
-        transform: translateY(-50%);
-        display: inline-flex;
-        align-items: center;
-        gap: 3px;
-        padding: 1px 7px;
-        border: 1px solid var(--default-border-color, #ccc);
-        border-radius: 999px;
-        background: var(--body-background-color, #fff);
-        color: var(--muted-text-color, #777892);
-        box-shadow: none;
-        font-size: var(--text-xs, 11px);
-        font-weight: normal;
-        line-height: 1.6;
-      }
-      #tag-list .hit-mode svg { width: 11px; height: 11px; }
-      #tag-list.hit-editing .hit-mode {
-        border-color: var(--link-color, #0075f8);
-        color: var(--link-color, #0075f8);
-      }
     }
     #tag-list li.hit-busy .hit-icon { opacity: 0.4; cursor: wait; }
     @media (prefers-reduced-motion: no-preference) {
@@ -1060,9 +1062,9 @@
    * @param {!Object} counts From summary().
    */
   function onIconClick(tag, mark, counts) {
-    // On phones a stray tap would remove someone's mark at once.
-    if (mark && !page.editing && matchMedia('(hover: none)').matches) {
-      toast('To change marks, tap "Mark tags" at the top of the tag list.');
+    // A stray click or tap would remove someone's mark at once.
+    if (!page.editing) {
+      toast('To change marks, turn on "Mark tags" at the top of the tag list.');
       return undefined;
     }
     if (!mark) {
@@ -1166,7 +1168,7 @@
     if (mark) {
       iconName = mark.slot === 'uploader' ? 'lock' : 'star';
       label = describe(mark);
-      if (actionable) {
+      if (actionable && page.editing) {
         label +=
           uploader || mark.slot === 'uploader' ? ' · click for options' : ' · click to remove';
       }
@@ -1223,13 +1225,15 @@
   }
 
   /**
-   * The "Mark tags" / "Done" switch for phones, at the right end of the
-   * tag list's first heading. CSS hides it where hover works.
+   * The "Mark tags" / "Done" switch, at the right end of the first heading
+   * shown in the tag list.
    * @param {!Element} tagList
    */
   function modeSwitch(tagList) {
-    const heading = tagList.querySelector('h3');
-    if (heading === null) return;
+    const headings = [...tagList.querySelectorAll('h3')];
+    const heading = headings.find(h => h.offsetParent !== null) ?? headings[0];
+    if (heading === undefined) return;
+    tagList.querySelector('.hit-mode')?.remove();
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'hit-mode';
@@ -1243,6 +1247,21 @@
     });
     heading.classList.add('hit-mode-host');
     heading.append(button);
+  }
+
+  /**
+   * Puts the switch into another heading when its own is hidden or removed:
+   * GroupingTags does both when it lists the tags by group. Without the
+   * switch no tag could be marked.
+   * @param {!Element} tagList
+   */
+  function keepModeSwitch(tagList) {
+    new MutationObserver(() => {
+      if (page.state === null || !canWrite()) return;
+      const isShown = e => e !== null && e.offsetParent !== null;
+      if (isShown(tagList.querySelector('.hit-mode'))) return;
+      if ([...tagList.querySelectorAll('h3')].some(isShown)) modeSwitch(tagList);
+    }).observe(tagList, {childList: true, subtree: true, attributeFilter: ['class']});
   }
 
   /** Removes everything a previous render added. */
@@ -1936,6 +1955,7 @@
     style.textContent = GLOBAL_CSS;
     document.head.append(style);
     render();
+    keepModeSwitch(document.getElementById('tag-list'));
     historyLink();
 
     let resizeTimer = 0;

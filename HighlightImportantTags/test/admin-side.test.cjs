@@ -10,7 +10,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
-const {openPost, shot} = require('./harness.cjs');
+const {markTags, openPost, shot} = require('./harness.cjs');
 
 const T = 1_800_000_000;
 const ADMIN = '10';
@@ -245,6 +245,7 @@ test('an admin removes another user\'s uploader mark, verifying first when the t
   const state = {post_id: 1, limits: {uploader: 3, community: 7}, tags: [{tag: 'cat_ears', slot: 'uploader', user_id: 1, created_at: T}]};
   const old = {'hit.token.10': {token: 'tok-1', role: 'admin', expires_at: 4e9, verified_at: Date.now() - 2 * 86400e3}};
   const {page, context, dmails} = await openPost(browser, {viewer: ADMIN, store: old, state});
+  await markTags(page);
   await page.hover('li[data-tag-name="cat_ears"]');
   await page.click('li[data-tag-name="cat_ears"] button.hit-icon');
   await page.click('text=Remove (admin)');
@@ -269,6 +270,7 @@ test('a cancelled admin verification keeps the old token for marking', async () 
   const state = {post_id: 1, limits: {uploader: 3, community: 7}, tags: [{tag: 'cat_ears', slot: 'uploader', user_id: 1, created_at: T}]};
   const old = {'hit.token.10': {token: 'tok-1', role: 'admin', expires_at: 4e9, verified_at: Date.now() - 2 * 86400e3}};
   const {page, context} = await openPost(browser, {viewer: ADMIN, store: old, state});
+  await markTags(page);
   await page.hover('li[data-tag-name="cat_ears"]');
   await page.click('li[data-tag-name="cat_ears"] button.hit-icon');
   await page.click('text=Remove (admin)');
