@@ -1,4 +1,5 @@
 import { getPostTagData, savePostTagData } from './db';
+import { emptyGroups } from './parser';
 import { getPostId, stringToColor, detectDarkTheme, showToast } from './utils';
 
 /**
@@ -69,7 +70,7 @@ export class SidebarInjector {
     document.head.appendChild(style);
   }
 
-  private allGroups: { [key: string]: string[] } = {};
+  private allGroups: { [key: string]: string[] } = emptyGroups();
 
   private async init() {
     if (!this.checkEnabled()) return;
@@ -79,7 +80,7 @@ export class SidebarInjector {
 
     try {
       const data = await getPostTagData(postId);
-      this.allGroups = data && data.groups ? data.groups : {};
+      this.allGroups = Object.assign(emptyGroups(), data?.groups);
       // Always inject indicators, even if empty (to show Ghost buttons for creation)
       this.injectIndicators(this.allGroups);
     } catch (e) {
@@ -89,7 +90,7 @@ export class SidebarInjector {
 
   private injectIndicators(groups: { [key: string]: string[] }) {
     // Reverse map: tag -> group[]
-    const tagToGroups: { [tag: string]: string[] } = {};
+    const tagToGroups = emptyGroups();
     for (const [groupName, tags] of Object.entries(groups)) {
       tags.forEach(tag => {
         if (!tagToGroups[tag]) tagToGroups[tag] = [];

@@ -5,14 +5,18 @@
  */
 
 import {GM_getValue, GM_setValue, GM_deleteValue} from '$';
-import {SyntaxHighlighter} from './highlighter';
+import {NativeOverlayMarker, SyntaxHighlighter} from './highlighter';
 import {SmartInputHandler} from './input_handler';
 import {sortGroupTags} from './core/tag-sorter';
 import {
+  findBrokenGroup,
+  findGroups,
+  flattenTags,
+  normalizeGroups,
   parseGroupedTags,
   reconstructTags,
-  flattenTags,
   removeMissingTagsFromGroups,
+  unescapeBrackets,
 } from './parser';
 import {savePostTagData, getPostTagData, deletePostTagData} from './db';
 import {getPostId} from './utils';
@@ -247,7 +251,7 @@ function createToggleSwitch(): HTMLElement {
       ) as HTMLTextAreaElement;
       if (input) {
         const currentText = input.value;
-        if (/([^\s\[]+)\[\s*(.+?)\s*\]/.test(currentText)) {
+        if (findGroups(currentText).length > 0) {
           input.value = flattenTags(currentText);
           input.dispatchEvent(new Event('input', {bubbles: true}));
           input.dispatchEvent(new Event('change', {bubbles: true}));
@@ -350,6 +354,16 @@ async function followPlainSubmit(
 }
 
 /**
+ * The tags the post had when the page was drawn, in lower case.
+ * @param {HTMLElement} form - The tag form.
+ * @returns {Set<string>}
+ */
+function tagsBeforeEdit(form: HTMLElement): Set<string> {
+  const old = form.querySelector('#post_old_tag_string') as HTMLInputElement;
+  return new Set((old?.value ?? '').toLowerCase().split(/\s+/));
+}
+
+/**
  * Sets up the submit event interception logic.
  * Handles validation of restricted tags and data persistence before form
  * submission.
@@ -370,6 +384,9 @@ function setupFormInterception() {
   let isHandingOn = false;
   // Forms whose groups were saved and text flattened on this page.
   const flattenedForms = new WeakSet<HTMLFormElement>();
+  // The text last let through for each form. Another script may hold it back
+  // and send it again, by then without the backslashes that passed the check.
+  const checkedText = new WeakMap<HTMLFormElement, string>();
 
   /**
    * Sends the form on after its groups were saved.
@@ -424,12 +441,30 @@ function setupFormInterception() {
       }
 
       const form = target as HTMLFormElement;
-      const text = input.value;
-      const postId = getPostId();
       const enabled = isScriptEnabled();
-      const parsed = enabled ? parseGroupedTags(text) : null;
+      const broken =
+        enabled && checkedText.get(form) !== input.value
+          ? findBrokenGroup(input.value, tagsBeforeEdit(form))
+          : null;
+      if (broken !== null) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        showToast(
+          `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
+          8000,
+        );
+        return;
+      }
+
+      const typed = input.value;
+      const text = enabled ? unescapeBrackets(typed) : typed;
+      const postId = getPostId();
+      const parsed = enabled ? parseGroupedTags(typed) : null;
 
       if (!parsed || Object.keys(parsed.groups).length === 0) {
+        // Danbooru does not know the backslash before a tag's bracket.
+        if (text !== typed) input.value = text;
+        checkedText.set(form, text);
         // Nothing to flatten: the submit goes on as it is. The saved
         // groups follow it once the dispatch is over and nothing stopped
         // the submit (another script may take it and send it again).
@@ -474,7 +509,7 @@ function setupFormInterception() {
               const invalidTags: string[] = [];
               Object.values(parsed.groups).forEach(tags => {
                 tags.forEach(tag => {
-                  if (restrictedTags.has(tag)) {
+                  if (restrictedTags.has(tag.toLowerCase())) {
                     invalidTags.push(tag);
                   }
                 });
@@ -493,6 +528,7 @@ function setupFormInterception() {
             );
           }
 
+          const savedGroups = normalizeGroups(parsed.groups);
           try {
             // Smart Logic: Check if content actually changed
             let isImportedState = false; // Default: Mine
@@ -501,7 +537,7 @@ function setupFormInterception() {
               if (existingData) {
                 const isSame =
                   JSON.stringify(existingData.groups) ===
-                  JSON.stringify(parsed.groups);
+                  JSON.stringify(savedGroups);
                 if (isSame) {
                   // Content unchanged -> Maintain existing ownership status
                   isImportedState = existingData.isImported || false;
@@ -518,7 +554,7 @@ function setupFormInterception() {
               postId: postId,
               updatedAt: Date.now(),
               isImported: isImportedState,
-              groups: parsed.groups,
+              groups: savedGroups,
             });
           } catch (err) {
             console.error('GroupingTags: DB Operation Failed', err);
@@ -535,6 +571,7 @@ function setupFormInterception() {
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
         flattenedForms.add(form);
+        checkedText.set(form, input.value);
         ready = true;
       } catch (error) {
         console.error('GroupingTags: Error during submit handling', error);
@@ -577,7 +614,15 @@ function main() {
   setupDynamicFormObserver();
 
   if (isScriptEnabled()) {
-    new SyntaxHighlighter('#post_tag_string, #upload_tag_string');
+    const box = document.querySelector('#post_tag_string, #upload_tag_string');
+    const overlay = box
+      ?.closest('.colored-tag-input')
+      ?.querySelector('.colored-tag-input-overlay');
+    if (overlay) {
+      new NativeOverlayMarker(overlay as HTMLElement);
+    } else {
+      new SyntaxHighlighter('#post_tag_string, #upload_tag_string');
+    }
   }
 
   new SmartInputHandler(

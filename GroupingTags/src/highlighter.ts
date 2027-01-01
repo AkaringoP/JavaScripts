@@ -1,3 +1,4 @@
+import {findGroups} from './parser';
 import {stringToColor, detectDarkTheme} from './utils';
 
 /**
@@ -275,9 +276,6 @@ export class SyntaxHighlighter {
 
   // --------------------------
 
-  /**
-   * Parsing Logic: Recursive / Stack-based for proper nesting
-   */
   private update() {
     const text = this.textarea.value;
     const html = this.parseText(text);
@@ -288,71 +286,74 @@ export class SyntaxHighlighter {
 
   private parseText(text: string): string {
     const isDarkTheme = detectDarkTheme();
-    let html = '';
-    let i = 0;
-    const len = text.length;
-
-    // Escape helper
     const escapeHtml = (str: string) =>
       str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    while (i < len) {
-      // Find start of a potential group: "Name["
-      const openIdx = text.indexOf('[', i);
-
-      if (openIdx === -1) {
-        html += escapeHtml(text.slice(i));
-        break;
-      }
-
-      // Check if there is a name before '['
-      let nameStart = openIdx - 1;
-      while (
-        nameStart >= i &&
-        /\S/.test(text[nameStart]) &&
-        text[nameStart] !== '['
-      ) {
-        nameStart--;
-      }
-      nameStart++;
-
-      if (nameStart < openIdx && nameStart >= i) {
-        // Append text before the group
-        html += escapeHtml(text.slice(i, nameStart));
-
-        const name = text.slice(nameStart, openIdx);
-
-        // Find matching closing bracket with nesting support
-        let depth = 1;
-        let closeIdx = openIdx + 1;
-        while (depth > 0 && closeIdx < len) {
-          if (text[closeIdx] === '[') depth++;
-          else if (text[closeIdx] === ']') depth--;
-          if (depth > 0) closeIdx++;
-        }
-
-        if (depth === 0) {
-          // Valid Group Found
-          const contentValues = text.slice(openIdx + 1, closeIdx);
-
-          const color = stringToColor(name, isDarkTheme);
-          const style = `style="color: ${color}; font-weight: bold;"`;
-
-          html += `<span ${style}>${escapeHtml(name)}</span>`;
-          html += `<span ${style}>[</span>`;
-          // NO RECURSION: Treat inner content as plain text (other tags)
-          html += escapeHtml(contentValues);
-          html += `<span ${style}>]</span>`;
-
-          i = closeIdx + 1;
-          continue;
-        }
-      }
-
-      html += escapeHtml(text.slice(i, openIdx + 1));
-      i = openIdx + 1;
+    let html = '';
+    let cursor = 0;
+    for (const {name, start, open, close} of findGroups(text)) {
+      const style = `style="color: ${stringToColor(name, isDarkTheme)}; font-weight: bold;"`;
+      html += escapeHtml(text.slice(cursor, start));
+      html += `<span ${style}>${escapeHtml(name)}[</span>`;
+      html += escapeHtml(text.slice(open + 1, close));
+      html += `<span ${style}>]</span>`;
+      cursor = close + 1;
     }
+    return html + escapeHtml(text.slice(cursor));
+  }
+}
 
-    return html;
+/**
+ * Colors the groups' names and brackets in Danbooru's own colored tag box
+ * (the `colored_tag_input` beta feature).
+ *
+ * Danbooru draws the text in an overlay behind a transparent textarea, as
+ * `SyntaxHighlighter` does, and the two on one textarea draw over each other.
+ * So there only the color is added to Danbooru's overlay. Nothing that changes
+ * the width of the text: it has to stay under the textarea's.
+ */
+export class NativeOverlayMarker {
+  private observer: MutationObserver;
+
+  constructor(private overlay: HTMLElement) {
+    // Danbooru replaces the overlay's nodes at every redraw.
+    this.observer = new MutationObserver(() => this.mark());
+    this.mark();
+  }
+
+  private mark() {
+    this.observer.disconnect();
+    const isDark = detectDarkTheme();
+    for (const group of findGroups(this.overlay.textContent ?? '')) {
+      const color = stringToColor(group.name, isDark);
+      this.color(group.start, group.open + 1, color);
+      this.color(group.close, group.close + 1, color);
+    }
+    this.observer.observe(this.overlay, {childList: true});
+  }
+
+  /** Colors the overlay's text between two offsets. */
+  private color(from: number, to: number, color: string) {
+    const walker = document.createTreeWalker(
+      this.overlay,
+      NodeFilter.SHOW_TEXT,
+    );
+    const nodes: {node: Text; start: number}[] = [];
+    let offset = 0;
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text;
+      if (offset < to && offset + node.length > from) {
+        nodes.push({node, start: offset});
+      }
+      offset += node.length;
+    }
+    for (const {node, start} of nodes) {
+      const range = document.createRange();
+      range.setStart(node, Math.max(0, from - start));
+      range.setEnd(node, Math.min(node.length, to - start));
+      const span = document.createElement('span');
+      span.style.color = color;
+      range.surroundContents(span);
+    }
   }
 }

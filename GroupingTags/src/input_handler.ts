@@ -1,3 +1,11 @@
+import {
+  GROUP_NAME,
+  bracketDepth,
+  findGroups,
+  opensGroup,
+  wordStart,
+} from './parser';
+
 /**
  * SmartInputHandler
  *
@@ -32,7 +40,8 @@ export class SmartInputHandler {
   private init() {
     if (!this.input || this.isBound) return;
 
-    // DEBUG: Global Capture for KeyDown to ensure we catch it
+    // On the document, in the capture phase: before the autocomplete's own
+    // Tab handler on the tag box.
     document.addEventListener('keydown', e => this.onKeyDown(e), true);
     this.input.addEventListener(
       'keyup',
@@ -65,6 +74,7 @@ export class SmartInputHandler {
   }
 
   private onKeyDown(e: KeyboardEvent) {
+    if (e.target !== this.input) return;
     if (!this.checkEnabled()) return;
     if (this.isComposing) return; // Ignore keys during composition
 
@@ -97,7 +107,7 @@ export class SmartInputHandler {
         // Changed \s to [ \t] to prevent matching newlines and jumping to next line/group
         const match = remaining.match(/^([ \t]*\][ \t]*)/);
 
-        if (match) {
+        if (match && this.closesGroup(text, cursor + match[1].indexOf(']'))) {
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
@@ -131,133 +141,75 @@ export class SmartInputHandler {
         return; // Allow literal '[' input
       }
 
-      // Check if we are inside a group
-      // Count open/close brackets up to cursor
-      let balance = 0;
-      for (let i = 0; i < cursor; i++) {
-        if (text[i] === '[') balance++;
-        else if (text[i] === ']') balance--;
-      }
+      // Inside a group a bracket belongs to a tag's name.
+      if (bracketDepth(text, cursor) > 0) return;
 
-      // If balance > 0, we are inside a group.
-      // Disable Smart Features (Merge/Create) and allow native typing.
-      // This treats inner brackets as plain text tags.
-      if (balance > 0) return;
+      const nameStart = wordStart(text, cursor);
+      const candidateName = text.slice(nameStart, cursor);
 
-      const charBefore = text[cursor - 1];
-
-      if (charBefore && /\S/.test(charBefore)) {
+      // `exe:late[st]` is a tag: what stands before its bracket is no group
+      // name.
+      if (GROUP_NAME.test(candidateName)) {
         // Feature: Smart Merge
-        // Check if user is typing a group name that already exists
-        // 1. Get the word being typed
-        let nameStart = cursor - 1;
-        while (
-          nameStart >= 0 &&
-          /\S/.test(text[nameStart]) &&
-          text[nameStart] !== '['
-        ) {
-          nameStart--;
-        }
-        nameStart++; // Start of the word
-
-        const candidateName = text.slice(nameStart, cursor);
-
-        // 2. Scan for existing group "candidateName["
-        // We use a regex to find OTHER instances
-        // Look for: non-whitespace, candidateName, [, whitespace?
-        const escapedName = candidateName.replace(
-          /[.*+?^${}()|[\]\\]/g,
-          '\\$&',
-        );
-        const regex = new RegExp(`(^|\\s)${escapedName}\\s*\\[`, 'g');
-
-        let match;
-        while ((match = regex.exec(text)) !== null) {
-          // Ignore if this is the one we are typing (unlikely since we haven't typed '[' yet, but name is there)
-          // The match index points to start of matched string.
-          // If match is at nameStart, it's what we are typing.
-          // But wait, we haven't typed '[' yet. So the text doesn't have '[' at cursor.
-          // So any match in text MUST be a DIFFERENT group.
-
-          // Found existing group!
+        // Typing the name of a group that exists goes to that group.
+        const existing = findGroups(text).find(g => g.name === candidateName);
+        if (existing) {
           e.preventDefault();
+          const existingCloseIdx = existing.close;
+          // 4. Delete the candidate name we just typed
+          // Range: nameStart to cursor
+          this.input!.setSelectionRange(nameStart, cursor);
+          document.execCommand('delete'); // Use execCommand for Undo history
 
-          // 3. Find insertion point in existing group
-          // match.index is start of " name[". match[0] is the full match string.
-          const groupStart = match.index + match[0].length; // Points to char after '['
-          // We need to find the matching ']'
+          // 5. Jump to existing group
+          // We want to be inside, at the end.
+          // If it's "name[  ]", we want "name[  | ]"
+          // existingCloseIdx points to ']'
+          // But wait, deleting shifted indices.
+          // Calculate shift amount
+          const deletedLen = cursor - nameStart;
+          let jumpPos = existingCloseIdx;
 
-          // Simple search for now (or sophisticated balancing if needed)
-          // Let's rely on finding next ']' for that group
-          // Assuming no nested brackets for the same group name usually?
-          // Let's implement robust search for closing bracket of THAT group.
-
-          let depth = 1;
-          let existingCloseIdx = groupStart;
-          while (depth > 0 && existingCloseIdx < text.length) {
-            if (text[existingCloseIdx] === '[') depth++;
-            else if (text[existingCloseIdx] === ']') depth--;
-            if (depth > 0) existingCloseIdx++;
+          if (existingCloseIdx > nameStart) {
+            // The group was AFTER us? Then index shifted.
+            jumpPos -= deletedLen;
           }
 
-          if (depth === 0) {
-            // Found valid closing bracket at existingCloseIdx
+          // Check for space padding in existing group
+          // jumpPos points to ']'
+          // We want cursor at ' | ]' (between two spaces) to prevent 'tagabc]' autocompletion fail.
 
-            // 4. Delete the candidate name we just typed
-            // Range: nameStart to cursor
-            this.input!.setSelectionRange(nameStart, cursor);
-            document.execCommand('delete'); // Use execCommand for Undo history
+          const valAfterDelete = this.input!.value;
+          // jumpPos is index of ']'
 
-            // 5. Jump to existing group
-            // We want to be inside, at the end.
-            // If it's "name[  ]", we want "name[  | ]"
-            // existingCloseIdx points to ']'
-            // But wait, deleting shifted indices.
-            // Calculate shift amount
-            const deletedLen = cursor - nameStart;
-            let jumpPos = existingCloseIdx;
-
-            if (existingCloseIdx > nameStart) {
-              // The group was AFTER us? Then index shifted.
-              jumpPos -= deletedLen;
-            }
-
-            // Check for space padding in existing group
-            // jumpPos points to ']'
-            // We want cursor at ' | ]' (between two spaces) to prevent 'tagabc]' autocompletion fail.
-
-            const valAfterDelete = this.input!.value;
-            // jumpPos is index of ']'
-
-            // Count existing spaces before ']'
-            let spaceCount = 0;
-            let k = jumpPos - 1;
-            while (k >= 0 && valAfterDelete[k] === ' ') {
-              spaceCount++;
-              k--;
-            }
-
-            // Ensure at least 2 spaces
-            if (spaceCount < 2) {
-              const spacesToAdd = 2 - spaceCount;
-              const spaces = ' '.repeat(spacesToAdd);
-
-              this.input!.setSelectionRange(jumpPos, jumpPos);
-              document.execCommand('insertText', false, spaces);
-              jumpPos += spacesToAdd; // ']' shifted right
-            }
-
-            // Set cursor to (jumpPos - 1) -> Between the last two spaces
-            // "tag  ]" (index of ] is N).
-            // N-1 is between the two spaces. "tag | ]"
-            this.input!.setSelectionRange(jumpPos - 1, jumpPos - 1);
-
-            // Helper: Scroll to view
-            this.input!.blur();
-            this.input!.focus();
-
-            return; // Done
+          // Count existing spaces before ']'
+          let spaceCount = 0;
+          let k = jumpPos - 1;
+          while (k >= 0 && valAfterDelete[k] === ' ') {
+            spaceCount++;
+            k--;
           }
+
+          // Ensure at least 2 spaces
+          if (spaceCount < 2) {
+            const spacesToAdd = 2 - spaceCount;
+            const spaces = ' '.repeat(spacesToAdd);
+
+            this.input!.setSelectionRange(jumpPos, jumpPos);
+            document.execCommand('insertText', false, spaces);
+            jumpPos += spacesToAdd; // ']' shifted right
+          }
+
+          // Set cursor to (jumpPos - 1) -> Between the last two spaces
+          // "tag  ]" (index of ] is N).
+          // N-1 is between the two spaces. "tag | ]"
+          this.input!.setSelectionRange(jumpPos - 1, jumpPos - 1);
+
+          // Helper: Scroll to view
+          this.input!.blur();
+          this.input!.focus();
+
+          return; // Done
         }
 
         // If no existing group, proceed with creation
@@ -297,7 +249,7 @@ export class SmartInputHandler {
 
     // Case A: Enforce 'SPACE' after '['
     if (charBefore === '[') {
-      if (charAfter !== ' ') {
+      if (charAfter !== ' ' && opensGroup(text, cursor - 1)) {
         val = text.slice(0, cursor) + ' ' + text.slice(cursor);
         newCursor = cursor + 1;
         needsUpdate = true;
@@ -310,7 +262,7 @@ export class SmartInputHandler {
     // Tricky part: if I type 'a' into ... |], it becomes ...a|]. Space preserved.
     // If I paste 'text' into ...|], it becomes ...text|]. Need check.
     else if (charAfter === ']') {
-      if (charBefore !== ' ') {
+      if (charBefore !== ' ' && this.closesGroup(text, cursor)) {
         val = text.slice(0, cursor) + ' ' + text.slice(cursor);
         // Keep cursor after the inserted space (relative to text content)
         // text|] -> text |] . Cursor should stay after text.
@@ -350,7 +302,7 @@ export class SmartInputHandler {
     if (charBefore === '[') {
       // We assume space exists (handled by onInput).
       // If space exists, move to it.
-      if (charAfter === ' ') {
+      if (charAfter === ' ' && opensGroup(text, cursor - 1)) {
         newCursor = cursor + 1;
         needsMove = true;
       }
@@ -358,7 +310,7 @@ export class SmartInputHandler {
 
     // Case B: Cursor touching ']' -> Ensure Padding
     // If user clicks/moves to `...|]`, ensure `... | ]` so typing doesn't break AC.
-    else if (charAfter === ']') {
+    else if (charAfter === ']' && this.closesGroup(text, cursor)) {
       const val = this.input.value;
       let k = cursor - 1;
       let spaceCount = 0;
@@ -410,6 +362,11 @@ export class SmartInputHandler {
     if (needsMove) {
       this.input.setSelectionRange(newCursor, newCursor);
     }
+  }
+
+  /** Whether the `]` at the index ends a group, rather than a tag's name. */
+  private closesGroup(text: string, index: number): boolean {
+    return findGroups(text).some(group => group.close === index);
   }
 
   private insertText(textToInsert: string, cursorOffset: number) {

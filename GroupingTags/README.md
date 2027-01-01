@@ -25,6 +25,8 @@ Manage your groupings visually without leaving the sidebar.
 The script enhances the standard tag input field with a powerful grouping syntax:
 - **Group Creation**: Type `GroupName[` and the script completes it to `GroupName[ | ]`, placing your cursor inside.
 - **Adding Tags**: Type your tags inside the brackets.
+- **Tags with brackets**: `00_qan[t]` stays a tag: a group has a space inside its brackets. To type such a tag by hand, put `\` before its bracket: `00_qan\[t]`.
+- **Unfinished groups**: A group that is not closed, or whose name has other characters than letters, numbers, `_` and `-`, stops the submit with a message.
 - **Quick Exit**: Press `Tab` to jump out of the group brackets instantly.
 - **Smart Appending**: If you type `GroupName[` again for an existing group, the cursor simply jumps to the end of that group so you can append more tags.
 - **Seamless Submission**: When you click Submit, the script saves your grouping structure to the local database, but sends only the plain tags to the server (preserving Danbooru's native tag format).

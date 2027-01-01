@@ -1,246 +1,273 @@
+/**
+ * @fileoverview The group syntax, `Name[ tag1 tag2 ]`, in the text of the tag
+ * box: finding the groups, taking them out of the text and putting them back.
+ *
+ * Danbooru has tags with brackets in their names (`00_qan[t]`). A tag's name
+ * never holds white space, so `Name[...]` is a group only when there is white
+ * space, or nothing at all, between the brackets.
+ */
+
+/** Group names with their tags. Made by `emptyGroups`, never by `{}`. */
+export type Groups = Record<string, string[]>;
+
 export interface ParsedTags {
-  groups: {[key: string]: string[]};
-  originalTags: string[]; // "Loose tags" not belonging to any group
+  groups: Groups;
+  /** The tags outside any group. */
+  originalTags: string[];
+}
+
+/** Where a group stands in the text. */
+export interface GroupRange {
+  name: string;
+  /** Index of the name's first character. */
+  start: number;
+  /** Index of the `[`. */
+  open: number;
+  /** Index of the matching `]`. */
+  close: number;
+}
+
+/** What a group may be called. */
+export const GROUP_NAME = /^[a-zA-Z0-9_-]+$/;
+
+/**
+ * An object with no prototype, as a group may be called `constructor` or
+ * `toString`, which a plain object already has.
+ */
+export function emptyGroups(): Groups {
+  return Object.create(null) as Groups;
+}
+
+/** A bracket after a backslash is part of a tag, whatever is around it. */
+function isBracket(text: string, index: number, bracket: '[' | ']'): boolean {
+  return text[index] === bracket && text[index - 1] !== '\\';
+}
+
+/** How many brackets are open just before the index. */
+export function bracketDepth(text: string, index: number): number {
+  let depth = 0;
+  for (let i = 0; i < index; i++) {
+    if (isBracket(text, i, '[')) depth++;
+    else if (isBracket(text, i, ']') && depth > 0) depth--;
+  }
+  return depth;
+}
+
+/** The `]` that closes the `[` at the index, or -1. */
+function closingBracket(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (isBracket(text, i, '[')) depth++;
+    else if (isBracket(text, i, ']') && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** The start of the word that ends just before the index. */
+export function wordStart(text: string, index: number): number {
+  let start = index;
+  while (start > 0 && /\S/.test(text[start - 1])) start--;
+  return start;
+}
+
+/** Every group in the text, in order. Groups do not nest. */
+export function findGroups(text: string): GroupRange[] {
+  const found: GroupRange[] = [];
+  let i = 0;
+  while ((i = text.indexOf('[', i)) !== -1) {
+    const open = i++;
+    if (!isBracket(text, open, '[')) continue;
+    const start = wordStart(text, open);
+    const name = text.slice(start, open);
+    if (!GROUP_NAME.test(name)) continue;
+    const close = closingBracket(text, open);
+    if (close === -1) continue;
+    const content = text.slice(open + 1, close);
+    if (content === '' || /\s/.test(content)) {
+      found.push({name, start, open, close});
+    }
+    i = close + 1;
+  }
+  return found;
+}
+
+/** Whether a `[` typed just before the index starts a group. */
+export function opensGroup(text: string, open: number): boolean {
+  if (!isBracket(text, open, '[') || bracketDepth(text, open) > 0) return false;
+  if (!GROUP_NAME.test(text.slice(wordStart(text, open), open))) return false;
+  const close = closingBracket(text, open);
+  return close === -1 || findGroups(text).some(group => group.open === open);
+}
+
+function splitWords(text: string): string[] {
+  return text.split(/\s+/).filter(word => word.length > 0);
+}
+
+/** `00_qan\[t\]`, as typed, is the tag `00_qan[t]`. */
+export function unescapeBrackets(text: string): string {
+  return text.replace(/\\([[\]])/g, '$1');
+}
+
+/** Whether the word has a `[` or `]` without its other half. */
+function isUnbalanced(word: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < word.length; i++) {
+    if (isBracket(word, i, '[')) depth++;
+    else if (isBracket(word, i, ']') && --depth < 0) return true;
+  }
+  return depth !== 0;
 }
 
 /**
- * 1. Parsing Function (Loop-based - Solves nested brackets)
- * Scans the string and counts bracket pairs (Depth) instead of using regex.
- * Example: Correctly recognizes "group[ tag[1] tag2 ]".
- *
- * Update: Uses range masking to safely extract loose tags without breaking nested brackets.
+ * A tag as it is put into the text. Only one with an unbalanced bracket
+ * (`fearless]`) needs the backslash: it would end or start a group.
  */
+function escapeTag(tag: string): string {
+  return isUnbalanced(tag) ? tag.replace(/[[\]]/g, '\\$&') : tag;
+}
+
+/** The text with the groups cut out, and what stood inside each. */
+function cutGroups(text: string): {
+  loose: string;
+  groups: {name: string; content: string}[];
+} {
+  let loose = '';
+  let cursor = 0;
+  const groups = findGroups(text).map(({name, start, open, close}) => {
+    loose += text.slice(cursor, start) + ' ';
+    cursor = close + 1;
+    return {name, content: text.slice(open + 1, close)};
+  });
+  return {loose: loose + text.slice(cursor), groups};
+}
+
 /**
- * Parses the raw tag string into structured groups and loose tags.
- *
- * This function uses a character-by-character scanning approach (instead of Regex)
- * to correctly handle nested brackets and escaped characters.
- *
- * @param text - The raw input string from the Danbooru tag editor.
- * @returns An object containing:
- *  - `groups`: A map of group names to their list of tags.
- *  - `originalTags`: A list of tags that do not satisfy the group syntax or are outside any group.
+ * Splits the text of the tag box into groups and the tags outside them. Two
+ * groups with one name become one.
  *
  * @example
- * ```ts
- * parseGroupedTags("Group[ tag1 ] loose_tag");
- * // Returns { groups: { "Group": ["tag1"] }, originalTags: ["loose_tag"] }
- * ```
+ * parseGroupedTags('Group[ tag1 ] 00_qan[t]');
+ * // {groups: {Group: ['tag1']}, originalTags: ['00_qan[t]']}
  */
-export const parseGroupedTags = (text: string): ParsedTags => {
-  const groups: {[key: string]: string[]} = {};
-  const groupRanges: {start: number; end: number}[] = [];
-
-  let i = 0;
-  while (i < text.length) {
-    const openBracketIndex = text.indexOf('[', i);
-    if (openBracketIndex === -1) break; // No more groups
-
-    // Check for escape character '\['
-    if (openBracketIndex > 0 && text[openBracketIndex - 1] === '\\') {
-      i = openBracketIndex + 1;
-      continue; // Skip escaped bracket
-    }
-
-    // Extract group name before '['
-    const beforeBracket = text.slice(0, openBracketIndex);
-    // Strict naming: Alphanumeric, underscore, hyphen
-    const groupNameMatch = beforeBracket.match(/([a-zA-Z0-9_\-]+)\s*$/);
-
-    if (!groupNameMatch) {
-      i = openBracketIndex + 1;
-      continue; // Ignore malformed or special-char names
-    }
-
-    const groupName = groupNameMatch[1];
-    const groupStartIndex = groupNameMatch.index!;
-
-    // Find closing bracket ']' (Handle nesting)
-    let depth = 1;
-    let closeBracketIndex = -1;
-
-    for (let j = openBracketIndex + 1; j < text.length; j++) {
-      // Handle escaped brackets inside too?
-      // If we support nested brackets, we should respect escaping there too to avoid parse errors.
-      if (text[j] === '[' && text[j - 1] !== '\\') depth++;
-      else if (text[j] === ']' && text[j - 1] !== '\\') depth--;
-
-      if (depth === 0) {
-        closeBracketIndex = j;
-        break;
-      }
-    }
-
-    if (closeBracketIndex !== -1) {
-      const content = text.slice(openBracketIndex + 1, closeBracketIndex);
-      // Clean up escaped brackets in content if any are meant to be literal?
-      // Actually, flattening handles content. We just split by space.
-      // But if user typed "tag\[1\]", we want "tag[1]" in the data?
-      // For now, let's keep content raw-ish but split.
-      // If we want "tag\[1\]" to become "tag[1]", we need unescaping.
-
-      const rawTags = content.split(/\s+/).filter(t => t.length > 0);
-      const tags = rawTags.map(t =>
-        t.replace(/\\\[/g, '[').replace(/\\\]/g, ']'),
-      );
-
-      // Save group (Merge if existing)
-      if (groups[groupName]) {
-        groups[groupName] = Array.from(
-          new Set([...groups[groupName], ...tags]),
-        );
-      } else {
-        groups[groupName] = tags;
-      }
-
-      // Record the range of this group (including name) to remove it later
-      groupRanges.push({start: groupStartIndex, end: closeBracketIndex + 1});
-
-      i = closeBracketIndex + 1;
-    } else {
-      i = openBracketIndex + 1;
-    }
+export function parseGroupedTags(text: string): ParsedTags {
+  const {loose, groups: cut} = cutGroups(text);
+  const groups = emptyGroups();
+  for (const {name, content} of cut) {
+    const tags = splitWords(content).map(unescapeBrackets);
+    groups[name] = groups[name]
+      ? Array.from(new Set([...groups[name], ...tags]))
+      : tags;
   }
-
-  // 6. Extract Loose Tags
-  // Build "looseText" by replacing group ranges with spaces
-  let looseText = '';
-  let cursor = 0;
-
-  groupRanges.sort((a, b) => a.start - b.start);
-
-  for (const range of groupRanges) {
-    looseText += text.slice(cursor, range.start) + ' ';
-    cursor = range.end;
-  }
-  looseText += text.slice(cursor);
-
-  // Split and Unescape loose tags
-  // "def\[n]" -> "def[n]"
-  const originalTags = looseText
-    .split(/\s+/)
-    .filter(t => t.length > 0)
-    .map(t => t.replace(/\\\[/g, '[').replace(/\\\]/g, ']'));
-
-  return {groups, originalTags};
-};
+  return {groups, originalTags: splitWords(loose).map(unescapeBrackets)};
+}
 
 /**
- * Flattens the structured group data into a single string of tags.
- * This is used when submitting the form to the server.
+ * Finds a word that was meant as a group but is not one: `Name[` never
+ * closed, a name the syntax does not allow, a space before the `[`, or
+ * `Name[tag]` round a tag the post has. Danbooru would take it as a tag and
+ * make a new one (`name[` is a valid name there).
  *
- * @param text - The raw input text containing group syntax.
- * @returns A space-separated string of unique tags with all group syntax removed.
+ * @param text The text of the tag box.
+ * @param knownTags The post's tags, in lower case: these are never an error.
+ * @returns The word, or null when the text is fine.
  */
-export const flattenTags = (text: string): string => {
+export function findBrokenGroup(
+  text: string,
+  knownTags: ReadonlySet<string>,
+): string | null {
+  const {loose, groups} = cutGroups(text);
+  const words = [loose, ...groups.map(group => group.content)].flatMap(
+    splitWords,
+  );
+  const isBroken = (word: string): boolean => {
+    if (knownTags.has(unescapeBrackets(word).toLowerCase())) return false;
+    // Part of a quoted name with spaces (pool:"a [b c]") is no group.
+    if (word.includes('"')) return false;
+    if (word === '[') return true;
+    const open = [...word].findIndex((_, i) => isBracket(word, i, '['));
+    if (open < 1) return false;
+    const close = closingBracket(word, open);
+    if (close === -1) return true;
+    return (
+      close === word.length - 1 &&
+      GROUP_NAME.test(word.slice(0, open)) &&
+      knownTags.has(word.slice(open + 1, close).toLowerCase())
+    );
+  };
+  return words.find(isBroken) ?? null;
+}
+
+/**
+ * The text with its groups taken apart: every tag once, no group syntax. Ends
+ * with a space, ready for the next tag.
+ */
+export function flattenTags(text: string): string {
   const {groups, originalTags} = parseGroupedTags(text);
-  const groupTags = Object.values(groups).flat();
-  // Deduplicate and join
-  const result = Array.from(new Set([...groupTags, ...originalTags])).join(' ');
-  return result.length > 0 ? result + ' ' : result;
-};
+  const tags = new Set([...Object.values(groups).flat(), ...originalTags]);
+  return tags.size > 0 ? [...tags].join(' ') + ' ' : '';
+}
 
 /**
- * Reconstructs the user-friendly group syntax from the current tag list.
- *
- * It maps the currently active tags back into their defined groups.
- * Tags that belong to a group are placed inside `GroupName[ ... ]`.
- * Tags that do not belong to any group are left as loose tags.
- *
- * @param currentText - The current flat text in the editor (or previously saved text).
- * @param groupData - The dictionary of group definitions (Name -> Tag List).
- * @returns A formatted string containing the group syntax (e.g. `Group[ tag1 ] loose_tag`).
- *          A trailing space is appended to every group to facilitate typing.
+ * The groups as they are saved: in lower case, as Danbooru saves tags, so that
+ * they are found on the post again.
  */
-export const reconstructTags = (
-  currentText: string,
-  groupData: {[groupName: string]: string[]},
-): string => {
-  // 1. Get all tags currently on screen in order.
-  const flatText = flattenTags(currentText);
-  const allCurrentTags = flatText.split(/\s+/).filter(t => t.length > 0);
+export function normalizeGroups(groups: Groups): Groups {
+  const normalized = emptyGroups();
+  for (const [name, tags] of Object.entries(groups)) {
+    normalized[name] = [...new Set(tags.map(tag => tag.toLowerCase()))];
+  }
+  return normalized;
+}
 
-  const usedTags = new Set<string>();
+/**
+ * Puts the saved groups back into the text. A saved tag the text no longer has
+ * is left out; the tags of a group keep their saved order (characters first).
+ *
+ * @param currentText The text of the tag box, with or without groups.
+ * @param groupData The saved groups.
+ * @returns The loose tags, then one group a paragraph.
+ */
+export function reconstructTags(
+  currentText: string,
+  groupData: Groups,
+): string {
+  const currentTags = splitWords(flattenTags(currentText));
+  const byName = new Map(currentTags.map(tag => [tag.toLowerCase(), tag]));
+  const used = new Set<string>();
   const formedGroups: string[] = [];
 
-  // 2. Iterate saved groups
-  for (const [groupName, groupTags] of Object.entries(groupData)) {
-    const groupTagSet = new Set(groupTags);
-
-    // STRICT ORDERING FIX:
-    // Instead of filtering 'allCurrentTags' (which keeps original screen order),
-    // we iterate 'groupTags' (which is the Sorted Order from DB) and check if present on screen.
-    // This enforces the DB's Character-First sort order in the UI.
-    const presentTags = groupTags.filter(tag => {
-      // We need to check if 'tag' is in 'allCurrentTags'.
-      // Using a Set for O(1) lookup would be better if we had one, but 'allCurrentTags' is array.
-      // Let's make a Set for fast lookup.
-      return allCurrentTags.includes(tag);
-    });
-
-    if (presentTags.length > 0) {
-      // Escape tags inside group?
-      // Generally tags inside [ ] don't need escaping of [ ] unless ambiguous (nested).
-      // But for simplicity/safety, let's just output them as is.
-      // If we unescaped "tag[1]" -> "tag[1]", putting it back inside Group[ ... ] works fine because of bracket counting.
-      // So no need to re-escape INSIDE groups.
-      formedGroups.push(`${groupName}[ ${presentTags.join(' ')} ] `);
-
-      presentTags.forEach(t => usedTags.add(t));
-    }
+  for (const [name, tags] of Object.entries(groupData)) {
+    const present = tags.map(t => t.toLowerCase()).filter(t => byName.has(t));
+    if (present.length === 0) continue;
+    present.forEach(tag => used.add(tag));
+    const words = present.map(tag => escapeTag(byName.get(tag)!));
+    formedGroups.push(`${name}[ ${words.join(' ')} ] `);
   }
 
-  // 3. Extract remaining tags (Loose Tags)
-  const looseTags = allCurrentTags.filter(t => !usedTags.has(t));
-
-  // 4. Escape loose tags that look like groups or contain brackets
-  // If a loose tag is "def[n]", we must output "def\[n]" so it isn't parsed as a group next time.
-  // Actually, strictly we only need to escape '[' if it looks like a group start.
-  // But safest is to escape '[' if it's not inside a group.
-  const escapedLooseTags = looseTags.map(t =>
-    t.replace(/\[/g, '\\[').replace(/\]/g, '\\]'),
-  );
-
-  // 4. Combine final string
-  const looseString = escapedLooseTags.join(' ');
-  const groupString = formedGroups.join('\n\n');
-
-  if (looseString && groupString) {
-    return `${looseString}\n\n${groupString}`;
-  } else {
-    return looseString + groupString;
-  }
-};
+  const loose = currentTags
+    .filter(tag => !used.has(tag.toLowerCase()))
+    .map(escapeTag)
+    .join(' ');
+  return [loose, ...formedGroups].filter(part => part !== '').join('\n\n');
+}
 
 /**
- * Removes tags from the group definitions if they are no longer present in the `currentTags` list.
- * This is used to keep the group definitions in sync with the actual tags on the post.
- *
- * @param groups - The current group definitions.
- * @param currentTags - The list of tags currently present on the post.
- * @returns An object containing the `updatedGroups` and a `changed` flag.
+ * Takes the tags a post no longer has out of its groups, and the groups left
+ * empty with them.
  */
-export const removeMissingTagsFromGroups = (
-  groups: {[key: string]: string[]},
+export function removeMissingTagsFromGroups(
+  groups: Groups,
   currentTags: string[],
-): {updatedGroups: {[key: string]: string[]}; changed: boolean} => {
-  const currentTagSet = new Set(currentTags);
-  const updatedGroups: {[key: string]: string[]} = {};
+): {updatedGroups: Groups; changed: boolean} {
+  const current = new Set(currentTags.map(tag => tag.toLowerCase()));
+  const updatedGroups = emptyGroups();
   let changed = false;
 
-  for (const [groupName, tags] of Object.entries(groups)) {
-    const newTags = tags.filter(tag => currentTagSet.has(tag));
-
-    if (newTags.length !== tags.length) {
-      changed = true;
-    }
-
-    if (newTags.length > 0) {
-      updatedGroups[groupName] = newTags;
-    } else {
-      changed = true; // Group removed
-    }
+  for (const [name, tags] of Object.entries(groups)) {
+    const kept = tags.filter(tag => current.has(tag.toLowerCase()));
+    if (kept.length !== tags.length || kept.length === 0) changed = true;
+    if (kept.length > 0) updatedGroups[name] = kept;
   }
 
   return {updatedGroups, changed};
-};
+}
