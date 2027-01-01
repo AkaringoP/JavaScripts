@@ -39,7 +39,8 @@ other posts have some too ([storage.md](storage.md)). Nothing stands there other
 their way it stays empty, so that it does not flash at every save.
 
 Touch screens (`hover: none`) get their sizes in `styles.ts` alone: lines of
-44 pixels, rows 24 pixels apart. The close line is the same element, drawn
+36 pixels, rows 24 pixels apart. More than that looks out of place beside
+Danbooru's text of 14 pixels. The close line is the same element, drawn
 as an arrow or as "Done". Done also makes the group whose name is in the
 field, since a phone's keyboard may have no Enter.
 

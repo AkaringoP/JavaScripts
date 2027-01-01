@@ -281,13 +281,14 @@ input.grouping-tags-menu-input.gt-invalid {
 /* Lines a finger can hit, and the way out at the end, under the thumb. */
 @media (hover: none) {
   .grouping-tags-menu {
-    min-width: 190px;
-    font-size: 16px;
+    min-width: 150px;
+    padding: 4px;
+    font-size: 14px;
     touch-action: manipulation;
   }
   .grouping-tags-menu-row {
-    gap: 10px;
-    height: 44px;
+    gap: 8px;
+    height: 36px;
     padding: 0 10px 0 6px;
   }
   .grouping-tags-menu-row:active,
@@ -295,28 +296,30 @@ input.grouping-tags-menu-input.gt-invalid {
     background-color: rgba(128, 128, 128, 0.25);
   }
   .grouping-tags-menu-circle {
-    width: 24px;
-    height: 24px;
+    width: 18px;
+    height: 18px;
   }
   .grouping-tags-menu-list {
-    max-height: 286px;
+    max-height: 234px;
   }
   .grouping-tags-menu-key {
     display: none;
   }
   input.grouping-tags-menu-input {
     flex: 1;
-    height: 34px;
+    height: 30px;
+    /* A phone zooms into a field with smaller text. */
+    font-size: 16px;
   }
   .grouping-tags-menu-close {
     order: 1;
-    height: 44px;
-    margin-top: 4px;
-    padding: 0;
+    align-self: flex-end;
+    height: 32px;
+    margin: 2px;
+    padding: 0 16px;
     background-color: #0075ff;
     color: #fff;
-    font-weight: bold;
-    line-height: 44px;
+    line-height: 32px;
     text-align: center;
   }
   .grouping-tags-menu-close::before {
