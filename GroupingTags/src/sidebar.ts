@@ -539,6 +539,6 @@ export class SidebarInjector {
     );
     menu.style.top = `${top + window.scrollY}px`;
     menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
-    if (isOver) menu.style.transformOrigin = 'bottom left';
+    menu.classList.toggle('gt-over', isOver);
   }
 }

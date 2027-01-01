@@ -203,6 +203,10 @@ li:hover .grouping-tags-indicator.gt-active {
   opacity: 1;
   transform: none;
 }
+/* Over its circle, it grows from its lower end. */
+.grouping-tags-menu.gt-over {
+  transform-origin: bottom left;
+}
 /* More groups than fit scroll. The half line at the end shows that there are
    more. */
 .grouping-tags-menu-list {
