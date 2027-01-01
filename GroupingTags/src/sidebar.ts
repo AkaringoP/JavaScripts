@@ -1,10 +1,10 @@
 import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
-import {changeGroups, readGroups} from './db';
+import type {Outcome, PostGroups} from './post-groups';
 import {GROUP_NAME, emptyGroups} from './parser';
 import type {Groups} from './parser';
-import {detectDarkTheme, getPostId, reportStoreError, showToast} from './utils';
+import {detectDarkTheme, reportStoreError, showToast} from './utils';
 
 /** The line of the menu that makes a new group. */
 interface NewGroupRow {
@@ -38,30 +38,26 @@ function groupsByTag(groups: Groups): Groups {
  * form. Also the view of the sidebar that lists the tags by group.
  */
 export class SidebarInjector {
-  private checkEnabled: () => boolean;
-
-  constructor(checkEnabled: () => boolean) {
-    this.checkEnabled = checkEnabled;
+  constructor(
+    private readonly checkEnabled: () => boolean,
+    private readonly postGroups: PostGroups,
+  ) {
     void this.init();
   }
 
-  /** The post's groups as they were last read or saved. */
-  private allGroups: Groups = emptyGroups();
+  /** The post's groups as they are shown. */
+  private get allGroups(): Groups {
+    return this.postGroups.groups;
+  }
 
   private async init() {
     if (!this.checkEnabled()) return;
 
-    const postId = getPostId();
-    if (!postId) return;
-
-    try {
-      this.allGroups = await readGroups(postId);
-    } catch (error) {
-      // No circles: they would show a post without groups.
-      reportStoreError('read', error);
-      return;
-    }
+    // No circles for groups that could not be read: they would show a post
+    // without groups.
+    if (!(await this.postGroups.load())) return;
     this.injectIndicators();
+    this.postGroups.onChange(() => this.injectIndicators());
   }
 
   /** The switch between Danbooru's view of the tags and the one by group. */
@@ -85,8 +81,45 @@ export class SidebarInjector {
 
     const container = document.createElement('div');
     container.className = 'grouping-tags-view-switch';
-    container.append(select);
+    const status = document.createElement('span');
+    status.className = 'grouping-tags-status';
+    container.append(select, status);
     tagList.prepend(container);
+  }
+
+  /** Says beside the view switch that only this browser has the groups. */
+  private showStatus() {
+    const line = document.querySelector('.grouping-tags-status');
+    if (!line) return;
+    const {status} = this.postGroups;
+    line.replaceChildren(status?.text ?? '');
+    if (!status?.button) return;
+    const share = document.createElement('button');
+    share.type = 'button';
+    share.textContent = status.button;
+    share.addEventListener('click', e => {
+      // Not a click another script makes: it publishes in the user's name.
+      if (e.isTrusted) void this.save(() => this.postGroups.share());
+    });
+    line.append(share);
+  }
+
+  /** Runs what changes the groups, and says what came in its way. */
+  private async save(run: () => Promise<Outcome>) {
+    try {
+      const outcome = await run();
+      if (outcome.kind === 'invalid') {
+        showToast(`Not saved: ${outcome.message}.`, 'error', 6000);
+      } else if (outcome.kind === 'not-shared') {
+        showToast(
+          `Kept in this browser, but not shared: ${outcome.message}.`,
+          'error',
+          6000,
+        );
+      }
+    } catch (error) {
+      reportStoreError('save', error);
+    }
   }
 
   /** Draws the circles, and the view by group when that is the one shown. */
@@ -95,6 +128,7 @@ export class SidebarInjector {
     if (tagList) {
       tagList.classList.toggle('grouping-tags-dark', detectDarkTheme());
       this.addViewSwitch(tagList);
+      this.showStatus();
     }
 
     const byTag = groupsByTag(this.allGroups);
@@ -418,34 +452,24 @@ export class SidebarInjector {
       const toggled = [
         ...new Set([...selectedGroups, ...selectedBefore]),
       ].filter(name => selectedGroups.has(name) !== selectedBefore.has(name));
-      const postId = getPostId();
-      if (toggled.length === 0 || !postId) return;
+      if (toggled.length === 0) return;
 
-      try {
-        this.allGroups = await changeGroups(postId, saved => {
-          for (const name of toggled) {
-            const tags = saved[name] ?? [];
-            saved[name] = selectedGroups.has(name)
-              ? withImplied(
-                  tags,
-                  tagName,
-                  implications.impliedBy(tagName),
-                  postTags,
-                )
-              : withoutImplied(tags, tagName, tag =>
-                  implications.impliedBy(tag),
-                );
-          }
-          sortGroupTags(saved, postTags);
-          return saved;
-        });
-      } catch (error) {
-        reportStoreError('save', error);
-        return;
-      }
-      this.injectIndicators();
-      // The tag box shows the groups too.
-      window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
+      const change = (saved: Groups) => {
+        for (const name of toggled) {
+          const tags = saved[name] ?? [];
+          saved[name] = selectedGroups.has(name)
+            ? withImplied(
+                tags,
+                tagName,
+                implications.impliedBy(tagName),
+                postTags,
+              )
+            : withoutImplied(tags, tagName, tag => implications.impliedBy(tag));
+        }
+        sortGroupTags(saved, postTags);
+        return saved;
+      };
+      await this.save(() => this.postGroups.change(change));
     };
 
     this.closeMenu = () => void saveAndClose();

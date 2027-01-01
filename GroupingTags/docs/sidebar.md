@@ -30,6 +30,13 @@ which tag was tapped.
 - Saving applies only what was toggled in this menu to the groups as they
   are saved by then ([storage.md](storage.md)).
 
+## Groups that are not shared
+
+Beside the view switch a small line says when only this browser has the
+groups, with "Share" or "Try again" for a user who is logged in
+(`PostGroups.status`). Nothing stands there otherwise. While groups are on
+their way it stays empty, so that it does not flash at every save.
+
 Touch screens (`hover: none`) get their sizes in `styles.ts` alone: lines of
 44 pixels, rows 24 pixels apart. The close line is the same element, drawn
 as an arrow or as "Done". Done also makes the group whose name is in the

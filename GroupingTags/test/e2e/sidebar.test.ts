@@ -120,7 +120,7 @@ describe('the menu of a circle', () => {
 
     await post.circle('frilled_corset').click();
     await post.press('1', 'Enter');
-    await expect.poll(post.groups).toEqual({Outfit: []});
+    await expect.poll(post.groups).toBeNull();
   });
 
   it('leaves an implied tag that another tag of the group implies', async () => {

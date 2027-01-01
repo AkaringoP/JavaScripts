@@ -19,6 +19,9 @@ export const GLOBAL_CSS = `
 
 .grouping-tags-view-switch {
   display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: center;
   margin: 5px 0 10px;
 }
 .grouping-tags-view-switch select {
@@ -35,6 +38,28 @@ export const GLOBAL_CSS = `
 .grouping-tags-dark .grouping-tags-view-switch select {
   background-color: #333;
   color: #fff;
+}
+/* Groups that only this browser has. */
+.grouping-tags-status {
+  color: var(--muted-text-color, #777);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.grouping-tags-status:empty {
+  display: none;
+}
+/* Danbooru styles every button: this one is a link. */
+.grouping-tags-status button {
+  margin: 0 0 0 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link-color, #0075f8);
+  font: inherit;
+  cursor: pointer;
+}
+.grouping-tags-status button:hover {
+  text-decoration: underline;
 }
 
 /* The view of the sidebar by group. */
@@ -314,6 +339,41 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-toast.gt-shown {
   opacity: 1;
   transform: translateX(-50%);
+}
+
+/* The window that asks to verify the account. */
+.grouping-tags-dialog {
+  width: min(30rem, calc(100vw - 32px));
+  padding: 16px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 6px;
+  background: var(--body-background-color, #fff);
+  color: var(--text-color, #000);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.grouping-tags-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+.grouping-tags-dialog h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.grouping-tags-dialog p {
+  margin: 0 0 8px;
+}
+.grouping-tags-dialog-status {
+  min-height: 1.5em;
+  color: var(--muted-text-color, #777);
+}
+.grouping-tags-dialog-status.gt-error {
+  color: var(--error-color, #c00004);
+}
+.grouping-tags-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
 }
 
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */

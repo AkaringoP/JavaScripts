@@ -17,6 +17,7 @@ import type {
   Route,
 } from 'playwright-core';
 
+import {mergeGroups, sameGroups} from '../../src/core/merge';
 import type {Groups} from '../../src/parser';
 
 /** The bundle "vite build" writes. */
@@ -27,7 +28,11 @@ const BUNDLE = fileURLToPath(
 /** The browser installed in the cloud environment, when there. */
 const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
-const POST_URL = 'https://danbooru.donmai.us/posts/9000000';
+const POST_ID = 9000000;
+const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
+
+/** The user who is logged in on the post page. */
+export const VIEWER = 20;
 
 /** Danbooru's categories in the order of its sidebar and its tag string. */
 const CATEGORIES = [
@@ -107,10 +112,11 @@ function sidebarHtml(): string {
  * which counts every word of the box and writes the number only when it
  * changes.
  */
-function postHtml(): string {
+function postHtml(viewer: number | null): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="csrf">
 <title>post</title>
 <style>
   :root {
@@ -125,7 +131,7 @@ function postHtml(): string {
   textarea { width: 100%; height: 12rem; }
   .inline-flex { display: inline-flex; gap: 0.25rem; align-items: center; }
 </style></head>
-<body>
+<body data-current-user-id="${viewer ?? 'null'}">
 <aside id="sidebar">
   <section id="tag-list"><div class="tag-list categorized-tag-list">${sidebarHtml()}</div></section>
 </aside>
@@ -175,8 +181,20 @@ function postHtml(): string {
 
 /** What a scenario sets up before the script runs. */
 export interface Scenario {
-  /** The groups the post has in this browser already. */
+  /** The groups the post has on the server already. */
   saved?: Groups;
+  /** The groups this browser kept before there was a server. */
+  old?: Groups;
+  /** The old groups came from another user. */
+  isImported?: boolean;
+  /** Who is logged in, null for nobody. */
+  viewer?: number | null;
+  /** The user has not verified their account. */
+  isUnverified?: boolean;
+  /** The server, when the scenario is to decide how it behaves. */
+  server?: FakeServer;
+  /** The script is switched off. */
+  isOff?: boolean;
   /** Other implications than Danbooru's, or none at all: it does not answer. */
   implications?: Record<string, string[]> | 'no answer';
   /** A second tab of the browser that has this page. */
@@ -193,6 +211,9 @@ export interface PostPage {
   readonly context: BrowserContext;
   /** The tag strings the form sent to Danbooru. */
   readonly sent: string[];
+  readonly server: FakeServer;
+  /** The DMails: what each request to Danbooru about one was. */
+  readonly dmails: Array<{method: string; body: Record<string, unknown>}>;
   /** The paths asked of Danbooru, the page itself left out. */
   readonly requests: string[];
   /** The text of the tag box. */
@@ -206,8 +227,12 @@ export interface PostPage {
   /** Replaces the text of the tag box, as a paste over everything would. */
   setText(text: string): Promise<void>;
   submit(): Promise<void>;
-  /** The groups this browser has for the post, null when it has none. */
-  groups(): Promise<Groups | null>;
+  /** The groups the server has for the post, null when it has none. */
+  groups(): Groups | null;
+  /** What is said beside the view switch, the button's text included. */
+  status(): Promise<string>;
+  /** Opens the post again. */
+  reload(): Promise<void>;
   /** The messages on the screen. */
   toasts(): Promise<string[]>;
   /** The circle left of a tag in the sidebar. */
@@ -230,26 +255,137 @@ export async function launch(): Promise<Browser> {
   return chromium.launch();
 }
 
+/** A request of the script to one of the two servers, as it arrives there. */
+export interface ServerRequest {
+  method: string;
+  path: string;
+  body: Record<string, unknown> | null;
+  token: string | null;
+}
+
+interface ServerAnswer {
+  status: number;
+  body: unknown;
+}
+
+/**
+ * Stands in for both servers. What they really do is tested in `server/` and
+ * in Highlight Important Tags: here it is enough that saves are merged.
+ */
+export class FakeServer {
+  readonly requests: ServerRequest[] = [];
+  /** The groups of each version of the post, from version 1 on. */
+  readonly versions: Groups[] = [];
+  /** Answers every request, in place of the server, unless it returns null. */
+  refuse: (request: ServerRequest) => ServerAnswer | 'no answer' | null = () =>
+    null;
+
+  get newest(): Groups {
+    return this.versions.at(-1) ?? {};
+  }
+
+  /** What another user saves meanwhile. */
+  add(groups: Groups) {
+    this.versions.push(groups);
+  }
+
+  get state() {
+    return {
+      post_id: POST_ID,
+      version: this.versions.length,
+      groups: this.newest,
+      user_id: 1,
+      updated_at: 1_800_000_000,
+    };
+  }
+
+  get saves(): ServerRequest[] {
+    return this.requests.filter(r => r.path === `/v1/posts/${POST_ID}/groups`);
+  }
+
+  answer(request: ServerRequest): ServerAnswer | 'no answer' {
+    this.requests.push(request);
+    const refused = this.refuse(request);
+    if (refused) return refused;
+    switch (request.path) {
+      case '/v1/auth/challenge':
+        return {status: 200, body: {challenge: 'code-1'}};
+      case '/v1/auth/verify':
+        return {
+          status: 200,
+          body: {ok: true, token: 'new', role: 'user', expires_at: 4e9},
+        };
+      case `/v1/posts/${POST_ID}`:
+        return {status: 200, body: this.state};
+      case `/v1/posts/${POST_ID}/groups`: {
+        const {base, groups} = request.body as {base: number; groups: Groups};
+        const from = this.versions[base - 1] ?? {};
+        const merged = mergeGroups(from, groups, this.newest);
+        if (!sameGroups(merged, this.newest)) this.add(merged);
+        return {status: 200, body: this.state};
+      }
+      default:
+        return {status: 404, body: {error: 'not_found'}};
+    }
+  }
+}
+
+/** What the page calls in place of a userscript manager's request. */
+type AskServer = (
+  request: ServerRequest,
+) => Promise<ServerAnswer | 'no answer'>;
+
 /**
  * Runs in the page before its scripts: the values a userscript manager keeps,
- * with the script switched on.
+ * which outlive the page, and its requests, which go to the fake server.
  */
-function gmStandIns() {
-  const values: Record<string, unknown> = {grouping_tags_enabled: true};
+function gmStandIns(first: Record<string, unknown>) {
+  const key = 'userscript manager';
+  const values: Record<string, unknown> = JSON.parse(
+    localStorage.getItem(key) ?? JSON.stringify(first),
+  );
+  const keep = () => localStorage.setItem(key, JSON.stringify(values));
   Object.assign(window, {
+    GM_xmlhttpRequest: async (details: {
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      data?: string;
+      onload: (res: {status: number; responseText: string}) => void;
+      ontimeout: () => void;
+    }) => {
+      const {askServer} = window as unknown as {askServer: AskServer};
+      const answer = await askServer({
+        method: details.method,
+        path: new URL(details.url).pathname,
+        body: details.data ? JSON.parse(details.data) : null,
+        token:
+          details.headers['Authorization']?.slice('Bearer '.length) ?? null,
+      });
+      if (answer === 'no answer') return details.ontimeout();
+      details.onload({
+        status: answer.status,
+        responseText: JSON.stringify(answer.body),
+      });
+    },
     GM_getValue: (key: string, fallback: unknown) =>
       key in values ? values[key] : fallback,
     GM_setValue: (key: string, value: unknown) => {
       values[key] = value;
+      keep();
     },
     GM_deleteValue: (key: string) => {
       delete values[key];
+      keep();
     },
   });
 }
 
-/** Reads or writes the post's row, as another tab of the browser would. */
-function storeAccess(groups: Groups | undefined): Promise<Groups | null> {
+/** Writes the post's groups as a version from before the server did. */
+function writeOldGroups([groups, isImported]: [
+  Groups,
+  boolean,
+]): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('GroupingTagsDB', 1);
     request.onupgradeneeded = () =>
@@ -257,15 +393,12 @@ function storeAccess(groups: Groups | undefined): Promise<Groups | null> {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const transaction = request.result.transaction('post_tags', 'readwrite');
-      const store = transaction.objectStore('post_tags');
-      if (groups) {
-        store.add({postId: 9000000, updatedAt: 1, isImported: false, groups});
-      }
-      // Not get(): a scenario may have broken it.
-      const rows = store.getAll();
+      transaction
+        .objectStore('post_tags')
+        .put({postId: 9000000, updatedAt: 1, isImported, groups});
       transaction.oncomplete = () => {
         request.result.close();
-        resolve(rows.result[0]?.groups ?? null);
+        resolve();
       };
       transaction.onerror = () => reject(transaction.error);
     };
@@ -285,6 +418,11 @@ export async function openPost(
 ): Promise<PostPage> {
   const sent: string[] = [];
   const requests: string[] = [];
+  const dmails: PostPage['dmails'] = [];
+  const viewer = scenario.viewer === undefined ? VIEWER : scenario.viewer;
+  const server =
+    scenario.server ?? scenario.sameBrowserAs?.server ?? new FakeServer();
+  if (scenario.saved) server.add(scenario.saved);
   const context =
     scenario.sameBrowserAs?.context ??
     (await browser.newContext(
@@ -299,12 +437,16 @@ export async function openPost(
     const request = route.request();
     const url = new URL(request.url());
     if (url.href === POST_URL && request.method() === 'GET') {
-      return route.fulfill({contentType: 'text/html', body: postHtml()});
+      return route.fulfill({contentType: 'text/html', body: postHtml(viewer)});
     }
     if (url.href === POST_URL) {
       const form = new URLSearchParams(request.postData() ?? '');
       sent.push((form.get('post[tag_string]') ?? '').replace(/\r\n/g, '\n'));
       return route.fulfill({contentType: 'text/html', body: 'saved'});
+    }
+    if (url.pathname.startsWith('/dmails')) {
+      dmails.push({method: request.method(), body: request.postDataJSON()});
+      return route.fulfill({json: {id: 5, key: 'dmail-key'}});
     }
     requests.push(url.pathname);
     if (url.pathname === '/tag_implications.json') {
@@ -322,22 +464,47 @@ export async function openPost(
     return route.abort();
   });
 
-  await page.addInitScript(gmStandIns);
-  await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
-  if (scenario.saved) await page.evaluate(storeAccess, scenario.saved);
-  if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
-  await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
-  // The circles come after the script read the groups.
-  await page
-    .locator(scenario.cannotRead ? '.grouping-tags-toast' : '.gt-ghost')
-    .first()
-    .waitFor({state: 'attached'});
+  const kept: Record<string, unknown> = {
+    grouping_tags_enabled: !scenario.isOff,
+  };
+  if (viewer !== null && !scenario.isUnverified) {
+    kept[`grouping_tags_token.${viewer}`] = {token: 'good', expiresAt: 4e9};
+  }
+  await page.exposeFunction('askServer', (request: ServerRequest) =>
+    server.answer(request),
+  );
+  await page.addInitScript(gmStandIns, kept);
+
+  let sentBefore = 0;
+  const open = async () => {
+    // A form on its way would take the page elsewhere again.
+    if (sent.length > sentBefore) await page.getByText('saved').waitFor();
+    sentBefore = sent.length;
+    await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
+    if (scenario.old) {
+      await page.evaluate(writeOldGroups, [
+        scenario.old,
+        scenario.isImported === true,
+      ] as [Groups, boolean]);
+    }
+    if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
+    await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
+    if (scenario.isOff) return;
+    // The circles come after the script read the groups.
+    await page
+      .locator(scenario.cannotRead ? '.grouping-tags-toast' : '.gt-ghost')
+      .first()
+      .waitFor({state: 'attached'});
+  };
+  await open();
 
   const box = page.locator('#post_tag_string');
   const post: PostPage = {
     page,
     context,
     sent,
+    server,
+    dmails,
     requests,
     text: () => box.inputValue(),
     box: () =>
@@ -360,7 +527,11 @@ export async function openPost(
       await page.keyboard.insertText(text);
     },
     submit: () => page.locator('#form input[type=submit]').click(),
-    groups: () => page.evaluate(storeAccess, undefined),
+    groups: () =>
+      Object.keys(server.newest).length > 0 ? server.newest : null,
+    status: async () =>
+      (await page.locator('.grouping-tags-status').textContent()) ?? '',
+    reload: open,
     toasts: () => page.locator('.grouping-tags-toast').allTextContents(),
     circle: tag =>
       page.locator(

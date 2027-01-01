@@ -25,9 +25,9 @@ import {
   splitWords,
   unescapeBrackets,
 } from './parser';
-import {changeGroups, readGroups} from './db';
 import {mergeGroups, sameGroups} from './core/merge';
-import {getPostId, reportStoreError, showToast} from './utils';
+import {PostGroups} from './post-groups';
+import {getPostId, showToast} from './utils';
 import {SidebarInjector} from './sidebar';
 import {GLOBAL_CSS} from './styles';
 import {TagCounter} from './tag-counter';
@@ -65,6 +65,16 @@ let syncedGroups: Groups = emptyGroups();
 /** The tag box that took them in. Danbooru may draw the form anew. */
 let syncedBox: HTMLTextAreaElement | null = null;
 
+/**
+ * Boxes whose text was flattened for a submit. Nothing writes groups into one
+ * again: an answer of the server may come between that and the submit, and
+ * another script may hold the submit back and expect its text unchanged.
+ */
+const flattenedBoxes = new WeakSet<HTMLTextAreaElement>();
+
+/** The groups of the post on the page, null on a page without one. */
+let postGroups: PostGroups | null = null;
+
 /** The saved groups the box shows, none for a box that never got them. */
 function shownGroups(box: HTMLTextAreaElement): Groups {
   return box === syncedBox ? syncedGroups : emptyGroups();
@@ -78,24 +88,26 @@ function noteShown(box: HTMLTextAreaElement | null, groups: Groups) {
 
 /**
  * Writes the post's saved groups into the tag box: when the page loads, when
- * the script is switched on, and after the sidebar saved a change.
+ * the script is switched on, and after the groups changed elsewhere, in the
+ * sidebar or on the server.
  */
 async function loadAndRestoreTags() {
   if (!isScriptEnabled()) return;
 
-  const postId = getPostId();
-  if (!postId) return;
+  if (!postGroups || !(await postGroups.load())) return;
 
   const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
-  if (!input) return;
-
-  let saved: Groups;
-  try {
-    saved = await readGroups(postId);
-  } catch (error) {
-    reportStoreError('read', error);
+  if (!input || flattenedBoxes.has(input)) return;
+  // New text would move the caret of a user who is typing. What the box lacks
+  // until then is not lost at a submit: that merges.
+  if (input === syncedBox && input === document.activeElement) {
+    input.addEventListener('blur', restoreLater, {once: true});
     return;
   }
+
+  // The box shows no tag the post does not have. Noted with the rest, such a
+  // tag would look as if the user had taken it out of its group.
+  const saved = onlyTagsOf(postGroups.groups, input.value);
 
   // Groups typed and not saved yet stay in the box when the sidebar saves.
   const typed = normalizeGroups(parseGroupedTags(input.value).groups);
@@ -111,6 +123,11 @@ async function loadAndRestoreTags() {
     input.dispatchEvent(new Event('input', {bubbles: true}));
     input.dispatchEvent(new Event('change', {bubbles: true}));
   }
+}
+
+/** One function for every wait, so that a box gets one listener. */
+function restoreLater() {
+  void loadAndRestoreTags();
 }
 
 /**
@@ -159,17 +176,15 @@ function createToggleSwitch(): HTMLElement {
   checkbox.addEventListener('change', () => {
     GM_setValue(STORAGE_KEY_ENABLED, checkbox.checked);
 
+    const box = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
     if (checkbox.checked) {
+      if (box) flattenedBoxes.delete(box);
       void loadAndRestoreTags();
     } else {
-      const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
-      if (input) {
-        const currentText = input.value;
-        if (findGroups(currentText).length > 0) {
-          input.value = flattenTags(currentText);
-          input.dispatchEvent(new Event('input', {bubbles: true}));
-          input.dispatchEvent(new Event('change', {bubbles: true}));
-        }
+      if (box && findGroups(box.value).length > 0) {
+        box.value = flattenTags(box.value);
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        box.dispatchEvent(new Event('change', {bubbles: true}));
       }
       // The box shows no groups now: switched on again, it gets them all.
       noteShown(null, emptyGroups());
@@ -245,29 +260,25 @@ function setSubmitDisabled(
   if (button) button.disabled = disabled;
 }
 
+/** The groups with only the tags the text has, grouped or not. */
+function onlyTagsOf(groups: Groups, text: string): Groups {
+  const tags = splitWords(flattenTags(text));
+  return removeMissingTagsFromGroups(groups, tags).updatedGroups;
+}
+
 /**
- * Keeps the saved groups in step with a submit that goes ahead as typed:
- * with the script off, or with no group syntax left in the text.
- * @param postId The post being edited.
- * @param text The tags the form sends.
- * @param isEmptiedByUser Whether the box shows the post's groups and the user
- *     left none in it. Then the groups it had are taken out, and not the ones
- *     another tab saved since, or the ones this page could not read.
+ * Whether the user changed the groups of a box.
+ *
+ * A tag that leaves the post is no change of its group: nobody sees it there
+ * any more, and an edit of the tags alone is not to share anything. The next
+ * change of the groups takes it out.
+ *
  * @param shown The saved groups the box got.
+ * @param typed The groups in the box now.
+ * @param text The text of the box.
  */
-async function followPlainSubmit(
-  postId: number,
-  text: string,
-  isEmptiedByUser: boolean,
-  shown: Groups,
-): Promise<void> {
-  const tags = splitWords(text);
-  await changeGroups(postId, saved => {
-    const groups = isEmptiedByUser
-      ? mergeGroups(shown, emptyGroups(), saved)
-      : saved;
-    return removeMissingTagsFromGroups(groups, tags).updatedGroups;
-  });
+function areGroupsChanged(shown: Groups, typed: Groups, text: string): boolean {
+  return !sameGroups(onlyTagsOf(shown, text), typed);
 }
 
 /** The tags the post had when the page was drawn, in lower case. */
@@ -279,8 +290,8 @@ function tagsBeforeEdit(form: HTMLElement): Set<string> {
 /**
  * Listens to the submits of the tag form.
  *
- * Only a submit whose text holds groups is held back: its groups are
- * checked and saved, the text is flattened, and the submit is then sent on
+ * Only a submit whose text holds groups, or lost the ones it had, is held
+ * back: its groups are checked and saved, the text is flattened, and the submit is then sent on
  * with `requestSubmit`, so the listeners after this one (other userscripts
  * such as BottomUpTagRemoval, Danbooru's rails-ujs) see it with the tags
  * Danbooru will get. Every other submit goes on at once, untouched: with
@@ -293,8 +304,6 @@ function setupFormInterception() {
   let isSubmitting = false;
   // Sending a form on with requestSubmit: its submit passes through.
   let isHandingOn = false;
-  // Forms whose groups were saved and text flattened on this page.
-  const flattenedForms = new WeakSet<HTMLFormElement>();
   // The text last let through for each form. Another script may hold it back
   // and send it again, by then without the backslashes that passed the check.
   const checkedText = new WeakMap<HTMLFormElement, string>();
@@ -364,26 +373,16 @@ function setupFormInterception() {
 
       const typed = input.value;
       const text = enabled ? unescapeBrackets(typed) : typed;
-      const postId = getPostId();
-      const parsed = enabled ? parseGroupedTags(typed) : null;
+      const groups = enabled ? parseGroupedTags(typed).groups : emptyGroups();
+      const shown = shownGroups(input);
+      const typedGroups = normalizeGroups(groups);
+      const isChanged = enabled && areGroupsChanged(shown, typedGroups, typed);
 
-      if (!parsed || Object.keys(parsed.groups).length === 0) {
+      if (!isChanged && Object.keys(groups).length === 0) {
+        // Nothing to save or to flatten: the submit goes on as it is.
         // Danbooru does not know the backslash before a tag's bracket.
         if (text !== typed) input.value = text;
         checkedText.set(form, text);
-        // Nothing to flatten: the submit goes on as it is. The saved
-        // groups follow it once the dispatch is over and nothing stopped
-        // the submit (another script may take it and send it again).
-        const isEmptiedByUser = enabled && !flattenedForms.has(form);
-        const shown = shownGroups(input);
-        setTimeout(() => {
-          if (e.defaultPrevented || !postId) return;
-          // Only logged: the tags are on their way and the page is leaving.
-          // Groups that keep a tag the post lost are shown without it.
-          followPlainSubmit(postId, text, isEmptiedByUser, shown).catch(err =>
-            console.error('GroupingTags: the groups did not follow', err),
-          );
-        }, 0);
         return;
       }
 
@@ -396,29 +395,33 @@ function setupFormInterception() {
 
       let ready = false;
       try {
-        if (postId) {
+        if (postGroups) {
           const categories = readTagCategories();
-          const restricted = findRestrictedTags(parsed.groups, categories);
+          const restricted = findRestrictedTags(groups, categories);
           if (restricted.length > 0) {
-            const shown = restricted.slice(0, 3).join(', ');
+            const first = restricted.slice(0, 3).join(', ');
             showToast(
-              `Not saved: artist, copyright and meta tags cannot be in a group: ${shown}${restricted.length > 3 ? '...' : ''}`,
+              `Not saved: artist, copyright and meta tags cannot be in a group: ${first}${restricted.length > 3 ? '...' : ''}`,
               'error',
               5000,
             );
             return;
           }
-          sortGroupTags(parsed.groups, categories);
 
-          const typedGroups = normalizeGroups(parsed.groups);
           try {
-            const shown = shownGroups(input);
-            const kept = await changeGroups(postId, saved => {
-              const groups = mergeGroups(shown, typedGroups, saved);
-              sortGroupTags(groups, categories);
-              return groups;
+            const outcome = await postGroups.change(saved => {
+              if (!isChanged) return saved;
+              const merged = mergeGroups(shown, typedGroups, saved);
+              sortGroupTags(merged, categories);
+              return merged;
             });
-            noteShown(input, kept);
+            if (outcome.kind === 'cancelled') return;
+            if (outcome.kind === 'invalid') {
+              showToast(`Not saved: ${outcome.message}.`, 'error', 8000);
+              return;
+            }
+            // Groups that were not shared do not hold the tags back. The
+            // page that comes says so.
           } catch (error) {
             // The text keeps its groups, for another try.
             console.error('GroupingTags: could not save the groups', error);
@@ -431,11 +434,13 @@ function setupFormInterception() {
           }
         }
 
-        // Danbooru gets the tags alone.
+        // Danbooru gets the tags alone. The box shows no groups then, which
+        // is not to look as if the user had taken them out.
+        flattenedBoxes.add(input);
+        noteShown(input, emptyGroups());
         input.value = flattenTags(typed);
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
-        flattenedForms.add(form);
         checkedText.set(form, input.value);
         ready = true;
       } catch (error) {
@@ -460,11 +465,6 @@ function setupFormInterception() {
     },
     {capture: true},
   );
-
-  window.addEventListener(
-    'grouping-tags-db-update',
-    () => void loadAndRestoreTags(),
-  );
 }
 
 /**
@@ -481,6 +481,10 @@ function main() {
   const style = document.createElement('style');
   style.textContent = GLOBAL_CSS;
   document.head.appendChild(style);
+
+  const postId = getPostId();
+  postGroups = postId ? new PostGroups(postId) : null;
+  postGroups?.onChange(() => void loadAndRestoreTags());
 
   insertToggleButton();
   setupFormInterception();
@@ -500,7 +504,7 @@ function main() {
     new TagCounter(box, isScriptEnabled);
   }
 
-  new SidebarInjector(isScriptEnabled);
+  if (postGroups) new SidebarInjector(isScriptEnabled, postGroups);
 }
 
 main();

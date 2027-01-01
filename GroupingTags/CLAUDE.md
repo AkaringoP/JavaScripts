@@ -1,8 +1,8 @@
 # GroupingTags: notes for Claude
 
 A Tampermonkey userscript that adds named groups of tags,
-`Name[ tag1 tag2 ]`, to Danbooru's tag box and sidebar. The groups are kept
-in the browser (IndexedDB) and Danbooru gets the tags alone. TypeScript,
+`Name[ tag1 tag2 ]`, to Danbooru's tag box and sidebar. The groups are shared
+through a server of the script's own (`server/`) and Danbooru gets the tags alone. TypeScript,
 bundled by Vite and vite-plugin-monkey into `dist/groupingtags.user.js`.
 
 This page holds what every change needs. What a feature does and why is in
@@ -40,11 +40,12 @@ For code, comments, documents and commits:
 - TypeScript by [GTS](https://google.github.io/styleguide/tsguide.html).
 - **`findGroups` in `parser.ts` decides what a group is.** Never match brackets with a regex of your own: Danbooru has tags like `00_qan[t]`.
 - **Groups are objects from `emptyGroups()`**, without a prototype, since a group may be called `constructor`.
-- **`changeGroups` in `db.ts` is the only way to write groups**, with `mergeGroups` for the user's changes. Never write groups that were read earlier.
+- **`PostGroups` in `post-groups.ts` is the only way to read and change groups**, with `mergeGroups` for the user's changes. Never write groups that were read earlier.
+- **Trouble with the server never holds tags back**, and nothing is sent that the user did not change or press "Share" for.
 - **The script never adds a tag to a post**, and sends the submit on with `requestSubmit`, never around the other listeners.
 - **Artist, copyright and meta tags cannot be in a group.**
 - **All CSS is in `GLOBAL_CSS`** (`src/styles.ts`). A fixed value is a class, not an inline style. No backtick in a CSS comment: the styles are a template literal, and it ends them.
-- **Only danbooru.donmai.us**, and no request to another host: no `GM_xmlhttpRequest`, no `@connect`.
+- **Only danbooru.donmai.us**, and no request to a host other than the two in `@connect` (`api.ts`). None at all with the script switched off.
 - **Before relying on how Danbooru behaves**, look in [../docs/danbooru](../docs/danbooru/README.md), then in its source, and record what was found there.
 
 ## Commands
@@ -67,7 +68,7 @@ Work is done when all pass. CI runs them before a release is deployed.
 | 2 | Writing, lint and style | `npm run lint` |
 | 3 | Unit tests and the build | `npm run build` |
 | 4 | Scenarios | `npm run test:e2e` |
-| 5 | The server, after a change to it, to `src/core/merge.ts` or `src/parser.ts` | `npm run check` in `server/` |
+| 5 | The server, after a change to it, to `src/core/merge.ts`, `src/core/rules.ts` or `src/parser.ts` | `npm run check` in `server/` |
 
 A visible change is also looked at in a browser, light and dark, with a
 mouse and on a touch screen. The scenarios' page is a model of Danbooru's,

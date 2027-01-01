@@ -1,27 +1,47 @@
 # Where the groups are kept
 
-In IndexedDB of the browser: database `GroupingTagsDB`, version 1, store
-`post_tags`, one row a post.
+On the server ([server.md](server.md)), where everyone who uses the script
+sees and changes them. The browser keeps a copy of each post it showed, and
+whatever the server does not have yet.
+
+## What the browser keeps
+
+Database `GroupingTagsShared`, store `posts`, one row a post:
 
 | Field | Meaning |
 |---|---|
 | `postId` | The key |
-| `updatedAt` | When the row was last written, in milliseconds |
-| `groups` | Group name to tags |
-| `isImported` | True on a row that versions up to 1.0.1 imported from another user's Gist and that was not changed since |
+| `server` | The newest version and groups the server answered |
+| `mine` | The groups as the user wants them, when the server does not have them so |
+| `hold` | Why `mine` is not shared: `waiting`, `private` or `refused`, and whose it is |
+| `isOldReplaced` | The user changed the groups here: the old ones below are not shown any more |
 
-A post without groups has no row.
+A post without groups has no row. What is shown is `mine`, or `server`
+(`viewOf` in `core/shared.ts`).
 
-## One way to write
+**Groups from before there was a server** are in a database of their own,
+`GroupingTagsDB`, which is only read: an update that fails leaves them as they
+were, and a tab that still runs an older version keeps the database open, so
+its form cannot be changed. They are shown on a post the server has nothing
+about. `isImported` is on rows that versions up to 1.0.1 imported from another
+user's Gist: the script does not offer to share those.
 
-`changeGroups(postId, change)` in `db.ts` is the only code that writes. It
-reads the row and writes it in one transaction, and `change` gets the groups
-as they are saved at that moment. Nothing else may write what it read
-earlier: another tab, or the other half of the same page, may have saved in
-between.
+## One way to change them
 
-`mergeGroups(base, mine, theirs)` in `core/merge.ts` is what a caller does in
-`change`:
+`PostGroups` in `post-groups.ts` is the one place that reads and changes the
+post's groups. The tag box and the sidebar show what it has and hear of every
+change (`onChange`).
+
+1. **Opening a post**: the copy is shown at once, then the server is asked and
+   its answer shown. Nothing is asked with the script switched off.
+2. **A change** is written to the browser first and then sent, so no trouble
+   with the server loses it. `change` gets a function that makes the new groups
+   from the ones saved at that moment, in one transaction: another tab, or the
+   other half of the page, may have saved in between.
+3. **An answer** is taken in with the user's own changes on top (`takeAnswer`).
+
+`mergeGroups(base, mine, theirs)` in `core/merge.ts` brings changes together,
+here and on the server:
 
 - `base`: the saved groups as this place last read them.
 - `mine`: what the user made of them here.
@@ -31,28 +51,49 @@ When nothing was saved in between, the result is `mine`. Else it is
 `theirs`, with the tags the user put into a group here and without the ones
 taken out here.
 
-## When the browser fails
+**Only a change of the groups is sent.** A tag that leaves the post stays in
+its saved group, where nobody sees it, until the groups change: an edit of
+the tags alone must not share anything or ask for a verification.
+
+## Who the user is
+
+The server needs to know the account. `sign-in.ts` proves it with a DMail from
+the account to itself, through the server of Highlight Important Tags, and
+keeps the token per account in the userscript manager for 90 days. The window
+(`sign-in-dialog.ts`) comes with the first change of groups:
+
+| Choice | What happens |
+|---|---|
+| Verify | The change is shared |
+| Keep in this browser | The change is kept as `private`. The window does not come by itself again, only with "Share" |
+| Cancel | Nothing is changed, and a submit waits |
+
+## When something fails
 
 A count that did not come is unknown, and so are groups that could not be
-read: they are not "no groups".
+read: they are not "no groups". **Trouble with the server never holds tags
+back.**
 
 | What fails | What the user sees | What happens |
 |---|---|---|
-| Reading, when the page loads | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone |
-| Saving, at a submit | A message | Nothing is sent. The box keeps its groups |
-| Saving, from a circle's menu | A message | The circles stay as they were |
+| The server, when a post is opened | Nothing | The copy is shown |
+| The server, at a save, or a limit of it | "Not shared yet" beside the view switch | Tags are sent. The groups are sent when the post is opened again |
+| The save, as the user is blocked or the groups got too many | "Not shared", with the reason | Tags are sent. The groups stay, and "Try again" sends them |
+| A rule the script can check (50 groups, 64 characters) | A message | Nothing is sent. The box keeps its groups |
+| The browser cannot read the groups | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone |
+| The browser cannot keep a change | A message | Nothing is sent. The box and the circles stay as they were |
 | Implications | Nothing: a warning in the console | The tag moves alone |
+
+A save whose answer got lost may have arrived. It is sent again, and the
+server writes nothing when nothing changes.
 
 ## Only one host
 
 IndexedDB belongs to one host, so the script runs on danbooru.donmai.us
-alone: safebooru would have groups of its own.
+alone: safebooru would have copies of its own.
 
 ## What is left of the Gist sync
 
 Versions up to 1.0.1 could copy the groups to a GitHub Gist. `main()`
 deletes what that kept in the manager's storage (`GIST_SYNC_KEYS`: the
-GitHub token, the Gist's id, the sync's state). `isImported` stays on the
-rows, so that a later move to a central store can leave out groups that
-another user made. The plans for that store are
-[server.md](server.md).
+GitHub token, the Gist's id, the sync's state).

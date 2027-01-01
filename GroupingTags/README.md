@@ -2,8 +2,8 @@
 
 A userscript for [Danbooru](https://danbooru.donmai.us) that lets you put the
 tags of a post into named groups, such as one group for each character of a
-picture with several. Danbooru gets the same tags as before: the groups are
-kept in your browser.
+picture with several. Everyone who uses the script sees the same groups and
+can change them. Danbooru gets the same tags as before.
 
 ```
 1girl solo highres
@@ -44,8 +44,8 @@ The script runs on the post pages of danbooru.donmai.us. The switch
   space between the name and the bracket.
 
 When you submit, Danbooru gets the tags alone, on the lines it wrote them.
-The groups are saved in your browser and shown again the next time you open
-the post.
+The groups are shared and shown to everyone who opens the post with the
+script.
 
 ## In the sidebar
 
@@ -67,9 +67,31 @@ The circles work without opening the edit form.
 
 ## Where the groups are kept
 
-In the browser you made them in (IndexedDB). They are not sent anywhere and
-are not shared between browsers or devices. If the browser cannot read or
-save them, the script says so.
+On a server of the script's own, one version after each change. When two
+people change the groups of a post at once, both changes stay.
+
+- **Seeing groups** needs no account. To show them, the script asks the server
+  for a post's groups when you open the post with the switch on.
+- **Changing groups** needs a verified account, at least seven days old. The
+  first time, a window asks you: the script sends a DMail with a one-time code
+  from your account to yourself, the server checks it, and the DMail is moved
+  to your deleted ones. That lasts 90 days in that browser. An edit of the tags
+  alone asks for nothing.
+- **What you change is public**: the server keeps each change with your
+  Danbooru user id and the time. It gets no password, no API key and no cookie.
+- **To keep groups to yourself**, answer the window with "Keep in this
+  browser". A small line above the tags then says "Only in this browser", with
+  a "Share" button for when you change your mind.
+- **When the server does not answer**, your tags are saved all the same. The
+  groups wait in your browser ("Not shared yet") and go out the next time you
+  open the post.
+
+Groups you made before they were shared stay in your browser and are shown
+where the server has none. They are shared when you change the groups of that
+post or press "Share".
+
+A user can be blocked from sharing, together with Highlight Important Tags.
+The message says why and until when.
 
 ## Development
 

@@ -5,6 +5,19 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Groups are shared: everyone who uses the script sees the same groups on a post and can change them. When two people change them at once, both changes stay. What you change is kept in a public history with your Danbooru user id.
+- The first change of groups asks you to verify your account with a DMail to yourself, as Highlight Important Tags does. "Keep in this browser" keeps your groups to yourself instead. An edit of the tags alone never asks and shares nothing.
+- A line beside the view switch says when only your browser has a post's groups, with a button to share them. Groups from before this release are shown where nobody shared any, and stay in your browser until you share them or change them.
+- When the server does not answer, your tags are saved all the same, and the groups are sent the next time you open the post.
+
+### Changed
+- The script connects to two servers, `groupingtags-api.akaringop.workers.dev` for the groups and `hit-api.akaringop.workers.dev` for the verification. Your userscript manager may ask you to allow it.
+- A post can have 50 groups, and a name 64 characters. More stop the submit with a message.
+- A group whose last tag is taken out is gone from the menu at once.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added

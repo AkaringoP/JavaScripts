@@ -1,0 +1,294 @@
+/**
+ * @fileoverview The groups of the post on the page: the one place that reads
+ * and changes them. The tag box and the sidebar show what it has.
+ *
+ * A change is first kept in this browser and then sent, so that no trouble
+ * with the server loses it. See docs/storage.md.
+ */
+import {fetchState, sendGroups} from './api';
+import {sameGroups} from './core/merge';
+import {LIMITS, checkGroups} from './core/rules';
+import {changeRow, takeAnswer, viewOf} from './core/shared';
+import type {Hold, OldGroups, SharedRow, View} from './core/shared';
+import {readOldGroups, readRow, updateRow} from './db';
+import {emptyGroups} from './parser';
+import type {Groups} from './parser';
+import {
+  blockMessage,
+  dropToken,
+  getViewerId,
+  keepsPrivate,
+  setKeepsPrivate,
+  storedToken,
+} from './sign-in';
+import {askToSignIn} from './sign-in-dialog';
+import {reportStoreError} from './utils';
+
+/** How a change ended. */
+export type Outcome =
+  /** Nothing was to change, or the server has it, or it is kept as asked. */
+  | {kind: 'done'}
+  /** The user closed the window that asks to verify. Nothing was changed. */
+  | {kind: 'cancelled'}
+  /** The groups break a rule. Nothing was changed. */
+  | {kind: 'invalid'; message: string}
+  /** Kept in this browser. The server did not take it, for this reason. */
+  | {kind: 'not-shared'; message: string};
+
+/** What the sidebar says of groups that only this browser has. */
+export interface Status {
+  text: string;
+  /** What the button beside it says, null when there is none. */
+  button: 'Share' | 'Try again' | null;
+}
+
+const DONE: Outcome = {kind: 'done'};
+
+/** Why the groups cannot be shared, null when they can. */
+function ruleBroken(groups: Groups): string | null {
+  const checked = checkGroups(groups);
+  if (checked.ok) return null;
+  const [what, name] = checked.detail.split(': ');
+  switch (what) {
+    case 'too_many_groups':
+      return `a post can have ${LIMITS.groups} groups at most`;
+    case 'too_large':
+      return 'the groups of this post are too long';
+    case 'name':
+      return `a group's name can have ${LIMITS.name} characters at most: ${name}`;
+    default:
+      return `this cannot be a tag: ${name}`;
+  }
+}
+
+export class PostGroups {
+  /** The groups as they are shown. */
+  groups: Groups = emptyGroups();
+  private view: View | null = null;
+  private old: OldGroups | null = null;
+  private loading: Promise<boolean> | null = null;
+  /** The last request that sends groups: each waits for the one before. */
+  private sending: Promise<unknown> = Promise.resolve();
+  private isSending = false;
+  private readonly listeners: Array<() => void> = [];
+  private readonly viewerId = getViewerId();
+  /** The newest version of the server this page has seen. */
+  private knownVersion = 0;
+
+  constructor(private readonly postId: number) {}
+
+  /** Calls the listener when the groups or their status changed. */
+  onChange(listener: () => void): void {
+    this.listeners.push(listener);
+  }
+
+  /**
+   * Reads what this browser has of the post, and then asks the server.
+   * @returns Whether the groups could be read. The server is not waited for.
+   */
+  load(): Promise<boolean> {
+    this.loading ??= this.readBoth();
+    return this.loading;
+  }
+
+  private async readBoth(): Promise<boolean> {
+    try {
+      const [old, row] = await Promise.all([
+        readOldGroups(this.postId),
+        readRow(this.postId),
+      ]);
+      this.old = old;
+      this.show(row);
+    } catch (error) {
+      reportStoreError('read', error);
+      return false;
+    }
+    void this.refresh();
+    return true;
+  }
+
+  /** What to say of the groups, null when everyone has them. */
+  get status(): Status | null {
+    const {view, viewerId} = this;
+    if (!view || this.isSending) return null;
+    const share = viewerId === null ? null : 'Share';
+    const again = viewerId === null ? null : 'Try again';
+    if (view.isOld) {
+      // Another user made imported ones: they are not this user's to share.
+      const isOwn = this.old?.isImported === false;
+      return {text: 'Only in this browser', button: isOwn ? share : null};
+    }
+    switch (view.hold?.why) {
+      case 'waiting':
+        return {text: 'Not shared yet', button: again};
+      case 'private':
+        return {text: 'Only in this browser', button: share};
+      case 'refused':
+        return {text: `Not shared: ${view.hold.message}`, button: again};
+      default:
+        return null;
+    }
+  }
+
+  private show(row: SharedRow): void {
+    const before = this.view;
+    this.knownVersion = row.server?.version ?? 0;
+    this.view = viewOf(row, this.old);
+    this.groups = this.view.groups;
+    const isSame =
+      before !== null &&
+      sameGroups(before.groups, this.view.groups) &&
+      before.isOld === this.view.isOld &&
+      JSON.stringify(before.hold) === JSON.stringify(this.view.hold);
+    if (!isSame) this.notify();
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Writes what the browser keeps of the post, and shows it. */
+  private async update(change: (row: SharedRow) => SharedRow) {
+    const row = await updateRow(this.postId, change);
+    this.show(row);
+    return row;
+  }
+
+  /** Asks the server for the groups, and sends the ones that wait. */
+  private async refresh(): Promise<void> {
+    const known = this.knownVersion;
+    const state = await fetchState(this.postId);
+    // No answer: what this browser has stays, and the next visit asks again.
+    if (!state) return;
+    try {
+      const {hold} = await this.update(row => takeAnswer(row, state, known));
+      if (hold?.why === 'waiting' && hold.userId === this.viewerId) {
+        await this.send({ask: false});
+      }
+    } catch (error) {
+      reportStoreError('save', error);
+    }
+  }
+
+  /**
+   * Changes the post's groups.
+   *
+   * @param change Gets the groups as they are now and returns them as they
+   *     are to be. It may be called more than once.
+   * @throws When the browser cannot keep the groups.
+   */
+  async change(change: (groups: Groups) => Groups): Promise<Outcome> {
+    await this.load();
+    const hold: Hold = {why: 'waiting', userId: this.viewerId};
+    const row = await readRow(this.postId);
+    const changed = changeRow(row, this.old, change, hold);
+    if (changed === row) return DONE;
+    const message = ruleBroken(changed.mine ?? emptyGroups());
+    if (message) return {kind: 'invalid', message};
+
+    if (changed.mine) {
+      const choice = await this.mayShare(true);
+      if (choice === 'cancel') return {kind: 'cancelled'};
+      if (choice === 'keep') hold.why = 'private';
+    }
+    await this.update(now => changeRow(now, this.old, change, hold));
+    return hold.why === 'private' ? DONE : this.send({ask: true});
+  }
+
+  /** Shares groups that only this browser has: the user pressed "Share". */
+  async share(): Promise<Outcome> {
+    if (this.viewerId === null) return DONE;
+    const choice = storedToken(this.viewerId)
+      ? 'yes'
+      : await this.askUser(this.viewerId);
+    if (choice === 'cancel') return {kind: 'cancelled'};
+    if (choice === 'keep') return DONE;
+    const hold: Hold = {why: 'waiting', userId: this.viewerId};
+    await this.update(row => {
+      const {groups} = viewOf(row, this.old);
+      return {...row, mine: groups, hold, isOldReplaced: true};
+    });
+    return this.send({ask: true});
+  }
+
+  /** Whether groups may be sent, after asking the user when that is needed. */
+  private async mayShare(ask: boolean): Promise<'yes' | 'keep' | 'cancel'> {
+    const {viewerId} = this;
+    if (viewerId === null) return 'keep';
+    if (storedToken(viewerId)) return 'yes';
+    if (keepsPrivate(viewerId)) return 'keep';
+    if (!ask) return 'yes';
+    return this.askUser(viewerId);
+  }
+
+  private async askUser(viewerId: number): Promise<'yes' | 'keep' | 'cancel'> {
+    const choice = await askToSignIn(viewerId);
+    if (choice === 'cancel') return 'cancel';
+    setKeepsPrivate(viewerId, choice === 'keep');
+    return choice === 'keep' ? 'keep' : 'yes';
+  }
+
+  /** Sends the groups that wait, after the request before is over. */
+  private send(options: {ask: boolean}): Promise<Outcome> {
+    const sent = this.sending.then(async () => {
+      this.isSending = true;
+      try {
+        return await this.sendNow(options);
+      } finally {
+        this.isSending = false;
+        this.notify();
+      }
+    });
+    // A failure is for the caller of this send, not for the next one.
+    this.sending = sent.catch(() => undefined);
+    return sent;
+  }
+
+  private async sendNow({ask}: {ask: boolean}): Promise<Outcome> {
+    const {viewerId, postId} = this;
+    const {mine, server} = await readRow(postId);
+    // Another tab sent them, or the user took the change back.
+    if (!mine || viewerId === null) return DONE;
+    const token = storedToken(viewerId);
+    if (!token) {
+      return {kind: 'not-shared', message: 'your account is not verified'};
+    }
+
+    const base = server?.version ?? 0;
+    const answer = await sendGroups(postId, base, mine, token);
+    const {status, body, state} = answer;
+    if (state) {
+      const taken = status === 200 ? mine : undefined;
+      await this.update(row => takeAnswer(row, state, base, taken));
+      if (status === 200) return DONE;
+    }
+    if (status === 401) {
+      dropToken(viewerId, token);
+      const choice = await this.mayShare(ask);
+      if (choice === 'yes' && storedToken(viewerId)) {
+        return this.sendNow({ask: false});
+      }
+      if (choice === 'keep') await this.holdBack({why: 'private'});
+      return {kind: 'not-shared', message: 'your account is not verified'};
+    }
+    if (status === 403 || status === 422) {
+      const message =
+        status === 403
+          ? blockMessage(body)
+          : 'together with what others added, the groups are too many or too long';
+      await this.holdBack({why: 'refused', message});
+      return {kind: 'not-shared', message};
+    }
+    const message =
+      status === 429
+        ? 'you reached a limit of the server'
+        : 'the server did not take them';
+    return {kind: 'not-shared', message};
+  }
+
+  /** Notes why the groups are not sent by themselves any more. */
+  private async holdBack(why: Omit<Hold, 'userId'>): Promise<void> {
+    const hold: Hold = {...why, userId: this.viewerId};
+    await this.update(row => (row.mine ? {...row, hold} : row));
+  }
+}

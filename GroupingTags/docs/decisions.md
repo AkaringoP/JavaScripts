@@ -3,7 +3,7 @@
 | Date | Decision | Reason |
 |---|---|---|
 | With 1.0.1 | The submit is handed on with `requestSubmit`, never sent around the other listeners | `form.submit()` fires no submit event, so other userscripts (BottomUpTagRemoval) never ran on post pages, even with the script off |
-| With 1.0.1 | Only a submit with groups in its text is held back | A submit that another script sends on would come back to that script after it stopped expecting it: it would ask a second time |
+| With 1.0.1 | Only a submit that has something of its own to save or to flatten is held back | A submit that another script sends on would come back to that script after it stopped expecting it: it would ask a second time |
 | 2027-01-01 | The Gist sync is removed | Groups are to be shared through a central store. The sync kept a GitHub token in the manager's storage |
 | 2027-01-01 | `isImported` stays on the rows | The central store is to leave out groups that another user made |
 | 2027-01-01 | A group needs white space inside its brackets | Danbooru has tags with brackets (`00_qan[t]`). Without the rule the script took them apart |
@@ -15,7 +15,7 @@
 | 2027-01-01 | The circle's menu lists names, and saves on closing except by Esc | Names shown one at a time under the mouse could not be seen on a phone or with many groups |
 | 2027-01-01 | The open menu's circle has a steady glow, and nothing else is marked | One mark is enough to show which tag was tapped. A pulse drew the eye away |
 | 2027-01-01 | Every write reads the row again in the same transaction and brings in only the user's changes | An older tab deleted the groups a newer one saved, and a circle's save took typed groups out of the box |
-| 2027-01-01 | A submit whose groups cannot be saved is not sent | Sent, it kept the tags and lost the groups without a word |
+| 2027-01-01 | A submit whose groups the browser cannot keep is not sent | Sent, it kept the tags and lost the groups without a word |
 | 2027-01-01 | The on/off switch stands beside the heading of the tag box, as Danbooru's own switch with a bold label | At the right end of the Rating row it was far from where the eye is on a wide screen, and looked unlike the page's switches. It changes the tag box, so it stands there, and costs no line in the window that edits the tags alone. There it is right under the Rating row, so it starts where that row's buttons start |
 | 2027-01-01 | The caret is not held at a group's brackets: spaces are made when a letter is typed | Held at the brackets, it could not leave a group by the arrow keys, and moving it changed the text |
 | 2027-01-01 | The scenarios run on a page made for them, not on a copy of a Danbooru page | A copy holds other people's names and comments, and goes out of date unseen |
@@ -24,3 +24,7 @@
 | 2027-01-01 | The central store keeps whole versions of a post's groups in one table, and the server merges | The newest version is the state, so history and state cannot differ. One request a save, even when two people edit at once |
 | 2027-01-01 | Groups made before 1.2.0 are sent only by a button, and the first ones on a post win | Some were made for the user alone. Old groups must not write over newer ones |
 | 2027-01-01 | The server does not ask Danbooru whether a post has the tags | A tag typed into a group is saved before the post has it. The script shows only tags the post has |
+| 2027-01-01 | Trouble with the server never holds tags back. The groups wait in the browser and go out on the next visit to the post | The tags are Danbooru's and do not depend on a server of this script. Kept first and sent then, groups are not lost either |
+| 2027-01-01 | Only a change of the groups is sent, and a tag that leaves the post is none | An edit of the tags alone would share old groups, or ask for a verification, without the user having touched a group |
+| 2027-01-01 | The window that asks to verify can be answered with "Keep in this browser", and then does not come by itself again | Sharing is public, under the user's id. Who does not want that keeps what the script did before |
+| 2027-01-01 | The shared groups have a database of their own in the browser, and the old one is only read | A tab with an older version keeps the old one open and would block a change of its form. An update that fails leaves the old groups as they were |

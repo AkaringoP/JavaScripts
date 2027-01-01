@@ -1,8 +1,9 @@
 # The central store
 
-For 1.2.0. **The server is written and tested, and not deployed yet. The
-script does not use it yet.** Everyone who runs the script will see and edit
-the same groups, as with Highlight Important Tags (HIT).
+For 1.2.0. **The server and the script's side are written and tested, and not
+deployed yet.** Everyone who runs the script sees and edits the same groups, as
+with Highlight Important Tags (HIT). What the script does with the server's
+answers: [storage.md](storage.md).
 
 ## The parts
 
@@ -223,23 +224,23 @@ requests. HIT keeps what it keeps for a verification today.
 | `index.ts` | The routes, and the daily clean-up |
 | `http.ts` | Reading a request's body, refusing |
 | `identity.ts` | Asking HIT who sends a request |
-| `groups.ts` | The form groups must have |
 | `store.ts` | Reading groups and the history |
 | `limits.ts` | The freeze and every limit |
 | `writes.ts`, `uploads.ts`, `admin.ts` | Saving, sending a browser's groups, the admin routes |
 
-It uses `mergeGroups` and the rule for names from the script's own `src/`, so
-the two cannot differ. From `server/`: `npm ci`, then `npm run check` (lint,
+It uses `mergeGroups` and the rules for groups (`core/rules.ts`) from the
+script's own `src/`, so the two cannot differ. From `server/`: `npm ci`, then `npm run check` (lint,
 types, tests). The tests answer for HIT. Both Workers together were started
 from their `wrangler.toml` on 2027-01-01: saving, a forged token and a block
-set in HIT did what this page says. The largest upload, 221 KB, took 2 to 5 ms
+set in HIT did what this page says, also with the built script in a browser
+as the one who asks. The largest upload, 221 KB, took 2 to 5 ms
 of computing; the free plan allows about 10.
 
 ## Order of work
 
 1. HIT: `Identity` and its tests. Written. Deployed first: the other Worker binds to it.
 2. `GroupingTags/server/`: reading, saving, limits, uploads, the admin routes. Written.
-3. The script: reading and saving, and what it does without the server.
+3. The script: reading and saving, and what it does without the server. Written.
 4. The button that sends the browser's groups.
 5. The history, the admin's tools, the manual.
 

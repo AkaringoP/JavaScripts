@@ -18,7 +18,17 @@ export default defineConfig({
         description: 'Grouping Tags for Danbooru',
         author: 'AkaringoP',
         match: ['https://danbooru.donmai.us/posts/*'],
-        grant: ['GM_setValue', 'GM_getValue', 'GM_deleteValue'],
+        grant: [
+          'GM_setValue',
+          'GM_getValue',
+          'GM_deleteValue',
+          'GM_xmlhttpRequest',
+        ],
+        // The groups, and the sign-in of Highlight Important Tags.
+        connect: [
+          'groupingtags-api.akaringop.workers.dev',
+          'hit-api.akaringop.workers.dev',
+        ],
         updateURL: RELEASE_URL,
         downloadURL: RELEASE_URL,
         icon: 'https://danbooru.donmai.us/favicon.ico',
