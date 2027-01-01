@@ -40,10 +40,10 @@ On post pages, a new visual interface appears in the sidebar tag list:
     - Assign the tag to an existing group.
     - Create a completely new group for the tag.
     - Remove the tag from its current group.
+- **Keyboard**: With the menu open, `1` to `9` choose the groups from top to bottom, `Space` starts a new group, `Enter` saves and closes, `Esc` closes without saving.
 
 ### 3️⃣ Where the groups are kept
 Groups are saved in the browser you made them in (IndexedDB). They are not sent anywhere and are not shared between browsers or devices.
-- **Keyboard**: With the menu open, `1` to `9` choose the groups from top to bottom, `Space` starts a new group, `Enter` saves and closes, `Esc` closes without saving.
 
 ## 🚀 Installation
 
