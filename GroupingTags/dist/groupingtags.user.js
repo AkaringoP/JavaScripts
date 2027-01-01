@@ -1415,69 +1415,17 @@ markMenuButton(btn) {
     }
   }
   const GLOBAL_CSS = `
-/* As wide as Danbooru's tag box (.fixed-width-container), so that the
-   toggle ends where the box does. On a phone it wraps to a line of its
-   own: the row would hide it past its edge. */
-.grouping-tags-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  max-width: 60rem;
-}
-.grouping-tags-row > * {
-  flex-shrink: 0;
-}
-.grouping-tags-toggle-container {
-  margin-left: auto;
-  padding-left: 20px;
+/* The on/off switch beside the heading of the tag box. The switch itself is
+   Danbooru's (input.toggle-switch). */
+.grouping-tags-switch {
   display: inline-flex;
   align-items: center;
+  gap: 0.375rem;
+  margin-left: 0.75rem;
 }
-.grouping-tags-label {
-  margin-right: 8px;
+.grouping-tags-switch label {
   font-weight: bold;
-}
-.grouping-tags-switch {
-  position: relative;
-  display: inline-block;
-  width: 40px;
-  height: 20px;
-}
-.grouping-tags-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-.grouping-tags-slider {
-  position: absolute;
   cursor: pointer;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  background-color: #ccc;
-  transition: .4s;
-  border-radius: 20px;
-}
-.grouping-tags-slider:before {
-  position: absolute;
-  content: "";
-  height: 16px;
-  width: 16px;
-  left: 2px;
-  bottom: 2px;
-  background-color: white;
-  transition: .4s;
-  border-radius: 50%;
-}
-input:checked + .grouping-tags-slider {
-  background-color: #0075ff;
-}
-input:focus + .grouping-tags-slider {
-  box-shadow: 0 0 1px #2196F3;
-}
-input:checked + .grouping-tags-slider:before {
-  transform: translateX(20px);
 }
 
 .grouping-tags-view-switch {
@@ -1929,15 +1877,10 @@ textarea.gh-input.gh-ghost::selection {
     observer.observe(document.body, { childList: true, subtree: true });
   }
   function createToggleSwitch() {
-    const container = document.createElement("span");
-    container.className = "grouping-tags-toggle-container";
-    const label = document.createElement("label");
-    label.className = "grouping-tags-label";
-    label.textContent = "Grouping Tags:";
-    const switchLabel = document.createElement("label");
-    switchLabel.className = "grouping-tags-switch";
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
+    checkbox.id = "grouping-tags-enabled";
+    checkbox.className = "toggle-switch";
     checkbox.checked = _GM_getValue(STORAGE_KEY_ENABLED, false);
     checkbox.addEventListener("change", () => {
       _GM_setValue(STORAGE_KEY_ENABLED, checkbox.checked);
@@ -1956,22 +1899,17 @@ textarea.gh-input.gh-ghost::selection {
         noteShown(null, emptyGroups());
       }
     });
-    const slider = document.createElement("span");
-    slider.className = "grouping-tags-slider";
-    switchLabel.appendChild(checkbox);
-    switchLabel.appendChild(slider);
-    container.appendChild(label);
-    container.appendChild(switchLabel);
+    const label = document.createElement("label");
+    label.htmlFor = checkbox.id;
+    label.textContent = "Grouping";
+    const container = document.createElement("span");
+    container.className = "grouping-tags-switch";
+    container.append(checkbox, label);
     return container;
   }
   function insertToggleButton() {
-    const labels = Array.from(document.querySelectorAll("label"));
-    const ratingLabel = labels.find((l) => l.innerText.includes("Rating"));
-    if (ratingLabel && ratingLabel.parentElement) {
-      const parent = ratingLabel.parentElement;
-      parent.classList.add("grouping-tags-row");
-      parent.appendChild(createToggleSwitch());
-    }
+    const heading = document.querySelector('label[for="post_tag_string"]');
+    heading?.parentElement?.append(createToggleSwitch());
   }
   function nextTask() {
     return new Promise((resolve) => setTimeout(resolve, 0));
