@@ -1,7 +1,12 @@
 import {defineConfig} from 'vite';
-import monkey, {cdn} from 'vite-plugin-monkey';
+import monkey from 'vite-plugin-monkey';
 
-// https://vitejs.dev/config/
+import pkg from './package.json' with {type: 'json'};
+
+// What the build workflow puts on the `build` branch.
+const RELEASE_URL =
+  'https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js';
+
 export default defineConfig({
   plugins: [
     monkey({
@@ -9,18 +14,14 @@ export default defineConfig({
       userscript: {
         name: 'Danbooru Grouping Tags',
         namespace: 'http://tampermonkey.net/',
-        version: '1.1.0',
+        version: pkg.version,
         description: 'Grouping Tags for Danbooru',
         author: 'AkaringoP',
         match: ['https://danbooru.donmai.us/posts/*'],
         grant: ['GM_setValue', 'GM_getValue', 'GM_deleteValue'],
+        updateURL: RELEASE_URL,
+        downloadURL: RELEASE_URL,
         icon: 'https://danbooru.donmai.us/favicon.ico',
-      },
-      build: {
-        externalGlobals: {
-          // Add external libraries here if needed, e.g.:
-          // react: cdn.jsdelivr('React', 'umd/react.production.min.js'),
-        },
       },
     }),
   ],
