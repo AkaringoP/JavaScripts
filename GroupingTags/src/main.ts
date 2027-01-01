@@ -62,6 +62,19 @@ function isScriptEnabled(): boolean {
  * groups since is the difference between these and the box.
  */
 let syncedGroups: Groups = emptyGroups();
+/** The tag box that took them in. Danbooru may draw the form anew. */
+let syncedBox: HTMLTextAreaElement | null = null;
+
+/** The saved groups the box shows, none for a box that never got them. */
+function shownGroups(box: HTMLTextAreaElement): Groups {
+  return box === syncedBox ? syncedGroups : emptyGroups();
+}
+
+/** Notes the saved groups as the ones the box shows from now on. */
+function noteShown(box: HTMLTextAreaElement | null, groups: Groups) {
+  syncedBox = box;
+  syncedGroups = groups;
+}
 
 /**
  * Writes the post's saved groups into the tag box: when the page loads, when
@@ -86,9 +99,8 @@ async function loadAndRestoreTags() {
 
   // Groups typed and not saved yet stay in the box when the sidebar saves.
   const typed = normalizeGroups(parseGroupedTags(input.value).groups);
-  const isTyped = Object.keys(typed).length > 0;
-  const groups = isTyped ? mergeGroups(syncedGroups, typed, saved) : saved;
-  syncedGroups = saved;
+  const groups = mergeGroups(shownGroups(input), typed, saved);
+  noteShown(input, saved);
   // A box that shows these groups already is left alone, and so is the caret
   // of a user who is typing in it. Without groups the text stays Danbooru's.
   if (sameGroups(groups, typed)) return;
@@ -165,6 +177,8 @@ function createToggleSwitch(): HTMLElement {
           input.dispatchEvent(new Event('change', {bubbles: true}));
         }
       }
+      // The box shows no groups now: switched on again, it gets them all.
+      noteShown(null, emptyGroups());
     }
   });
 
@@ -223,16 +237,18 @@ function setSubmitDisabled(
  * @param isEmptiedByUser Whether the box shows the post's groups and the user
  *     left none in it. Then the groups it had are taken out, and not the ones
  *     another tab saved since, or the ones this page could not read.
+ * @param shown The saved groups the box got.
  */
 async function followPlainSubmit(
   postId: number,
   text: string,
   isEmptiedByUser: boolean,
+  shown: Groups,
 ): Promise<void> {
   const tags = splitWords(text);
   await changeGroups(postId, saved => {
     const groups = isEmptiedByUser
-      ? mergeGroups(syncedGroups, emptyGroups(), saved)
+      ? mergeGroups(shown, emptyGroups(), saved)
       : saved;
     return removeMissingTagsFromGroups(groups, tags).updatedGroups;
   });
@@ -343,11 +359,12 @@ function setupFormInterception() {
         // groups follow it once the dispatch is over and nothing stopped
         // the submit (another script may take it and send it again).
         const isEmptiedByUser = enabled && !flattenedForms.has(form);
+        const shown = shownGroups(input);
         setTimeout(() => {
           if (e.defaultPrevented || !postId) return;
           // Only logged: the tags are on their way and the page is leaving.
           // Groups that keep a tag the post lost are shown without it.
-          followPlainSubmit(postId, text, isEmptiedByUser).catch(err =>
+          followPlainSubmit(postId, text, isEmptiedByUser, shown).catch(err =>
             console.error('GroupingTags: the groups did not follow', err),
           );
         }, 0);
@@ -379,11 +396,13 @@ function setupFormInterception() {
 
           const typedGroups = normalizeGroups(parsed.groups);
           try {
-            syncedGroups = await changeGroups(postId, saved => {
-              const groups = mergeGroups(syncedGroups, typedGroups, saved);
+            const shown = shownGroups(input);
+            const kept = await changeGroups(postId, saved => {
+              const groups = mergeGroups(shown, typedGroups, saved);
               sortGroupTags(groups, categories);
               return groups;
             });
+            noteShown(input, kept);
           } catch (error) {
             // The text keeps its groups, for another try.
             console.error('GroupingTags: could not save the groups', error);

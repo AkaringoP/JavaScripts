@@ -68,6 +68,19 @@ describe('the tag box and the sidebar', () => {
     expect(await post.groups()).toEqual({Mei: ['blush'], Outfit: ['corset']});
   });
 
+  it('leave a group taken out of the box out when a circle saves', async () => {
+    post = await openPost(browser, {saved: {Mei: ['blush']}});
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+    await post.setText(TAG_STRING);
+    await post.newGroup('corset', 'Outfit');
+    await expect.poll(post.text).toContain('Outfit[ corset ]');
+    expect(await post.text()).not.toContain('Mei[');
+
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    expect(await post.groups()).toEqual({Outfit: ['corset']});
+  });
+
   it('delete the groups the user took out of the box', async () => {
     post = await openPost(browser, {saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');

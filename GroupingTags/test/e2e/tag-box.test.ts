@@ -212,6 +212,16 @@ describe('a submit', () => {
     expect(post.sent).toEqual([]);
   });
 
+  it('shows the groups again when the script is switched back on', async () => {
+    await open({saved: {Mei: ['blush']}});
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+    const slider = post.page.locator('.grouping-tags-slider');
+    await slider.click();
+    await expect.poll(post.text).not.toContain('Mei[');
+    await slider.click();
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+  });
+
   it('sends the text as it is with the script switched off', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');
