@@ -7,16 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.0] - Unreleased
 
+### Added
+- A tag typed into a group is taken from where it stood outside the groups, as if you had cut it from there: with `mayuzumi_fuyuko` on the post, typing `Fuyuko[ mayuzumi_fuyuko` and a space moves it. Undo brings it back.
+- On a touch screen the circles of the tags without a group are visible, and `[` completes the group with keyboards that do not name their keys.
+- `@updateURL` and `@downloadURL`.
+
 ### Removed
 - The Gist sync and import. Groups stay in the browser they were made in. The script deletes the GitHub token it kept; the gist itself stays in your GitHub account, where you can delete it and revoke the token.
 
 ### Changed
 - A group that is not closed, or whose name the syntax does not allow, stops the submit with a message. Before, `Name[` was sent to Danbooru as a tag and the post's saved groups were deleted.
 - `Name[tag]` without a space inside the brackets is a tag, not a group, and a space before the bracket (`Name [ tag ]`) stops the submit with the same message. Typing `[` after a name still adds the spaces.
-- Group colors keep away from the colors of Danbooru's tag categories, so a group no longer looks like an artist or a character. Most groups get a new color.
+- Group colors keep away from the colors of Danbooru's tag categories, so a group no longer looks like an artist or a character, and the groups of one post keep away from each other. Most groups get a new color. They are drawn from the group's name with the random numbers of Borland C, the ones StarCraft uses: the same name rolls the same colors again, as a replay does.
+- Saving no longer asks Danbooru for the post twice: the tags' categories are read from the sidebar.
 - The on/off switch stands at the right end of the Rating row, above the end of the tag box. On a phone it has a line of its own.
 
 ### Fixed
+- Danbooru's line for each tag category stays when the post has groups.
+- The tag counter counts tags only, not `Hair[` and `]`.
+- The Groups view has no empty "Character" heading, and leaves no copies of tags behind.
+- A letter typed right after Tab lands outside the group.
 - Editing a post that has a tag with brackets (`00_qan[t]`, `under_night_in-birth_exe:late[st]`) no longer removes that tag and adds a piece of it.
 - The tag box works with Danbooru's "Colored tag input" beta feature: it was two lines high with the text drawn twice.
 - Typing `[`, `]` or Tab in another field (Source, a comment) is left alone.

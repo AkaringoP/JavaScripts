@@ -1,71 +1,50 @@
 /**
- * @fileoverview Logic for sorting grouped tags with Character priority.
+ * @fileoverview The categories of the post's tags, and the order of the tags
+ * in a group.
  */
+import type {Groups} from '../parser';
 
-// Cache for Character Tags to avoid repeated fetch
-const characterTagCache: {[postId: number]: Set<string>} = {};
+/** Danbooru's number for the category of characters. */
+const CHARACTER = 4;
+
+/** The categories whose tags cannot be grouped: artist, copyright, meta. */
+const RESTRICTED = [1, 3, 5];
 
 /**
- * Sorts tags within each group in place.
- *
- * **Sorting Logic**:
- * 1. **Character Tags**: Tags listed in `tag_string_character` metadata appear first.
- * 2. **Alphabetical**: Remaining tags are sorted alphanumerically.
- *
- * This ensures that critical character tags (like names) are always visible at the start of a group.
- * A local cache is used to prevent redundant network requests for the same post.
- *
- * @param groups - The grouping object to sort (modified in place).
- *                 Keys are group names, values are arrays of tag strings.
- * @param postId - The ID of the current post (used to fetch metadata).
- * @returns A promise that resolves when sorting is complete.
+ * Reads the category of every tag in the sidebar (`li.tag-type-4`). It has
+ * the post's tags as they were when the page was drawn, without a request.
  */
-export async function sortGroupTags(
-  groups: {[key: string]: string[]},
-  postId: number,
-): Promise<void> {
-  if (!postId) return;
-
-  let characterTags = characterTagCache[postId];
-
-  // If not cached, fetch it
-  if (!characterTags) {
-    try {
-      const resp = await fetch(`/posts/${postId}.json`);
-      if (resp.ok) {
-        const data = await resp.json();
-        const postData = data.post || data;
-        const rawCharString = postData.tag_string_character || '';
-
-        characterTags = new Set(
-          (rawCharString.split(/\s+/) || [])
-            .map((t: string) => t.trim())
-            .filter((t: string) => t.length > 0),
-        );
-
-        // Cache it
-        characterTagCache[postId] = characterTags;
-      }
-    } catch (e) {
-      console.warn(
-        'GroupingTags: Failed to fetch post data for sorting. Falling back to simple alpha sort.',
-        e,
-      );
-      characterTags = new Set();
-    }
-  }
-
-  // Perform Sort
-  Object.keys(groups).forEach(gName => {
-    groups[gName].sort((a, b) => {
-      const cleanA = a.trim();
-      const cleanB = b.trim();
-      const isCharA = characterTags?.has(cleanA) || false;
-      const isCharB = characterTags?.has(cleanB) || false;
-
-      if (isCharA && !isCharB) return -1;
-      if (!isCharA && isCharB) return 1;
-      return cleanA.localeCompare(cleanB);
+export function readTagCategories(): Map<string, number> {
+  const categories = new Map<string, number>();
+  document
+    .querySelectorAll<HTMLElement>('#tag-list li[data-tag-name]')
+    .forEach(li => {
+      const type = /(?:^|\s)tag-type-(\d)/.exec(li.className);
+      if (type) categories.set(li.dataset.tagName!, Number(type[1]));
     });
-  });
+  return categories;
+}
+
+/** The tags of the groups that are an artist, a copyright or a meta tag. */
+export function findRestrictedTags(
+  groups: Groups,
+  categories: ReadonlyMap<string, number>,
+): string[] {
+  return Object.values(groups)
+    .flat()
+    .filter(tag =>
+      RESTRICTED.includes(categories.get(tag.toLowerCase()) ?? -1),
+    );
+}
+
+/** Sorts each group in place: the characters first, then by the alphabet. */
+export function sortGroupTags(
+  groups: Groups,
+  categories: ReadonlyMap<string, number>,
+): void {
+  const rank = (tag: string): number =>
+    categories.get(tag.toLowerCase()) === CHARACTER ? 0 : 1;
+  for (const tags of Object.values(groups)) {
+    tags.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  }
 }

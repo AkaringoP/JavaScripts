@@ -27,6 +27,12 @@ export interface GroupRange {
   close: number;
 }
 
+/** A piece of the text. The end is the index after its last character. */
+export interface TextRange {
+  start: number;
+  end: number;
+}
+
 /** What a group may be called. */
 export const GROUP_NAME = /^[a-zA-Z0-9_-]+$/;
 
@@ -161,6 +167,73 @@ export function parseGroupedTags(text: string): ParsedTags {
   return {groups, originalTags: splitWords(loose).map(unescapeBrackets)};
 }
 
+/** The words between two places of the text. */
+function wordsBetween(
+  text: string,
+  from: number,
+  to: number,
+): (TextRange & {word: string})[] {
+  return [...text.slice(from, to).matchAll(/\S+/g)].map(({0: word, index}) => ({
+    word,
+    start: from + index,
+    end: from + index + word.length,
+  }));
+}
+
+/** A word of the text as Danbooru saves the tag. */
+function tagOf(word: string): string {
+  return unescapeBrackets(word).toLowerCase();
+}
+
+/**
+ * The tags inside each group, by the group's name, without the one the caret
+ * touches: that one may still be half typed.
+ */
+export function finishedGroupTags(
+  text: string,
+  caret: number,
+): Map<string, Set<string>> {
+  const finished = new Map<string, Set<string>>();
+  for (const {name, open, close} of findGroups(text)) {
+    const tags = finished.get(name) ?? new Set();
+    finished.set(name, tags);
+    for (const {word, start, end} of wordsBetween(text, open + 1, close)) {
+      if (caret < start || caret > end) tags.add(tagOf(word));
+    }
+  }
+  return finished;
+}
+
+/**
+ * Where the given tags stand outside the groups, in order. Each range takes
+ * the space after the tag along, and the line break of a line left empty.
+ */
+export function findLooseCopies(
+  text: string,
+  tags: ReadonlySet<string>,
+): TextRange[] {
+  const copies: TextRange[] = [];
+  let startsLine = false;
+  let from = 0;
+  const end = {start: text.length, close: text.length};
+  for (const {start: to, close} of [...findGroups(text), end]) {
+    for (const {word, start, end} of wordsBetween(text, from, to)) {
+      if (!tags.has(tagOf(word))) continue;
+      let after = end;
+      while (after < to && /[ \t]/.test(text[after])) after++;
+      // Nothing is left of the line before this tag.
+      startsLine =
+        start === 0 ||
+        text[start - 1] === '\n' ||
+        (startsLine && copies.at(-1)?.end === start);
+      if (startsLine && text[after] === '\n') after++;
+      copies.push({start, end: after});
+    }
+    from = close + 1;
+  }
+  return copies;
+}
+
 /**
  * Finds a word that was meant as a group but is not one: `Name[` never
  * closed, a name the syntax does not allow, a space before the `[`, or
@@ -198,13 +271,38 @@ export function findBrokenGroup(
 }
 
 /**
- * The text with its groups taken apart: every tag once, no group syntax. Ends
- * with a space, ready for the next tag.
+ * The tags outside the groups, a list for each line of the text that has any:
+ * Danbooru puts each tag category on a line of its own.
+ */
+function looseLines(text: string): string[][] {
+  return cutGroups(text)
+    .loose.split('\n')
+    .map(line => splitWords(line).map(unescapeBrackets))
+    .filter(line => line.length > 0);
+}
+
+/** The lines without the tags that came before, and without empty lines. */
+function dropRepeated(lines: string[][]): string[][] {
+  const seen = new Set<string>();
+  return lines
+    .map(line => line.filter(tag => !seen.has(tag) && seen.add(tag)))
+    .filter(line => line.length > 0);
+}
+
+/** Lines of tags as Danbooru writes them: a space also before each break. */
+function joinLines(lines: string[][]): string {
+  return lines.map(line => line.join(' ')).join(' \n');
+}
+
+/**
+ * The text with its groups taken apart: every tag once, no group syntax. The
+ * tags of the groups get a line after the others. Ends with a space, ready
+ * for the next tag.
  */
 export function flattenTags(text: string): string {
-  const {groups, originalTags} = parseGroupedTags(text);
-  const tags = new Set([...Object.values(groups).flat(), ...originalTags]);
-  return tags.size > 0 ? [...tags].join(' ') + ' ' : '';
+  const grouped = Object.values(parseGroupedTags(text).groups).flat();
+  const lines = dropRepeated([...looseLines(text), grouped]);
+  return lines.length > 0 ? joinLines(lines) + ' ' : '';
 }
 
 /**
@@ -225,13 +323,14 @@ export function normalizeGroups(groups: Groups): Groups {
  *
  * @param currentText The text of the tag box, with or without groups.
  * @param groupData The saved groups.
- * @returns The loose tags, then one group a paragraph.
+ * @returns The loose tags on the lines they had, then one group a paragraph.
  */
 export function reconstructTags(
   currentText: string,
   groupData: Groups,
 ): string {
-  const currentTags = splitWords(flattenTags(currentText));
+  const lines = flattenTags(currentText).split('\n').map(splitWords);
+  const currentTags = lines.flat();
   const byName = new Map(currentTags.map(tag => [tag.toLowerCase(), tag]));
   const used = new Set<string>();
   const formedGroups: string[] = [];
@@ -244,10 +343,12 @@ export function reconstructTags(
     formedGroups.push(`${name}[ ${words.join(' ')} ] `);
   }
 
-  const loose = currentTags
-    .filter(tag => !used.has(tag.toLowerCase()))
-    .map(escapeTag)
-    .join(' ');
+  const loose = joinLines(
+    lines
+      .map(line => line.filter(tag => !used.has(tag.toLowerCase())))
+      .filter(line => line.length > 0)
+      .map(line => line.map(escapeTag)),
+  );
   return [loose, ...formedGroups].filter(part => part !== '').join('\n\n');
 }
 

@@ -8,7 +8,7 @@ TypeScript project built with Vite + vite-plugin-monkey. Output: `dist/groupingt
 
 ## Build & Test
 - `npm run dev` — Vite dev server
-- `npm run build` — Run tests + compile + build (`vitest run && tsc && vite build`)
+- `npm run build` — Type check + tests + build
 - `npm run test` — Run Vitest
 - `npm run lint` / `npm run fix` — GTS lint / auto-fix
 
@@ -34,7 +34,12 @@ Uses `GM_getValue`, `GM_setValue`, `GM_deleteValue` via `@grant`. No request lea
 - Groups are held in objects from `emptyGroups()` (no prototype), since a group may be called `constructor`. They are saved in lower case, as Danbooru saves tags.
 - **Broken group syntax stops the submit** (`findBrokenGroup`): `name[` is a valid tag name on Danbooru, so an unclosed group would become a new tag. A tag the post already has is never an error, and a `\` before the `[` lets a new one through; the backslash is taken out before the submit.
 - **Danbooru's own colored tag box** (`.colored-tag-input`, the `colored_tag_input` beta feature) draws an overlay behind a transparent textarea, as `SyntaxHighlighter` does. With it on the page only `NativeOverlayMarker` runs: it colors the group names in Danbooru's overlay and changes nothing that affects the text's width.
-- **Group colors** (`stringToColor`) come from the name's hash, over the hues at least 25 degrees (on the OKLab circle) from every category color. The category colors are read from the page's CSS variables (`--artist-tag-color` and so on), so another theme is followed. About a quarter of the circle is left: two groups of one post can look alike.
+- **Group colors** (`groupColors` in `colors.ts`) are for all groups of a post at once, in their saved order. Each name seeds Borland C's `rand()` (an homage to StarCraft) and draws hues until one is 20 degrees from the groups before it. The hues are those at least 25 degrees (on the OKLab circle) from every category color, which are read from the page's CSS variables (`--artist-tag-color` and so on). The first three draws are thrown away: near seeds (`Girl1`, `Girl2`) start with near numbers.
+- **A tag finished in a group is taken from outside the groups** (`takeLooseCopies` in `input_handler.ts`): finished means the caret is off it. Only tags new in a group since the last look count, and after a deletion or an undo the text is taken as it is, so that an undo is not done over. It listens to `selectionchange` too: Danbooru's autocomplete sends its input event through jQuery, which native listeners do not hear.
+- **Tag categories come from the sidebar** (`readTagCategories`), not from `/posts/ID.json`.
+- **The tag counter** (`tag-counter.ts`) is corrected in the page, not through Danbooru's `tagEditor` object: a userscript with grants may not see properties the page put on its elements.
+- All CSS is in `GLOBAL_CSS` (`styles.ts`).
+- **Only danbooru.donmai.us**: IndexedDB belongs to one host, so safebooru would have groups of its own. It waits for the central store.
 - `dist/` output is a single bundled `.user.js` — do not edit directly
 - **Groups live in IndexedDB only.** The Gist sync of versions up to 1.0.1 is gone; `main()` deletes what it kept in the manager's storage (the GitHub token, the Gist's id, its state: `GIST_SYNC_KEYS`). `PostTagData.isImported` stays on rows those versions imported from another user's Gist, so a later move to a central store can leave them out (see `central-sharing-plan.md`).
 - **The submit is handed on, never sent around the other listeners** (v1.0.1): the listener is on `document` in the capture phase, so it runs before any listener on the form (BottomUpTagRemoval's among them). It holds back only a submit whose text holds groups: it saves them, flattens the text, waits a task (`requestSubmit` does nothing inside the dispatch of a submit) and sends the form on with `requestSubmit(submitter)`, which its own listener lets pass (`isHandingOn`), so the listeners after it and Danbooru's rails-ujs see the tags Danbooru will get. Every other submit (the script off, no group syntax, or another script sending on text this script already flattened) goes on at once, untouched; the saved groups follow it after the dispatch, only when no listener cancelled it (`followPlainSubmit`). Holding back a submit another script sends on would bring it back to that script after it stopped expecting it: BottomUpTagRemoval would ask a second time. Up to v1.0 every submit was cancelled and sent with `form.submit()`, which fires no submit event, so BottomUpTagRemoval never ran on post pages, even with the toggle off.

@@ -8,7 +8,7 @@ A UserScript that transforms the Danbooru tag input experience. It introduces a 
 Experience a seamless way to organize tags directly in the edit window using the `GroupName[ tag1 tag2 ]` syntax.
 - **Intelligent Syntax**: Groups are automatically parsed, highlighted, and kept visually distinct with the **Phantom UI**.
 - **Edit Assist**: Features bracket auto-completion, `Tab` key escapes, and smart merging to prevent duplicate groups.
-- **Auto-Sorting**: Character tags are prioritized at the front of each group via Danbooru API integration.
+- **Auto-Sorting**: Character tags are prioritized at the front of each group.
 - <img width="651" height="308" alt="image" src="https://github.com/user-attachments/assets/3237a7fa-0726-4896-aa18-96d88a25a76c" />
 
 
@@ -19,12 +19,13 @@ Manage your groupings visually without leaving the sidebar.
 - <img width="400" height="445" alt="image" src="https://github.com/user-attachments/assets/1b2378a6-700e-4d89-a0e9-ac4264521a54" />
 
 
-## � Usage
+## 📖 Usage
 
 ### 1️⃣ Advanced Tag Editor
 The script enhances the standard tag input field with a powerful grouping syntax:
 - **Group Creation**: Type `GroupName[` and the script completes it to `GroupName[ | ]`, placing your cursor inside.
 - **Adding Tags**: Type your tags inside the brackets.
+- **Moving Tags**: A tag you type into a group is taken from the tags outside the groups, so there is no need to cut and paste it.
 - **Tags with brackets**: `00_qan[t]` stays a tag: a group has a space inside its brackets. To type such a tag by hand, put `\` before its bracket: `00_qan\[t]`.
 - **Unfinished groups**: A group that is not closed, or whose name has other characters than letters, numbers, `_` and `-`, stops the submit with a message.
 - **Quick Exit**: Press `Tab` to jump out of the group brackets instantly.
@@ -42,7 +43,7 @@ On post pages, a new visual interface appears in the sidebar tag list:
 ### 3️⃣ Where the groups are kept
 Groups are saved in the browser you made them in (IndexedDB). They are not sent anywhere and are not shared between browsers or devices.
 
-## �🚀 Installation
+## 🚀 Installation
 
 1.  Install a UserScript manager like [Tampermonkey](https://www.tampermonkey.net/).
 2.  Click the **[Install]** link below:

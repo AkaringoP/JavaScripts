@@ -1,6 +1,8 @@
-import { getPostTagData, savePostTagData } from './db';
-import { emptyGroups } from './parser';
-import { getPostId, stringToColor, detectDarkTheme, showToast } from './utils';
+import {groupColors} from './colors';
+import {readTagCategories, sortGroupTags} from './core/tag-sorter';
+import {getPostTagData, savePostTagData} from './db';
+import {GROUP_NAME, emptyGroups} from './parser';
+import {getPostId, detectDarkTheme, showToast} from './utils';
 
 /**
  * SidebarInjector
@@ -19,58 +21,10 @@ export class SidebarInjector {
 
   constructor(checkEnabled: () => boolean) {
     this.checkEnabled = checkEnabled;
-    this.injectStyles();
-    this.init();
+    void this.init();
   }
 
-  private injectStyles() {
-    const style = document.createElement('style');
-    style.textContent = `
-            .grouping-tags-indicator {
-                display: block;
-                width: 12px;
-                height: 12px;
-                border-radius: 50%;
-                /* Absolute Positioning */
-                position: absolute;
-                left: 0;
-                top: 50%;
-                transform: translateY(-50%);
-                margin: 0;
-                
-                box-sizing: border-box;
-                border: 1px solid rgba(0,0,0,0.2);
-                cursor: pointer;
-            }
-
-            /* Stacked Loop for Multi-Group - Simplified to Single Circle with Diagonal Shadow */
-            .grouping-tags-indicator.gt-multi {
-                /* Color handled by JS (White/Black) */
-                box-shadow: 2px -2px 0 rgba(0,0,0,0.2);
-                /* Inherit default margins/sizing */
-                z-index: 10;
-            }
-
-            /* Ghost Mode for Ungrouped Tags - Invisible default */
-            .grouping-tags-indicator.gt-ghost {
-                background-color: transparent;
-                border: 1px solid transparent; /* Hidden border */
-                box-shadow: none; /* No shadow */
-                opacity: 0;
-                transition: opacity 0.2s ease-in-out, border-color 0.2s;
-            }
-            
-            /* Show on hover of the list item */
-            li:hover .grouping-tags-indicator.gt-ghost {
-                opacity: 1;
-                border-color: rgba(150, 150, 150, 0.5);
-                box-shadow: inset 0 0 4px rgba(0,0,0,0.1);
-            }
-        `;
-    document.head.appendChild(style);
-  }
-
-  private allGroups: { [key: string]: string[] } = emptyGroups();
+  private allGroups: {[key: string]: string[]} = emptyGroups();
 
   private async init() {
     if (!this.checkEnabled()) return;
@@ -88,7 +42,7 @@ export class SidebarInjector {
     }
   }
 
-  private injectIndicators(groups: { [key: string]: string[] }) {
+  private injectIndicators(groups: {[key: string]: string[]}) {
     // Reverse map: tag -> group[]
     const tagToGroups = emptyGroups();
     for (const [groupName, tags] of Object.entries(groups)) {
@@ -97,15 +51,6 @@ export class SidebarInjector {
         tagToGroups[tag].push(groupName);
       });
     }
-
-    // Select all tag list items
-    // Danbooru Sidebar Selector: #tag-list ul li
-    const listItems = document.querySelectorAll(
-      '#tag-list ul li, #sidebar ul li',
-    );
-
-    // Select all potential lists (Character, General, Copyright, etc.)
-    const tagLists = document.querySelectorAll('#tag-list ul, #sidebar ul');
 
     // --- VIEW SWITCHER UI ---
     // Insert at the very top of #tag-list to ensure visibility
@@ -117,27 +62,10 @@ export class SidebarInjector {
     ) {
       const switchContainer = document.createElement('div');
       switchContainer.className = 'grouping-tags-view-switch';
-      Object.assign(switchContainer.style, {
-        marginBottom: '10px',
-        marginTop: '5px',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '5px',
-      });
-
       // Create Dropdown
       const select = document.createElement('select');
-      Object.assign(select.style, {
-        width: 'auto', // Compact width
-        minWidth: '80px',
-        padding: '2px 4px',
-        borderRadius: '4px',
-        border: '1px solid #ccc',
-        backgroundColor: detectDarkTheme() ? '#333' : '#fff',
-        color: detectDarkTheme() ? '#fff' : '#000',
-        fontSize: '14px', // Smaller font
-        height: '24px', // Fixed compact height
-      });
+      select.style.backgroundColor = detectDarkTheme() ? '#333' : '#fff';
+      select.style.color = detectDarkTheme() ? '#fff' : '#000';
 
       const optDefault = document.createElement('option');
       optDefault.value = 'default';
@@ -174,6 +102,7 @@ export class SidebarInjector {
     // -----------------------
 
     // Default View Injection (Indicators)
+    const colors = this.colors();
     const tags = document.querySelectorAll('li[data-tag-name]');
 
     tags.forEach(li => {
@@ -200,12 +129,8 @@ export class SidebarInjector {
         liEl.style.paddingLeft = '20px';
       }
 
-      this.createButton(liEl, myGroups);
+      this.createButton(liEl, myGroups, colors);
     });
-
-    // Store active groups for Group View refreshing
-    // @ts-ignore
-    window._groupingTagsLastGroups = groups;
 
     // If we are currently in Group View, re-render it to update changes
     const currentSelect = document.querySelector(
@@ -218,169 +143,90 @@ export class SidebarInjector {
 
   private originalParents: Map<
     HTMLElement,
-    { parent: HTMLElement; nextSibling: Node | null }
+    {parent: HTMLElement; nextSibling: Node | null}
   > = new Map();
 
   /**
-   * Restores the default Danbooru sidebar view by moving list items back to their original locations.
-   * Also restores visibility of hidden lists and headers.
+   * Danbooru's own headings and lists of the characters and the general tags.
+   * Both carry the category's class, whatever the heading says: it is
+   * "Character" when there is one.
    */
-  private renderDefaultView() {
-    const customContainer = document.getElementById(
-      'grouping-tags-custom-list',
-    );
-    if (customContainer) customContainer.style.display = 'none';
-
-    this.originalParents.forEach((info, li) => {
-      if (info.parent) {
-        info.parent.insertBefore(li, info.nextSibling);
-      }
-    });
-    this.originalParents.clear();
-
-    const listsToRestore = document.querySelectorAll(
-      '.character-tag-list, .general-tag-list',
-    );
-    listsToRestore.forEach(el => ((el as HTMLElement).style.display = ''));
-
-    const allHeaders = document.querySelectorAll(
-      '#tag-list h1, #tag-list h2, #tag-list h3',
-    );
-    allHeaders.forEach(el => ((el as HTMLElement).style.display = ''));
+  private nativeSections(): HTMLElement[] {
+    const container = document.getElementById('grouping-tags-custom-list');
+    return [
+      ...document.querySelectorAll<HTMLElement>(
+        '#tag-list .character-tag-list, #tag-list .general-tag-list',
+      ),
+    ].filter(section => !container?.contains(section));
   }
 
-  private renderGroupView(groups: { [key: string]: string[] }) {
+  /** Puts the tags back where Danbooru had them. */
+  private renderDefaultView() {
+    // Backwards: the place of a tag is given by the one after it, which may
+    // have been moved later.
+    for (const [li, {parent, nextSibling}] of [
+      ...this.originalParents,
+    ].reverse()) {
+      parent.insertBefore(li, nextSibling);
+    }
+    this.originalParents.clear();
+
+    const container = document.getElementById('grouping-tags-custom-list');
+    if (container) {
+      // What is left are copies, for tags in more than one group.
+      container.replaceChildren();
+      container.style.display = 'none';
+    }
+    this.nativeSections().forEach(section => (section.style.display = ''));
+  }
+
+  private renderGroupView(groups: {[key: string]: string[]}) {
     // SAFETY: Always restore default view first to ensure all LIs are back in their original places
     // before we try to move them again.
     this.renderDefaultView();
 
-    // Reset visibility first to ensure clean slate
-    const customContainer = document.getElementById(
-      'grouping-tags-custom-list',
-    );
-    if (customContainer) {
-      customContainer.innerHTML = '';
-      customContainer.style.display = 'block';
-    } else {
-      const c = document.createElement('div');
-      c.id = 'grouping-tags-custom-list';
-
-      // Insert Position: Replace "Characters" or "General" section
-      // Find the first target section to insert *before*
-      const targets = document.querySelectorAll(
-        '.character-tag-list, .general-tag-list',
-      );
-      let insertRef: Node | null = null;
-
-      if (targets.length > 0) {
-        // Try to find the header preceding the first list
-        const firstList = targets[0];
-        const header = firstList.previousElementSibling;
-        if (
-          header &&
-          (header.tagName === 'H1' ||
-            header.tagName === 'H2' ||
-            header.tagName === 'H3')
-        ) {
-          insertRef = header;
-        } else {
-          insertRef = firstList;
-        }
-      }
-
-      const tagList = document.querySelector('#tag-list');
-
-      if (insertRef && insertRef.parentNode) {
-        // Safe Insertion: Insert into the ACTUAL parent of the reference node
-        insertRef.parentNode.insertBefore(c, insertRef);
-      } else if (tagList) {
-        // Fallback: Append to #tag-list
-        tagList.appendChild(c);
-      }
+    let container = document.getElementById('grouping-tags-custom-list');
+    if (!container) {
+      container = document.createElement('div');
+      container.id = 'grouping-tags-custom-list';
+      const first = this.nativeSections()[0];
+      if (first) first.before(container);
+      else document.querySelector('#tag-list')?.append(container);
     }
-
-    const container = document.getElementById('grouping-tags-custom-list');
+    container.style.display = 'block';
 
     const isDark = detectDarkTheme();
-    const allTags = new Set<string>(); // Tracks distinct tags processed (for Ungrouped check)
-    const processedTagsInRender = new Set<string>(); // Tracks tags processed in THIS render loop to detect duplicates
+    const allTags = new Set<string>();
+    const moved = new Set<string>();
 
-    // Helper to safe-move OR clone LI
-    const moveOrCloneLi = (
-      tag: string,
-      targetUl: HTMLElement,
-      groupNames: string[],
-    ) => {
-      // Find the ORIGINAL element (the one with the data attribute)
-      // Note: If we already moved it, querySelector might find the moved one. That's fine.
-      // If we cloned it, querySelector might find the original or the clone.
-      // We want the 'real' one to check reference.
-      // Better strategy: rely on 'processedTagsInRender'.
+    // Moves the tag's row into the list, or a copy of it when another group
+    // has the row already.
+    const moveOrCloneLi = (tag: string, targetUl: HTMLElement): boolean => {
+      const row = document.querySelector<HTMLElement>(
+        `#tag-list li[data-tag-name="${CSS.escape(tag)}"]`,
+      );
+      if (!row?.matches('.tag-type-0, .tag-type-4')) return false;
 
-      // Should we look for the element in the DOM?
-      // If it was moved to a custom UL, it is still in the DOM.
-      const originalLi = document.querySelector(
-        `li[data-tag-name="${CSS.escape(tag)}"]`,
-      ) as HTMLElement;
-
-      if (originalLi) {
-        // Ensure it is a valid tag type before doing anything
-        if (
-          !originalLi.classList.contains('tag-type-0') &&
-          !originalLi.classList.contains('tag-type-4')
-        ) {
-          return false;
-        }
-
-        if (!processedTagsInRender.has(tag)) {
-          // FIRST TIME: Move the original
-          if (!this.originalParents.has(originalLi)) {
-            this.originalParents.set(originalLi, {
-              parent: originalLi.parentElement as HTMLElement,
-              nextSibling: originalLi.nextSibling,
-            });
-          }
-          targetUl.appendChild(originalLi);
-          processedTagsInRender.add(tag);
-          return true;
-        } else {
-          // SECOND TIME (Duplicate): Clone it
-          // We clone the 'originalLi' (which might be in another Group UL now)
-          // cloneNode(true) deep copies.
-          // Note: Event listeners on the element itself are NOT copied (except inline).
-          // Our 'createButton' listeners will be lost on the clone.
-          // We must re-create the button on the clone.
-
-          const clone = originalLi.cloneNode(true) as HTMLElement;
-
-          // Remove the old indicator from the clone if it exists (it was copied)
-          const oldBtn = clone.querySelector('.grouping-tags-indicator');
-          if (oldBtn) oldBtn.remove();
-
-          // Re-inject the button so it works
-          // We need to know ALL groups this tag belongs to, to color/label correctly?
-          // Actually, 'createButton' uses the 'groups' map.
-          // But wait, 'createButton' uses a static 'myGroups' passed to it?
-          // In 'injectIndicators', we calculated 'myGroups'.
-          // Here we can re-calculate or pass it.
-          // Let's pass the subset or full set?
-          // Usually we want to show the SAME indicator (showing all groups).
-
-          // Recalculate groups for this tag
-          const myGroups: string[] = [];
-          for (const [g, tList] of Object.entries(groups)) {
-            if (tList.includes(tag)) myGroups.push(g);
-          }
-          this.createButton(clone, myGroups); // Add distinct listener to clone
-
-          targetUl.appendChild(clone);
-          return true;
-        }
+      if (!moved.has(tag)) {
+        this.originalParents.set(row, {
+          parent: row.parentElement!,
+          nextSibling: row.nextSibling,
+        });
+        targetUl.append(row);
+        moved.add(tag);
+        return true;
       }
-      return false;
+
+      // A copy has no listeners: its circle is made anew.
+      const copy = row.cloneNode(true) as HTMLElement;
+      const names = Object.keys(groups).filter(g => groups[g].includes(tag));
+      this.createButton(copy, names, colors);
+      targetUl.append(copy);
+      return true;
     };
 
     // 1. Render Grouped Tags
+    const colors = this.colors();
     const sortedGroups = Object.keys(groups).sort();
     sortedGroups.forEach(gName => {
       const tags = groups[gName];
@@ -388,10 +234,11 @@ export class SidebarInjector {
       // Create Section Header
       const header = document.createElement('h3');
       header.textContent = gName;
-      header.style.color = stringToColor(gName, isDark);
+      const color = colors.get(gName)!;
+      header.style.color = color;
       header.style.marginBottom = '2px';
       header.style.marginTop = '10px';
-      header.style.borderBottom = `1px solid ${stringToColor(gName, isDark)}`;
+      header.style.borderBottom = `1px solid ${color}`;
 
       const ul = document.createElement('ul');
       ul.className = 'general-tag-list'; // Styling
@@ -399,14 +246,13 @@ export class SidebarInjector {
       let count = 0;
       tags.forEach(tag => {
         allTags.add(tag);
-        // Pass all groups just in case we need to re-calc for clone
-        if (moveOrCloneLi(tag, ul, Object.keys(groups))) count++;
+        if (moveOrCloneLi(tag, ul)) count++;
       });
 
       // Only append if group has visible tags (Character/General)
       if (count > 0) {
-        container!.appendChild(header);
-        container!.appendChild(ul);
+        container.appendChild(header);
+        container.appendChild(ul);
       }
     });
 
@@ -427,58 +273,31 @@ export class SidebarInjector {
       const tagName = li.getAttribute('data-tag-name');
       if (tagName && !allTags.has(tagName)) {
         // Try moving (will only move if 0 or 4)
-        // For ungrouped, it should never be a clone (since !allTags.has check), but function is shared.
-        // We pass empty groups list or correct one? Doesn't matter for original move.
-        if (moveOrCloneLi(tagName, ulUngrouped, [])) ungroupedCount++;
+        if (moveOrCloneLi(tagName, ulUngrouped)) ungroupedCount++;
       }
     });
 
     if (ungroupedCount > 0) {
-      container!.appendChild(ungroupedHeader);
-      container!.appendChild(ulUngrouped);
+      container.appendChild(ungroupedHeader);
+      container.appendChild(ulUngrouped);
     }
 
-    // 3. Hide Original General/Character Lists & Headers
-    // We only hide specific lists that we emptied or intend to replace
-    // STRICT SELECTOR: Only target direct children of #tag-list to avoid hiding our own custom lists
-    const specificLists = document.querySelectorAll(
-      '#tag-list > .character-tag-list, #tag-list > .general-tag-list',
-    );
-    specificLists.forEach(ul => {
-      // Hide the UL
-      (ul as HTMLElement).style.display = 'none';
-      // Hide the preceding Header (usually h2 or h3)
-      const prev = ul.previousElementSibling;
-      if (
-        prev &&
-        (prev.tagName === 'H1' ||
-          prev.tagName === 'H2' ||
-          prev.tagName === 'H3')
-      ) {
-        // Ensure it's not our own header/switch
-        if (!prev.classList.contains('grouping-tags-view-switch')) {
-          (prev as HTMLElement).style.display = 'none';
-        }
-      }
-    });
-
-    // Extra Safety: Explicitly hide headers by text content if they were missed
-    // Remove '>' to find nested headers. Exclude our own custom list headers.
-    const allHeaders = document.querySelectorAll(
-      '#tag-list h1, #tag-list h2, #tag-list h3',
-    );
-    allHeaders.forEach(h => {
-      // Skip headers inside our own container
-      if (container && container.contains(h)) return;
-
-      const text = h.textContent?.trim().toLowerCase();
-      if (text === 'characters' || text === 'general') {
-        (h as HTMLElement).style.display = 'none';
-      }
-    });
+    // 3. Hide the lists just emptied, with their headings
+    this.nativeSections().forEach(section => (section.style.display = 'none'));
   }
 
-  private createButton(li: HTMLElement, groupNames: string[]) {
+  /** The color of each group of the post, and of one more about to be made. */
+  private colors(newName?: string): Map<string, string> {
+    const names = Object.keys(this.allGroups);
+    if (newName) names.push(newName);
+    return groupColors(names, detectDarkTheme());
+  }
+
+  private createButton(
+    li: HTMLElement,
+    groupNames: string[],
+    colors: Map<string, string>,
+  ) {
     const existing = li.querySelector('.grouping-tags-indicator');
     if (existing) {
       existing.remove();
@@ -526,8 +345,7 @@ export class SidebarInjector {
       btn.style.backgroundColor = isDark ? '#fff' : '#000';
     } else {
       // Single Cap
-      const color = stringToColor(groupNames[0], isDark);
-      btn.style.backgroundColor = color;
+      btn.style.backgroundColor = colors.get(groupNames[0])!;
       btn.title = `Group: ${groupNames[0]}`;
       btn.classList.add('gt-single');
     }
@@ -550,21 +368,22 @@ export class SidebarInjector {
     });
   }
 
+  /** The circle the open menu belongs to. */
+  private menuButton: HTMLElement | null = null;
+
   private toggleGroupMenu(btn: HTMLElement, tagName: string) {
     // Check if menu already exists
     const existingMenu = document.querySelector('.grouping-tags-menu');
     if (existingMenu) {
       existingMenu.remove();
-      // If clicking the same button, just toggle off
-      // @ts-ignore
-      if (existingMenu._triggerBtn === btn) return;
+      // The same circle again only closes it.
+      if (this.menuButton === btn) return;
     }
+    this.menuButton = btn;
 
     const isDark = detectDarkTheme();
     const menu = document.createElement('div');
     menu.className = 'grouping-tags-menu';
-    // @ts-ignore
-    menu._triggerBtn = btn; // Tag for toggle check
 
     // Local State for Batch Operations
     const selectedGroups = new Set<string>();
@@ -600,12 +419,7 @@ export class SidebarInjector {
         // Sort before saving
         const postId = getPostId();
         if (postId) {
-          // Import Sorter dynamically or statically?
-          // Since sidebar.ts is main logic, static import is fine unless circular dep.
-          // Dynamic import is safer for code splitting if desired, but we need it now.
-          const { sortGroupTags } = await import('./core/tag-sorter');
-          await sortGroupTags(this.allGroups, postId);
-
+          sortGroupTags(this.allGroups, readTagCategories());
           await savePostTagData({
             postId: postId,
             updatedAt: Date.now(),
@@ -618,7 +432,6 @@ export class SidebarInjector {
 
         // Dispatch Event to notify Main Script
         window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
-
       }
 
       // Exit Animation
@@ -639,7 +452,7 @@ export class SidebarInjector {
         !btn.contains(e.target as Node)
       ) {
         // Clicked outside menu AND the trigger button
-        saveAndClose();
+        void saveAndClose();
       }
     };
     // Delay adding listener to prevent immediate triggering by the current click
@@ -694,7 +507,7 @@ export class SidebarInjector {
     });
     collapseBtn.onclick = e => {
       e.stopPropagation();
-      saveAndClose(); // Trigger Batch Save
+      void saveAndClose(); // Trigger Batch Save
     };
     menu.appendChild(collapseBtn);
 
@@ -712,42 +525,16 @@ export class SidebarInjector {
     });
 
     if (shouldScroll) {
-      Object.assign(listContainer.style, {
-        // Height calculation: (16px circle + 4px margin) * 5 + roughly 4px padding wiggle room = ~104px
-        maxHeight: '104px',
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        // Custom Scrollbar Styling (Webkit)
-        scrollbarWidth: 'none', // Firefox
-        msOverflowStyle: 'none', // IE/Edge
-      });
-
-      // Hide ScrollBar for Webkit (Chrome/Safari) - Inject style if possible, or assume user style handles it.
-      // Since we use inline styles, we can't easily do pseudo-elements ::-webkit-scrollbar.
-      // However, typical userscripts prefer clean UIs. 'scrollbarWidth: none' works for FF.
-      // For Chrome, we can rely on standard scroll behavior or inject a quick class.
       listContainer.classList.add('grouping-tags-scroll-container');
-
-      // Inject scrollbar hiding style once if not already there
-      if (!document.querySelector('#grouping-tags-scroll-style')) {
-        const s = document.createElement('style');
-        s.id = 'grouping-tags-scroll-style';
-        s.textContent = `
-                    .grouping-tags-scroll-container::-webkit-scrollbar {
-                        width: 0px;
-                        background: transparent;
-                    }
-                `;
-        document.head.appendChild(s);
-      }
     }
 
+    const colors = this.colors();
     allGroupNames.forEach(gName => {
       const wrapper = document.createElement('div');
       wrapper.style.position = 'relative'; // For absolute tooltip positioning
 
       const circle = document.createElement('div');
-      const color = stringToColor(gName, isDark);
+      const color = colors.get(gName)!;
 
       // Helper to update circle style based on state
       const updateCircleStyle = () => {
@@ -907,7 +694,7 @@ export class SidebarInjector {
       const updatePreview = () => {
         const val = input.value.trim();
         const color = val
-          ? stringToColor(val, isDark)
+          ? this.colors(val).get(val)!
           : isDark
             ? '#555'
             : '#aaa';
@@ -925,7 +712,7 @@ export class SidebarInjector {
           if (newName) {
             // STRICT VALIDATION: Same as parser regex
             // Only allow letters, numbers, underscores, and hyphens.
-            if (!/^[a-zA-Z0-9_\-]+$/.test(newName)) {
+            if (!GROUP_NAME.test(newName)) {
               showToast(
                 "Invalid Name: Spaces are not allowed. Use '_' instead.",
                 'error',

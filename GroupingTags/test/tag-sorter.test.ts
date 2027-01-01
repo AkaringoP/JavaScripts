@@ -1,68 +1,43 @@
 /**
- * @fileoverview Unit tests for the tag sorter module.
- * Verifies that tags are sorted with Character priority and correctly handle API responses.
+ * @fileoverview Unit tests for the order of a group's tags and for the tags
+ * that cannot be grouped.
  */
-import {describe, it, expect, vi, beforeEach} from 'vitest';
-import {sortGroupTags} from '../src/core/tag-sorter';
+import {describe, it, expect} from 'vitest';
+import {findRestrictedTags, sortGroupTags} from '../src/core/tag-sorter';
 
-// Mock fetch
-global.fetch = vi.fn();
+const CATEGORIES = new Map([
+  ['himari_(blue_archive)', 4],
+  ['rio_(blue_archive)', 4],
+  ['black_hair', 0],
+  ['blue_archive', 3],
+  ['highres', 5],
+  ['someone', 1],
+]);
 
 describe('sortGroupTags', () => {
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
-
-  it('should sort Character tags first, then Alphabetical', async () => {
-    // Mock API Response
-    const mockPostData = {
-      tag_string_character: 'himari_(blue_archive) rio_(blue_archive)',
-    };
-
-    (global.fetch as any).mockResolvedValue({
-      ok: true,
-      json: async () => ({post: mockPostData}),
-    });
-
-    // Test Data
+  it('puts the characters first, then follows the alphabet', () => {
     const groups = {
-      test_group: [
-        'official_alternate_costume', // General (Alpha: 'o')
-        'himari_(blue_archive)', // Character (First)
-        'black_hair', // General (Alpha: 'b')
-        'rio_(blue_archive)', // Character (Second)
-      ],
+      g: ['official_costume', 'Himari_(blue_archive)', 'black_hair'],
+      h: ['zebra', 'rio_(blue_archive)', 'himari_(blue_archive)', 'apple'],
     };
+    sortGroupTags(groups, CATEGORIES);
+    expect(groups).toEqual({
+      g: ['Himari_(blue_archive)', 'black_hair', 'official_costume'],
+      h: ['himari_(blue_archive)', 'rio_(blue_archive)', 'apple', 'zebra'],
+    });
+  });
+});
 
-    await sortGroupTags(groups, 12345);
-
-    expect(groups['test_group']).toEqual([
-      'himari_(blue_archive)', // Char 1
-      'rio_(blue_archive)', // Char 2
-      'black_hair', // Gen 'b'
-      'official_alternate_costume', // Gen 'o'
+describe('findRestrictedTags', () => {
+  it('finds artists, copyrights and meta tags, in any case', () => {
+    const groups = {
+      g: ['black_hair', 'Highres', 'new_tag'],
+      h: ['someone', 'blue_archive', 'rio_(blue_archive)'],
+    };
+    expect(findRestrictedTags(groups, CATEGORIES)).toEqual([
+      'Highres',
+      'someone',
+      'blue_archive',
     ]);
-  });
-
-  it('should handle robust whitespace in API response', async () => {
-    // API with extra spaces/tabs
-    const mockPostData = {
-      tag_string_character: '  himari   rio  ',
-    };
-
-    (global.fetch as any).mockResolvedValue({
-      ok: true,
-      json: async () => ({post: mockPostData}),
-    });
-
-    const groups = {
-      g: ['apple', 'rio', 'himari', 'banana'],
-    };
-
-    await sortGroupTags(groups, 999);
-
-    // himari, rio (Chars) -> apple, banana (Gens)
-    // Between himari/rio -> alpha
-    expect(groups['g']).toEqual(['himari', 'rio', 'apple', 'banana']);
   });
 });

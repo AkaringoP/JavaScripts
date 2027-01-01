@@ -1,5 +1,6 @@
+import {groupColors} from './colors';
 import {findGroups} from './parser';
-import {stringToColor, detectDarkTheme} from './utils';
+import {detectDarkTheme} from './utils';
 
 /**
  * SyntaxHighlighter
@@ -25,11 +26,8 @@ export class SyntaxHighlighter {
   private idleTimer: number | null = null;
   private readonly IDLE_DELAY = 2000; // 2 seconds
 
-  constructor(selector: string) {
-    const input = document.querySelector(selector) as HTMLTextAreaElement;
-    if (!input) return;
-
-    this.textarea = input;
+  constructor(textarea: HTMLTextAreaElement) {
+    this.textarea = textarea;
     this.init();
   }
 
@@ -50,8 +48,13 @@ export class SyntaxHighlighter {
       this.container.appendChild(this.textarea);
     }
 
-    // 2. Inject and Sync Styles
-    this.injectStyles();
+    // 2. Sync Styles
+    const {backgroundColor, borderRadius} = window.getComputedStyle(
+      this.textarea,
+    );
+    this.container.style.backgroundColor = backgroundColor;
+    this.container.style.borderRadius = borderRadius;
+    this.textarea.classList.add('gh-input');
     this.syncStyles();
 
     // 3. Event Listeners
@@ -99,66 +102,6 @@ export class SyntaxHighlighter {
     this.resetIdleTimer(); // Start in Active mode
   }
 
-  private injectStyles() {
-    const computed = window.getComputedStyle(this.textarea);
-
-    const style = document.createElement('style');
-    style.textContent = `
-            .gh-container {
-                position: relative;
-                width: 100%;
-                margin: 0; padding: 0;
-                background-color: ${computed.backgroundColor};
-                border-radius: ${computed.borderRadius};
-                overflow: hidden;
-            }
-
-            .gh-backdrop {
-                position: absolute;
-                top: 0; left: 0;
-                width: 100%; height: 100%;
-                z-index: 1;
-                pointer-events: none;
-                overflow: hidden; 
-                white-space: pre-wrap;
-                word-wrap: break-word;
-                box-sizing: border-box;
-                color: #333;
-                opacity: 0; /* Hidden by default (Active Mode) */
-                transition: none; /* Instant hide when value changes to 0 */
-            }
-
-            /* Phantom Mode: Backdrop Visible */
-            .gh-backdrop.gh-visible {
-                opacity: 1;
-                transition: opacity 0.8s ease-in-out; /* Gradual fade-in */
-            }
-
-            textarea.gh-input {
-                position: relative;
-                z-index: 2;
-                background-color: transparent !important;
-                /* Default: Text Visible (Active Mode) */
-                color: inherit; 
-                /* Removed base transition to ensure instant Wake Up */
-            }
-
-            /* Phantom Mode: Text Transparent */
-            textarea.gh-input.gh-ghost {
-                color: transparent !important;
-                caret-color: transparent !important; /* Hide cursor in Idle */
-                transition: color 0.8s ease-in-out; /* Gradual fade-out to ghost */
-            }
-
-            textarea.gh-input.gh-ghost::selection {
-                background-color: rgba(0, 117, 255, 0.3);
-                color: transparent;
-            }
-        `;
-    document.head.appendChild(style);
-    this.textarea.classList.add('gh-input');
-  }
-
   private syncStyles() {
     const computed = window.getComputedStyle(this.textarea);
     const props = [
@@ -199,7 +142,6 @@ export class SyntaxHighlighter {
     this.backdrop.style.textAlign = computed.textAlign;
     this.backdrop.style.whiteSpace = 'pre-wrap';
     this.backdrop.style.wordBreak = 'break-word';
-    this.container.style.backgroundColor = computed.backgroundColor;
 
     // Scrollbar Compensation
     const borderLeft = parseFloat(computed.borderLeftWidth) || 0;
@@ -285,14 +227,18 @@ export class SyntaxHighlighter {
   }
 
   private parseText(text: string): string {
-    const isDarkTheme = detectDarkTheme();
     const escapeHtml = (str: string) =>
       str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
     let html = '';
     let cursor = 0;
-    for (const {name, start, open, close} of findGroups(text)) {
-      const style = `style="color: ${stringToColor(name, isDarkTheme)}; font-weight: bold;"`;
+    const groups = findGroups(text);
+    const colors = groupColors(
+      groups.map(group => group.name),
+      detectDarkTheme(),
+    );
+    for (const {name, start, open, close} of groups) {
+      const style = `style="color: ${colors.get(name)}; font-weight: bold;"`;
       html += escapeHtml(text.slice(cursor, start));
       html += `<span ${style}>${escapeHtml(name)}[</span>`;
       html += escapeHtml(text.slice(open + 1, close));
@@ -323,9 +269,13 @@ export class NativeOverlayMarker {
 
   private mark() {
     this.observer.disconnect();
-    const isDark = detectDarkTheme();
-    for (const group of findGroups(this.overlay.textContent ?? '')) {
-      const color = stringToColor(group.name, isDark);
+    const groups = findGroups(this.overlay.textContent ?? '');
+    const colors = groupColors(
+      groups.map(group => group.name),
+      detectDarkTheme(),
+    );
+    for (const group of groups) {
+      const color = colors.get(group.name)!;
       this.color(group.start, group.open + 1, color);
       this.color(group.close, group.close + 1, color);
     }

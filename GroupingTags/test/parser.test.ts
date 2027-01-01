@@ -7,6 +7,8 @@ import {
   emptyGroups,
   findBrokenGroup,
   findGroups,
+  findLooseCopies,
+  finishedGroupTags,
   flattenTags,
   normalizeGroups,
   opensGroup,
@@ -131,7 +133,7 @@ describe('Parser Logic', () => {
           originalTags: ['1girl', tag, 'solo'],
         });
         const loose = reconstructTags(`1girl ${tag} gem `, {G: ['gem']});
-        expect(flattenTags(loose).trim().split(' ').sort()).toEqual(
+        expect(flattenTags(loose).trim().split(/\s+/).sort()).toEqual(
           ['1girl', tag, 'gem'].sort(),
         );
         const grouped = reconstructTags(`1girl ${tag} gem `, {G: [tag, 'gem']});
@@ -222,5 +224,58 @@ describe('Parser Logic', () => {
       {name: 'B', start: 19, open: 20, close: 21},
     ]);
     expect(Object.getPrototypeOf(emptyGroups())).toBeNull();
+  });
+
+  it("keeps Danbooru's line for each category", () => {
+    const text = 'artist \ncopyright \nmiku rin \n1girl solo smile \nhighres ';
+    const grouped = reconstructTags(text, {A: ['miku', 'smile'], B: ['rin']});
+    expect(grouped).toBe(
+      'artist \ncopyright \n1girl solo \nhighres\n\nA[ miku smile ] \n\nB[ rin ] ',
+    );
+    // Again with other groups, from a text that has some.
+    expect(reconstructTags(grouped, {A: ['miku']})).toBe(
+      'artist \ncopyright \n1girl solo \nhighres \nsmile rin\n\nA[ miku ] ',
+    );
+    expect(flattenTags(grouped)).toBe(
+      'artist \ncopyright \n1girl solo \nhighres \nmiku smile rin ',
+    );
+    expect(flattenTags(' \n ')).toBe('');
+  });
+
+  describe('tags typed into a group', () => {
+    it('are finished once the caret is off them', () => {
+      const text = 'x A[ Miku 00_qan[t] ] B[ rin ]';
+      const at = (caret: number) => [
+        ...(finishedGroupTags(text, caret).get('A') ?? []),
+      ];
+      expect(at(text.indexOf('Miku') + 4)).toEqual(['00_qan[t]']);
+      expect(at(text.indexOf('Miku') + 5)).toEqual(['miku']);
+      expect(at(text.length)).toEqual(['miku', '00_qan[t]']);
+    });
+
+    const take = (text: string, ...tags: string[]) =>
+      findLooseCopies(text, new Set(tags)).reduceRight(
+        (rest, {start, end}) => rest.slice(0, start) + rest.slice(end),
+        text,
+      );
+
+    it('are found outside the groups only', () => {
+      expect(take('a miku b \nc A[ miku ] miku d', 'miku')).toBe(
+        'a b \nc A[ miku ] d',
+      );
+      expect(take('a Miku mikumiku A[ miku ]', 'miku')).toBe(
+        'a mikumiku A[ miku ]',
+      );
+      expect(take('00_qan[t] 1girl A[ 00_qan[t] ]', '00_qan[t]')).toBe(
+        '1girl A[ 00_qan[t] ]',
+      );
+    });
+
+    it('take the line along that they leave empty', () => {
+      expect(take('art \nmiku \n1girl \n\nA[ miku ]', 'miku')).toBe(
+        'art \n1girl \n\nA[ miku ]',
+      );
+      expect(take('art \nmiku rin \n1girl', 'miku', 'rin')).toBe('art \n1girl');
+    });
   });
 });

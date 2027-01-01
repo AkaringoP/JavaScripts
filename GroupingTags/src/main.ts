@@ -7,7 +7,11 @@
 import {GM_getValue, GM_setValue, GM_deleteValue} from '$';
 import {NativeOverlayMarker, SyntaxHighlighter} from './highlighter';
 import {SmartInputHandler} from './input_handler';
-import {sortGroupTags} from './core/tag-sorter';
+import {
+  findRestrictedTags,
+  readTagCategories,
+  sortGroupTags,
+} from './core/tag-sorter';
 import {
   findBrokenGroup,
   findGroups,
@@ -19,10 +23,15 @@ import {
   unescapeBrackets,
 } from './parser';
 import {savePostTagData, getPostTagData, deletePostTagData} from './db';
-import {getPostId} from './utils';
+import {getPostId, showToast} from './utils';
 import {SidebarInjector} from './sidebar';
+import {GLOBAL_CSS} from './styles';
+import {TagCounter} from './tag-counter';
 
 const STORAGE_KEY_ENABLED = 'grouping_tags_enabled';
+
+/** The tag box of the edit form. */
+const TAG_BOX = '#post_tag_string';
 
 // What the Gist sync of versions up to 1.0.1 kept in the manager's storage:
 // the GitHub token, the Gist's id and the sync's own state.
@@ -57,109 +66,6 @@ function setScriptEnabled(enabled: boolean): void {
 }
 
 /**
- * Injects the CSS styles for the toggle switch UI.
- */
-function parseToggleStyle() {
-  const style = document.createElement('style');
-  style.textContent = `
-    /* As wide as Danbooru's tag box (.fixed-width-container), so that the
-       toggle ends where the box does. On a phone it wraps to a line of its
-       own: the row would hide it past its edge. */
-    .grouping-tags-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      max-width: 60rem;
-    }
-    .grouping-tags-row > * {
-      flex-shrink: 0;
-    }
-    .grouping-tags-toggle-container {
-      margin-left: auto;
-      padding-left: 20px;
-      display: inline-flex;
-      align-items: center;
-    }
-    .grouping-tags-label {
-      margin-right: 8px;
-      font-weight: bold;
-    }
-    .grouping-tags-switch {
-      position: relative;
-      display: inline-block;
-      width: 40px;
-      height: 20px;
-    }
-    .grouping-tags-switch input {
-      opacity: 0;
-      width: 0;
-      height: 0;
-    }
-    .grouping-tags-slider {
-      position: absolute;
-      cursor: pointer;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background-color: #ccc;
-      transition: .4s;
-      border-radius: 20px;
-    }
-    .grouping-tags-slider:before {
-      position: absolute;
-      content: "";
-      height: 16px;
-      width: 16px;
-      left: 2px;
-      bottom: 2px;
-      background-color: white;
-      transition: .4s;
-      border-radius: 50%;
-    }
-    input:checked + .grouping-tags-slider {
-      background-color: #0075ff;
-    }
-    input:focus + .grouping-tags-slider {
-      box-shadow: 0 0 1px #2196F3;
-    }
-    input:checked + .grouping-tags-slider:before {
-      transform: translateX(20px);
-    }
-  `;
-  document.head.appendChild(style);
-}
-
-/**
- * Displays a temporary toast message to the user.
- * @param {string} message - Message to display.
- * @param {number} [duration=3000] - Duration in milliseconds.
- */
-function showToast(message: string, duration = 3000) {
-  const toast = document.createElement('div');
-  toast.textContent = message;
-  Object.assign(toast.style, {
-    position: 'fixed',
-    bottom: '20px',
-    left: '50%',
-    transform: 'translateX(-50%)',
-    backgroundColor: 'rgba(255, 0, 0, 0.8)',
-    color: 'white',
-    padding: '10px 20px',
-    borderRadius: '5px',
-    zIndex: '10000',
-    fontSize: '14px',
-    boxShadow: '0 2px 5px rgba(0,0,0,0.2)',
-    transition: 'opacity 0.3s',
-  });
-  document.body.appendChild(toast);
-  setTimeout(() => {
-    toast.style.opacity = '0';
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
-}
-
-/**
  * Loads grouped tag data from IndexedDB and reconstructs the grouping syntax in the textarea.
  * Triggered on page load, toggle ON, or external updates.
  */
@@ -169,9 +75,7 @@ async function loadAndRestoreTags() {
   const postId = getPostId();
   if (!postId) return;
 
-  const input = document.querySelector(
-    '#post_tag_string, #upload_tag_string',
-  ) as HTMLTextAreaElement;
+  const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
   if (!input) return;
 
   try {
@@ -205,8 +109,7 @@ function setupDynamicFormObserver() {
           if (node instanceof HTMLElement) {
             if (
               node.matches &&
-              (node.matches('#post_tag_string, #upload_tag_string') ||
-                node.querySelector('#post_tag_string, #upload_tag_string'))
+              (node.matches(TAG_BOX) || node.querySelector(TAG_BOX))
             ) {
               shouldRestore = true;
               break;
@@ -218,9 +121,7 @@ function setupDynamicFormObserver() {
     }
 
     if (shouldRestore) {
-      setTimeout(() => {
-        loadAndRestoreTags();
-      }, 100);
+      setTimeout(() => void loadAndRestoreTags(), 100);
     }
   });
 
@@ -244,23 +145,15 @@ function createToggleSwitch(): HTMLElement {
 
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
-
-  const isUploadPage = window.location.pathname.startsWith('/uploads');
-  if (isUploadPage) {
-    checkbox.checked = false;
-  } else {
-    checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
-  }
+  checkbox.checked = GM_getValue(STORAGE_KEY_ENABLED, false);
 
   checkbox.addEventListener('change', () => {
     setScriptEnabled(checkbox.checked);
 
     if (checkbox.checked) {
-      loadAndRestoreTags();
+      void loadAndRestoreTags();
     } else {
-      const input = document.querySelector(
-        '#post_tag_string, #upload_tag_string',
-      ) as HTMLTextAreaElement;
+      const input = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
       if (input) {
         const currentText = input.value;
         if (findGroups(currentText).length > 0) {
@@ -288,8 +181,6 @@ function createToggleSwitch(): HTMLElement {
  * Inserts the toggle switch into the DOM, adjacent to the "Rating" section options.
  */
 function insertToggleButton() {
-  parseToggleStyle();
-
   const labels = Array.from(document.querySelectorAll('label'));
   const ratingLabel = labels.find(l => l.innerText.includes('Rating'));
 
@@ -442,9 +333,7 @@ function setupFormInterception() {
       const target = e.target as HTMLElement;
       if (!target) return;
 
-      const input = target.querySelector(
-        '#post_tag_string, #upload_tag_string',
-      ) as HTMLTextAreaElement;
+      const input = target.querySelector<HTMLTextAreaElement>(TAG_BOX);
       if (!input) return;
 
       if (isSubmitting) {
@@ -464,6 +353,7 @@ function setupFormInterception() {
         e.stopImmediatePropagation();
         showToast(
           `Not saved: "${broken}" is not a group. Write Name[ tag1 tag2 ], the name with letters, numbers, _ and - only. If it is a tag, put \\ before its [.`,
+          'error',
           8000,
         );
         return;
@@ -500,46 +390,19 @@ function setupFormInterception() {
 
       let ready = false;
       try {
-        // Validation: Artist/Copyright/Meta checks
         if (postId) {
-          try {
-            // Updated: Use Shared Sorter
-            await sortGroupTags(parsed.groups, postId);
-
-            // sortGroupTags fetches /posts/ID.json as well; the browser's
-            // cache answers this second fetch.
-            const resp = await fetch(`/posts/${postId}.json`);
-            if (resp.ok) {
-              const data = await resp.json();
-              const postData = data.post || data;
-
-              const restrictedTags = new Set([
-                ...(postData.tag_string_artist?.split(' ') || []),
-                ...(postData.tag_string_copyright?.split(' ') || []),
-                ...(postData.tag_string_meta?.split(' ') || []),
-              ]);
-
-              const invalidTags: string[] = [];
-              Object.values(parsed.groups).forEach(tags => {
-                tags.forEach(tag => {
-                  if (restrictedTags.has(tag.toLowerCase())) {
-                    invalidTags.push(tag);
-                  }
-                });
-              });
-
-              if (invalidTags.length > 0) {
-                const msg = `Error: Cannot group Artist/Copyright/Meta tags: ${invalidTags.slice(0, 3).join(', ')}${invalidTags.length > 3 ? '...' : ''}`;
-                showToast(msg, 5000);
-                return;
-              }
-            }
-          } catch (validationErr) {
-            console.warn(
-              'GroupingTags: Validation/Sorting fetch failed.',
-              validationErr,
+          const categories = readTagCategories();
+          const restricted = findRestrictedTags(parsed.groups, categories);
+          if (restricted.length > 0) {
+            const shown = restricted.slice(0, 3).join(', ');
+            showToast(
+              `Not saved: artist, copyright and meta tags cannot be in a group: ${shown}${restricted.length > 3 ? '...' : ''}`,
+              'error',
+              5000,
             );
+            return;
           }
+          sortGroupTags(parsed.groups, categories);
 
           const savedGroups = normalizeGroups(parsed.groups);
           try {
@@ -575,12 +438,7 @@ function setupFormInterception() {
         }
 
         // Flatten tags for actual submission
-        const allTags = [
-          ...Object.values(parsed.groups).flat(),
-          ...parsed.originalTags,
-        ];
-        input.value = allTags.join(' ') + ' ';
-
+        input.value = flattenTags(typed);
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
         flattenedForms.add(form);
@@ -602,9 +460,10 @@ function setupFormInterception() {
     {capture: true},
   );
 
-  window.addEventListener('grouping-tags-db-update', () => {
-    loadAndRestoreTags();
-  });
+  window.addEventListener(
+    'grouping-tags-db-update',
+    () => void loadAndRestoreTags(),
+  );
 }
 
 /**
@@ -621,31 +480,29 @@ function dropGistSyncLeftovers(): void {
 function main() {
   dropGistSyncLeftovers();
 
+  const style = document.createElement('style');
+  style.textContent = GLOBAL_CSS;
+  document.head.appendChild(style);
+
   insertToggleButton();
   setupFormInterception();
-  loadAndRestoreTags();
+  void loadAndRestoreTags();
   setupDynamicFormObserver();
 
-  if (isScriptEnabled()) {
-    const box = document.querySelector('#post_tag_string, #upload_tag_string');
-    const overlay = box
-      ?.closest('.colored-tag-input')
-      ?.querySelector('.colored-tag-input-overlay');
-    if (overlay) {
-      new NativeOverlayMarker(overlay as HTMLElement);
-    } else {
-      new SyntaxHighlighter('#post_tag_string, #upload_tag_string');
+  const box = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
+  if (box) {
+    if (isScriptEnabled()) {
+      const overlay = box
+        .closest('.colored-tag-input')
+        ?.querySelector<HTMLElement>('.colored-tag-input-overlay');
+      if (overlay) new NativeOverlayMarker(overlay);
+      else new SyntaxHighlighter(box);
     }
+    new SmartInputHandler(box, isScriptEnabled);
+    new TagCounter(box, isScriptEnabled);
   }
 
-  new SmartInputHandler(
-    '#post_tag_string, #upload_tag_string',
-    isScriptEnabled,
-  );
-
-  if (window.location.pathname.startsWith('/posts/')) {
-    new SidebarInjector(isScriptEnabled);
-  }
+  new SidebarInjector(isScriptEnabled);
 }
 
 main();
