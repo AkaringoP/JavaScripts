@@ -1,0 +1,167 @@
+/**
+ * @fileoverview Scenarios of the sidebar: the circles, their menu and the
+ * Groups view.
+ */
+import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import type {Browser} from 'playwright-core';
+
+import {launch, openPost} from './harness';
+import type {PostPage} from './harness';
+
+let browser: Browser;
+let post: PostPage;
+
+beforeAll(async () => {
+  browser = await launch();
+});
+afterAll(() => browser.close());
+afterEach(() => post.close());
+
+const menu = () => post.page.locator('.grouping-tags-menu');
+
+/** The names of the tags in the sidebar, from top to bottom. */
+const rows = () =>
+  post.page
+    .locator('#tag-list li[data-tag-name]')
+    .evaluateAll(list => list.map(li => li.getAttribute('data-tag-name')));
+
+describe('the menu of a circle', () => {
+  it('opens under its circle, which it marks, and closes on a second click', async () => {
+    post = await openPost(browser);
+    const circle = post.circle('blush');
+    await circle.click();
+    const menuBox = (await menu().boundingBox())!;
+    const circleBox = (await circle.boundingBox())!;
+    expect(menuBox.y).toBeGreaterThanOrEqual(circleBox.y + circleBox.height);
+    await expect
+      .poll(() => circle.getAttribute('class'))
+      .toContain('gt-active');
+
+    await circle.click();
+    await expect.poll(() => menu().count()).toBe(0);
+    expect(await post.page.locator('.gt-active').count()).toBe(0);
+  });
+
+  it('makes a group with Space, a name and Enter', async () => {
+    post = await openPost(browser);
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Mei');
+    await post.press('Enter');
+    await expect.poll(post.groups).toEqual({Mei: ['blush']});
+    await expect
+      .poll(() => post.circle('blush').getAttribute('title'))
+      .toBe('Group: Mei');
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+  });
+
+  it('refuses a name with a space', async () => {
+    post = await openPost(browser);
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Mei 2');
+    await post.press('Enter');
+    await expect
+      .poll(post.toasts)
+      .toEqual([expect.stringContaining('A group name has')]);
+    expect(await menu().count()).toBe(1);
+    expect(await post.groups()).toBeNull();
+  });
+
+  it('shows the names of the groups, and takes 1 to 9 for them', async () => {
+    post = await openPost(browser, {
+      saved: {Acc: ['bow'], Hair: ['long_hair']},
+    });
+    await post.circle('blush').click();
+    expect(
+      await menu().locator('.grouping-tags-menu-name').allTextContents(),
+    ).toEqual(['Acc', 'Hair', 'New Group']);
+
+    await post.press('1', '2', 'Enter');
+    await expect.poll(post.groups).toEqual({
+      Acc: ['blush', 'bow'],
+      Hair: ['blush', 'long_hair'],
+    });
+
+    await post.circle('blush').click();
+    await post.press('1', 'Enter');
+    await expect.poll(post.groups).toEqual({
+      Acc: ['bow'],
+      Hair: ['blush', 'long_hair'],
+    });
+  });
+
+  it('saves nothing after Esc', async () => {
+    post = await openPost(browser, {saved: {Acc: ['bow']}});
+    await post.circle('blush').click();
+    await post.press('1', 'Escape');
+    await expect.poll(() => menu().count()).toBe(0);
+    expect(await post.groups()).toEqual({Acc: ['bow']});
+  });
+
+  it('saves when another circle is clicked, and opens that one', async () => {
+    post = await openPost(browser, {saved: {Acc: ['bow']}});
+    await post.circle('blush').click();
+    await post.press('1');
+    await post.circle('smile').click();
+    await expect.poll(post.groups).toEqual({Acc: ['blush', 'bow']});
+    await expect
+      .poll(() => post.circle('smile').getAttribute('class'))
+      .toContain('gt-active');
+    await expect.poll(() => menu().count()).toBe(1);
+  });
+
+  it('brings along what the tag implies, and takes it out again', async () => {
+    post = await openPost(browser);
+    await post.newGroup('frilled_corset', 'Outfit');
+    await expect.poll(post.groups).toEqual({
+      Outfit: ['corset', 'frilled_corset', 'frills'],
+    });
+
+    await post.circle('frilled_corset').click();
+    await post.press('1', 'Enter');
+    await expect.poll(post.groups).toEqual({Outfit: []});
+  });
+
+  it('leaves an implied tag that another tag of the group implies', async () => {
+    post = await openPost(browser, {
+      saved: {Outer: ['black_jacket', 'jacket', 'open_jacket']},
+    });
+    await post.circle('black_jacket').click();
+    await post.press('1', 'Enter');
+    await expect.poll(post.groups).toEqual({Outer: ['jacket', 'open_jacket']});
+  });
+
+  it('has a Done button on a phone, which makes the group typed', async () => {
+    post = await openPost(browser, {isPhone: true});
+    await post.circle('blush').tap();
+    await menu().locator('> .grouping-tags-menu-row').tap();
+    await menu().locator('.grouping-tags-menu-input').fill('Face');
+    await menu().locator('.grouping-tags-menu-close').tap();
+    await expect.poll(post.groups).toEqual({Face: ['blush']});
+  });
+});
+
+describe('the Groups view', () => {
+  it('shows the tags by group, and Default puts them back', async () => {
+    post = await openPost(browser, {
+      saved: {Hair: ['bow', 'long_hair'], Outfit: ['bow', 'corset']},
+    });
+    const before = await rows();
+    const view = post.page.locator('.grouping-tags-view-switch select');
+
+    await view.selectOption('groups');
+    const headings = post.page.locator('#tag-list h3:visible');
+    expect(await headings.allTextContents()).toEqual([
+      'Artist',
+      'Copyright',
+      'Hair',
+      'Outfit',
+      'Ungrouped',
+      'Meta',
+    ]);
+
+    await view.selectOption('default');
+    expect(await rows()).toEqual(before);
+  });
+});

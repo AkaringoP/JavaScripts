@@ -39,6 +39,12 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Install Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Scenarios
+        run: npx vitest run --config vitest.e2e.config.ts
+
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
