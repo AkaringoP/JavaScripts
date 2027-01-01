@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.3
+// @version      1.1.99.4
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -107,11 +107,11 @@
     const apart = Math.abs(one - other) % 360;
     return Math.min(apart, 360 - apart);
   }
-  function groupColors(names, isDark, hues = pageGroupHues(isDark)) {
+  function groupColors(names2, isDark, hues = pageGroupHues(isDark)) {
     const [saturation, lightness] = saturationAndLightness(isDark);
     const colors = new Map();
     const taken = [];
-    for (const name of new Set(names)) {
+    for (const name of new Set(names2)) {
       const seed = hashName(name);
       const draws = borlandRand(seed);
       for (let i = 0; i < 3; i++) draws.next();
@@ -380,7 +380,8 @@
   const CARRIED_KEY = "grouping_tags_toast";
   const CARRIED_MS = 3e4;
   function container() {
-    const parent = document.querySelector(".grouping-tags-dialog[open]") ?? document.body;
+    const windows = document.querySelectorAll(".grouping-tags-dialog[open]");
+    const parent = windows[windows.length - 1] ?? document.body;
     const found = parent.querySelector(
       ":scope > .grouping-tags-toasts"
     );
@@ -656,13 +657,13 @@ color(from, to, color) {
   const CHUNK_SIZE = 100;
   const PAGE_LIMIT = 1e3;
   const TIMEOUT_MS$1 = 8e3;
-  async function fetchDirect(names) {
+  async function fetchDirect(names2) {
     const params = new URLSearchParams({
       "search[status]": "active",
       only: "antecedent_name,consequent_name",
       limit: String(PAGE_LIMIT)
     });
-    for (const name of names) {
+    for (const name of names2) {
       params.append("search[antecedent_name_array][]", name);
     }
     const response = await fetch(`/tag_implications.json?${params}`, {
@@ -670,7 +671,7 @@ color(from, to, color) {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const rows = await response.json();
-    const direct = new Map(names.map((name) => [name, []]));
+    const direct = new Map(names2.map((name) => [name, []]));
     for (const row of rows) {
       direct.get(row.antecedent_name)?.push(row.consequent_name);
     }
@@ -693,9 +694,9 @@ async load(tags) {
         level = [...new Set(next)].filter((tag) => !seen.has(tag));
       }
     }
-    ask(names) {
-      for (let i = 0; i < names.length; i += CHUNK_SIZE) {
-        const chunk = names.slice(i, i + CHUNK_SIZE);
+    ask(names2) {
+      for (let i = 0; i < names2.length; i += CHUNK_SIZE) {
+        const chunk = names2.slice(i, i + CHUNK_SIZE);
         const answer = this.fetchNames(chunk).then(
           (direct) => direct.forEach((to, from) => this.direct.set(from, to)),
           (error) => {
@@ -991,8 +992,8 @@ replaceSelection(text) {
     }
   }
   function canonical(groups) {
-    const names = Object.keys(groups).sort();
-    return JSON.stringify(names.map((name) => [name, [...groups[name]].sort()]));
+    const names2 = Object.keys(groups).sort();
+    return JSON.stringify(names2.map((name) => [name, [...groups[name]].sort()]));
   }
   function tagsOf(groups, name) {
     return Object.prototype.hasOwnProperty.call(groups, name) ? groups[name] : [];
@@ -1003,8 +1004,8 @@ replaceSelection(text) {
   function mergeGroups(base, mine, theirs) {
     if (sameGroups(base, theirs)) return mine;
     const merged = emptyGroups();
-    const names = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
-    for (const name of names) {
+    const names2 = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
+    for (const name of names2) {
       const was = tagsOf(base, name);
       const now = tagsOf(mine, name);
       const kept = tagsOf(theirs, name).filter(
@@ -1024,7 +1025,8 @@ tag: 170,
 uploadPosts: 50,
 uploadBytes: 50 * 5 * 1024,
 uploadOverhead: 64,
-    uploadsPerDay: 5e3
+    uploadsPerDay: 5e3,
+historyPage: 20
   };
   function isTag(tag) {
     return typeof tag === "string" && tag.length > 0 && tag.length <= LIMITS.tag && !/[\s\p{Cc}]/u.test(tag) && tag === tag.toLowerCase();
@@ -1128,7 +1130,11 @@ anonymous: true,
           } catch {
           }
           const isObject = typeof parsed === "object" && parsed !== null;
-          resolve({ status, body: isObject ? parsed : {} });
+          resolve({
+            status,
+            body: isObject ? parsed : {},
+            list: Array.isArray(parsed) ? parsed : void 0
+          });
         },
         onerror: noAnswer,
         ontimeout: noAnswer,
@@ -1153,6 +1159,35 @@ anonymous: true,
     const answer = await request("POST", url, TIMEOUT_MS, { base, groups }, token);
     const { status, body } = answer;
     return { ...answer, state: stateFrom(status === 200 ? body : body["state"]) };
+  }
+  function entryFrom(value) {
+    const { id, version, user_id: userId, cause, created_at: createdAt } = value;
+    const checked = checkGroups(value["groups"]);
+    const isGood = checked.ok && [id, userId, createdAt].every(Number.isSafeInteger) && (version === null || Number.isSafeInteger(version)) && ["save", "upload", "revert"].includes(cause);
+    return isGood ? {
+      id,
+      version,
+      userId,
+      cause,
+      createdAt,
+      groups: checked.groups
+    } : null;
+  }
+  async function fetchHistory(postId, before) {
+    const query = before === null ? "" : `?before=${before}`;
+    const url = `${GROUPS_ORIGIN}/v1/posts/${postId}/history${query}`;
+    const { status, list } = await request("GET", url, TIMEOUT_MS);
+    if (status !== 200 || !list) return null;
+    const entries = list.map((value) => entryFrom(value));
+    if (entries.includes(null)) return null;
+    return {
+      entries,
+      isLast: list.length < LIMITS.historyPage
+    };
+  }
+  function askAdmin(route, body, token) {
+    const url = `${GROUPS_ORIGIN}/v1/admin/${route}`;
+    return request("POST", url, UPLOAD_TIMEOUT_MS, body, token);
   }
   function outcomesFrom(value) {
     if (!Array.isArray(value)) return null;
@@ -1182,6 +1217,720 @@ anonymous: true,
   function askSignIn(route, body) {
     const url = `${SIGN_IN_ORIGIN}/v1/auth/${route}`;
     return request("POST", url, SIGN_IN_TIMEOUT_MS, body);
+  }
+  function makeButton(text, kind) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = kind === "primary" ? "button-primary button-sm" : "button-outline-primary button-sm";
+    el.textContent = text;
+    return el;
+  }
+  let made = 0;
+  function makeDialog(heading, texts) {
+    const dialog = document.createElement("dialog");
+    dialog.className = "grouping-tags-dialog";
+    const title = document.createElement("h2");
+    title.id = `grouping-tags-dialog-title-${++made}`;
+    title.textContent = heading;
+    dialog.setAttribute("aria-labelledby", title.id);
+    const body = document.createElement("div");
+    const status = document.createElement("p");
+    status.className = "grouping-tags-dialog-status";
+    status.setAttribute("role", "status");
+    const actions = document.createElement("div");
+    actions.className = "grouping-tags-dialog-actions";
+    dialog.append(title, body, status, actions);
+    const setTexts = (paragraphs) => {
+      body.replaceChildren(
+        ...paragraphs.map((text) => {
+          const p = document.createElement("p");
+          p.textContent = text;
+          return p;
+        })
+      );
+    };
+    setTexts(texts);
+    return {
+      dialog,
+      title,
+      body,
+      setTexts,
+      setStatus: (text, isError = false) => {
+        status.textContent = text;
+        status.classList.toggle("gt-error", isError);
+      },
+      actions
+    };
+  }
+  const ATTEMPTS = [
+    [3, 60 * 60 * 1e3],
+    [6, 24 * 60 * 60 * 1e3]
+  ];
+  const DAY_MS = ATTEMPTS[1][1];
+  const ATTEMPTS_KEY = "grouping_tags_verify_attempts";
+  const RETRY_MS$1 = [2e3, 5e3, 15e3];
+  const PASSING = new Set([
+    "dmail_limit",
+    "dmail_failed",
+    "danbooru_unavailable",
+    "no_answer",
+    "challenge_expired",
+    "invalid_challenge",
+    "too_many_attempts"
+  ]);
+  const CODE = /^[\w.-]{1,200}$/;
+  const tokenKey = (userId) => `grouping_tags_token.${userId}`;
+  const privateKey = (userId) => `grouping_tags_private.${userId}`;
+  function getViewerId() {
+    const id = Number(document.body.dataset["currentUserId"]);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+  function savedOf(userId) {
+    const saved = _GM_getValue(tokenKey(userId), null);
+    if (typeof saved?.verifiedAt !== "number") return null;
+    return saved.expiresAt > Date.now() / 1e3 + 60 ? saved : null;
+  }
+  function storedToken(userId) {
+    return savedOf(userId)?.token ?? null;
+  }
+  function isAdmin(userId) {
+    return savedOf(userId)?.isAdmin === true;
+  }
+  const FRESH_MS = 23.5 * 60 * 60 * 1e3;
+  function freshToken(userId) {
+    const saved = savedOf(userId);
+    return saved && Date.now() - saved.verifiedAt < FRESH_MS ? saved.token : null;
+  }
+  function noteStale(userId) {
+    const saved = savedOf(userId);
+    if (saved) _GM_setValue(tokenKey(userId), { ...saved, verifiedAt: 0 });
+  }
+  function dropToken(userId, token) {
+    if (storedToken(userId) === token) _GM_deleteValue(tokenKey(userId));
+  }
+  function keepsPrivate(userId) {
+    return _GM_getValue(privateKey(userId), false);
+  }
+  function setKeepsPrivate(userId, keeps) {
+    if (keeps) _GM_setValue(privateKey(userId), true);
+    else _GM_deleteValue(privateKey(userId));
+  }
+  function recentAttempts() {
+    const now = Date.now();
+    return _GM_getValue(ATTEMPTS_KEY, []).filter((t) => now - t < DAY_MS);
+  }
+  function attemptWait() {
+    const now = Date.now();
+    const times = recentAttempts().sort((a, b) => a - b);
+    const waits = ATTEMPTS.map(([max, span]) => {
+      const inSpan = times.filter((t) => now - t < span);
+      return inSpan.length < max ? 0 : inSpan[inSpan.length - max] + span - now;
+    });
+    return Math.max(0, ...waits);
+  }
+  function formatDay(seconds) {
+    return new Date(seconds * 1e3).toISOString().slice(0, 10);
+  }
+  function blockMessage(body) {
+    const { reason, expires_at: end } = body;
+    const why = typeof reason === "string" ? ` (${reason})` : "";
+    const until = Number.isInteger(end) ? `until ${formatDay(end)}` : "until lifted";
+    return `your account is blocked from sharing${why}, ${until}`;
+  }
+  const MESSAGES = {
+    not_logged_in: "Danbooru refused to send the DMail. Check that you are logged in and that your account can send DMails.",
+    dmail_limit: "Danbooru's DMail limit was reached. Try again in a few minutes.",
+    dmail_failed: "The DMail could not be sent. Try again later.",
+    danbooru_unavailable: "The server could not reach Danbooru. Try again later.",
+    no_answer: "The server did not answer. Try again later.",
+    challenge_expired: "The code expired before it was checked. Start again.",
+    invalid_challenge: "The code was not valid. Start again.",
+    dmail_rejected: "The DMail did not match. Please report this on GitHub.",
+    unreadable: "The answer of the server could not be read.",
+    too_many_attempts: "Too many attempts. Try again later."
+  };
+  function messageOf(error, body) {
+    if (error === "account_too_new") {
+      const from = body["eligible_at"];
+      const rule = "Accounts can share groups seven days after sign-up.";
+      return Number.isInteger(from) ? `${rule} Yours can from ${formatDay(from)}.` : rule;
+    }
+    if (error === "blocked") {
+      const message = blockMessage(body);
+      return `${message[0].toUpperCase()}${message.slice(1)}.`;
+    }
+    return MESSAGES[error] ?? `The verification failed (${error}).`;
+  }
+  function failure(error, body = {}) {
+    return { error: messageOf(error, body), isPassing: PASSING.has(error) };
+  }
+  function failureOf({ status, body }) {
+    const error = status === 0 ? "no_answer" : String(body["error"] ?? status);
+    return failure(error, body);
+  }
+  function danbooruFetch(path, init) {
+    const pageFetch = typeof content !== "undefined" && typeof content?.fetch === "function" ? content.fetch.bind(content) : fetch;
+    const csrf = document.querySelector(
+      'meta[name="csrf-token"]'
+    );
+    return pageFetch(`${location.origin}${path}`, {
+      credentials: "same-origin",
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "X-CSRF-Token": csrf?.content ?? ""
+      }
+    });
+  }
+  async function sendDmail(userId, code) {
+    try {
+      const res = await danbooruFetch("/dmails.json", {
+        method: "POST",
+        body: JSON.stringify({
+          dmail: {
+            to_id: userId,
+            title: "Grouping Tags verification",
+            body: `This DMail verifies your account for the Grouping Tags userscript. It is moved to your deleted DMails right after the check.
+
+hit-verify:${code}`
+          }
+        })
+      });
+      if (res.status === 429) return failure("dmail_limit");
+      if (res.status === 401 || res.status === 403 || res.redirected) {
+        return failure("not_logged_in");
+      }
+      const dmail = res.ok ? await res.json() : null;
+      if (Number.isInteger(dmail?.id) && typeof dmail?.key === "string") {
+        return dmail;
+      }
+    } catch (error) {
+      console.error("GroupingTags: the DMail could not be sent", error);
+    }
+    return failure("dmail_failed");
+  }
+  async function runVerification(userId, progress) {
+    progress("Getting a one-time code…");
+    const challenge = await askSignIn("challenge", { user_id: userId });
+    if (challenge.status !== 200) return failureOf(challenge);
+    const code = challenge.body["challenge"];
+    if (typeof code !== "string" || !CODE.test(code)) {
+      return failure("invalid_challenge");
+    }
+    progress("Sending the DMail to yourself…");
+    _GM_setValue(ATTEMPTS_KEY, [...recentAttempts(), Date.now()]);
+    const dmail = await sendDmail(userId, code);
+    if ("error" in dmail) return dmail;
+    try {
+      progress("Checking the DMail…");
+      const proof = { challenge: code, dmail_id: dmail.id, dmail_key: dmail.key };
+      let answer = await askSignIn("verify", proof);
+      for (const wait2 of RETRY_MS$1) {
+        if (answer.status !== 0 && answer.status !== 502) break;
+        progress("Danbooru is slow to answer, trying again…");
+        await new Promise((resolve) => setTimeout(resolve, wait2));
+        answer = await askSignIn("verify", proof);
+      }
+      if (answer.status !== 200) return failureOf(answer);
+      const { token, role, expires_at: expiresAt } = answer.body;
+      if (typeof token !== "string" || !Number.isInteger(expiresAt)) {
+        return failure("unreadable");
+      }
+      const saved = {
+        token,
+        expiresAt,
+        isAdmin: role === "admin",
+        verifiedAt: Date.now()
+      };
+      _GM_setValue(tokenKey(userId), saved);
+      return { token };
+    } finally {
+      danbooruFetch(`/dmails/${dmail.id}.json`, {
+        method: "PUT",
+        body: JSON.stringify({ dmail: { is_deleted: true } }),
+        keepalive: true
+      }).catch(
+        (error) => console.error("GroupingTags: the DMail was not deleted", error)
+      );
+    }
+  }
+  const WORDS = {
+    share: {
+      title: "Share your groups?",
+      text: "Groups are shared: everyone who uses Grouping Tags sees them and can change them. What you change is kept in a public history with your Danbooru user id.",
+      done: "Account verified. Groups you change are shared from now on."
+    },
+    restore: {
+      title: "Verify your account",
+      text: "Everyone who uses Grouping Tags sees the groups you restore. The change is kept in a public history with your Danbooru user id.",
+      done: "Account verified. Groups you change are shared from now on."
+    },
+    admin: {
+      title: "Verify your account",
+      text: "The admin tools need a verification from the last 24 hours.",
+      done: "Account verified."
+    }
+  };
+  const HOW = [
+    "To know which account you are, the script sends a DMail from your account to yourself with a one-time code, has the server check it, and moves it to your deleted DMails. If you get emails for new DMails, Danbooru also emails you a copy.",
+    "For this the server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
+  ];
+  function formatWait(ms) {
+    const minutes = Math.ceil(ms / 6e4);
+    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+    const hours = Math.ceil(minutes / 60);
+    return `${hours} hour${hours === 1 ? "" : "s"}`;
+  }
+  function tellFailure({ error, isPassing }) {
+    if (isPassing) showToast(`Not verified yet. ${error}`, "warn");
+    else showToast(`Not verified. ${error}`, "error");
+  }
+  function openDialog$1(userId, purpose) {
+    const { dialog, setStatus, actions } = makeDialog(WORDS[purpose].title, [
+      WORDS[purpose].text,
+      ...HOW
+    ]);
+    const verify = makeButton("Verify", "primary");
+    const keep = makeButton("Keep in this browser", "outline");
+    const cancel = makeButton("Cancel", "outline");
+    actions.append(cancel, ...purpose === "share" ? [keep] : [], verify);
+    const checkWait = (before = "") => {
+      const wait2 = attemptWait();
+      if (wait2 === 0) return;
+      verify.remove();
+      setStatus(
+        `${before} You have tried several times already. Try again in ${formatWait(wait2)}.`.trim(),
+        true
+      );
+    };
+    checkWait();
+    let choice = "cancel";
+    let running = null;
+    const closeWith = (chosen) => {
+      choice = chosen;
+      dialog.close();
+    };
+    keep.addEventListener("click", (e) => e.isTrusted && closeWith("keep"));
+    cancel.addEventListener("click", () => closeWith("cancel"));
+    verify.addEventListener("click", async (e) => {
+      if (!e.isTrusted) return;
+      for (const el of [verify, keep, cancel]) el.disabled = true;
+      running = runVerification(userId, (text) => setStatus(text));
+      const result = await running;
+      running = null;
+      if (!dialog.open) return;
+      if ("token" in result) {
+        closeWith(result);
+        return;
+      }
+      for (const el of [verify, keep, cancel]) el.disabled = false;
+      verify.textContent = "Try again";
+      setStatus(result.error, true);
+      tellFailure(result);
+      checkWait(result.error);
+    });
+    return new Promise((resolve) => {
+      dialog.addEventListener("cancel", (e) => {
+        if (running) e.preventDefault();
+      });
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        if (!running) {
+          resolve(choice);
+          return;
+        }
+        void running.then((result) => {
+          if ("token" in result) {
+            resolve(result);
+            return;
+          }
+          tellFailure(result);
+          resolve("cancel");
+        });
+      });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  let asking = null;
+  function askToSignIn(userId, purpose = "share") {
+    asking ??= openDialog$1(userId, purpose).then((choice) => {
+      if (choice !== "cancel") setKeepsPrivate(userId, choice === "keep");
+      if (typeof choice === "object") {
+        showToast(WORDS[purpose].done, "success", { isCarried: true });
+      }
+      return choice;
+    }).finally(() => {
+      asking = null;
+    });
+    return asking;
+  }
+  async function tokenFor(userId, purpose) {
+    const stored = purpose === "admin" ? freshToken : storedToken;
+    if (!stored(userId)) await askToSignIn(userId, purpose);
+    return stored(userId);
+  }
+  async function ask(adminId, route, body) {
+    const token = await tokenFor(adminId, "admin");
+    if (!token) return "your account was not verified";
+    const answer = await askAdmin(route, body, token);
+    const error = answer.body["error"];
+    if (answer.status === 200) return answer;
+    if (error === "fresh_token_required") {
+      noteStale(adminId);
+      return "your verification is older than a day. Try again to verify";
+    }
+    if (answer.status === 401) {
+      dropToken(adminId, token);
+      return "your account has to be verified again";
+    }
+    if (error === "not_admin") return "your account is not an admin";
+    return "the server did not answer";
+  }
+  async function revertUser(adminId, { userId, since }, isDryRun, progress) {
+    let count = 0;
+    let cursor = 0;
+    do {
+      const answer = await ask(adminId, "reverts", {
+        user_id: userId,
+        since,
+        cursor,
+        dry_run: isDryRun
+      });
+      if (typeof answer === "string") return answer;
+      const { posts, cursor: next } = answer.body;
+      const isLater = Number.isSafeInteger(next) && Number(next) > Number(cursor);
+      if (!Array.isArray(posts) || !(next === null || isLater)) {
+        return "the answer of the server could not be read";
+      }
+      count += posts.length;
+      cursor = next;
+      progress(count);
+    } while (cursor !== null);
+    return count;
+  }
+  function openFreezeDialog(adminId, on) {
+    const { dialog, setStatus, actions } = makeDialog(
+      on ? "Stop all changes?" : "Allow changes again?",
+      [
+        on ? "Nobody but an admin can change or share groups until you allow it again. Everyone still sees them, and changes wait in the browsers they were made in." : "Everyone can change and share groups again."
+      ]
+    );
+    const cancel = makeButton("Cancel", "outline");
+    const go = makeButton(on ? "Stop all changes" : "Allow changes", "primary");
+    actions.append(cancel, go);
+    cancel.addEventListener("click", () => dialog.close());
+    go.addEventListener("click", async (e) => {
+      if (!e.isTrusted) return;
+      go.disabled = true;
+      const answer = await ask(adminId, "freeze", { on });
+      go.disabled = false;
+      if (typeof answer === "string") {
+        setStatus(`Not done: ${answer}.`, true);
+        return;
+      }
+      dialog.close();
+      showToast(
+        on ? "All changes are stopped." : "Changes are allowed again.",
+        "success"
+      );
+    });
+    dialog.addEventListener("close", () => dialog.remove());
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  function addAdminCommands(viewerId) {
+    if (viewerId === null || !isAdmin(viewerId)) return;
+    _GM_registerMenuCommand(
+      "Admin: stop all changes…",
+      () => openFreezeDialog(viewerId, true)
+    );
+    _GM_registerMenuCommand(
+      "Admin: allow changes…",
+      () => openFreezeDialog(viewerId, false)
+    );
+  }
+  function diffGroups(before, after) {
+    const changes = [];
+    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const name of names2) {
+      const old = before[name] ?? [];
+      const now = after[name] ?? [];
+      const added = now.filter((tag) => !old.includes(tag));
+      const removed = old.filter((tag) => !now.includes(tag));
+      if (added.length + removed.length === 0) continue;
+      const kind = old.length === 0 ? "new" : now.length === 0 ? "gone" : "changed";
+      changes.push({ name, kind, added, removed });
+    }
+    return changes;
+  }
+  function describeEntries(entries, isComplete) {
+    const described = [];
+    for (const [i, entry] of entries.entries()) {
+      let before = emptyGroups();
+      if (entry.version !== null && entry.version > 1) {
+        const previous = entries.slice(i + 1).find((e) => e.version !== null);
+        if (!previous && !isComplete) break;
+        before = previous?.groups ?? before;
+      }
+      described.push({ entry, changes: diffGroups(before, entry.groups) });
+    }
+    return described;
+  }
+  const names = new Map();
+  let unnamed = new Map();
+  async function nameLinks() {
+    const asked = unnamed;
+    unnamed = new Map();
+    const query = new URLSearchParams({
+      "search[id]": [...asked.keys()].join(","),
+      only: "id,name",
+      limit: String(asked.size)
+    });
+    try {
+      const res = await fetch(`/users.json?${query}`);
+      const users = res.ok ? await res.json() : null;
+      if (!Array.isArray(users)) return;
+      for (const { id, name } of users) {
+        if (typeof name !== "string") continue;
+        names.set(id, name);
+        for (const link of asked.get(id) ?? []) link.textContent = name;
+      }
+    } catch (error) {
+      console.warn("GroupingTags: no user names", error);
+    }
+  }
+  function userLink(userId) {
+    const link = document.createElement("a");
+    link.href = `/users/${userId}`;
+    link.textContent = names.get(userId) ?? `user #${userId}`;
+    if (!names.has(userId)) {
+      if (unnamed.size === 0) setTimeout(nameLinks, 0);
+      unnamed.set(userId, [...unnamed.get(userId) ?? [], link]);
+    }
+    return link;
+  }
+  const BLOCKS_PAGE = "/important_tags";
+  const TIME = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short"
+  });
+  const timeOf = ({ createdAt }) => TIME.format(new Date(createdAt * 1e3));
+  function element(name, className, ...children) {
+    const el = document.createElement(name);
+    el.className = className;
+    el.append(...children);
+    return el;
+  }
+  function changeList(changes) {
+    const list = element("ul", "grouping-tags-changes");
+    for (const { name, kind, added, removed } of changes) {
+      const line = element("li", "", element("b", "", name));
+      if (kind === "new") line.append(" (new)");
+      if (kind === "gone") line.append(" (removed)");
+      for (const tag of added) line.append(" ", element("ins", "", `+${tag}`));
+      for (const tag of removed) line.append(" ", element("del", "", `−${tag}`));
+      list.append(line);
+    }
+    return list;
+  }
+  function noteOf({ version, cause }, isNow) {
+    const notes = [
+      version === null ? "old groups, not shown" : cause === "upload" && "old groups",
+      cause === "revert" && "taken back by an admin",
+      isNow && "now"
+    ].filter(Boolean);
+    return notes.map((note) => ` · ${note}`).join("");
+  }
+  class HistoryWindow {
+    constructor(posts) {
+      this.posts = posts;
+      const { dialog, body, actions } = this.parts;
+      dialog.classList.add("grouping-tags-wide");
+      const close = makeButton("Close", "outline");
+      close.addEventListener("click", () => dialog.close());
+      this.older.addEventListener("click", () => void this.readOlder());
+      body.append(this.list);
+      actions.append(close);
+      dialog.addEventListener("close", () => dialog.remove());
+      document.body.append(dialog);
+      dialog.showModal();
+      void this.start("");
+    }
+    parts = makeDialog("Tag groups history", []);
+    list = element("ol", "grouping-tags-history");
+    older = makeButton("Older", "outline");
+    viewerId = getViewerId();
+    entries = [];
+    isComplete = false;
+    state = null;
+async start(done) {
+      this.parts.setStatus("Loading…");
+      const { postId } = this.posts;
+      const [state, page] = await Promise.all([
+        fetchState(postId),
+        fetchHistory(postId, null)
+      ]);
+      if (!state || !page) {
+        const text = "The history could not be loaded. Try again later.";
+        this.parts.setStatus(`${done} ${text}`.trim(), true);
+        return;
+      }
+      this.state = state;
+      this.entries = [];
+      const isEmpty = page.entries.length === 0;
+      const none = "Nobody made groups on this post yet.";
+      await this.take(page, isEmpty ? none : done);
+    }
+    async readOlder() {
+      this.older.disabled = true;
+      const last = this.entries.at(-1).id;
+      const page = await fetchHistory(this.posts.postId, last);
+      this.older.disabled = false;
+      if (page) await this.take(page, "");
+      else this.parts.setStatus("The server did not answer. Try again.", true);
+    }
+async take(page, status) {
+      this.entries.push(...page.entries);
+      this.isComplete = page.isLast;
+      this.parts.setStatus(status);
+      const described = describeEntries(this.entries, this.isComplete);
+      if (this.isComplete) this.older.remove();
+      else this.parts.actions.prepend(this.older);
+      this.list.replaceChildren(...described.map((item) => this.draw(item)));
+      if (described.length === 0 && !this.isComplete) await this.readOlder();
+    }
+    draw({ entry, changes }) {
+      const isNow = entry.version === this.state?.version;
+      const head = element(
+        "div",
+        "grouping-tags-history-head",
+        userLink(entry.userId),
+        ` · ${timeOf(entry)}${noteOf(entry, isNow)}`
+      );
+      const item = element("li", "", head, changeList(changes));
+      const buttons = element("div", "grouping-tags-history-buttons");
+      const { viewerId } = this;
+      if (viewerId === null) return item;
+      if (!sameGroups(entry.groups, this.state?.groups ?? {})) {
+        const restore = makeButton("Restore…", "outline");
+        restore.addEventListener(
+          "click",
+          () => this.askToRestore(item, entry, viewerId)
+        );
+        buttons.append(restore);
+      }
+      const isOthers = entry.userId !== viewerId && entry.cause !== "revert";
+      if (isAdmin(viewerId) && isOthers) {
+        const revert = makeButton("Revert since…", "outline");
+        revert.addEventListener(
+          "click",
+          () => void this.askToRevert(item, entry, viewerId)
+        );
+        const block = element("a", "", `Block user #${entry.userId}…`);
+        block.href = BLOCKS_PAGE;
+        block.target = "_blank";
+        block.title = "The admin page of Highlight Important Tags, for both";
+        buttons.append(revert, block);
+      }
+      if (buttons.children.length > 0) item.append(buttons);
+      return item;
+    }
+question(item) {
+      this.list.querySelector(".grouping-tags-question")?.remove();
+      const text = element("div", "");
+      const cancel = makeButton("Cancel", "outline");
+      const buttons = element("div", "grouping-tags-history-buttons", cancel);
+      const box = element("div", "grouping-tags-question", text, buttons);
+      cancel.addEventListener("click", () => box.remove());
+      item.append(box);
+      const offer = (label, run) => {
+        const go = makeButton(label, "primary");
+        go.addEventListener("click", (e) => {
+          if (!e.isTrusted) return;
+          go.disabled = true;
+          cancel.disabled = true;
+          run().catch((error) => reportStoreError("save", error)).finally(() => {
+            go.disabled = false;
+            cancel.disabled = false;
+          });
+        });
+        buttons.append(go);
+        box.scrollIntoView({ block: "nearest" });
+      };
+      return { box, text, offer };
+    }
+    askToRestore(item, entry, viewerId) {
+      const state = this.state;
+      const { text, offer } = this.question(item);
+      text.append(
+        `The groups go back to how they were on ${timeOf(entry)}:`,
+        changeList(diffGroups(state.groups, entry.groups))
+      );
+      offer("Restore", async () => {
+        const token = await tokenFor(viewerId, "restore");
+        if (!token) return;
+        const outcome = await this.posts.restore(state.version, entry, token);
+        if (outcome.kind === "not-shared") {
+          this.parts.setStatus(`Not restored: ${outcome.message}.`, true);
+        } else {
+          await this.start("The groups were restored.");
+        }
+      });
+    }
+    async askToRevert(item, entry, adminId) {
+      const { box, text, offer } = this.question(item);
+      const { setStatus } = this.parts;
+      const revert = { userId: entry.userId, since: entry.createdAt };
+      const since = `since ${timeOf(entry)}`;
+      const counted = (posts2) => {
+        text.textContent = `Counting: ${posts2} posts so far…`;
+      };
+      counted(0);
+      const posts = await revertUser(adminId, revert, true, counted);
+      if (typeof posts === "string") {
+        box.remove();
+        setStatus(`Nothing was taken back: ${posts}.`, true);
+        return;
+      }
+      const count = `${posts} ${posts === 1 ? "post" : "posts"}`;
+      if (posts === 0) {
+        text.textContent = `There is nothing left to take back ${since}.`;
+        return;
+      }
+      text.replaceChildren(
+        "Takes back what ",
+        userLink(entry.userId),
+        ` changed ${since}, on ${count}. What others changed later stays.`
+      );
+      offer(`Revert ${count}`, async () => {
+        let soFar = 0;
+        const result = await revertUser(adminId, revert, false, (done) => {
+          soFar = done;
+          setStatus(`${done} of ${count}`);
+        });
+        await this.posts.reread();
+        await this.start(
+          typeof result === "string" ? `Stopped after ${soFar} of ${count}: ${result}.` : `Taken back on ${result} ${result === 1 ? "post" : "posts"}.`
+        );
+      });
+    }
+  }
+  function addHistoryLink(posts) {
+    const list = document.querySelector("#post-history ul");
+    if (!list) return;
+    const link = document.createElement("a");
+    link.href = "#";
+    link.textContent = "Tag groups";
+    link.addEventListener("click", (e) => {
+      e.preventDefault();
+      new HistoryWindow(posts);
+    });
+    const item = document.createElement("li");
+    item.id = "post-history-tag-groups";
+    item.append(link);
+    list.append(item);
   }
   function emptyRow() {
     return { server: null, mine: null, hold: null, isOldReplaced: false };
@@ -1336,180 +2085,6 @@ anonymous: true,
       transaction.onabort = () => fail(transaction.error);
     });
   }
-  const ATTEMPTS = [
-    [3, 60 * 60 * 1e3],
-    [6, 24 * 60 * 60 * 1e3]
-  ];
-  const DAY_MS = ATTEMPTS[1][1];
-  const ATTEMPTS_KEY = "grouping_tags_verify_attempts";
-  const RETRY_MS$1 = [2e3, 5e3, 15e3];
-  const PASSING = new Set([
-    "dmail_limit",
-    "dmail_failed",
-    "danbooru_unavailable",
-    "no_answer",
-    "challenge_expired",
-    "invalid_challenge",
-    "too_many_attempts"
-  ]);
-  const CODE = /^[\w.-]{1,200}$/;
-  const tokenKey = (userId) => `grouping_tags_token.${userId}`;
-  const privateKey = (userId) => `grouping_tags_private.${userId}`;
-  function getViewerId() {
-    const id = Number(document.body.dataset["currentUserId"]);
-    return Number.isInteger(id) && id > 0 ? id : null;
-  }
-  function storedToken(userId) {
-    const saved = _GM_getValue(
-      tokenKey(userId),
-      null
-    );
-    return saved && saved.expiresAt > Date.now() / 1e3 + 60 ? saved.token : null;
-  }
-  function dropToken(userId, token) {
-    if (storedToken(userId) === token) _GM_deleteValue(tokenKey(userId));
-  }
-  function keepsPrivate(userId) {
-    return _GM_getValue(privateKey(userId), false);
-  }
-  function setKeepsPrivate(userId, keeps) {
-    if (keeps) _GM_setValue(privateKey(userId), true);
-    else _GM_deleteValue(privateKey(userId));
-  }
-  function recentAttempts() {
-    const now = Date.now();
-    return _GM_getValue(ATTEMPTS_KEY, []).filter((t) => now - t < DAY_MS);
-  }
-  function attemptWait() {
-    const now = Date.now();
-    const times = recentAttempts().sort((a, b) => a - b);
-    const waits = ATTEMPTS.map(([max, span]) => {
-      const inSpan = times.filter((t) => now - t < span);
-      return inSpan.length < max ? 0 : inSpan[inSpan.length - max] + span - now;
-    });
-    return Math.max(0, ...waits);
-  }
-  function formatDay(seconds) {
-    return new Date(seconds * 1e3).toISOString().slice(0, 10);
-  }
-  function blockMessage(body) {
-    const { reason, expires_at: end } = body;
-    const why = typeof reason === "string" ? ` (${reason})` : "";
-    const until = Number.isInteger(end) ? `until ${formatDay(end)}` : "until lifted";
-    return `your account is blocked from sharing${why}, ${until}`;
-  }
-  const MESSAGES = {
-    not_logged_in: "Danbooru refused to send the DMail. Check that you are logged in and that your account can send DMails.",
-    dmail_limit: "Danbooru's DMail limit was reached. Try again in a few minutes.",
-    dmail_failed: "The DMail could not be sent. Try again later.",
-    danbooru_unavailable: "The server could not reach Danbooru. Try again later.",
-    no_answer: "The server did not answer. Try again later.",
-    challenge_expired: "The code expired before it was checked. Start again.",
-    invalid_challenge: "The code was not valid. Start again.",
-    dmail_rejected: "The DMail did not match. Please report this on GitHub.",
-    unreadable: "The answer of the server could not be read.",
-    too_many_attempts: "Too many attempts. Try again later."
-  };
-  function messageOf(error, body) {
-    if (error === "account_too_new") {
-      const from = body["eligible_at"];
-      const rule = "Accounts can share groups seven days after sign-up.";
-      return Number.isInteger(from) ? `${rule} Yours can from ${formatDay(from)}.` : rule;
-    }
-    if (error === "blocked") {
-      const message = blockMessage(body);
-      return `${message[0].toUpperCase()}${message.slice(1)}.`;
-    }
-    return MESSAGES[error] ?? `The verification failed (${error}).`;
-  }
-  function failure(error, body = {}) {
-    return { error: messageOf(error, body), isPassing: PASSING.has(error) };
-  }
-  function failureOf({ status, body }) {
-    const error = status === 0 ? "no_answer" : String(body["error"] ?? status);
-    return failure(error, body);
-  }
-  function danbooruFetch(path, init) {
-    const pageFetch = typeof content !== "undefined" && typeof content?.fetch === "function" ? content.fetch.bind(content) : fetch;
-    const csrf = document.querySelector(
-      'meta[name="csrf-token"]'
-    );
-    return pageFetch(`${location.origin}${path}`, {
-      credentials: "same-origin",
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "X-CSRF-Token": csrf?.content ?? ""
-      }
-    });
-  }
-  async function sendDmail(userId, code) {
-    try {
-      const res = await danbooruFetch("/dmails.json", {
-        method: "POST",
-        body: JSON.stringify({
-          dmail: {
-            to_id: userId,
-            title: "Grouping Tags verification",
-            body: `This DMail verifies your account for the Grouping Tags userscript. It is moved to your deleted DMails right after the check.
-
-hit-verify:${code}`
-          }
-        })
-      });
-      if (res.status === 429) return failure("dmail_limit");
-      if (res.status === 401 || res.status === 403 || res.redirected) {
-        return failure("not_logged_in");
-      }
-      const dmail = res.ok ? await res.json() : null;
-      if (Number.isInteger(dmail?.id) && typeof dmail?.key === "string") {
-        return dmail;
-      }
-    } catch (error) {
-      console.error("GroupingTags: the DMail could not be sent", error);
-    }
-    return failure("dmail_failed");
-  }
-  async function runVerification(userId, progress) {
-    progress("Getting a one-time code…");
-    const challenge = await askSignIn("challenge", { user_id: userId });
-    if (challenge.status !== 200) return failureOf(challenge);
-    const code = challenge.body["challenge"];
-    if (typeof code !== "string" || !CODE.test(code)) {
-      return failure("invalid_challenge");
-    }
-    progress("Sending the DMail to yourself…");
-    _GM_setValue(ATTEMPTS_KEY, [...recentAttempts(), Date.now()]);
-    const dmail = await sendDmail(userId, code);
-    if ("error" in dmail) return dmail;
-    try {
-      progress("Checking the DMail…");
-      const proof = { challenge: code, dmail_id: dmail.id, dmail_key: dmail.key };
-      let answer = await askSignIn("verify", proof);
-      for (const wait2 of RETRY_MS$1) {
-        if (answer.status !== 0 && answer.status !== 502) break;
-        progress("Danbooru is slow to answer, trying again…");
-        await new Promise((resolve) => setTimeout(resolve, wait2));
-        answer = await askSignIn("verify", proof);
-      }
-      if (answer.status !== 200) return failureOf(answer);
-      const { token, expires_at: expiresAt } = answer.body;
-      if (typeof token !== "string" || !Number.isInteger(expiresAt)) {
-        return failure("unreadable");
-      }
-      _GM_setValue(tokenKey(userId), { token, expiresAt });
-      return { token };
-    } finally {
-      danbooruFetch(`/dmails/${dmail.id}.json`, {
-        method: "PUT",
-        body: JSON.stringify({ dmail: { is_deleted: true } }),
-        keepalive: true
-      }).catch(
-        (error) => console.error("GroupingTags: the DMail was not deleted", error)
-      );
-    }
-  }
   const NONE_LEFT_KEY = "grouping_tags_none_left_of";
   const NOTHING = { posts: [], imported: 0, isPrivate: 0, broken: 0 };
   async function findOldToShare() {
@@ -1584,147 +2159,6 @@ hit-verify:${code}`
       progress(sent);
     }
     return { counts, stopped: null };
-  }
-  function makeButton(text, kind) {
-    const el = document.createElement("button");
-    el.type = "button";
-    el.className = kind === "primary" ? "button-primary button-sm" : "button-outline-primary button-sm";
-    el.textContent = text;
-    return el;
-  }
-  function makeDialog(heading, texts) {
-    const dialog = document.createElement("dialog");
-    dialog.className = "grouping-tags-dialog";
-    const title = document.createElement("h2");
-    title.id = "grouping-tags-dialog-title";
-    title.textContent = heading;
-    dialog.setAttribute("aria-labelledby", title.id);
-    const body = document.createElement("div");
-    const status = document.createElement("p");
-    status.className = "grouping-tags-dialog-status";
-    status.setAttribute("role", "status");
-    const actions = document.createElement("div");
-    actions.className = "grouping-tags-dialog-actions";
-    dialog.append(title, body, status, actions);
-    const setTexts = (paragraphs) => {
-      body.replaceChildren(
-        ...paragraphs.map((text) => {
-          const p = document.createElement("p");
-          p.textContent = text;
-          return p;
-        })
-      );
-    };
-    setTexts(texts);
-    return {
-      dialog,
-      title,
-      setTexts,
-      setStatus: (text, isError = false) => {
-        status.textContent = text;
-        status.classList.toggle("gt-error", isError);
-      },
-      actions
-    };
-  }
-  const PARAGRAPHS = [
-    "Groups are shared: everyone who uses Grouping Tags sees them and can change them. What you change is kept in a public history with your Danbooru user id.",
-    "To know which account you are, the script sends a DMail from your account to yourself with a one-time code, has the server check it, and moves it to your deleted DMails. If you get emails for new DMails, Danbooru also emails you a copy.",
-    "For this the server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
-  ];
-  function formatWait(ms) {
-    const minutes = Math.ceil(ms / 6e4);
-    if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
-    const hours = Math.ceil(minutes / 60);
-    return `${hours} hour${hours === 1 ? "" : "s"}`;
-  }
-  function tellFailure({ error, isPassing }) {
-    if (isPassing) showToast(`Not verified yet. ${error}`, "warn");
-    else showToast(`Not verified. ${error}`, "error");
-  }
-  function openDialog$1(userId) {
-    const { dialog, setStatus, actions } = makeDialog(
-      "Share your groups?",
-      PARAGRAPHS
-    );
-    const verify = makeButton("Verify", "primary");
-    const keep = makeButton("Keep in this browser", "outline");
-    const cancel = makeButton("Cancel", "outline");
-    actions.append(cancel, keep, verify);
-    const checkWait = (before = "") => {
-      const wait2 = attemptWait();
-      if (wait2 === 0) return;
-      verify.remove();
-      setStatus(
-        `${before} You have tried several times already. Try again in ${formatWait(wait2)}.`.trim(),
-        true
-      );
-    };
-    checkWait();
-    let choice = "cancel";
-    let running = null;
-    const closeWith = (chosen) => {
-      choice = chosen;
-      dialog.close();
-    };
-    keep.addEventListener("click", (e) => e.isTrusted && closeWith("keep"));
-    cancel.addEventListener("click", () => closeWith("cancel"));
-    verify.addEventListener("click", async (e) => {
-      if (!e.isTrusted) return;
-      for (const el of [verify, keep, cancel]) el.disabled = true;
-      running = runVerification(userId, (text) => setStatus(text));
-      const result = await running;
-      running = null;
-      if (!dialog.open) return;
-      if ("token" in result) {
-        closeWith(result);
-        return;
-      }
-      for (const el of [verify, keep, cancel]) el.disabled = false;
-      verify.textContent = "Try again";
-      setStatus(result.error, true);
-      tellFailure(result);
-      checkWait(result.error);
-    });
-    return new Promise((resolve) => {
-      dialog.addEventListener("cancel", (e) => {
-        if (running) e.preventDefault();
-      });
-      dialog.addEventListener("close", () => {
-        dialog.remove();
-        if (!running) {
-          resolve(choice);
-          return;
-        }
-        void running.then((result) => {
-          if ("token" in result) {
-            resolve(result);
-            return;
-          }
-          tellFailure(result);
-          resolve("cancel");
-        });
-      });
-      document.body.append(dialog);
-      dialog.showModal();
-    });
-  }
-  let asking = null;
-  function askToSignIn(userId) {
-    asking ??= openDialog$1(userId).then((choice) => {
-      if (choice !== "cancel") setKeepsPrivate(userId, choice === "keep");
-      if (typeof choice === "object") {
-        showToast(
-          "Account verified. Groups you change are shared from now on.",
-          "success",
-          { isCarried: true }
-        );
-      }
-      return choice;
-    }).finally(() => {
-      asking = null;
-    });
-    return asking;
   }
   const postsOf = (n) => `${n.toLocaleString("en-US")} ${n === 1 ? "post" : "posts"}`;
   function textsBefore(found) {
@@ -1836,8 +2270,7 @@ hit-verify:${code}`
     if (isOpen) return;
     isOpen = true;
     try {
-      if (!storedToken(userId)) await askToSignIn(userId);
-      const token = storedToken(userId);
+      const token = await tokenFor(userId, "share");
       if (!token) return;
       const found = await findOldToShare();
       if (found.posts.length === 0) {
@@ -1865,6 +2298,18 @@ hit-verify:${code}`
         return `a group's name can have ${LIMITS.name} characters at most: ${name}`;
       default:
         return `this cannot be a tag: ${name}`;
+    }
+  }
+  function refusalOf({ status, body }) {
+    switch (status) {
+      case 403:
+        return blockMessage(body);
+      case 422:
+        return "together with what others added, the groups are too many or too long";
+      case 429:
+        return "you reached a limit of the server";
+      default:
+        return body["error"] === "writes_frozen" ? "the server takes no changes at the moment" : "the server did not take them";
     }
   }
   class PostGroups {
@@ -1991,12 +2436,12 @@ async share() {
       });
       return this.send({ ask: true });
     }
-async mayShare(ask) {
+async mayShare(ask2) {
       const { viewerId } = this;
       if (viewerId === null) return "keep";
       if (storedToken(viewerId)) return "yes";
       if (keepsPrivate(viewerId)) return "keep";
-      if (!ask) return "yes";
+      if (!ask2) return "yes";
       return this.askUser(viewerId);
     }
     async askUser(viewerId) {
@@ -2017,7 +2462,7 @@ send(options) {
       this.sending = sent.catch(() => void 0);
       return sent;
     }
-    async sendNow({ ask }) {
+    async sendNow({ ask: ask2 }) {
       const { viewerId, postId } = this;
       const { mine, server } = await readRow(postId);
       if (!mine || viewerId === null) return DONE;
@@ -2027,7 +2472,7 @@ send(options) {
       }
       const base = server?.version ?? 0;
       const answer = await sendGroups(postId, base, mine, token);
-      const { status, body, state } = answer;
+      const { status, state } = answer;
       if (state) {
         const taken = status === 200 ? mine : void 0;
         await this.update((row) => takeAnswer(row, state, base, taken));
@@ -2035,20 +2480,31 @@ send(options) {
       }
       if (status === 401) {
         dropToken(viewerId, token);
-        const choice = await this.mayShare(ask);
+        const choice = await this.mayShare(ask2);
         if (choice === "yes" && storedToken(viewerId)) {
           return this.sendNow({ ask: false });
         }
         if (choice === "keep") await this.holdBack({ why: "private" });
         return { kind: "not-shared", message: "your account is not verified" };
       }
+      const message = refusalOf(answer);
       if (status === 403 || status === 422) {
-        const message2 = status === 403 ? blockMessage(body) : "together with what others added, the groups are too many or too long";
-        await this.holdBack({ why: "refused", message: message2 });
-        return { kind: "not-shared", message: message2 };
+        await this.holdBack({ why: "refused", message });
       }
-      const message = status === 429 ? "you reached a limit of the server" : "the server did not take them";
       return { kind: "not-shared", message };
+    }
+async restore(base, { groups }, token) {
+      const known = this.knownVersion;
+      const answer = await sendGroups(this.postId, base, groups, token);
+      const { status, state } = answer;
+      if (state) await this.update((row) => takeAnswer(row, state, known));
+      if (status === 200) return DONE;
+      if (status === 401) {
+        dropToken(this.viewerId, token);
+        const message = "your account has to be verified again";
+        return { kind: "not-shared", message };
+      }
+      return { kind: "not-shared", message: refusalOf(answer) };
     }
 async holdBack(why) {
       const hold = { ...why, userId: this.viewerId };
@@ -2211,8 +2667,8 @@ renderGroupView() {
           return true;
         }
         const copy = row.cloneNode(true);
-        const names = Object.keys(groups).filter((g) => groups[g].includes(tag));
-        this.createButton(copy, names, colors);
+        const names2 = Object.keys(groups).filter((g) => groups[g].includes(tag));
+        this.createButton(copy, names2, colors);
         list.append(copy);
         return true;
       };
@@ -2242,9 +2698,9 @@ renderGroupView() {
       }
     }
 colors(newName) {
-      const names = Object.keys(this.allGroups);
-      if (newName) names.push(newName);
-      return groupColors(names, detectDarkTheme());
+      const names2 = Object.keys(this.allGroups);
+      if (newName) names2.push(newName);
+      return groupColors(names2, detectDarkTheme());
     }
 createButton(li, groupNames, colors) {
       const existing = li.querySelector(".grouping-tags-indicator");
@@ -2404,8 +2860,8 @@ markMenuButton(btn) {
       const list = document.createElement("div");
       list.className = "grouping-tags-menu-list";
       const colors = this.colors();
-      const names = Object.keys(this.allGroups).sort();
-      const rows = names.map((name, i) => {
+      const names2 = Object.keys(this.allGroups).sort();
+      const rows = names2.map((name, i) => {
         const { row, circle: circle2 } = this.createMenuRow(name, i < 9 ? `${i + 1}` : "");
         row.style.setProperty("--group-color", colors.get(name));
         circle2.classList.toggle("gt-selected", selectedGroups.has(name));
@@ -2879,6 +3335,53 @@ input.grouping-tags-menu-input.gt-invalid {
   width: 100%;
   margin: 0 0 12px;
 }
+.grouping-tags-dialog.grouping-tags-wide {
+  width: min(44rem, calc(100vw - 16px));
+}
+/* The history scrolls, and its buttons stay in sight. */
+.grouping-tags-history {
+  max-height: 60vh;
+  margin: 0 0 8px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.grouping-tags-history > li {
+  padding: 8px 0;
+  border-top: 1px solid var(--default-border-color, #ccc);
+}
+.grouping-tags-history-head {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+}
+.grouping-tags-changes {
+  margin: 2px 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+/* As Danbooru draws its own changes. */
+.grouping-tags-changes ins {
+  color: var(--diff-list-added-color, #00882c);
+  text-decoration: none;
+}
+.grouping-tags-changes del {
+  color: var(--diff-list-removed-color, #c00004);
+  text-decoration: none;
+}
+.grouping-tags-history-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+.grouping-tags-question {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 4px;
+}
 .grouping-tags-dialog-actions {
   display: flex;
   flex-wrap: wrap;
@@ -3275,6 +3778,8 @@ textarea.gh-input.gh-ghost::selection {
     if (postGroups) {
       const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
       if (isScriptEnabled()) {
+        addHistoryLink(postGroups);
+        addAdminCommands(getViewerId());
         offerOldGroups(postGroups, sidebar).catch(
           (error) => reportStoreError("read", error)
         );
