@@ -42,6 +42,8 @@ The script runs on the post pages of danbooru.donmai.us. The switch
   message. `\` before a bracket makes it a part of a tag anywhere:
   `00_qan\[t]`.
 - **Artist, copyright and meta tags** cannot be in a group.
+- **`-tag` and metatags** such as `rating:e` work inside a group as anywhere
+  else, and are not kept in it.
 - **A group that is not closed** stops the submit with a message, as would a
   space between the name and the bracket.
 

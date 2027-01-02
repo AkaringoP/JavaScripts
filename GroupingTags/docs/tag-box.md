@@ -12,6 +12,11 @@ Groups are held in objects from `emptyGroups()`, which have no prototype: a
 group may be called `constructor`. Tags are saved in lower case, as Danbooru
 saves them.
 
+**A group keeps only what puts a tag of it on the post** (`groupMember`). A
+`-tag`, a metatag such as `rating:e` and a tag named as artist, copyright or
+meta (`art:name`) are words for Danbooru, which gets them as they are typed:
+the saved groups leave them out. `char:name` is kept as `name`.
+
 **`Mei` and `mei` are one group**, spelled as it was first written. Groups
 become one where they enter (`uniteGroups`: the box, the server's answers,
 the browser's storage), and a name that is typed is looked up with

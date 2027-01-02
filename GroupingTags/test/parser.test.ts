@@ -12,6 +12,7 @@ import {
   flattenTags,
   normalizeGroups,
   opensGroup,
+  groupMember,
   asBracketTag,
   canOpenGroup,
   parseGroupedTags,
@@ -248,6 +249,27 @@ describe('Parser Logic', () => {
     expect(asBracketTag('00_qan[ t ] \nb', '00_qan')?.end).toBe(12);
     expect(asBracketTag('00_qan[ t u ] ', '00_qan')).toBeNull();
     expect(asBracketTag('00_qan[t] ', '00_qan')).toBeNull();
+  });
+
+  it('keeps in a group only what puts a tag of it on the post', () => {
+    expect(groupMember('Blush')).toBe('blush');
+    expect(groupMember('char:mei')).toBe('mei');
+    expect(groupMember('GEN:bow')).toBe('bow');
+    expect(groupMember(':p')).toBe(':p');
+    for (const word of ['-blush', 'rating:e', 'parent:1', '-pool:2', 'art:x']) {
+      expect(groupMember(word)).toBeNull();
+    }
+    const text = 'Mei[ -blush rating:e char:mei Bow 00_qan\\[t\\] ] smile';
+    expect(normalizeGroups(parseGroupedTags(text).groups)).toEqual({
+      Mei: ['mei', 'bow', '00_qan[t]'],
+    });
+    // Danbooru still gets every word.
+    expect(flattenTags(text).split(' ')).toEqual(
+      expect.arrayContaining(['-blush', 'rating:e', 'char:mei', 'Bow']),
+    );
+    expect(finishedGroupTags(text, 0).get('Mei')).toEqual(
+      new Set(['mei', 'bow', '00_qan[t]']),
+    );
   });
 
   it('gives the place of each group', () => {

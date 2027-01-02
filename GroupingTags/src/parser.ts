@@ -236,6 +236,29 @@ export function parseGroupedTags(text: string): ParsedTags {
   return {groups, originalTags: splitWords(loose).map(unescapeBrackets)};
 }
 
+/** Danbooru's names for the categories a group can hold, and for the others. */
+const GROUPED_PREFIX = /^(?:ch|char|character|gen|general):(?=.)/i;
+const OTHER_PREFIX = /^(?:art|artist|co|copy|copyright|meta):/i;
+/** What Danbooru reads as an order about the post, and not as a tag. */
+const METATAG =
+  /^(?:parent|rating|source|status|newpool|newfavgroup|pool|favgroup|fav|child|upvote|downvote|disapproved):/i;
+
+/**
+ * The tag a word of a group stands for, as Danbooru saves it.
+ *
+ * @param word The word without the backslashes of the group syntax.
+ * @returns Null for a word that puts no tag of a group on the post: a tag
+ *     taken away (-tag), a metatag, or a tag of another category by its
+ *     prefix. Danbooru still gets the word.
+ */
+export function groupMember(word: string): string | null {
+  const tag = word.toLowerCase();
+  if (tag.startsWith('-') || METATAG.test(tag) || OTHER_PREFIX.test(tag)) {
+    return null;
+  }
+  return tag.replace(GROUPED_PREFIX, '');
+}
+
 /** The words between two places of the text. */
 function wordsBetween(
   text: string,
@@ -275,7 +298,8 @@ export function finishedGroupTags(
     const tags = finished.get(name) ?? new Set();
     finished.set(name, tags);
     for (const {word, start, end} of wordsBetween(text, open + 1, close)) {
-      if (caret < start || caret > end) tags.add(tagOf(word));
+      const tag = groupMember(unescapeBrackets(word));
+      if (tag !== null && (caret < start || caret > end)) tags.add(tag);
     }
   }
   return finished;
@@ -488,14 +512,14 @@ export function flattenTags(text: string, original = ''): string {
 }
 
 /**
- * The groups as they are saved: in lower case, as Danbooru saves tags, so that
- * they are found on the post again.
+ * The groups as they are saved: the tags as Danbooru saves them, so that they
+ * are found on the post again, and without the words that put no tag there.
  */
 export function normalizeGroups(groups: Groups): Groups {
   return uniteGroups(
     Object.entries(groups).map(([name, tags]) => [
       name,
-      tags.map(tag => tag.toLowerCase()),
+      tags.map(groupMember).filter(tag => tag !== null),
     ]),
   );
 }

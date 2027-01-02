@@ -38,6 +38,22 @@ const without = (line: string, ...tags: string[]) =>
     .filter(tag => !tags.includes(tag))
     .join(' ');
 
+describe('what a group keeps', () => {
+  it('leaves out tags taken away, metatags and other categories', async () => {
+    await open();
+    await post.type('Mei[-blush rating:e char:mei_(some_series) art:x bow ');
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    // Danbooru gets every word.
+    const sent = post.sent[0].split(/\s+/);
+    for (const word of ['-blush', 'rating:e', 'char:mei_(some_series)']) {
+      expect(sent).toContain(word);
+    }
+    expect(sent).toContain('art:x');
+    expect(post.groups()).toEqual({Mei: ['mei_(some_series)', 'bow']});
+  });
+});
+
 describe('typing a group', () => {
   it('completes the brackets and leaves them with Tab', async () => {
     await open();
