@@ -801,15 +801,18 @@ input.grouping-tags-menu-input.gt-invalid {
     padding-right: 8px;
     white-space: normal;
   }
-  .gt-scroll a {
-    overflow-wrap: anywhere;
-  }
   .gt-scroll td:first-child,
   .gt-scroll .gt-number {
     white-space: nowrap;
   }
   .gt-scroll .gt-latest td:first-child {
     white-space: normal;
+  }
+  /* Only a long name is broken: whole, it would squeeze the other columns. */
+  .gt-latest td:nth-child(2) a {
+    display: inline-block;
+    width: 6rem;
+    overflow-wrap: anywhere;
   }
 }
 
