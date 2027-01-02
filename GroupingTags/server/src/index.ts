@@ -9,6 +9,7 @@ import {LIMITS} from '../../src/core/rules';
 import {fail, idOf, readBody} from './http';
 import {IdentityService, callerOf} from './identity';
 import {deleteOldUsage} from './limits';
+import {readStats} from './stats';
 import {readHistory, readState} from './store';
 import {handleUpload} from './uploads';
 import {handleSave} from './writes';
@@ -65,6 +66,10 @@ async function route(
   }
   if (method === 'POST' && isUpload) {
     return handleUpload(db, await caller(), body, now);
+  }
+
+  if (method === 'GET' && url.pathname === '/v1/stats') {
+    return Response.json(await readStats(db, now));
   }
 
   const match = POST_ROUTE.exec(url.pathname);

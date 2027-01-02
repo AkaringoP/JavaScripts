@@ -17,7 +17,7 @@ describe('the overview', () => {
     expect(await overview()).toEqual({
       days: 7,
       frozen: false,
-      total: {changes: 0, people: 0, posts: 0},
+      total: {changes: 0, people: 0, posts: 0, saves: 0, uploads: 0},
       period: {changes: 0, people: 0, posts: 0, newcomers: 0},
       daily: [],
       top_users: [],
@@ -43,7 +43,7 @@ describe('the overview', () => {
     const body = await overview('?days=7');
     expect(body).toMatchObject({
       // Post 3 has no groups any more.
-      total: {changes: 7, people: 3, posts: 2},
+      total: {changes: 7, people: 3, posts: 2, saves: 4, uploads: 2},
       period: {changes: 5, people: 2, posts: 2, newcomers: 1},
       daily: [
         {day: '2027-01-15', saves: 1, uploads: 0, reverts: 1, people: 1},
