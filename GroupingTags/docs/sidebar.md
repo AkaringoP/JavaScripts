@@ -94,8 +94,8 @@ back where Danbooru had them and removes the copies.
 
 - The view chosen last is kept in the manager's storage
   (`grouping_tags_view`) and is the view of every post from then on.
-- A line stands between the characters and the general tags of a list,
-  "Ungrouped" included, where a list has both.
+- A gap parts the characters from the general tags of a list, "Ungrouped"
+  included, where a list has both.
 - A group's heading has the page's text color, and the group's color in the
   line under it: as text, many of the colors are too light to read.
 

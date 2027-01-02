@@ -446,27 +446,27 @@ describe('the Groups view', () => {
     expect(await view.inputValue()).toBe('default');
   });
 
-  it('has a line between the characters and the general tags', async () => {
+  it('has a gap between the characters and the general tags', async () => {
     const mei = 'mei_(some_series)';
     post = await openPost(browser, {
       saved: {Hair: ['bow'], Mei: ['blush', mei, 'smile']},
     });
     const before = await rows();
-    /** The tags with a line over them. */
-    const lined = () =>
+    /** The tags with a gap over them. */
+    const apart = () =>
       post.page
         .locator('#tag-list li[data-tag-name]:visible')
         .evaluateAll(all =>
           all
-            .filter(el => getComputedStyle(el, '::before').content === '""')
+            .filter(el => getComputedStyle(el).marginTop === '8px')
             .map(el => (el as HTMLElement).dataset.tagName),
         );
-    expect(await lined()).toEqual([]);
+    expect(await apart()).toEqual([]);
 
     const view = post.page.locator('.grouping-tags-view-switch select');
     await view.selectOption('groups');
     // In the group with a character, and in what is in no group.
-    expect(await lined()).toEqual(['blush', '2girls']);
+    expect(await apart()).toEqual(['blush', '2girls']);
     expect(
       await post.page
         .locator('#grouping-tags-custom-list ul')
@@ -476,7 +476,7 @@ describe('the Groups view', () => {
     ).toEqual([mei, 'blush', 'smile']);
 
     await view.selectOption('default');
-    expect(await lined()).toEqual([]);
+    expect(await apart()).toEqual([]);
     expect(await rows()).toEqual(before);
   });
 
