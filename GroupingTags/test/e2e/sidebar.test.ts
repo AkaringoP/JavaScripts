@@ -446,6 +446,40 @@ describe('the Groups view', () => {
     expect(await view.inputValue()).toBe('default');
   });
 
+  it('has a line between the characters and the general tags', async () => {
+    const mei = 'mei_(some_series)';
+    post = await openPost(browser, {
+      saved: {Hair: ['bow'], Mei: ['blush', mei, 'smile']},
+    });
+    const before = await rows();
+    /** The tags with a line over them. */
+    const lined = () =>
+      post.page
+        .locator('#tag-list li[data-tag-name]:visible')
+        .evaluateAll(all =>
+          all
+            .filter(el => getComputedStyle(el, '::before').content === '""')
+            .map(el => (el as HTMLElement).dataset.tagName),
+        );
+    expect(await lined()).toEqual([]);
+
+    const view = post.page.locator('.grouping-tags-view-switch select');
+    await view.selectOption('groups');
+    // In the group with a character, and in what is in no group.
+    expect(await lined()).toEqual(['blush', '2girls']);
+    expect(
+      await post.page
+        .locator('#grouping-tags-custom-list ul')
+        .nth(1)
+        .locator('li')
+        .evaluateAll(all => all.map(el => (el as HTMLElement).dataset.tagName)),
+    ).toEqual([mei, 'blush', 'smile']);
+
+    await view.selectOption('default');
+    expect(await lined()).toEqual([]);
+    expect(await rows()).toEqual(before);
+  });
+
   it('shows the tags by group, and Default puts them back', async () => {
     post = await openPost(browser, {
       saved: {Hair: ['bow', 'long_hair'], Outfit: ['bow', 'corset']},

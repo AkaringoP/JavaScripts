@@ -269,6 +269,9 @@ export class SidebarInjector {
       // Danbooru's class, for the look of its lists.
       list.className = 'general-tag-list';
       const shown = tags.filter(tag => moveOrCopy(tag, list));
+      // The characters first, for the one line between them and the rest:
+      // groups from before there was a server are kept in the order typed.
+      list.prepend(...list.querySelectorAll(':scope > .tag-type-4'));
       // The line has the group's color, not the text: many of the colors
       // are too light to read on the page.
       if (color) {
