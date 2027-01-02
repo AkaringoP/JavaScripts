@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.16
+// @version      1.1.99.17
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -108,11 +108,11 @@
     const apart = Math.abs(one - other) % 360;
     return Math.min(apart, 360 - apart);
   }
-  function groupColors(names2, isDark, hues = pageGroupHues(isDark)) {
+  function groupColors(names, isDark, hues = pageGroupHues(isDark)) {
     const [saturation, lightness] = saturationAndLightness(isDark);
     const colors = new Map();
     const taken = [];
-    for (const name of new Set(names2)) {
+    for (const name of new Set(names)) {
       const seed = hashName(name);
       const draws = borlandRand(seed);
       for (let i = 0; i < 3; i++) draws.next();
@@ -672,13 +672,13 @@ color(from, to, color) {
   const CHUNK_SIZE = 100;
   const PAGE_LIMIT = 1e3;
   const TIMEOUT_MS$1 = 8e3;
-  async function fetchDirect(names2) {
+  async function fetchDirect(names) {
     const params = new URLSearchParams({
       "search[status]": "active",
       only: "antecedent_name,consequent_name",
       limit: String(PAGE_LIMIT)
     });
-    for (const name of names2) {
+    for (const name of names) {
       params.append("search[antecedent_name_array][]", name);
     }
     const response = await fetch(`/tag_implications.json?${params}`, {
@@ -686,7 +686,7 @@ color(from, to, color) {
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const rows = await response.json();
-    const direct = new Map(names2.map((name) => [name, []]));
+    const direct = new Map(names.map((name) => [name, []]));
     for (const row of rows) {
       direct.get(row.antecedent_name)?.push(row.consequent_name);
     }
@@ -709,9 +709,9 @@ async load(tags) {
         level = [...new Set(next)].filter((tag) => !seen.has(tag));
       }
     }
-    ask(names2) {
-      for (let i = 0; i < names2.length; i += CHUNK_SIZE) {
-        const chunk = names2.slice(i, i + CHUNK_SIZE);
+    ask(names) {
+      for (let i = 0; i < names.length; i += CHUNK_SIZE) {
+        const chunk = names.slice(i, i + CHUNK_SIZE);
         const answer = this.fetchNames(chunk).then(
           (direct) => direct.forEach((to, from) => this.direct.set(from, to)),
           (error) => {
@@ -1007,8 +1007,8 @@ replaceSelection(text) {
     }
   }
   function canonical(groups) {
-    const names2 = Object.keys(groups).sort();
-    return JSON.stringify(names2.map((name) => [name, [...groups[name]].sort()]));
+    const names = Object.keys(groups).sort();
+    return JSON.stringify(names.map((name) => [name, [...groups[name]].sort()]));
   }
   function tagsOf(groups, name) {
     return Object.prototype.hasOwnProperty.call(groups, name) ? groups[name] : [];
@@ -1019,8 +1019,8 @@ replaceSelection(text) {
   function mergeGroups(base, mine, theirs) {
     if (sameGroups(base, theirs)) return mine;
     const merged = emptyGroups();
-    const names2 = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
-    for (const name of names2) {
+    const names = new Set([...Object.keys(theirs), ...Object.keys(mine)]);
+    for (const name of names) {
       const was = tagsOf(base, name);
       const now = tagsOf(mine, name);
       const kept = tagsOf(theirs, name).filter(
@@ -1038,8 +1038,8 @@ replaceSelection(text) {
     return numbers.every((name) => Number.isSafeInteger(row[name])) && texts.every((name) => typeof row[name] === "string");
   }
   function totalsFrom(value) {
-    const names2 = ["people", "posts", "changes", "saves", "uploads"];
-    return isRow(value, names2, []) ? value : null;
+    const names = ["people", "posts", "changes", "saves", "uploads"];
+    return isRow(value, names, []) ? value : null;
   }
   function overviewFrom(body) {
     const row = (name, ...numbers) => isRow(body[name], numbers, []);
@@ -1234,9 +1234,9 @@ anonymous: true,
     if (!Array.isArray(value)) return null;
     const outcomes = new Map();
     for (const { post_id: id, outcome } of value) {
-      const known = OUTCOMES.find((name) => name === outcome);
-      if (!Number.isSafeInteger(id) || !known) return null;
-      outcomes.set(id, known);
+      const known2 = OUTCOMES.find((name) => name === outcome);
+      if (!Number.isSafeInteger(id) || !known2) return null;
+      outcomes.set(id, known2);
     }
     return outcomes;
   }
@@ -1716,8 +1716,8 @@ hit-verify:${code}`
   }
   function diffGroups(before, after) {
     const changes = [];
-    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
-    for (const name of names2) {
+    const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const name of names) {
       const old = before[name] ?? [];
       const now = after[name] ?? [];
       const added = now.filter((tag) => !old.includes(tag));
@@ -1741,24 +1741,29 @@ hit-verify:${code}`
     }
     return described;
   }
-  const names = new Map();
+  const known = new Map();
   let unnamed = new Map();
+  function showUser(link, user) {
+    link.textContent = user.name;
+    const level = String(user.level_string).toLowerCase();
+    if (/^[a-z]+$/.test(level)) link.classList.add(`user-${level}`);
+  }
   async function nameLinks() {
     const asked = unnamed;
     unnamed = new Map();
     const query = new URLSearchParams({
       "search[id]": [...asked.keys()].join(","),
-      only: "id,name",
+      only: "id,name,level_string",
       limit: String(asked.size)
     });
     try {
       const res = await fetch(`/users.json?${query}`);
       const users = res.ok ? await res.json() : null;
       if (!Array.isArray(users)) return;
-      for (const { id, name } of users) {
-        if (typeof name !== "string") continue;
-        names.set(id, name);
-        for (const link of asked.get(id) ?? []) link.textContent = name;
+      for (const user of users) {
+        if (typeof user?.name !== "string") continue;
+        known.set(user.id, user);
+        for (const link of asked.get(user.id) ?? []) showUser(link, user);
       }
     } catch (error) {
       console.warn("GroupingTags: no user names", error);
@@ -1767,8 +1772,11 @@ hit-verify:${code}`
   function userLink(userId) {
     const link = document.createElement("a");
     link.href = `/users/${userId}`;
-    link.textContent = names.get(userId) ?? `user #${userId}`;
-    if (!names.has(userId)) {
+    link.textContent = `user #${userId}`;
+    const user = known.get(userId);
+    if (user) {
+      showUser(link, user);
+    } else {
       if (unnamed.size === 0) setTimeout(nameLinks, 0);
       unnamed.set(userId, [...unnamed.get(userId) ?? [], link]);
     }
@@ -2032,9 +2040,9 @@ question(item) {
 isOldReplaced: row.isOldReplaced || showsOld(row, old)
     };
   }
-  function takeAnswer(row, state, known, sent) {
+  function takeAnswer(row, state, known2, sent) {
     const version = row.server?.version ?? 0;
-    if (state.version < version && version !== known) return row;
+    if (state.version < version && version !== known2) return row;
     if (row.isOldSent && state.version === 0) {
       row = { ...row, isOldSent: false };
     }
@@ -2481,10 +2489,10 @@ async update(change) {
       this.show(row);
       return row;
     }
-async take(state, known, sent) {
+async take(state, known2, sent) {
       let isBack = false;
       const row = await this.update((before) => {
-        const after = takeAnswer(before, state, known, sent);
+        const after = takeAnswer(before, state, known2, sent);
         isBack = before.isOldSent === true && !after.isOldSent;
         return after;
       });
@@ -2499,11 +2507,11 @@ async reread() {
       await this.refresh();
     }
 async refresh() {
-      const known = this.knownVersion;
+      const known2 = this.knownVersion;
       const state = await fetchState(this.postId);
       if (!state) return;
       try {
-        const { hold } = await this.take(state, known);
+        const { hold } = await this.take(state, known2);
         if (hold?.why === "waiting" && hold.userId === this.viewerId) {
           await this.send({ ask: false });
         }
@@ -2602,10 +2610,10 @@ send(options) {
       return { kind: "not-shared", message };
     }
 async restore(base, { groups }, token) {
-      const known = this.knownVersion;
+      const known2 = this.knownVersion;
       const answer = await sendGroups(this.postId, base, groups, token);
       const { status, state } = answer;
-      if (state) await this.take(state, known);
+      if (state) await this.take(state, known2);
       if (status === 200) return DONE;
       if (status === 401) {
         dropToken(this.viewerId, token);
@@ -2675,8 +2683,8 @@ async holdBack(why) {
     const list = document.createElement("div");
     list.className = "grouping-tags-pick-list";
     for (const [category, heading] of SECTIONS) {
-      const names2 = [...tags.keys()].filter((tag) => tags.get(tag) === category).sort();
-      if (names2.length === 0) continue;
+      const names = [...tags.keys()].filter((tag) => tags.get(tag) === category).sort();
+      if (names.length === 0) continue;
       const section2 = document.createElement("div");
       section2.className = `gt-category-${category}`;
       section2.setAttribute("role", "group");
@@ -2685,7 +2693,7 @@ async holdBack(why) {
       header.className = "grouping-tags-pick-heading";
       header.textContent = heading;
       section2.append(header);
-      for (const tag of names2) {
+      for (const tag of names) {
         const row = document.createElement("label");
         row.className = "grouping-tags-pick-row";
         const box = document.createElement("input");
@@ -2949,8 +2957,8 @@ renderGroupView() {
           return true;
         }
         const copy = row.cloneNode(true);
-        const names2 = Object.keys(groups).filter((g) => groups[g].includes(tag));
-        this.createButton(copy, names2, colors);
+        const names = Object.keys(groups).filter((g) => groups[g].includes(tag));
+        this.createButton(copy, names, colors);
         list.append(copy);
         return true;
       };
@@ -2982,9 +2990,9 @@ renderGroupView() {
       }
     }
 colors(newName) {
-      const names2 = Object.keys(this.allGroups);
-      if (newName) names2.push(newName);
-      return groupColors(names2, detectDarkTheme());
+      const names = Object.keys(this.allGroups);
+      if (newName) names.push(newName);
+      return groupColors(names, detectDarkTheme());
     }
 createButton(li, groupNames, colors) {
       const existing = li.querySelector(".grouping-tags-indicator");
@@ -3183,8 +3191,8 @@ markMenuButton(btn) {
       const list = document.createElement("div");
       list.className = "grouping-tags-menu-list";
       const colors = this.colors();
-      const names2 = Object.keys(this.allGroups).sort();
-      const rows = names2.map((name, i) => {
+      const names = Object.keys(this.allGroups).sort();
+      const rows = names.map((name, i) => {
         const { row, circle: circle2 } = this.createMenuRow(name, i < 9 ? `${i + 1}` : "");
         row.style.setProperty("--group-color", colors.get(name));
         circle2.classList.toggle("gt-selected", selectedGroups.has(name));
@@ -4367,15 +4375,18 @@ input.grouping-tags-menu-input.gt-invalid {
     padding-right: 8px;
     white-space: normal;
   }
-  .gt-scroll a {
-    overflow-wrap: anywhere;
-  }
   .gt-scroll td:first-child,
   .gt-scroll .gt-number {
     white-space: nowrap;
   }
   .gt-scroll .gt-latest td:first-child {
     white-space: normal;
+  }
+  /* Only a long name is broken: whole, it would squeeze the other columns. */
+  .gt-latest td:nth-child(2) a {
+    display: inline-block;
+    width: 6rem;
+    overflow-wrap: anywhere;
   }
 }
 
