@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.10
+// @version      1.1.99.11
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -2919,6 +2919,7 @@ renderGroupView() {
         const list = document.createElement("ul");
         list.className = "general-tag-list";
         const shown = tags.filter((tag) => moveOrCopy(tag, list));
+        list.prepend(...list.querySelectorAll(":scope > .tag-type-4"));
         if (color) {
           header.classList.add("gt-group");
           header.style.setProperty("--group-color", color);
@@ -3372,6 +3373,20 @@ async pickTags(name, first, back, side) {
 .grouping-tags-heading.gt-group {
   border-bottom: 2px solid var(--group-color);
   color: inherit;
+}
+/* Between the characters and the general tags of a list. Drawn in the gap, as
+   a border or a padding of the row would move its circle. */
+#grouping-tags-custom-list li.tag-type-4 + li.tag-type-0 {
+  position: relative;
+  margin-top: 9px;
+}
+#grouping-tags-custom-list li.tag-type-4 + li.tag-type-0::before {
+  content: '';
+  position: absolute;
+  top: -5px;
+  right: 0;
+  left: 0;
+  border-top: 1px solid rgba(128, 128, 128, 0.5);
 }
 /* Picks the tags of the group. Its plus is not text of the heading. */
 .grouping-tags-heading.gt-group {
