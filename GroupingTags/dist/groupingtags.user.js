@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.2.0.2
+// @version      1.2.0.3
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -557,15 +557,20 @@
     "box-sizing"
   ];
   class SyntaxHighlighter {
+    constructor(textarea, checkEnabled) {
+      this.checkEnabled = checkEnabled;
+      this.textarea = textarea;
+      this.init();
+    }
     textarea;
     container;
     backdrop;
     debounceTimer = null;
     idleTimer = null;
     boxMargin = null;
-    constructor(textarea) {
-      this.textarea = textarea;
-      this.init();
+redraw() {
+      this.update();
+      this.showOwnText();
     }
     init() {
       const parent = this.textarea.parentElement;
@@ -583,12 +588,12 @@
       this.container.style.borderRadius = borderRadius;
       this.textarea.classList.add("gh-input");
       this.syncStyles();
-      const redraw = () => {
+      const onText = () => {
         this.onInputDebounced();
         this.showOwnText();
       };
-      this.textarea.addEventListener("input", redraw);
-      this.textarea.addEventListener("change", redraw);
+      this.textarea.addEventListener("input", onText);
+      this.textarea.addEventListener("change", onText);
       this.textarea.addEventListener("keyup", (e) => {
         this.onInputDebounced();
         const isModifier = ["Control", "Alt", "Shift", "Meta"].includes(e.key);
@@ -601,8 +606,7 @@
       this.textarea.addEventListener("focus", () => this.showOwnText());
       this.textarea.addEventListener("mousedown", () => this.showOwnText());
       this.textarea.addEventListener("blur", () => this.showBackdrop());
-      this.update();
-      this.showOwnText();
+      this.redraw();
     }
 syncStyles() {
       const computed = window.getComputedStyle(this.textarea);
@@ -632,6 +636,10 @@ syncStyles() {
       }, 30);
     }
 showOwnText() {
+      if (document.activeElement !== this.textarea) {
+        this.showBackdrop();
+        return;
+      }
       this.textarea.classList.remove("gh-ghost");
       this.backdrop.classList.remove("gh-visible");
       if (this.idleTimer) clearTimeout(this.idleTimer);
@@ -655,7 +663,7 @@ showBackdrop() {
       const escapeHtml = (str) => str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
       let html = "";
       let cursor = 0;
-      const groups = findGroups(text);
+      const groups = this.checkEnabled() ? findGroups(text) : [];
       const colors = groupColors(
         groups.map((group) => group.name),
         detectDarkTheme()
@@ -672,14 +680,20 @@ showBackdrop() {
     }
   }
   class NativeOverlayMarker {
-    constructor(overlay) {
+    constructor(overlay, checkEnabled) {
       this.overlay = overlay;
-      this.observer = new MutationObserver(() => this.mark());
-      this.mark();
+      this.checkEnabled = checkEnabled;
+      this.observer = new MutationObserver(() => this.redraw());
+      this.redraw();
     }
     observer;
-    mark() {
+redraw() {
       this.observer.disconnect();
+      this.mark();
+      this.observer.observe(this.overlay, { childList: true });
+    }
+    mark() {
+      if (!this.checkEnabled()) return;
       const groups = findGroups(this.overlay.textContent ?? "");
       const colors = groupColors(
         groups.map((group) => group.name),
@@ -690,7 +704,6 @@ showBackdrop() {
         this.color(group.start, group.open + 1, color);
         this.color(group.close, group.close + 1, color);
       }
-      this.observer.observe(this.overlay, { childList: true });
     }
 color(from, to, color) {
       const walker = document.createTreeWalker(
@@ -2046,7 +2059,7 @@ question(item) {
   }
   function addHistoryLink(posts) {
     const list = document.querySelector("#post-history ul");
-    if (!list) return;
+    if (!list) return null;
     const link = document.createElement("a");
     link.href = "#";
     link.textContent = "Tag groups";
@@ -2058,6 +2071,7 @@ question(item) {
     item.id = "post-history-tag-groups";
     item.append(link);
     list.append(item);
+    return item;
   }
   function emptyRow() {
     return { server: null, mine: null, hold: null, isOldReplaced: false };
@@ -2887,17 +2901,27 @@ async holdBack(why) {
     constructor(checkEnabled, postGroups2) {
       this.checkEnabled = checkEnabled;
       this.postGroups = postGroups2;
-      void this.init();
+      postGroups2.onChange(() => {
+        if (this.isShown) this.injectIndicators();
+      });
     }
 shareAll = null;
+isShown = false;
 get allGroups() {
       return this.postGroups.groups;
     }
-    async init() {
-      if (!this.checkEnabled()) return;
+async show() {
       if (!await this.postGroups.load()) return;
+      if (!this.checkEnabled()) return;
+      this.isShown = true;
       this.injectIndicators();
-      this.postGroups.onChange(() => this.injectIndicators());
+    }
+hide() {
+      this.closeMenu?.();
+      this.isShown = false;
+      this.renderDefaultView();
+      document.querySelectorAll(".grouping-tags-view-switch, .grouping-tags-indicator").forEach((el) => el.remove());
+      document.querySelectorAll(".grouping-tags-item").forEach((row) => row.classList.remove("grouping-tags-item"));
     }
 addViewSwitch(tagList) {
       if (tagList.querySelector(".grouping-tags-view-switch")) return;
@@ -4622,7 +4646,7 @@ textarea.gh-input.gh-ghost::selection {
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
-  function createToggleSwitch() {
+  function createToggleSwitch(onSwitch) {
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
     checkbox.id = "grouping-tags-enabled";
@@ -4642,6 +4666,7 @@ textarea.gh-input.gh-ghost::selection {
         }
         noteShown(null, emptyGroups());
       }
+      onSwitch();
     });
     const label = document.createElement("label");
     label.htmlFor = checkbox.id;
@@ -4651,10 +4676,10 @@ textarea.gh-input.gh-ghost::selection {
     container2.append(checkbox, label);
     return container2;
   }
-  function insertToggleButton() {
+  function insertToggleButton(onSwitch) {
     const heading = document.querySelector('label[for="post_tag_string"]');
     if (!heading?.parentElement) return;
-    const toggle = createToggleSwitch();
+    const toggle = createToggleSwitch(onSwitch);
     heading.parentElement.append(toggle);
     new ResizeObserver(() => alignWithRating(toggle)).observe(heading);
   }
@@ -4837,6 +4862,34 @@ textarea.gh-input.gh-ghost::selection {
     if (found > 0) _GM_registerMenuCommand("Share old groups…", run);
     if (found > 1) sidebar.offerShareAll(run);
   }
+  function createHighlighter(box) {
+    const overlay = box.closest(".colored-tag-input")?.querySelector(".colored-tag-input-overlay");
+    return overlay ? new NativeOverlayMarker(overlay, isScriptEnabled) : new SyntaxHighlighter(box, isScriptEnabled);
+  }
+  function createDisplay(box, posts) {
+    const sidebar = posts && new SidebarInjector(isScriptEnabled, posts);
+    let highlighter = null;
+    let historyLink = null;
+    let isStarted = false;
+    const start = () => {
+      isStarted = true;
+      if (box) highlighter = createHighlighter(box);
+      if (!posts || !sidebar) return;
+      historyLink = addHistoryLink(posts);
+      addAdminCommands(getViewerId());
+      offerOldGroups(posts, sidebar).catch(
+        (error) => reportStoreError("read", error)
+      );
+    };
+    return () => {
+      const isOn = isScriptEnabled();
+      if (isOn && !isStarted) start();
+      highlighter?.redraw();
+      if (historyLink) historyLink.hidden = !isOn;
+      if (isOn) void sidebar?.show();
+      else sidebar?.hide();
+    };
+  }
   function main() {
     dropGistSyncLeftovers();
     const style = document.createElement("style");
@@ -4850,29 +4903,16 @@ textarea.gh-input.gh-ghost::selection {
     const postId = getPostId();
     postGroups = postId ? new PostGroups(postId) : null;
     postGroups?.onChange(() => void loadAndRestoreTags());
-    insertToggleButton();
+    const box = document.querySelector(TAG_BOX);
+    const display = createDisplay(box, postGroups);
+    insertToggleButton(display);
     setupFormInterception();
     void loadAndRestoreTags();
     setupDynamicFormObserver();
-    const box = document.querySelector(TAG_BOX);
+    if (isScriptEnabled()) display();
     if (box) {
-      if (isScriptEnabled()) {
-        const overlay = box.closest(".colored-tag-input")?.querySelector(".colored-tag-input-overlay");
-        if (overlay) new NativeOverlayMarker(overlay);
-        else new SyntaxHighlighter(box);
-      }
       new SmartInputHandler(box, isScriptEnabled);
       new TagCounter(box, isScriptEnabled);
-    }
-    if (postGroups) {
-      const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
-      if (isScriptEnabled()) {
-        addHistoryLink(postGroups);
-        addAdminCommands(getViewerId());
-        offerOldGroups(postGroups, sidebar).catch(
-          (error) => reportStoreError("read", error)
-        );
-      }
     }
   }
   main();
