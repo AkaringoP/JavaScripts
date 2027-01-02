@@ -24,6 +24,8 @@ which tag was tapped.
   menu), Enter, or the close line.
 - Its keys (`1` to `9`, Space, Enter, Esc) are taken in the capture phase
   while it is open, never from a text field, so Danbooru's shortcuts wait.
+  Each line names its key. The line of a new group names Enter while its
+  name is typed, when Space is no key of the menu.
 - A tag put into a group brings the tags it implies (`withImplied`). Taken
   out, it takes them along unless another tag of the group implies them
   (`withoutImplied`).

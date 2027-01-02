@@ -45,7 +45,11 @@ describe('the menu of a circle', () => {
   it('makes a group with Space, a name and Enter', async () => {
     post = await openPost(browser);
     await post.circle('blush').click();
+    const key = menu().locator('.grouping-tags-menu-key').last();
+    expect(await key.textContent()).toBe('Space');
     await post.press('Space');
+    // The key that makes the group now.
+    expect(await key.textContent()).toBe('Enter');
     await post.type('Mei');
     await post.press('Enter');
     await expect.poll(post.groups).toEqual({Mei: ['blush']});

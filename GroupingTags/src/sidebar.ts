@@ -333,6 +333,7 @@ export class SidebarInjector {
     row: HTMLElement;
     circle: HTMLElement;
     label: HTMLElement;
+    hint: HTMLElement;
   } {
     const row = document.createElement('div');
     row.className = 'grouping-tags-menu-row';
@@ -347,7 +348,7 @@ export class SidebarInjector {
     hint.className = 'grouping-tags-menu-key';
     hint.textContent = key;
     row.append(circle, label, hint);
-    return {row, circle, label};
+    return {row, circle, label, hint};
   }
 
   /**
@@ -356,7 +357,7 @@ export class SidebarInjector {
    * @param onName Called with a valid name.
    */
   private createNewGroupRow(onName: (name: string) => void): NewGroupRow {
-    const {row, circle, label} = this.createMenuRow('New Group', 'Space');
+    const {row, circle, label, hint} = this.createMenuRow('New Group', 'Space');
     circle.classList.add('gt-plus');
 
     const input = document.createElement('input');
@@ -370,11 +371,14 @@ export class SidebarInjector {
     const open = () => {
       if (input.isConnected) return;
       label.replaceWith(input);
+      // The key that makes the group, while Space is a letter of the field.
+      hint.textContent = 'Enter';
       input.focus();
     };
     const reset = () => {
       input.value = '';
       input.replaceWith(label);
+      hint.textContent = 'Space';
       circle.className = 'grouping-tags-menu-circle gt-plus';
       row.style.removeProperty('--group-color');
     };
