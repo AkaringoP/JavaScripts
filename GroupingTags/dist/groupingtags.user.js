@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.2.1.2
+// @version      1.2.1.3
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -217,11 +217,10 @@
     if (!group) return null;
     const word = text.slice(group.open + 1, group.close).trim();
     if (/\s/.test(word)) return null;
-    const extra = /^ *\](?: (?=\s|$))?/.exec(text.slice(group.close + 1));
+    const after = text.slice(group.close + 1);
     return {
       start: group.start,
-      end: group.close + 1 + (extra?.[0].length ?? 0),
-      open: group.open,
+      end: group.close + 1 + (/^ (?=\s|$)/.test(after) ? 1 : 0),
       tag: `${group.name}[${word}`
     };
   }
@@ -262,6 +261,16 @@
     );
     return { groups, originalTags: splitWords(loose).map(unescapeBrackets) };
   }
+  const GROUPED_PREFIX = /^(?:ch|char|character|gen|general):(?=.)/i;
+  const OTHER_PREFIX = /^(?:art|artist|co|copy|copyright|meta):/i;
+  const METATAG = /^(?:parent|rating|source|status|newpool|newfavgroup|pool|favgroup|fav|child|upvote|downvote|disapproved):/i;
+  function groupMember(word) {
+    const tag = word.toLowerCase();
+    if (tag.startsWith("-") || METATAG.test(tag) || OTHER_PREFIX.test(tag)) {
+      return null;
+    }
+    return tag.replace(GROUPED_PREFIX, "");
+  }
   function wordsBetween(text, from, to) {
     return [...text.slice(from, to).matchAll(/\S+/g)].map(({ 0: word, index }) => ({
       word,
@@ -272,13 +281,17 @@
   function tagOf(word) {
     return unescapeBrackets(word).toLowerCase();
   }
+  function groupAt(text, index) {
+    return findGroups(text).find(({ open: open2, close }) => open2 < index && index <= close) ?? null;
+  }
   function finishedGroupTags(text, caret) {
     const finished = new Map();
     for (const { name, open: open2, close } of findGroups(text)) {
       const tags = finished.get(name) ?? new Set();
       finished.set(name, tags);
       for (const { word, start, end } of wordsBetween(text, open2 + 1, close)) {
-        if (caret < start || caret > end) tags.add(tagOf(word));
+        const tag = groupMember(unescapeBrackets(word));
+        if (tag !== null && (caret < start || caret > end)) tags.add(tag);
       }
     }
     return finished;
@@ -406,7 +419,7 @@
     return uniteGroups(
       Object.entries(groups).map(([name, tags]) => [
         name,
-        tags.map((tag) => tag.toLowerCase())
+        tags.map(groupMember).filter((tag) => tag !== null)
       ])
     );
   }
@@ -914,6 +927,7 @@ impliedBy(tag) {
         this.isComposing = false;
         this.onTyped();
       });
+      input.addEventListener("beforeinput", (e) => this.onBeforeInput(e));
       input.addEventListener("input", (e) => this.onInput(e));
       input.addEventListener("input", () => this.checkOffer());
       input.addEventListener("focus", () => {
@@ -932,6 +946,7 @@ waiting = [];
 lastKey = null;
 offeredNames = new Set();
 offer = null;
+emptiedAt = null;
     onKeyDown(e) {
       if (e.target !== this.input) return;
       this.lastKey = e.key;
@@ -943,25 +958,65 @@ offer = null;
           e.preventDefault();
         }
       } else if (e.key === "]") {
-        const caret = this.input.selectionStart;
-        if (this.input.value[caret] === "]") {
-          e.preventDefault();
-          this.input.setSelectionRange(caret + 1, caret + 1);
-        }
+        if (this.closeGroup()) e.preventDefault();
       }
     }
 leaveGroup(e) {
       const { value: text, selectionStart: caret } = this.input;
       if (caret > 0 && /[^\s[]/.test(text[caret - 1])) return;
-      const match = /^[ \t]*\]([ \t]*)/.exec(text.slice(caret));
-      if (!match || !this.closesGroup(text, caret + match[0].indexOf("]"))) {
-        return;
-      }
+      const group = this.groupToClose(text, caret);
+      if (!group) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      const target = caret + match[0].length;
+      this.goPast(group.close);
+    }
+groupToClose(text, caret) {
+      if (bracketDepth(text, caret) !== 1) return null;
+      const close = caret + /^[ \t]*/.exec(text.slice(caret))[0].length;
+      const group = groupAt(text, caret);
+      return group?.close === close ? group : null;
+    }
+goPast(close) {
+      const spaces = /^[ \t]*/.exec(this.input.value.slice(close + 1))[0];
+      const target = close + 1 + spaces.length;
       this.input.setSelectionRange(target, target);
-      if (match[1] === "") this.edit(() => this.insert(" "));
+      if (spaces === "") this.edit(() => this.insert(" "));
+    }
+closeGroup() {
+      const { value: text, selectionStart: caret, selectionEnd } = this.input;
+      if (caret !== selectionEnd) return false;
+      const group = this.groupToClose(text, caret);
+      if (!group) return false;
+      const leave = () => this.input.setSelectionRange(group.close + 1, group.close + 1);
+      if (bracketTags.isLoaded) {
+        if (!this.becomeTag(group.name)) leave();
+        return true;
+      }
+      leave();
+      const left = { text: this.input.value, caret: this.input.selectionStart };
+      void bracketTags.load().then(() => {
+        const { value, selectionStart } = this.input;
+        if (value === left.text && selectionStart === left.caret) {
+          this.becomeTag(group.name);
+        }
+      });
+      return true;
+    }
+onBeforeInput(e) {
+      this.emptiedAt = null;
+      if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
+      if (e.inputType !== "deleteContentBackward") return;
+      const { value: text, selectionStart: caret, selectionEnd } = this.input;
+      if (caret !== selectionEnd) return;
+      const group = groupAt(text, caret);
+      const isEmpty = group && text.slice(group.open + 1, group.close).trim() === "";
+      if (isEmpty) this.emptiedAt = group.open;
+    }
+removeEmptyGroup(open2) {
+      const { value: text, selectionStart: caret } = this.input;
+      const from = text[open2] === "[" ? open2 : caret;
+      const rest = /^\[?[ \t]*\](?: (?=\s|$))?/.exec(text.slice(from));
+      if (rest) this.edit(() => this.remove(from, from + rest[0].length));
     }
 openGroup(nameEnd, end) {
       const text = this.input.value;
@@ -1022,23 +1077,18 @@ takeTag(name, tag) {
       this.input.focus();
       this.replace(typed.start, typed.end, tag);
       const { value: text, selectionStart: caret } = this.input;
-      if (text[caret] === " ") this.edit(() => this.moveCaret(1));
+      this.edit(() => {
+        if (text[caret] === " ") this.moveCaret(1);
+        else this.insert(" ");
+      });
     }
-async closeTag() {
-      const { value: text, selectionStart: caret } = this.input;
-      const group = findGroups(text).find(({ close }) => close === caret - 1);
-      if (!group) return;
-      if (!bracketTags.isLoaded) {
-        await bracketTags.load();
-        if (this.input.value !== text || this.input.selectionStart !== caret) {
-          return;
-        }
-      }
-      const typed = asBracketTag(text, group.name);
-      if (typed?.open !== group.open) return;
+becomeTag(name) {
+      const typed = asBracketTag(this.input.value, name);
+      if (!typed) return false;
       const tag = `${typed.tag}]`;
-      if (bracketTags.startingWith(tag).length === 0) return;
+      if (bracketTags.startingWith(tag).length === 0) return false;
       this.replace(typed.start, typed.end, tag);
+      return true;
     }
 replace(start, end, text) {
       this.edit(() => {
@@ -1053,6 +1103,8 @@ replace(start, end, text) {
     onInput(e) {
       if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
       if (/^(delete|history)/.test(e.inputType ?? "")) {
+        if (this.emptiedAt !== null) this.removeEmptyGroup(this.emptiedAt);
+        this.emptiedAt = null;
         this.settle();
         return;
       }
@@ -1064,14 +1116,21 @@ onTyped() {
       const { value: text, selectionStart: caret } = this.input;
       const isNewBracket = text[caret - 1] === "[" && opensGroup(text, caret - 1) && !findGroups(text).some((group) => group.open === caret - 1);
       if (isNewBracket && this.openGroup(caret - 1, caret)) return;
+      if (text[caret - 1] === "]" && this.retypeBracket()) return;
       if (/[^\s[]/.test(text[caret - 1] ?? "") && this.closesGroup(text, caret)) {
         this.edit(() => {
           this.insert(" ");
           this.moveCaret(-1);
         });
       }
-      if (text[caret - 1] === "]") void this.closeTag();
       this.tidy();
+    }
+retypeBracket() {
+      const { value: text, selectionStart: caret } = this.input;
+      const before = text.slice(0, caret - 1) + text.slice(caret);
+      if (!this.groupToClose(before, caret - 1)) return false;
+      this.edit(() => this.remove(caret - 1, caret));
+      return this.closeGroup();
     }
     onSelectionChange() {
       if (!this.checkEnabled() || this.isComposing) return;
@@ -1152,6 +1211,7 @@ async askImplications() {
 stepOffBracket() {
       const { value: text, selectionStart: caret } = this.input;
       if (text[caret - 1] !== "[") return;
+      if (bracketDepth(text, caret - 1) > 0) return;
       if (!findGroups(text).some((group) => group.open === caret - 1)) return;
       if (this.lastKey === "ArrowLeft") this.edit(() => this.moveCaret(-1));
       else if (text[caret] === " ") this.edit(() => this.moveCaret(1));
