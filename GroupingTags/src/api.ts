@@ -149,14 +149,15 @@ export async function fetchHistory(
   };
 }
 
-/** A request only admins may make. */
+/** A request only admins may make. Without a body it only reads. */
 export function askAdmin(
   route: string,
-  body: object,
   token: string,
+  body?: object,
 ): Promise<Answer> {
   const url = `${GROUPS_ORIGIN}/v1/admin/${route}`;
-  return request('POST', url, UPLOAD_TIMEOUT_MS, body, token);
+  const method = body ? 'POST' : 'GET';
+  return request(method, url, UPLOAD_TIMEOUT_MS, body, token);
 }
 
 /** What became of each post, null when the answer does not say. */

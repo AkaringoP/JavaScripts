@@ -40,5 +40,27 @@ verification of the last 24 hours and ask for one.
 | Block user… | Beside it | Opens HIT's admin page, which needs that script. A block there counts for both |
 | Admin: stop all changes…, Admin: allow changes… | The userscript manager's menu | Nobody else can save. Groups are still shown, and changes wait in the browsers they were made in |
 
-The menu always has both commands: the server does not say whether changes
-are stopped until somebody saves.
+The menu always has both commands: on a post the server does not say whether
+changes are stopped until somebody saves. The admin page does.
+
+## The admin page
+
+`https://danbooru.donmai.us/gt_admin`, drawn by `admin-page.ts` in place of
+Danbooru's "Page not found". It works with the script switched off too. The
+numbers come from `GET /v1/admin/overview` ([server.md](server.md)).
+
+| Part | Says |
+|---|---|
+| The bar | The period (7, 30 or 90 days), whether changes are stopped and the button for it, a link to the blocks |
+| All time | People who ever took part, posts that have groups now, all changes |
+| The period | Active people, those who took part for the first time, posts changed, changes, and the same by day |
+| Most active people, Most changed posts | Ten each, in the period |
+| Latest changes | Fifty, whatever the period. What a user uploaded in a day is one line |
+
+- **People are users who saved or shared groups.** An admin's reverts do not
+  make one. How many only look at groups is not known: the server keeps
+  nothing about reading.
+- Days are in UTC, and today is the last one of the period. The times of the
+  latest changes are the browser's.
+- A user is blocked, or taken back, from the history of a post: the latest
+  changes link there.

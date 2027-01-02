@@ -697,6 +697,116 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
+/* The admin page, in place of Danbooru's "Page not found". */
+.grouping-tags-admin {
+  max-width: 60rem;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.grouping-tags-admin h1 {
+  margin: 0 0 12px;
+  font-size: 21px;
+}
+.grouping-tags-admin h2 {
+  margin: 24px 0 8px;
+  font-size: 16px;
+}
+.grouping-tags-admin .gt-none {
+  margin: 8px 0;
+  color: var(--muted-text-color, #777);
+}
+.gt-admin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.grouping-tags-admin .gt-stopped {
+  color: var(--error-color, #c00004);
+  font-weight: bold;
+}
+.gt-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.gt-tiles > div {
+  padding: 8px 12px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 6px;
+}
+.gt-tiles dt {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  font-weight: normal;
+}
+.gt-tiles dd {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.3;
+}
+.gt-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0 32px;
+}
+.gt-scroll {
+  overflow-x: auto;
+}
+.gt-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.gt-scroll th,
+.gt-scroll td {
+  padding: 4px 12px 4px 0;
+  border-bottom: 1px solid var(--default-border-color, #ccc);
+  text-align: left;
+  white-space: nowrap;
+}
+.gt-scroll th {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  font-weight: normal;
+}
+.gt-scroll .gt-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* One color for all: the length says how many. */
+.gt-bar {
+  width: calc(var(--part) * 12rem);
+  min-width: 2px;
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+  background: var(--link-color, #0075f8);
+}
+/* All columns are to be in sight on a phone: the post is the last one. */
+@media (max-width: 660px) {
+  .gt-bar {
+    width: calc(var(--part) * 2rem);
+  }
+  .gt-scroll table {
+    font-size: 13px;
+  }
+  .gt-scroll th,
+  .gt-scroll td {
+    padding-right: 8px;
+    white-space: normal;
+  }
+  .gt-scroll a {
+    overflow-wrap: anywhere;
+  }
+  .gt-scroll td:first-child,
+  .gt-scroll .gt-number {
+    white-space: nowrap;
+  }
+  .gt-scroll .gt-latest td:first-child {
+    white-space: normal;
+  }
+}
+
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */
 .gh-container {
   position: relative;

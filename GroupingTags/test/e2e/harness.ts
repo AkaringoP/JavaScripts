@@ -30,6 +30,7 @@ const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
 export const POST_ID = 9000000;
 const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
+const ADMIN_URL = 'https://danbooru.donmai.us/gt_admin';
 
 /** The user who is logged in on the post page. */
 export const VIEWER = 20;
@@ -180,6 +181,17 @@ function postHtml(viewer: number | null): string {
 </body></html>`;
 }
 
+/** What Danbooru answers where it has no page. */
+function notFoundHtml(viewer: number | null): string {
+  return `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found | Danbooru</title></head>
+<body data-current-user-id="${viewer ?? 'null'}">
+<div id="c-static"><div id="a-not-found"><h1>Page not found</h1></div></div>
+</body></html>`;
+}
+
 /** What a scenario sets up before the script runs. */
 export interface Scenario {
   /** The groups the post has on the server already. */
@@ -198,6 +210,8 @@ export interface Scenario {
   isAdmin?: boolean;
   /** The server, when the scenario is to decide how it behaves. */
   server?: FakeServer;
+  /** The admin page instead of the post. */
+  isAdminPage?: boolean;
   /** The script is switched off. */
   isOff?: boolean;
   /** Other implications than Danbooru's, or none at all: it does not answer. */
@@ -328,6 +342,11 @@ export class FakeServer {
       .map(entry => ({...entry, created_at: 1_798_800_000 + entry.id * 60}));
   }
 
+  /** Whether all changes are stopped. */
+  frozen = false;
+  /** What the admin page gets, for the days it asks for. */
+  overview: (days: number) => unknown = () => ({});
+
   get newest(): Groups {
     return this.versions.at(-1) ?? {};
   }
@@ -400,7 +419,12 @@ export class FakeServer {
           },
         };
       case '/v1/admin/freeze':
-        return {status: 200, body: {frozen: request.body?.['on']}};
+        this.frozen = request.body?.['on'] === true;
+        return {status: 200, body: {frozen: this.frozen}};
+      case '/v1/admin/overview': {
+        const days = new URLSearchParams(request.query).get('days');
+        return {status: 200, body: this.overview(Number(days))};
+      }
       case `/v1/posts/${POST_ID}`:
         return {status: 200, body: this.state};
       case `/v1/posts/${POST_ID}/groups`: {
@@ -537,6 +561,10 @@ export async function openPost(
   await page.route('**/*', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.href === ADMIN_URL) {
+      const body = notFoundHtml(viewer);
+      return route.fulfill({status: 404, contentType: 'text/html', body});
+    }
     if (url.href === POST_URL && request.method() === 'GET') {
       return route.fulfill({contentType: 'text/html', body: postHtml(viewer)});
     }
@@ -601,12 +629,14 @@ export async function openPost(
     // A form on its way would take the page elsewhere again.
     if (sent.length > sentBefore) await page.getByText('saved').waitFor();
     sentBefore = sent.length;
-    await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
+    await page.goto(scenario.isAdminPage ? ADMIN_URL : POST_URL, {
+      waitUntil: 'domcontentloaded',
+    });
     if (oldRows.length > 0) await page.evaluate(writeOldGroups, oldRows);
     if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
     if (scenario.cannotReadOld) await page.evaluate(breakOldStore);
     await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
-    if (scenario.isOff) return;
+    if (scenario.isOff || scenario.isAdminPage) return;
     // The circles come after the script read the groups.
     await page
       .locator(isUnread ? '.grouping-tags-toast' : '.gt-ghost')

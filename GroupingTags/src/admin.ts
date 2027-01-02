@@ -15,14 +15,19 @@ import {showToast} from './toast';
 /** An answer, or why there is none to use. */
 type Told = Answer | string;
 
-async function ask(
+/**
+ * Asks the server as an admin, after a verification when that is needed.
+ *
+ * @param body What to do. Without it the route is only read.
+ */
+export async function ask(
   adminId: number,
   route: string,
-  body: object,
+  body?: object,
 ): Promise<Told> {
   const token = await tokenFor(adminId, 'admin');
   if (!token) return 'your account was not verified';
-  const answer = await askAdmin(route, body, token);
+  const answer = await askAdmin(route, token, body);
   const error = answer.body['error'];
   if (answer.status === 200) return answer;
   if (error === 'fresh_token_required') {
@@ -87,8 +92,16 @@ export async function revertUser(
   return done;
 }
 
-/** Asks the admin, and stops or allows the changes of everyone. */
-function openFreezeDialog(adminId: number, on: boolean): void {
+/**
+ * Asks the admin, and stops or allows the changes of everyone.
+ *
+ * @param onDone Is called once it is done.
+ */
+export function openFreezeDialog(
+  adminId: number,
+  on: boolean,
+  onDone?: () => void,
+): void {
   const {dialog, setStatus, actions} = makeDialog(
     on ? 'Stop all changes?' : 'Allow changes again?',
     [
@@ -117,6 +130,7 @@ function openFreezeDialog(adminId: number, on: boolean): void {
       on ? 'All changes are stopped.' : 'Changes are allowed again.',
       'success',
     );
+    onDone?.();
   });
   dialog.addEventListener('close', () => dialog.remove());
   document.body.append(dialog);

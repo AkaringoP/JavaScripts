@@ -32,6 +32,7 @@ import {
 } from './parser';
 import {mergeGroups, sameGroups} from './core/merge';
 import {addAdminCommands} from './admin';
+import {ADMIN_PAGE, openAdminPage} from './admin-page';
 import {addHistoryLink} from './history-dialog';
 import {findOldToShare} from './old-groups';
 import {shareOldGroups} from './old-groups-dialog';
@@ -520,6 +521,11 @@ function main() {
   style.textContent = GLOBAL_CSS;
   document.head.appendChild(style);
   showCarriedToast();
+
+  if (location.pathname === ADMIN_PAGE) {
+    openAdminPage();
+    return;
+  }
 
   const postId = getPostId();
   postGroups = postId ? new PostGroups(postId) : null;
