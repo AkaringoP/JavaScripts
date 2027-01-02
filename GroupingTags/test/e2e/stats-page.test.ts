@@ -83,6 +83,16 @@ describe('everyone', () => {
     }
   });
 
+  it('is not asked to verify where the browser does not know them', async () => {
+    const server = busyServer();
+    server.role = 'admin';
+    await open({server, isUnverified: true});
+    await expectTotals();
+    expect(await root().getByRole('button').count()).toBe(0);
+    expect(await post.page.getByRole('dialog').count()).toBe(0);
+    expect(server.requests.map(({path}) => path)).toEqual(['/v1/stats']);
+  });
+
   it('is told when there is no answer', async () => {
     const server = busyServer();
     server.refuse = () => 'no answer';
@@ -148,14 +158,15 @@ describe('an admin', () => {
     await expectText('Changes are allowed.');
   });
 
-  it('verifies with a button where the browser does not know them', async () => {
+  it('verifies again when the server finds that too long ago', async () => {
     const server = busyServer();
     server.role = 'admin';
-    await open({server, isUnverified: true});
-    await expectTotals();
-    await press('Admins: show more');
-    await press('Cancel');
-    await expectText('cannot be shown: your account was not verified.');
+    server.refuse = ({path, token}) =>
+      path.startsWith('/v1/admin/') && token === 'good'
+        ? {status: 401, body: {error: 'fresh_token_required'}}
+        : null;
+    await open({server, isAdmin: true});
+    await expectText('older than a day');
     await expectTotals();
     await press('Try again');
     await press('Verify');

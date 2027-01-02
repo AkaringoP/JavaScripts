@@ -201,6 +201,9 @@ export async function tokenFor(
   purpose: Purpose,
 ): Promise<string | null> {
   const stored = purpose === 'admin' ? freshToken : storedToken;
+  // An admin's verification is never the first of a browser: with a token
+  // changes are shared, and only the other windows say so.
+  if (purpose === 'admin' && !storedToken(userId)) return null;
   if (!stored(userId)) await askToSignIn(userId, purpose);
   return stored(userId);
 }

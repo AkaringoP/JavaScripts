@@ -50,9 +50,10 @@ changes are stopped until somebody saves. The admin page does.
 Danbooru's "Page not found". It works with the script switched off too.
 
 **Everyone** sees "All time", logged in or not, and nobody's name. The numbers
-come from `GET /v1/stats` ([server.md](server.md)) and can be an hour old. A
-browser that is not verified also has the button "Admins: show more": nobody is
-asked to verify just for opening the page.
+come from `GET /v1/stats` ([server.md](server.md)) and can be an hour old. Nobody
+is asked to verify there who is not known as an admin: a verification makes
+changes shared, which only the windows for sharing say. An admin in a new
+browser verifies first by changing a group.
 
 **Admins** see all of this, from `GET /v1/admin/overview`, as it is now:
 

@@ -9,7 +9,7 @@ import {fetchTotals} from './api';
 import {overviewFrom} from './core/overview';
 import type {Overview, Totals} from './core/overview';
 import {makeButton} from './dialog';
-import {getViewerId, isAdmin, storedToken} from './sign-in';
+import {getViewerId, isAdmin} from './sign-in';
 import {userLink} from './users';
 import {BLOCKS_PAGE, element, formatTime} from './utils';
 
@@ -169,13 +169,13 @@ class StatsPage {
       this.content.append(allTime(total), element('p', 'gt-none', note));
     }
     const {viewerId} = this;
-    // Who is verified and no admin has nothing more to see.
-    const mayBeAdmin =
-      viewerId !== null && (isAdmin(viewerId) || !storedToken(viewerId));
-    if (!mayBeAdmin) return;
-    const more = makeButton(why ? 'Try again' : 'Admins: show more', 'outline');
-    more.addEventListener('click', () => void this.showDetails(viewerId));
-    this.content.append(more);
+    // Only who is known here as an admin can ask again. Nobody verifies for
+    // the first time on this page: that makes their changes shared, which
+    // the windows for sharing say and this page does not.
+    if (!why || viewerId === null || !isAdmin(viewerId)) return;
+    const again = makeButton('Try again', 'outline');
+    again.addEventListener('click', () => void this.showDetails(viewerId));
+    this.content.append(again);
   }
 
   /** What admins see. */
