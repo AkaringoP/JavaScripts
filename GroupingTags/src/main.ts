@@ -129,7 +129,7 @@ async function loadAndRestoreTags() {
   // of a user who is typing in it. Without groups the text stays Danbooru's.
   if (sameGroups(groups, typed)) return;
 
-  const newText = reconstructTags(input.value, groups);
+  const newText = reconstructTags(input.value, groups, input.defaultValue);
   if (input.value !== newText) {
     input.value = newText;
     input.dispatchEvent(new Event('input', {bubbles: true}));
@@ -194,7 +194,7 @@ function createToggleSwitch(): HTMLElement {
       void loadAndRestoreTags();
     } else {
       if (box && findGroups(box.value).length > 0) {
-        box.value = flattenTags(box.value);
+        box.value = flattenTags(box.value, box.defaultValue);
         box.dispatchEvent(new Event('input', {bubbles: true}));
         box.dispatchEvent(new Event('change', {bubbles: true}));
       }
@@ -453,7 +453,7 @@ function setupFormInterception() {
         // is not to look as if the user had taken them out.
         flattenedBoxes.add(input);
         noteShown(input, emptyGroups());
-        input.value = flattenTags(typed);
+        input.value = flattenTags(typed, input.defaultValue);
         input.dispatchEvent(new Event('input', {bubbles: true}));
         input.dispatchEvent(new Event('change', {bubbles: true}));
         checkedText.set(form, input.value);

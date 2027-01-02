@@ -35,7 +35,7 @@ const STATS_URL = 'https://danbooru.donmai.us/grouping_tags';
 /** The user who is logged in on the post page. */
 export const VIEWER = 20;
 
-/** Danbooru's categories in the order of its sidebar and its tag string. */
+/** Danbooru's categories in the order of its sidebar. */
 const CATEGORIES = [
   {id: 1, name: 'artist', heading: 'Artist'},
   {id: 3, name: 'copyright', heading: 'Copyright'},
@@ -74,9 +74,14 @@ export const LINES = Object.fromEntries(
   CATEGORIES.map(({id, name}) => [name, POST_TAGS[id].join(' ')]),
 );
 
-/** The tag box as Danbooru fills it: a space also before each line break. */
+/**
+ * The tag box as Danbooru fills it: the general tags last, and a space also
+ * before each line break.
+ */
 export const TAG_STRING =
-  CATEGORIES.map(({name}) => LINES[name]).join(' \n') + ' ';
+  ['artist', 'copyright', 'character', 'meta', 'general']
+    .map(name => LINES[name])
+    .join(' \n') + ' ';
 
 /** How many tags the post has. */
 export const TAG_COUNT = Object.values(POST_TAGS).flat().length;

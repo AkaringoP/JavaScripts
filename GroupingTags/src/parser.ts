@@ -389,13 +389,54 @@ function joinLines(lines: string[][]): string {
 }
 
 /**
- * The text with its groups taken apart: every tag once, no group syntax. The
- * tags of the groups get a line after the others. Ends with a space, ready
- * for the next tag.
+ * Puts tags on the lines Danbooru had them on, each by the alphabet, as
+ * Danbooru sorts them. One it did not have goes to the end, where a new tag
+ * is typed.
+ *
+ * @param lines The tags that are on lines already. They keep their places.
+ * @param original The text of the box as Danbooru wrote it.
  */
-export function flattenTags(text: string): string {
-  const grouped = Object.values(parseGroupedTags(text).groups).flat();
-  const lines = dropRepeated([...looseLines(text), grouped]);
+function putOnLines(lines: string[][], tags: string[], original: string) {
+  const lineOf = new Map(
+    original
+      .split('\n')
+      .flatMap((line, i) =>
+        splitWords(line.toLowerCase()).map((tag): [string, number] => [tag, i]),
+      ),
+  );
+  const home = (tag: string) => lineOf.get(tag.toLowerCase()) ?? -1;
+  for (const tag of tags.filter(name => home(name) !== -1)) {
+    let line = lines.find(others => others.some(o => home(o) === home(tag)));
+    if (!line) {
+      // All of its line is in groups: the line comes back.
+      const next = lines.findIndex(others =>
+        others.some(o => home(o) > home(tag)),
+      );
+      line = [];
+      lines.splice(next === -1 ? lines.length : next, 0, line);
+    }
+    const name = tag.toLowerCase();
+    const next = line.findIndex(other => other.toLowerCase() > name);
+    line.splice(next === -1 ? line.length : next, 0, tag);
+  }
+  const added = tags.filter(name => home(name) === -1);
+  if (lines.length === 0) lines.push([]);
+  lines[lines.length - 1].push(...added);
+}
+
+/**
+ * The text with its groups taken apart: every tag once, no group syntax.
+ * Ends with a space, ready for the next tag.
+ *
+ * @param original The text of the box as Danbooru wrote it: the tags of the
+ *     groups go back to where they were in it.
+ */
+export function flattenTags(text: string, original = ''): string {
+  const lines = dropRepeated(looseLines(text));
+  const loose = new Set(lines.flat());
+  const grouped = new Set(Object.values(parseGroupedTags(text).groups).flat());
+  const tags = [...grouped].filter(tag => !loose.has(tag));
+  if (tags.length > 0) putOnLines(lines, tags, original);
   return lines.length > 0 ? joinLines(lines) + ' ' : '';
 }
 
@@ -418,13 +459,16 @@ export function normalizeGroups(groups: Groups): Groups {
  *
  * @param currentText The text of the tag box, with or without groups.
  * @param groupData The saved groups.
+ * @param original The text of the box as Danbooru wrote it, for the tags that
+ *     are in no group any more.
  * @returns The loose tags on the lines they had, then one group a paragraph.
  */
 export function reconstructTags(
   currentText: string,
   groupData: Groups,
+  original = '',
 ): string {
-  const lines = flattenTags(currentText).split('\n').map(splitWords);
+  const lines = flattenTags(currentText, original).split('\n').map(splitWords);
   const currentTags = lines.flat();
   const byName = new Map(currentTags.map(tag => [tag.toLowerCase(), tag]));
   const used = new Set<string>();

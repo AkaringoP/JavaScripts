@@ -25,7 +25,11 @@ async function open(scenario?: Scenario) {
 
 /** The line of the general tags, as the tag box has it now. */
 async function generalLine(): Promise<string> {
-  return (await post.text()).split('\n')[3].trim();
+  // The last one: a group that is typed follows on it.
+  return (await post.text())
+    .split('\n')[4]
+    .split(/ [A-Z]\w*\[/)[0]
+    .trim();
 }
 
 const without = (line: string, ...tags: string[]) =>
@@ -294,9 +298,8 @@ describe('a submit', () => {
           LINES.artist,
           LINES.copyright,
           LINES.character,
-          without(LINES.general, 'blush'),
           LINES.meta,
-          'blush new_tag ',
+          LINES.general + ' new_tag ',
         ].join(' \n'),
       ]);
     expect(await post.groups()).toEqual({Mei: ['blush', 'new_tag']});
@@ -312,8 +315,8 @@ describe('a submit', () => {
           LINES.artist,
           LINES.copyright,
           LINES.character,
-          without(LINES.general, 'blush', 'smile'),
           LINES.meta,
+          without(LINES.general, 'blush', 'smile'),
         ].join(' \n') + '\n\nMei[ smile blush ] ',
       );
   });
@@ -361,6 +364,21 @@ describe('a submit', () => {
     await expect.poll(post.text).not.toContain('Mei[');
     await slider.click();
     await expect.poll(post.text).toContain('Mei[ blush ]');
+  });
+
+  it('puts every tag back in its place when the script is switched off', async () => {
+    const saved = {
+      Mei: ['mei_(some_series)', 'blush', 'katana'],
+      Fuyuko: ['fuyuko_(some_series)', '00_qan[t]', 'blush', 'weapon'],
+    };
+    await open({saved});
+    await expect.poll(post.text).toContain('Fuyuko[ ');
+    const grouped = await post.text();
+    const slider = post.page.locator('.grouping-tags-switch input');
+    await slider.click();
+    await expect.poll(post.text).toBe(TAG_STRING);
+    await slider.click();
+    await expect.poll(post.text).toBe(grouped);
   });
 
   it('sends the text as it is with the script switched off', async () => {

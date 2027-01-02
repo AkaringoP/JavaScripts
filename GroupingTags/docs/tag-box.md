@@ -71,7 +71,7 @@ lost the ones the box had:
 1. It checks the groups and saves them, which may ask the user to verify their
    account and waits for the server up to 5 seconds
    ([storage.md](storage.md)).
-2. It writes the tags alone into the box.
+2. It writes the tags alone into the box, [each in its place](#where-a-tag-goes-that-leaves-its-group).
 3. It waits a task (`requestSubmit` does nothing inside the dispatch of a
    submit) and sends the form on with `requestSubmit(submitter)`.
 
@@ -86,6 +86,16 @@ and the submit.
 
 When the browser cannot keep the groups, nothing is sent and the box keeps
 them. The message says that switching the script off sends the tags alone.
+
+## Where a tag goes that leaves its group
+
+Danbooru writes each category on a line of its own (artist, copyright,
+character, meta, general), sorted by the alphabet. When the script is
+switched off, at a submit, or when a group is gone, `flattenTags` puts the
+tags of the groups back there. It reads the lines from the box's
+`defaultValue`, the text Danbooru drew the page with, as the script knows no
+category of its own. A tag that was not on the post goes to the end, where a
+new tag is typed. Tags outside the groups are not moved.
 
 ## The groups in the box and in the store
 
