@@ -1,14 +1,14 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.15
+// @version      1.1.99.16
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
 // @match        https://danbooru.donmai.us/posts/*
-// @match        https://danbooru.donmai.us/gt_admin
+// @match        https://danbooru.donmai.us/grouping_tags
 // @connect      groupingtags-api.akaringop.workers.dev
 // @connect      hit-api.akaringop.workers.dev
 // @grant        GM_deleteValue
@@ -3320,7 +3320,7 @@ async pickTags(name, first, back, side) {
       }
     }
   }
-  const STATS_PAGE = "/gt_admin";
+  const STATS_PAGE = "/grouping_tags";
   const PERIODS = [7, 30, 90];
   const COUNT = new Intl.NumberFormat("en-US");
   function toNode(cell) {
