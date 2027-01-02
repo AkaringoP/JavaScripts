@@ -215,7 +215,9 @@ export function askTags(question: PickQuestion): Promise<string[] | null> {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const target = e.target as Element | null;
-      if (e.key === 'Escape') {
+      if (e.key === 'Enter' && e.repeat && el.contains(target)) {
+        // Still held since it made the name: it is not to press Done too.
+      } else if (e.key === 'Escape') {
         close(null);
       } else if (
         e.key === 'Enter' &&

@@ -338,6 +338,23 @@ describe('the menu of a circle', () => {
     await expectBeside(post.circle('blush'));
   });
 
+  it('is not answered by the Enter of the name while that is held', async () => {
+    post = await openPost(browser);
+    await post.circle('blush').click();
+    await menu().locator('> .grouping-tags-menu-row').click();
+    await menu().locator('.grouping-tags-menu-input').fill('Face');
+    await post.page.keyboard.down('Enter');
+    await picker().waitFor();
+    // A key that is down again without having been up repeats.
+    await post.page.keyboard.down('Enter');
+    await post.page.keyboard.down('Enter');
+    await post.page.keyboard.up('Enter');
+    expect(await picker().count()).toBe(1);
+    expect(post.groups()).toBeNull();
+    await post.press('Enter');
+    await expect.poll(() => post.groups()).toEqual({Face: ['blush']});
+  });
+
   it('makes no group when the window is left', async () => {
     post = await openPost(browser);
     for (const leave of [
