@@ -52,7 +52,9 @@ offers up to three of them, the one with the most posts first: its buttons
 put the tag in the group's place (`offerTags`, `takeTag`). A name is asked
 about once a page. When the `]` is typed and the group's one word makes such
 a tag or its beginning, the group becomes the tag (`closeTag`): the spaces
-and the `]` the box made go. Undo brings the group back, and it stays.
+and the `]` the box made go. After an undo it is not made a tag again. On
+Danbooru the box has the site's own undo, which takes back the whole stretch
+of typing and not this one step.
 `bracket-tags.ts` asks Danbooru for the names when the first group is typed
 and keeps them for a day. Without an answer the group stays a group.
 

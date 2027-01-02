@@ -6,6 +6,7 @@ What changed on Danbooru, and which earlier beliefs turned out wrong, newest fir
 
 | Date | Change | Source | Page |
 |---|---|---|---|
+| 2027-01-02 | Checked for GroupingTags at `71337cc` (2026-12-30): the undo stack of a field with autocomplete keeps one step for a run of inputs of one type, so Ctrl+Z takes back a whole stretch of typing (seen with the live page's scripts 2027-01-02). No change of behaviour found | `app/javascript/src/javascripts/undo_stack.js` | [markup](markup.md) |
 | 2027-01-02 | Checked for GroupingTags at `71337cc` (2026-12-30): `search[name_matches]` takes brackets as plain characters, and 15 tags with posts have one in their name (live 2027-01-02). No change of behaviour found | `app/models/tag.rb`, `app/logical/concerns/searchable.rb` | [tags-and-wiki](tags-and-wiki.md) |
 | 2027-01-01 | Checked for GroupingTags 1.1.0 at `71337cc` (2026-12-30): the tag box's heading line and Danbooru's switch (`input.toggle-switch`, its color variables, how the Rating row draws an input with a label). No change of behaviour found | `tag_editor_component.html.erb`, `simple_form.css`, `040_colors.css` | [markup](markup.md) |
 | 2027-01-01 | Checked for GroupingTags 1.1.0 at `71337cc` (2026-12-30): a completion picked from the autocomplete is written without a native `input` event (jQuery's `trigger` only), since the field has Danbooru's undo stack. No change of behaviour found | `app/javascript/src/javascripts/autocomplete.js`, `utility.js`, `undo_stack.js` | [markup](markup.md) |
