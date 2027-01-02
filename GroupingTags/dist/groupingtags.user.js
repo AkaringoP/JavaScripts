@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.6
+// @version      1.1.99.7
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -1458,24 +1458,41 @@ hit-verify:${code}`
   const WORDS = {
     share: {
       title: "Share your groups?",
+      verify: "Verify and share",
       text: "Groups are shared: everyone who uses Grouping Tags sees them and can change them. What you change is kept in a public history with your Danbooru user id.",
       done: "Account verified. Groups you change are shared from now on."
     },
     restore: {
       title: "Verify your account",
+      verify: "Verify",
       text: "Everyone who uses Grouping Tags sees the groups you restore. The change is kept in a public history with your Danbooru user id.",
       done: "Account verified. Groups you change are shared from now on."
     },
     admin: {
       title: "Verify your account",
+      verify: "Verify",
       text: "The admin tools need a verification from the last 24 hours.",
       done: "Account verified."
     }
   };
+  const DMAIL = "To verify your account, the script sends one DMail from you to yourself.";
   const HOW = [
-    "To know which account you are, the script sends a DMail from your account to yourself with a one-time code, has the server check it, and moves it to your deleted DMails. If you get emails for new DMails, Danbooru also emails you a copy.",
-    "For this the server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
+    "The DMail has a one-time code. The server checks it, and the script moves the DMail to your deleted ones. If you get emails for new DMails, Danbooru also emails you a copy.",
+    "The server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
   ];
+  const KEEP = '"Keep in this browser" saves your groups for you alone, until you share them. "Cancel" goes back without saving.';
+  function paragraph(text) {
+    const p = document.createElement("p");
+    p.textContent = text;
+    return p;
+  }
+  function howItWorks() {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "How the verification works";
+    details.append(summary, ...HOW.map(paragraph));
+    return details;
+  }
   function formatWait(ms) {
     const minutes = Math.ceil(ms / 6e4);
     if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
@@ -1487,13 +1504,16 @@ hit-verify:${code}`
     else showToast(`Not verified. ${error}`, "error");
   }
   function openDialog$1(userId, purpose) {
-    const { dialog, setStatus, actions } = makeDialog(WORDS[purpose].title, [
+    const { dialog, body, setStatus, actions } = makeDialog(WORDS[purpose].title, [
       WORDS[purpose].text,
-      ...HOW
+      DMAIL
     ]);
-    const verify = makeButton("Verify", "primary");
+    body.append(howItWorks());
+    if (purpose === "share") body.append(paragraph(KEEP));
+    const verify = makeButton(WORDS[purpose].verify, "primary");
     const keep = makeButton("Keep in this browser", "outline");
     const cancel = makeButton("Cancel", "outline");
+    cancel.autofocus = true;
     actions.append(cancel, ...purpose === "share" ? [keep] : [], verify);
     const checkWait = (before = "") => {
       const wait2 = attemptWait();
@@ -2318,6 +2338,10 @@ isOldReplaced: row.isOldReplaced || showsOld(row, old)
     }
   }
   const DONE = { kind: "done" };
+  function isBlockedNow({ blockedUntil }) {
+    if (blockedUntil === void 0) return false;
+    return blockedUntil === null || blockedUntil * 1e3 > Date.now();
+  }
   function ruleBroken(groups) {
     const checked = checkGroups(groups);
     if (checked.ok) return null;
@@ -2402,8 +2426,9 @@ get status() {
         case "refused":
           return {
             text: `Not shared: ${view.hold.message}`,
-            button: again,
-            isOld: false
+            button: isBlockedNow(view.hold) ? null : again,
+            isOld: false,
+            isWarning: true
           };
         default:
           return null;
@@ -2536,7 +2561,11 @@ send(options) {
         return { kind: "not-shared", message: "your account is not verified" };
       }
       const message = refusalOf(answer);
-      if (status === 403 || status === 422) {
+      if (status === 403) {
+        const end = answer.body["expires_at"];
+        const blockedUntil = Number.isInteger(end) ? end : null;
+        await this.holdBack({ why: "refused", message, blockedUntil });
+      } else if (status === 422) {
         await this.holdBack({ why: "refused", message });
       }
       return { kind: "not-shared", message };
@@ -2569,6 +2598,7 @@ async holdBack(why) {
     }
     return byTag;
   }
+  const VIEW_KEY = "grouping_tags_view";
   class SidebarInjector {
     constructor(checkEnabled, postGroups2) {
       this.checkEnabled = checkEnabled;
@@ -2597,7 +2627,10 @@ addViewSwitch(tagList) {
         option.textContent = text;
         select.append(option);
       }
+      if (_GM_getValue(VIEW_KEY, "default") === "groups")
+        select.value = "groups";
       select.addEventListener("change", () => {
+        _GM_setValue(VIEW_KEY, select.value);
         if (select.value === "groups") this.renderGroupView();
         else this.renderDefaultView();
       });
@@ -2613,6 +2646,7 @@ showStatus() {
       if (!line) return;
       const { status } = this.postGroups;
       line.replaceChildren(status?.text ?? "");
+      line.classList.toggle("gt-warn", status?.isWarning === true);
       if (!status?.button) return;
       const addButton = (text, run) => {
         const button = document.createElement("button");
@@ -2725,8 +2759,8 @@ renderGroupView() {
         header.className = "grouping-tags-heading";
         header.textContent = heading;
         if (color) {
-          header.style.color = color;
-          header.style.borderBottomColor = color;
+          header.classList.add("gt-group");
+          header.style.setProperty("--group-color", color);
         }
         const list = document.createElement("ul");
         list.className = "general-tag-list";
@@ -2752,9 +2786,19 @@ colors(newName) {
     }
 createButton(li, groupNames, colors) {
       const existing = li.querySelector(".grouping-tags-indicator");
+      const hadFocus = existing !== null && existing === document.activeElement;
       existing?.remove();
       const btn = document.createElement("span");
       btn.className = "grouping-tags-indicator";
+      btn.setAttribute("role", "button");
+      btn.tabIndex = 0;
+      btn.setAttribute("aria-haspopup", "true");
+      btn.setAttribute("aria-expanded", "false");
+      const tag = li.dataset.tagName ?? "";
+      btn.setAttribute(
+        "aria-label",
+        `Groups of ${tag}: ${groupNames.join(", ") || "none"}`
+      );
       if (groupNames.length === 0) {
         btn.classList.add("gt-ghost");
         btn.title = "No Group (Click to add?)";
@@ -2768,6 +2812,12 @@ createButton(li, groupNames, colors) {
       }
       li.prepend(btn);
       if (existing && existing === this.menuButton) this.markMenuButton(btn);
+      if (hadFocus) btn.focus();
+      btn.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        btn.click();
+      });
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -2852,7 +2902,9 @@ menuButton = null;
 closeMenu = null;
 markMenuButton(btn) {
       this.menuButton?.classList.remove("gt-active");
+      this.menuButton?.setAttribute("aria-expanded", "false");
       btn?.classList.add("gt-active");
+      btn?.setAttribute("aria-expanded", "true");
       this.menuButton = btn;
     }
     toggleGroupMenu(btn, tagName) {
@@ -2862,6 +2914,10 @@ markMenuButton(btn) {
       this.markMenuButton(btn);
       const menu = document.createElement("div");
       menu.className = "grouping-tags-menu";
+      let hadFocus = false;
+      menu.addEventListener("focusin", () => {
+        hadFocus = true;
+      });
       menu.classList.toggle("gt-dark", detectDarkTheme());
       const selectedGroups = new Set(
         Object.keys(this.allGroups).filter(
@@ -2875,6 +2931,10 @@ markMenuButton(btn) {
         document.removeEventListener("click", outsideClickListener);
         document.removeEventListener("keydown", onKeyDown, true);
         this.closeMenu = null;
+        const active = document.activeElement;
+        if (hadFocus && (active === document.body || menu.contains(active))) {
+          this.menuButton?.focus({ preventScroll: true });
+        }
         this.markMenuButton(null);
         menu.classList.remove("gt-open");
         setTimeout(() => menu.remove(), 300);
@@ -3015,9 +3075,19 @@ markMenuButton(btn) {
 }
 /* Groups that only this browser has. */
 .grouping-tags-status {
-  color: var(--muted-text-color, #777);
-  font-size: 11px;
+  color: #555;
+  font-size: 12px;
   overflow-wrap: anywhere;
+}
+.grouping-tags-dark .grouping-tags-status {
+  color: #aaa;
+}
+/* The server refused the groups. */
+.grouping-tags-status.gt-warn {
+  color: #9a4b00;
+}
+.grouping-tags-dark .grouping-tags-status.gt-warn {
+  color: #f0a050;
 }
 .grouping-tags-status:empty {
   display: none;
@@ -3054,6 +3124,11 @@ markMenuButton(btn) {
 .grouping-tags-dark .grouping-tags-heading {
   color: #aaa;
 }
+/* A group: its name as the page's headings, its color in the line. */
+.grouping-tags-heading.gt-group {
+  border-bottom: 2px solid var(--group-color);
+  color: inherit;
+}
 #tag-list .grouping-tags-hidden {
   display: none;
 }
@@ -3078,6 +3153,12 @@ li.grouping-tags-item {
   border: 1px solid rgba(0, 0, 0, 0.2);
   border-radius: 50%;
   cursor: pointer;
+}
+/* Reached with Tab: also a circle that only shows under the mouse. */
+.grouping-tags-indicator:focus-visible {
+  opacity: 1;
+  outline: 2px solid #0075ff;
+  outline-offset: 2px;
 }
 /* A tag in several groups: black or white, a color no group has. */
 .grouping-tags-indicator.gt-multi {
@@ -3158,6 +3239,9 @@ li:hover .grouping-tags-indicator.gt-active {
   background-color: #222;
   color: #eee;
 }
+.grouping-tags-menu.gt-dark .grouping-tags-menu-key {
+  color: #aaa;
+}
 .grouping-tags-menu.gt-open {
   opacity: 1;
   transform: none;
@@ -3194,7 +3278,7 @@ li:hover .grouping-tags-indicator.gt-active {
 .grouping-tags-menu-key {
   margin-left: auto;
   padding-left: 8px;
-  color: var(--menu-muted);
+  color: #595959;
   font: inherit;
   font-size: 10px;
 }
@@ -3438,11 +3522,36 @@ input.grouping-tags-menu-input.gt-invalid {
   border: 1px solid var(--default-border-color, #ccc);
   border-radius: 4px;
 }
+.grouping-tags-dialog details {
+  margin: 0 0 8px;
+}
+.grouping-tags-dialog summary {
+  color: var(--link-color, #0075f8);
+  cursor: pointer;
+}
+.grouping-tags-dialog details[open] summary {
+  margin-bottom: 8px;
+}
 .grouping-tags-dialog-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+/* A finger must not hit the button beside the one it means: some of them
+   publish. */
+@media (hover: none) {
+  .grouping-tags-dialog button {
+    min-height: 36px;
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+  .grouping-tags-dialog-actions {
+    gap: 12px;
+  }
+  .grouping-tags-dialog summary {
+    padding-block: 6px;
+  }
 }
 
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */
