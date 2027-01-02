@@ -35,3 +35,4 @@
 | 2027-01-02 | Admins block users on the page of Highlight Important Tags. The history only links there | The block list is one for both scripts, and so is the place where it is kept |
 | 2027-01-02 | The window that asks to verify says in sight that a DMail is sent, and the rest of how it works unfolds | Three paragraphs before the first group were not read. What is done to the account is not to be hidden |
 | 2027-01-02 | On a touch screen the buttons of a window are 36 pixels high, and the lines of a circle's menu too, not 44 | 44 looks out of place beside Danbooru's text of 14 pixels, and 36 with its gap is still hit well |
+| 2027-01-02 | A group named in a circle's menu is saved only after its tags are picked in the sidebar, always | A group is made to hold several tags, and made tag by tag it was one change and one request for each. One more Enter makes it of the one tag |

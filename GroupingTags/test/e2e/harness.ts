@@ -248,7 +248,7 @@ export interface PostPage {
   toasts(): Promise<string[]>;
   /** The circle left of a tag in the sidebar. */
   circle(tag: string): Locator;
-  /** Makes a group of the tag with the menu of its circle. */
+  /** Makes a group of the tag alone with the menu of its circle. */
   newGroup(tag: string, name: string): Promise<void>;
   /** From now on the browser cannot save groups. */
   breakSaving(): Promise<void>;
@@ -674,6 +674,18 @@ export async function openPost(
       await page.locator('.grouping-tags-menu-input').fill(name);
       await page.keyboard.press('Enter');
       await page.locator('.grouping-tags-menu').waitFor({state: 'detached'});
+      // The bar that asks for more tags of the group.
+      await page.locator('.grouping-tags-pick-bar .button-primary').click();
+      // Saved, or not: then the bar stays and its button works again. Or a
+      // window asks something first.
+      await page.waitForFunction(() => {
+        const done = document.querySelector<HTMLButtonElement>(
+          '.grouping-tags-pick-bar .button-primary',
+        );
+        return (
+          !done || !done.disabled || document.querySelector('dialog[open]')
+        );
+      });
     },
     breakSaving: () => page.evaluate(breakStore, 'put'),
     close: async () => {

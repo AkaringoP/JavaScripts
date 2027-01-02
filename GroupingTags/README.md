@@ -58,6 +58,8 @@ screen. A tag in several groups has a black or white one.
 - **Click a circle** for a menu of the post's groups. Click a group to put
   the tag in or take it out, or "New Group" to make one. The menu saves when
   it closes.
+- **A new group asks for its tags**: after its name, click the circles of
+  the tags it is to have, then "Done" on the bar at the bottom.
 - **Keys**, while the menu is open: `1` to `9` for the groups from top to
   bottom, `Space` for a new group, `Enter` to save and close, `Esc` to close
   without saving.

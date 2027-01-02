@@ -156,8 +156,75 @@ li:hover .grouping-tags-indicator.gt-active {
   box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
     0 0 10px 3px rgba(80, 160, 255, 0.4);
 }
+/* While the tags of a group are picked every circle is a switch of its
+   color, and all are in sight. */
+.grouping-tags-indicator.gt-pick,
+li:hover .grouping-tags-indicator.gt-pick {
+  border: 2px solid var(--group-color);
+  background-color: transparent;
+  box-shadow: none;
+  opacity: 1;
+}
+.grouping-tags-indicator.gt-pick.gt-picked {
+  background-color: var(--group-color);
+}
+/* The bar that ends the picking, over the page at the end of the screen. */
+.grouping-tags-pick-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 8px 12px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: #fff;
+  color: #222;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.grouping-tags-pick-bar.gt-dark {
+  border-color: #555;
+  background: #2a2a3a;
+  color: #eee;
+}
+.grouping-tags-pick-name {
+  min-width: 0;
+  max-width: 16ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grouping-tags-pick-count {
+  margin-right: 8px;
+  white-space: nowrap;
+}
+.grouping-tags-pick-count::before {
+  content: '· ';
+}
+.grouping-tags-pick-bar button {
+  flex-shrink: 0;
+}
+/* A message is not to lie on the bar. */
+.grouping-tags-picking .grouping-tags-toasts {
+  bottom: 72px;
+}
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
+  .grouping-tags-pick-bar {
+    bottom: 12px;
+    padding: 8px 10px;
+  }
+  .grouping-tags-pick-bar button {
+    min-height: 36px;
+    padding-inline: 14px;
+    font-size: 14px;
+  }
   .grouping-tags-indicator.gt-ghost {
     opacity: 1;
     border-color: rgba(150, 150, 150, 0.5);

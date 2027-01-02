@@ -18,6 +18,7 @@ afterAll(() => browser.close());
 afterEach(() => post.close());
 
 const menu = () => post.page.locator('.grouping-tags-menu');
+const bar = () => post.page.locator('.grouping-tags-pick-bar');
 
 /** The names of the tags in the sidebar, from top to bottom. */
 const rows = () =>
@@ -55,6 +56,9 @@ describe('the menu of a circle', () => {
 
     await post.press('Space');
     await post.type('Face');
+    // The first makes the group, the second says it has all its tags.
+    await post.press('Enter');
+    await expect.poll(() => bar().count()).toBe(1);
     await post.press('Enter');
     await expect.poll(post.groups).toEqual({Mei: ['blush'], Face: ['blush']});
     await expect
@@ -76,6 +80,7 @@ describe('the menu of a circle', () => {
     expect(await key.textContent()).toBe('Enter');
     await post.type('Mei');
     await post.press('Enter');
+    await bar().getByText('Done').click();
     await expect.poll(post.groups).toEqual({Mei: ['blush']});
     await expect
       .poll(() => post.circle('blush').getAttribute('title'))
@@ -166,7 +171,111 @@ describe('the menu of a circle', () => {
     await menu().locator('> .grouping-tags-menu-row').tap();
     await menu().locator('.grouping-tags-menu-input').fill('Face');
     await menu().locator('.grouping-tags-menu-close').tap();
-    await expect.poll(post.groups).toEqual({Face: ['blush']});
+    await post.circle('smile').tap();
+    const done = bar().getByText('Done');
+    // For a finger.
+    expect((await done.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+    await done.tap();
+    await expect.poll(post.groups).toEqual({Face: ['blush', 'smile']});
+  });
+
+  it('asks which tags a new group gets, and saves them at once', async () => {
+    post = await openPost(browser, {saved: {Mei: ['smile']}});
+    const shared = post.server.requests.length;
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Face');
+    await post.press('Enter');
+    await expect.poll(() => bar().innerText()).toContain('1 tag');
+    await menu().waitFor({state: 'detached'});
+    expect(await post.circle('blush').getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    // A circle is a switch now, and opens no menu.
+    const smile = post.circle('smile');
+    expect(await smile.getAttribute('aria-pressed')).toBe('false');
+    await smile.click();
+    await post.circle('bow').click();
+    await post.circle('bow').click();
+    expect(await menu().count()).toBe(0);
+    expect(await smile.getAttribute('aria-pressed')).toBe('true');
+    expect(await smile.getAttribute('aria-label')).toBe(
+      'smile: in the group Face',
+    );
+    expect(await bar().innerText()).toContain('2 tags');
+    // Nothing is saved while tags are picked.
+    expect(post.groups()).toEqual({Mei: ['smile']});
+
+    await bar().getByText('Done').click();
+    await expect
+      .poll(post.groups)
+      .toEqual({Mei: ['smile'], Face: ['blush', 'smile']});
+    await expect.poll(() => bar().count()).toBe(0);
+    expect(post.server.requests.length - shared).toBe(1);
+    // The circles are what they were.
+    await expect
+      .poll(() => smile.getAttribute('title'))
+      .toBe('Groups: Mei, Face');
+    await smile.click();
+    await expect.poll(() => menu().count()).toBe(1);
+  });
+
+  it('makes no group when the picking is left', async () => {
+    post = await openPost(browser);
+    for (const leave of [
+      () => bar().getByText('Cancel').click(),
+      () => post.press('Escape'),
+    ]) {
+      await post.circle('blush').click();
+      await post.press('Space');
+      await post.type('Face');
+      await post.press('Enter');
+      await post.circle('smile').click();
+      await leave();
+      await expect.poll(() => bar().count()).toBe(0);
+      expect(
+        await post.circle('smile').getAttribute('aria-pressed'),
+      ).toBeNull();
+    }
+    expect(post.groups()).toBeNull();
+
+    // Nor one without a tag.
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Face');
+    await post.press('Enter');
+    await post.circle('blush').click();
+    expect(await bar().innerText()).toContain('no tags');
+    expect(await bar().getByText('Done').isDisabled()).toBe(true);
+  });
+
+  it('shows what a picked tag brings, which cannot go alone', async () => {
+    post = await openPost(browser);
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Outfit');
+    await post.press('Enter');
+    await post.circle('frilled_corset').click();
+    await expect
+      .poll(() => post.circle('frills').getAttribute('aria-pressed'))
+      .toBe('true');
+    expect(await bar().innerText()).toContain('4 tags');
+
+    await post.circle('frills').click();
+    await expect
+      .poll(post.toasts)
+      .toEqual([expect.stringContaining('frills comes with frilled_corset')]);
+    expect(await post.circle('frills').getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+
+    await post.circle('frilled_corset').click();
+    expect(await post.circle('frills').getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    await bar().getByText('Done').click();
+    await expect.poll(post.groups).toEqual({Outfit: ['blush']});
   });
 
   it('opens in sight on a phone with a page wider than it', async () => {

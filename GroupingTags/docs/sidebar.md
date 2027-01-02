@@ -38,6 +38,24 @@ circle, also after the circles were drawn anew.
 - Saving applies only what was toggled in this menu to the groups as they
   are saved by then ([storage.md](storage.md)).
 
+## Picking the tags of a group
+
+A group named in the menu is not saved at once: `startPicking` makes every
+circle a switch of the new group's color, with the tag of the menu picked,
+and a bar at the end of the screen names the group, counts its tags and
+has "Cancel" and "Done".
+
+- **Nothing is saved before Done**, so that the group is one change of the
+  history and one request. Cancel or Esc leaves no group. Enter is Done,
+  and the bar's button has the keyboard first: the name's Enter and one
+  more make a group of the one tag.
+- A picked tag brings the tags of the post it implies, as in the menu.
+  Those cannot be taken out alone: a click on one says which tag brings it.
+- Done sends what was picked and what was taken out, not the whole group:
+  another tab may have changed it since.
+- A save that does not go through, or a verification that is cancelled,
+  leaves the choice as it is.
+
 ## Groups that are not shared
 
 Beside the view switch a small line says when only this browser has the
