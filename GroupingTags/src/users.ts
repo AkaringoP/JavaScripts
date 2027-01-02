@@ -17,9 +17,11 @@ let unnamed = new Map<number, HTMLAnchorElement[]>();
 /** Shows a user as Danbooru does: the name in the color of the level. */
 function showUser(link: HTMLAnchorElement, user: User): void {
   link.textContent = user.name;
-  const level = String(user.level_string).toLowerCase();
+  const level = user.level_string;
   // Danbooru's own classes. One it has no color for leaves that of a link.
-  if (/^[a-z]+$/.test(level)) link.classList.add(`user-${level}`);
+  if (typeof level === 'string' && /^[a-z]+$/i.test(level)) {
+    link.classList.add(`user-${level.toLowerCase()}`);
+  }
 }
 
 async function nameLinks(): Promise<void> {
