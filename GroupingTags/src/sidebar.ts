@@ -1,10 +1,14 @@
+import {GM_getValue, GM_setValue} from '$';
+
 import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
-import {changeGroups, readGroups} from './db';
+import type {Outcome, PostGroups} from './post-groups';
 import {GROUP_NAME, emptyGroups} from './parser';
+import {askTags} from './pick-popover';
 import type {Groups} from './parser';
-import {detectDarkTheme, getPostId, reportStoreError, showToast} from './utils';
+import {showToast} from './toast';
+import {detectDarkTheme, reportStoreError} from './utils';
 
 /** The line of the menu that makes a new group. */
 interface NewGroupRow {
@@ -32,36 +36,38 @@ function groupsByTag(groups: Groups): Groups {
   return byTag;
 }
 
+/** Where the view chosen last is kept: `default` or `groups`. */
+const VIEW_KEY = 'grouping_tags_view';
+
 /**
  * The circles left of the tags in the sidebar: one shows the tag's group by
  * its color, and opens a menu that puts the tag into groups without the edit
  * form. Also the view of the sidebar that lists the tags by group.
  */
 export class SidebarInjector {
-  private checkEnabled: () => boolean;
+  /** Shares the old groups of every post, null when there are no others. */
+  private shareAll: (() => void) | null = null;
 
-  constructor(checkEnabled: () => boolean) {
-    this.checkEnabled = checkEnabled;
+  constructor(
+    private readonly checkEnabled: () => boolean,
+    private readonly postGroups: PostGroups,
+  ) {
     void this.init();
   }
 
-  /** The post's groups as they were last read or saved. */
-  private allGroups: Groups = emptyGroups();
+  /** The post's groups as they are shown. */
+  private get allGroups(): Groups {
+    return this.postGroups.groups;
+  }
 
   private async init() {
     if (!this.checkEnabled()) return;
 
-    const postId = getPostId();
-    if (!postId) return;
-
-    try {
-      this.allGroups = await readGroups(postId);
-    } catch (error) {
-      // No circles: they would show a post without groups.
-      reportStoreError('read', error);
-      return;
-    }
+    // No circles for groups that could not be read: they would show a post
+    // without groups.
+    if (!(await this.postGroups.load())) return;
     this.injectIndicators();
+    this.postGroups.onChange(() => this.injectIndicators());
   }
 
   /** The switch between Danbooru's view of the tags and the one by group. */
@@ -78,15 +84,72 @@ export class SidebarInjector {
       option.textContent = text;
       select.append(option);
     }
+    // The view the user chose last, on whatever post: the circles are drawn
+    // after this, and with them the view by group.
+    if (GM_getValue<string>(VIEW_KEY, 'default') === 'groups')
+      select.value = 'groups';
     select.addEventListener('change', () => {
+      GM_setValue(VIEW_KEY, select.value);
       if (select.value === 'groups') this.renderGroupView();
       else this.renderDefaultView();
     });
 
     const container = document.createElement('div');
     container.className = 'grouping-tags-view-switch';
-    container.append(select);
+    const status = document.createElement('span');
+    status.className = 'grouping-tags-status';
+    container.append(select, status);
     tagList.prepend(container);
+  }
+
+  /** Says beside the view switch that only this browser has the groups. */
+  private showStatus() {
+    const line = document.querySelector('.grouping-tags-status');
+    if (!line) return;
+    const {status} = this.postGroups;
+    line.replaceChildren(status?.text ?? '');
+    line.classList.toggle('gt-warn', status?.isWarning === true);
+    if (!status?.button) return;
+    const addButton = (text: string, run: () => void) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = text;
+      button.addEventListener('click', e => {
+        // Not a click another script makes: it publishes in the user's name.
+        if (e.isTrusted) run();
+      });
+      line.append(button);
+    };
+    addButton(
+      status.button,
+      () => void this.save(() => this.postGroups.share()),
+    );
+    if (status.isOld && this.shareAll) addButton('Share all…', this.shareAll);
+  }
+
+  /** Puts a button for all old groups beside the one for this post's. */
+  offerShareAll(run: (() => void) | null) {
+    this.shareAll = run;
+    this.showStatus();
+  }
+
+  /** Runs what changes the groups, and says what came in its way. */
+  private async save(run: () => Promise<Outcome>): Promise<Outcome | null> {
+    try {
+      const outcome = await run();
+      if (outcome.kind === 'invalid') {
+        showToast(`Not saved: ${outcome.message}.`, 'error');
+      } else if (outcome.kind === 'not-shared') {
+        showToast(
+          `Kept in this browser, but not shared: ${outcome.message}.`,
+          'error',
+        );
+      }
+      return outcome;
+    } catch (error) {
+      reportStoreError('save', error);
+      return null;
+    }
   }
 
   /** Draws the circles, and the view by group when that is the one shown. */
@@ -95,6 +158,7 @@ export class SidebarInjector {
     if (tagList) {
       tagList.classList.toggle('grouping-tags-dark', detectDarkTheme());
       this.addViewSwitch(tagList);
+      this.showStatus();
     }
 
     const byTag = groupsByTag(this.allGroups);
@@ -201,14 +265,20 @@ export class SidebarInjector {
       const header = document.createElement('h3');
       header.className = 'grouping-tags-heading';
       header.textContent = heading;
-      if (color) {
-        header.style.color = color;
-        header.style.borderBottomColor = color;
-      }
       const list = document.createElement('ul');
       // Danbooru's class, for the look of its lists.
       list.className = 'general-tag-list';
       const shown = tags.filter(tag => moveOrCopy(tag, list));
+      // The characters first, for the one gap between them and the rest:
+      // groups from before there was a server are kept in the order typed.
+      list.prepend(...list.querySelectorAll(':scope > .tag-type-4'));
+      // The line has the group's color, not the text: many of the colors
+      // are too light to read on the page.
+      if (color) {
+        header.classList.add('gt-group');
+        header.style.setProperty('--group-color', color);
+        header.append(this.createPickButton(heading, shown));
+      }
       if (shown.length > 0) container.append(header, list);
     };
 
@@ -243,10 +313,22 @@ export class SidebarInjector {
     colors: Map<string, string>,
   ) {
     const existing = li.querySelector('.grouping-tags-indicator');
+    // Asked before it goes: the keyboard is to stay at the circle.
+    const hadFocus = existing !== null && existing === document.activeElement;
     existing?.remove();
 
+    // Not a button element: Danbooru styles every one of those.
     const btn = document.createElement('span');
     btn.className = 'grouping-tags-indicator';
+    btn.setAttribute('role', 'button');
+    btn.tabIndex = 0;
+    btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', 'false');
+    const tag = li.dataset.tagName ?? '';
+    btn.setAttribute(
+      'aria-label',
+      `Groups of ${tag}: ${groupNames.join(', ') || 'none'}`,
+    );
     if (groupNames.length === 0) {
       btn.classList.add('gt-ghost');
       btn.title = 'No Group (Click to add?)';
@@ -262,12 +344,21 @@ export class SidebarInjector {
     li.prepend(btn);
     // Another menu's save draws the circles anew while this one's is open.
     if (existing && existing === this.menuButton) this.markMenuButton(btn);
+    if (hadFocus) btn.focus();
+
+    btn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      // Space would scroll the page.
+      e.preventDefault();
+      btn.click();
+    });
 
     btn.addEventListener('click', e => {
       e.preventDefault();
       e.stopPropagation();
       const tagName = li.dataset.tagName;
-      if (tagName) this.toggleGroupMenu(btn, tagName);
+      if (!tagName) return;
+      this.toggleGroupMenu(btn, tagName);
     });
   }
 
@@ -283,6 +374,7 @@ export class SidebarInjector {
     row: HTMLElement;
     circle: HTMLElement;
     label: HTMLElement;
+    hint: HTMLElement;
   } {
     const row = document.createElement('div');
     row.className = 'grouping-tags-menu-row';
@@ -297,7 +389,7 @@ export class SidebarInjector {
     hint.className = 'grouping-tags-menu-key';
     hint.textContent = key;
     row.append(circle, label, hint);
-    return {row, circle, label};
+    return {row, circle, label, hint};
   }
 
   /**
@@ -306,7 +398,7 @@ export class SidebarInjector {
    * @param onName Called with a valid name.
    */
   private createNewGroupRow(onName: (name: string) => void): NewGroupRow {
-    const {row, circle, label} = this.createMenuRow('New Group', 'Space');
+    const {row, circle, label, hint} = this.createMenuRow('New Group', 'Space');
     circle.classList.add('gt-plus');
 
     const input = document.createElement('input');
@@ -320,11 +412,14 @@ export class SidebarInjector {
     const open = () => {
       if (input.isConnected) return;
       label.replaceWith(input);
+      // The key that makes the group, while Space is a letter of the field.
+      hint.textContent = 'Enter';
       input.focus();
     };
     const reset = () => {
       input.value = '';
       input.replaceWith(label);
+      hint.textContent = 'Space';
       circle.className = 'grouping-tags-menu-circle gt-plus';
       row.style.removeProperty('--group-color');
     };
@@ -374,7 +469,9 @@ export class SidebarInjector {
   /** Marks the circle the menu is about, and no other. */
   private markMenuButton(btn: HTMLElement | null) {
     this.menuButton?.classList.remove('gt-active');
+    this.menuButton?.setAttribute('aria-expanded', 'false');
     btn?.classList.add('gt-active');
+    btn?.setAttribute('aria-expanded', 'true');
     this.menuButton = btn;
   }
 
@@ -387,6 +484,10 @@ export class SidebarInjector {
 
     const menu = document.createElement('div');
     menu.className = 'grouping-tags-menu';
+    let hadFocus = false;
+    menu.addEventListener('focusin', () => {
+      hadFocus = true;
+    });
     menu.classList.toggle('gt-dark', detectDarkTheme());
 
     // The groups the tag is in: as the menu shows them, and as it opened.
@@ -400,16 +501,35 @@ export class SidebarInjector {
     const postTags = readTagCategories();
     const implicationsReady = implications.load(postTags.keys());
 
+    let isClosed = false;
     const saveAndClose = async () => {
+      // Once: a second close would ask for the tags of a new group again.
+      if (isClosed) return;
+      isClosed = true;
       document.removeEventListener('click', outsideClickListener);
       document.removeEventListener('keydown', onKeyDown, true);
       this.closeMenu = null;
+      // The field of a new name goes with the menu: the keyboard stays at
+      // the circle, unless the user went on to something else.
+      const active = document.activeElement;
+      if (hadFocus && (active === document.body || menu.contains(active))) {
+        this.menuButton?.focus({preventScroll: true});
+      }
       this.markMenuButton(null);
 
       menu.classList.remove('gt-open');
 
       // As long as the transition of .grouping-tags-menu.
       setTimeout(() => menu.remove(), 300);
+
+      if (newName !== null) {
+        void this.pickTags(
+          newName,
+          [tagName],
+          () => this.circleOf(tagName),
+          'start',
+        );
+      }
 
       await implicationsReady;
 
@@ -418,34 +538,24 @@ export class SidebarInjector {
       const toggled = [
         ...new Set([...selectedGroups, ...selectedBefore]),
       ].filter(name => selectedGroups.has(name) !== selectedBefore.has(name));
-      const postId = getPostId();
-      if (toggled.length === 0 || !postId) return;
+      if (toggled.length === 0) return;
 
-      try {
-        this.allGroups = await changeGroups(postId, saved => {
-          for (const name of toggled) {
-            const tags = saved[name] ?? [];
-            saved[name] = selectedGroups.has(name)
-              ? withImplied(
-                  tags,
-                  tagName,
-                  implications.impliedBy(tagName),
-                  postTags,
-                )
-              : withoutImplied(tags, tagName, tag =>
-                  implications.impliedBy(tag),
-                );
-          }
-          sortGroupTags(saved, postTags);
-          return saved;
-        });
-      } catch (error) {
-        reportStoreError('save', error);
-        return;
-      }
-      this.injectIndicators();
-      // The tag box shows the groups too.
-      window.dispatchEvent(new CustomEvent('grouping-tags-db-update'));
+      const change = (saved: Groups) => {
+        for (const name of toggled) {
+          const tags = saved[name] ?? [];
+          saved[name] = selectedGroups.has(name)
+            ? withImplied(
+                tags,
+                tagName,
+                implications.impliedBy(tagName),
+                postTags,
+              )
+            : withoutImplied(tags, tagName, tag => implications.impliedBy(tag));
+        }
+        sortGroupTags(saved, postTags);
+        return saved;
+      };
+      await this.save(() => this.postGroups.change(change));
     };
 
     this.closeMenu = () => void saveAndClose();
@@ -457,10 +567,10 @@ export class SidebarInjector {
       if (!e.composedPath().includes(menu)) void saveAndClose();
     };
     // After the click that opened the menu is over: it would close it.
-    setTimeout(
-      () => document.addEventListener('click', outsideClickListener),
-      0,
-    );
+    setTimeout(() => {
+      // A tab in the background runs this late, and the menu may be closed.
+      if (!isClosed) document.addEventListener('click', outsideClickListener);
+    }, 0);
 
     // In the next frame, for the transition to run.
     requestAnimationFrame(() => menu.classList.add('gt-open'));
@@ -482,8 +592,11 @@ export class SidebarInjector {
     });
     list.append(...rows);
 
+    // A name no group has: its tags are picked once the menu is closed.
+    let newName: string | null = null;
     const newGroup = this.createNewGroupRow(name => {
-      selectedGroups.add(name);
+      if (name in this.allGroups) selectedGroups.add(name);
+      else newName = name;
     });
 
     // An arrow above the groups, or "Done" under them on a touch screen.
@@ -527,8 +640,12 @@ export class SidebarInjector {
     const gap = 5;
     const circle = btn.getBoundingClientRect();
     const height = menu.offsetHeight + gap;
-    const isOver =
-      circle.bottom + height > window.innerHeight && circle.top > height;
+    // What is in sight: on a phone `innerHeight` is larger when the page is
+    // wider than the screen, or zoomed in.
+    const sight = window.visualViewport;
+    const start = sight?.offsetTop ?? 0;
+    const end = start + (sight?.height ?? window.innerHeight);
+    const isOver = circle.bottom + height > end && circle.top - height > start;
     const top = isOver ? circle.top - height : circle.bottom + gap;
     // The circles of the menu stand in one line with the tag's.
     const first = newGroup.row.firstElementChild as HTMLElement;
@@ -540,5 +657,110 @@ export class SidebarInjector {
     menu.style.top = `${top + window.scrollY}px`;
     menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
     menu.classList.toggle('gt-over', isOver);
+  }
+
+  /** The circle of a tag: the first, where the view by group has copies. */
+  private circleOf(tag: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#tag-list li[data-tag-name="${CSS.escape(tag)}"] > .grouping-tags-indicator`,
+    );
+  }
+
+  /**
+   * The button of a group's heading in the view by group: it asks which tags
+   * the group has, as the heading stands for the group and a circle for its
+   * tag.
+   *
+   * @param tags The tags of the group that have a row.
+   */
+  private createPickButton(name: string, tags: readonly string[]) {
+    // Not a button element: Danbooru styles every one of those. Its plus
+    // is drawn by the style, so that the heading's text is the name alone.
+    const btn = document.createElement('span');
+    btn.className = 'grouping-tags-heading-pick';
+    btn.setAttribute('role', 'button');
+    btn.tabIndex = 0;
+    btn.title = `Pick the tags of ${name}`;
+    btn.setAttribute('aria-label', btn.title);
+    btn.addEventListener('click', () => {
+      void this.pickTags(
+        name,
+        tags,
+        () =>
+          document.querySelector<HTMLElement>(
+            `.grouping-tags-heading-pick[aria-label="${CSS.escape(btn.title)}"]`,
+          ),
+        'end',
+      );
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      // Space would scroll the page.
+      e.preventDefault();
+      e.stopPropagation();
+      btn.click();
+    });
+    return btn;
+  }
+
+  /**
+   * Asks in a small window which tags the group has, and saves the answer as one
+   * change. A save that is not kept asks again, with the same choice.
+   *
+   * @param first The tags picked at the start: the one whose menu made the
+   *     group, or those an older group has.
+   * @param back What the window opens beside, where the keyboard goes
+   *     afterwards.
+   */
+  private async pickTags(
+    name: string,
+    first: readonly string[],
+    back: () => HTMLElement | null,
+    side: 'start' | 'end',
+  ) {
+    const postTags = readTagCategories();
+    const isNew = !(name in this.allGroups);
+    const ready = implications.load(postTags.keys());
+    const before = new Set(isNew ? [] : first);
+    let picked = first;
+    for (;;) {
+      const answer = await askTags({
+        name,
+        color: this.colors(name).get(name)!,
+        tags: postTags,
+        picked,
+        isNew,
+        impliedBy: tag =>
+          implications.impliedBy(tag).filter(implied => postTags.has(implied)),
+        ready,
+        anchor: back,
+        side,
+      });
+      if (!answer) break;
+      await ready;
+      let tags: string[] = [];
+      for (const tag of answer) {
+        tags = withImplied(tags, tag, implications.impliedBy(tag), postTags);
+      }
+      // What the user changed here, whatever the group is by now: another
+      // tab may have saved since.
+      const now = new Set(tags);
+      const added = tags.filter(tag => !before.has(tag));
+      const removed = new Set([...before].filter(tag => !now.has(tag)));
+      if (added.length === 0 && removed.size === 0) break;
+      const change = (saved: Groups) => {
+        const kept = (saved[name] ?? []).filter(tag => !removed.has(tag));
+        saved[name] = [...new Set([...kept, ...added])];
+        sortGroupTags(saved, postTags);
+        return saved;
+      };
+      const outcome = await this.save(() => this.postGroups.change(change));
+      if (outcome?.kind === 'done' || outcome?.kind === 'not-shared') break;
+      picked = answer;
+    }
+    // The window gave it back to an element that a save has drawn anew.
+    if (document.activeElement === document.body) {
+      back()?.focus({preventScroll: true});
+    }
   }
 }

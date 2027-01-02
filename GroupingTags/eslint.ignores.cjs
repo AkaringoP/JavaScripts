@@ -1,1 +1,1 @@
-module.exports = ['build/', 'dist/'];
+module.exports = ['build/', 'dist/', 'server/'];

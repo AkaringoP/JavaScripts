@@ -5,6 +5,36 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2027-01-02
+
+### Added
+- Groups are shared: everyone who uses the script sees the same groups on a post and can change them. When two people change them at once, both changes stay. What you change is kept in a public history with your Danbooru user id.
+- The first change of groups asks you to verify your account with a DMail to yourself, as Highlight Important Tags does. "Keep in this browser only" keeps your groups to yourself instead. An edit of the tags alone never asks and shares nothing.
+- A message tells how the verification ended: green when it passed, brown when another try can help, red when it cannot, with the reason.
+- A line beside the view switch says when only your browser has a post's groups, with a button to share them. Groups from before this release are shown where nobody shared any, and stay in your browser until you share them or change them.
+- "Share all…" on that line, and "Share old groups…" in the userscript manager's menu, share all your old groups at once. A window says how many posts it is before anything is sent. Groups that are on a post already stay, and yours go into its history. Groups imported from other users are not sent, nor ones you chose to keep to yourself.
+- "Tag groups" in the sidebar's History list shows who changed the groups of a post, and when. "Restore" brings an earlier state back, after showing what would change.
+- When the server does not answer, your tags are saved all the same, and the groups are sent the next time you open the post.
+- A new group asks for its tags: after you name it, a small list of the post's tags opens by the circle. Tick the tags of the group, and "Done", Enter or a click outside saves them all at once. Enter right after the name makes the group of the one tag, as before.
+- In "View: Groups" the + at the end of a group's name opens the same list for that group.
+- A page at `https://danbooru.donmai.us/grouping_tags` shows how many people share groups, on how many posts, and how many changes there were. Admins of the server also see the details there. The script runs on that address too.
+
+### Changed
+- On a touch screen the menu of a circle is smaller: its text is as large as the page's, and "Done" is a small button at the right.
+- On a phone the menu of a circle near the end of the screen no longer opens out of sight.
+- The script connects to two servers, `groupingtags-api.akaringop.workers.dev` for the groups and `hit-api.akaringop.workers.dev` for the verification. Your userscript manager may ask you to allow it.
+- A post can have 50 groups, and a name 64 characters. More stop the submit with a message.
+- Messages are at the bottom right of the screen, as in Danbooru Insights. They stay as long as they take to read, close with a click, and stand above each other when there are several.
+- A group whose last tag is taken out is gone from the menu at once.
+- While the name of a new group is typed, the menu names Enter beside it, the key that makes the group.
+- The view you chose, Default or Groups, is the view of the next post too.
+- In the view by group a gap parts the characters from the general tags, in each group and in "Ungrouped".
+- In the view by group a group's name has the color of the page's text, and the group's color is in the line under it: many colors were hard to read on a light page.
+- The circles can be reached with Tab and opened with Enter or Space, and a screen reader names the tag and its groups.
+
+### Fixed
+- A tag that became an artist, copyright or meta tag after it was put into a group no longer stops the post's tags from being saved. Only such a tag you put into a group yourself does.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added

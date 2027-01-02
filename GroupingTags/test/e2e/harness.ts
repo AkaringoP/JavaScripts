@@ -17,6 +17,7 @@ import type {
   Route,
 } from 'playwright-core';
 
+import {mergeGroups, sameGroups} from '../../src/core/merge';
 import type {Groups} from '../../src/parser';
 
 /** The bundle "vite build" writes. */
@@ -27,7 +28,12 @@ const BUNDLE = fileURLToPath(
 /** The browser installed in the cloud environment, when there. */
 const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
-const POST_URL = 'https://danbooru.donmai.us/posts/9000000';
+export const POST_ID = 9000000;
+const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
+const STATS_URL = 'https://danbooru.donmai.us/grouping_tags';
+
+/** The user who is logged in on the post page. */
+export const VIEWER = 20;
 
 /** Danbooru's categories in the order of its sidebar and its tag string. */
 const CATEGORIES = [
@@ -107,10 +113,11 @@ function sidebarHtml(): string {
  * which counts every word of the box and writes the number only when it
  * changes.
  */
-function postHtml(): string {
+function postHtml(viewer: number | null): string {
   return `<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf-token" content="csrf">
 <title>post</title>
 <style>
   :root {
@@ -125,9 +132,10 @@ function postHtml(): string {
   textarea { width: 100%; height: 12rem; }
   .inline-flex { display: inline-flex; gap: 0.25rem; align-items: center; }
 </style></head>
-<body>
+<body data-current-user-id="${viewer ?? 'null'}">
 <aside id="sidebar">
   <section id="tag-list"><div class="tag-list categorized-tag-list">${sidebarHtml()}</div></section>
+  <section id="post-history"><h2>History</h2><ul><li id="post-history-tags"><a href="/post_versions">Tags</a></li></ul></section>
 </aside>
 <section id="edit">
   <form id="form" class="simple_form edit_post" action="/posts/9000000" accept-charset="UTF-8" method="post">
@@ -173,10 +181,39 @@ function postHtml(): string {
 </body></html>`;
 }
 
+/** What Danbooru answers where it has no page. */
+function notFoundHtml(viewer: number | null): string {
+  return `<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found | Danbooru</title></head>
+<body data-current-user-id="${viewer ?? 'null'}">
+<div id="c-static"><div id="a-not-found"><h1>Page not found</h1></div></div>
+</body></html>`;
+}
+
 /** What a scenario sets up before the script runs. */
 export interface Scenario {
-  /** The groups the post has in this browser already. */
+  /** The groups the post has on the server already. */
   saved?: Groups;
+  /** The groups this browser kept before there was a server. */
+  old?: Groups;
+  /** The old groups came from another user. */
+  isImported?: boolean;
+  /** Old groups of other posts, by their ids. */
+  oldElsewhere?: Record<number, Groups>;
+  /** Who is logged in, null for nobody. */
+  viewer?: number | null;
+  /** The user has not verified their account. */
+  isUnverified?: boolean;
+  /** The user is an admin of the server. */
+  isAdmin?: boolean;
+  /** The server, when the scenario is to decide how it behaves. */
+  server?: FakeServer;
+  /** The page with the numbers instead of the post. */
+  isStatsPage?: boolean;
+  /** The script is switched off. */
+  isOff?: boolean;
   /** Other implications than Danbooru's, or none at all: it does not answer. */
   implications?: Record<string, string[]> | 'no answer';
   /** A second tab of the browser that has this page. */
@@ -185,6 +222,8 @@ export interface Scenario {
   isPhone?: boolean;
   /** The browser cannot read the groups. */
   cannotRead?: boolean;
+  /** The browser cannot open the groups from before there was a server. */
+  cannotReadOld?: boolean;
 }
 
 /** A post page with the script running in it. */
@@ -193,6 +232,9 @@ export interface PostPage {
   readonly context: BrowserContext;
   /** The tag strings the form sent to Danbooru. */
   readonly sent: string[];
+  readonly server: FakeServer;
+  /** The DMails: what each request to Danbooru about one was. */
+  readonly dmails: Array<{method: string; body: Record<string, unknown>}>;
   /** The paths asked of Danbooru, the page itself left out. */
   readonly requests: string[];
   /** The text of the tag box. */
@@ -206,13 +248,21 @@ export interface PostPage {
   /** Replaces the text of the tag box, as a paste over everything would. */
   setText(text: string): Promise<void>;
   submit(): Promise<void>;
-  /** The groups this browser has for the post, null when it has none. */
-  groups(): Promise<Groups | null>;
+  /** The groups the server has for the post, null when it has none. */
+  groups(): Groups | null;
+  /** What is said beside the view switch, the button's text included. */
+  status(): Promise<string>;
+  /** Opens the post again. */
+  reload(): Promise<void>;
+  /** Chooses a command of the script in the userscript manager's menu. */
+  runCommand(name: string): Promise<void>;
+  /** The commands the script has there. */
+  commands(): Promise<string[]>;
   /** The messages on the screen. */
   toasts(): Promise<string[]>;
   /** The circle left of a tag in the sidebar. */
   circle(tag: string): Locator;
-  /** Makes a group of the tag with the menu of its circle. */
+  /** Makes a group of the tag alone with the menu of its circle. */
   newGroup(tag: string, name: string): Promise<void>;
   /** From now on the browser cannot save groups. */
   breakSaving(): Promise<void>;
@@ -230,26 +280,231 @@ export async function launch(): Promise<Browser> {
   return chromium.launch();
 }
 
+/** A request of the script to one of the two servers, as it arrives there. */
+export interface ServerRequest {
+  method: string;
+  path: string;
+  query: string;
+  body: Record<string, unknown> | null;
+  token: string | null;
+}
+
+interface UploadBody {
+  posts: Array<{post_id: number; groups: Groups}>;
+}
+
+interface ServerAnswer {
+  status: number;
+  body: unknown;
+}
+
+/**
+ * Stands in for both servers. What they really do is tested in `server/` and
+ * in Highlight Important Tags: here it is enough that saves are merged.
+ */
+export class FakeServer {
+  readonly requests: ServerRequest[] = [];
+  /** The groups of each version of the post, from version 1 on. */
+  readonly versions: Groups[] = [];
+  /** Answers every request, in place of the server, unless it returns null. */
+  refuse: (request: ServerRequest) => ServerAnswer | 'no answer' | null = () =>
+    null;
+
+  /** What becomes of an upload of another post, `applied` when not said. */
+  readonly outcomes: Record<number, string> = {};
+  /** Who made each version, user 1 when not said. */
+  readonly authors: number[] = [];
+  /** Entries of the history that are no version. */
+  readonly unshown: Array<{id: number; user_id: number; groups: Groups}> = [];
+  /** How many posts a revert changes. */
+  reverts = 0;
+  /** How many it cannot change. */
+  tooLarge = 0;
+  role: 'user' | 'admin' = 'user';
+
+  private historyBefore(before: number) {
+    const versions = this.versions.map((groups, i) => ({
+      id: (i + 1) * 10,
+      version: i + 1,
+      user_id: this.authors[i] ?? 1,
+      cause: 'save',
+      groups,
+    }));
+    const unshown = this.unshown.map(entry => ({
+      ...entry,
+      version: null,
+      cause: 'upload',
+    }));
+    return [...versions, ...unshown]
+      .filter(({id}) => id < before)
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 20)
+      .map(entry => ({...entry, created_at: 1_798_800_000 + entry.id * 60}));
+  }
+
+  /** Whether all changes are stopped. */
+  frozen = false;
+  /** What everyone may know of all groups. */
+  totals: unknown = {};
+  /** What an admin gets, for the days asked for. */
+  overview: (days: number) => unknown = () => ({});
+
+  get newest(): Groups {
+    return this.versions.at(-1) ?? {};
+  }
+
+  /** What another user saves meanwhile. */
+  add(groups: Groups) {
+    this.versions.push(groups);
+  }
+
+  get state() {
+    return {
+      post_id: POST_ID,
+      version: this.versions.length,
+      groups: this.newest,
+      user_id: 1,
+      updated_at: 1_800_000_000,
+    };
+  }
+
+  get saves(): ServerRequest[] {
+    return this.requests.filter(r => r.path === `/v1/posts/${POST_ID}/groups`);
+  }
+
+  /** The ids of each request with old groups. */
+  get uploads(): number[][] {
+    return this.requests
+      .filter(r => r.path === '/v1/uploads')
+      .map(r => (r.body as unknown as UploadBody).posts.map(p => p.post_id));
+  }
+
+  private takeUpload({post_id: id, groups}: UploadBody['posts'][number]) {
+    if (id !== POST_ID) return this.outcomes[id] ?? 'applied';
+    if (this.versions.length > 0) return 'kept';
+    this.add(groups);
+    return 'applied';
+  }
+
+  answer(request: ServerRequest): ServerAnswer | 'no answer' {
+    this.requests.push(request);
+    const refused = this.refuse(request);
+    if (refused) return refused;
+    switch (request.path) {
+      case '/v1/auth/challenge':
+        return {status: 200, body: {challenge: 'code-1'}};
+      case '/v1/auth/verify':
+        return {
+          status: 200,
+          body: {ok: true, token: 'new', role: this.role, expires_at: 4e9},
+        };
+      case '/v1/uploads': {
+        const {posts} = request.body as unknown as UploadBody;
+        const answers = posts.map(post => ({
+          post_id: post.post_id,
+          outcome: this.takeUpload(post),
+        }));
+        return {status: 200, body: {posts: answers}};
+      }
+      case `/v1/posts/${POST_ID}/history`: {
+        const before = new URLSearchParams(request.query).get('before');
+        const body = this.historyBefore(Number(before ?? Infinity));
+        return {status: 200, body};
+      }
+      case '/v1/admin/reverts':
+        return {
+          status: 200,
+          body: {
+            posts: Array.from({length: this.reverts}, (_, i) => i + 1),
+            too_large: Array.from({length: this.tooLarge}, (_, i) => i + 90),
+            cursor: null,
+          },
+        };
+      case '/v1/admin/freeze':
+        this.frozen = request.body?.['on'] === true;
+        return {status: 200, body: {frozen: this.frozen}};
+      case '/v1/stats':
+        return {status: 200, body: this.totals};
+      case '/v1/admin/overview': {
+        const days = new URLSearchParams(request.query).get('days');
+        return {status: 200, body: this.overview(Number(days))};
+      }
+      case `/v1/posts/${POST_ID}`:
+        return {status: 200, body: this.state};
+      case `/v1/posts/${POST_ID}/groups`: {
+        const {base, groups} = request.body as {base: number; groups: Groups};
+        const from = this.versions[base - 1] ?? {};
+        const merged = mergeGroups(from, groups, this.newest);
+        if (!sameGroups(merged, this.newest)) this.add(merged);
+        return {status: 200, body: this.state};
+      }
+      default:
+        return {status: 404, body: {error: 'not_found'}};
+    }
+  }
+}
+
+/** What the page calls in place of a userscript manager's request. */
+type AskServer = (
+  request: ServerRequest,
+) => Promise<ServerAnswer | 'no answer'>;
+
 /**
  * Runs in the page before its scripts: the values a userscript manager keeps,
- * with the script switched on.
+ * which outlive the page, and its requests, which go to the fake server.
  */
-function gmStandIns() {
-  const values: Record<string, unknown> = {grouping_tags_enabled: true};
+function gmStandIns(first: Record<string, unknown>) {
+  const key = 'userscript manager';
+  const values: Record<string, unknown> = JSON.parse(
+    localStorage.getItem(key) ?? JSON.stringify(first),
+  );
+  const keep = () => localStorage.setItem(key, JSON.stringify(values));
+  const commands: Record<string, () => void> = {};
   Object.assign(window, {
+    menuCommands: commands,
+    GM_registerMenuCommand: (name: string, run: () => void) => {
+      commands[name] = run;
+    },
+    GM_xmlhttpRequest: async (details: {
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      data?: string;
+      onload: (res: {status: number; responseText: string}) => void;
+      ontimeout: () => void;
+    }) => {
+      const {askServer} = window as unknown as {askServer: AskServer};
+      const answer = await askServer({
+        method: details.method,
+        path: new URL(details.url).pathname,
+        query: new URL(details.url).search,
+        body: details.data ? JSON.parse(details.data) : null,
+        token:
+          details.headers['Authorization']?.slice('Bearer '.length) ?? null,
+      });
+      if (answer === 'no answer') return details.ontimeout();
+      details.onload({
+        status: answer.status,
+        responseText: JSON.stringify(answer.body),
+      });
+    },
     GM_getValue: (key: string, fallback: unknown) =>
       key in values ? values[key] : fallback,
     GM_setValue: (key: string, value: unknown) => {
       values[key] = value;
+      keep();
     },
     GM_deleteValue: (key: string) => {
       delete values[key];
+      keep();
     },
   });
 }
 
-/** Reads or writes the post's row, as another tab of the browser would. */
-function storeAccess(groups: Groups | undefined): Promise<Groups | null> {
+/** Writes groups of posts as a version from before the server did. */
+function writeOldGroups(
+  rows: Array<{postId: number; isImported: boolean; groups: Groups}>,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open('GroupingTagsDB', 1);
     request.onupgradeneeded = () =>
@@ -257,15 +512,12 @@ function storeAccess(groups: Groups | undefined): Promise<Groups | null> {
     request.onerror = () => reject(request.error);
     request.onsuccess = () => {
       const transaction = request.result.transaction('post_tags', 'readwrite');
-      const store = transaction.objectStore('post_tags');
-      if (groups) {
-        store.add({postId: 9000000, updatedAt: 1, isImported: false, groups});
+      for (const row of rows) {
+        transaction.objectStore('post_tags').put({...row, updatedAt: 1});
       }
-      // Not get(): a scenario may have broken it.
-      const rows = store.getAll();
       transaction.oncomplete = () => {
         request.result.close();
-        resolve(rows.result[0]?.groups ?? null);
+        resolve();
       };
       transaction.onerror = () => reject(transaction.error);
     };
@@ -278,6 +530,16 @@ function breakStore(method: string) {
   };
 }
 
+function breakOldStore() {
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (name, version) {
+    if (name === 'GroupingTagsDB') {
+      throw new DOMException('The database is broken.', 'UnknownError');
+    }
+    return open.call(this, name, version);
+  };
+}
+
 /** Opens the post and runs the script in it. */
 export async function openPost(
   browser: Browser,
@@ -285,6 +547,11 @@ export async function openPost(
 ): Promise<PostPage> {
   const sent: string[] = [];
   const requests: string[] = [];
+  const dmails: PostPage['dmails'] = [];
+  const viewer = scenario.viewer === undefined ? VIEWER : scenario.viewer;
+  const server =
+    scenario.server ?? scenario.sameBrowserAs?.server ?? new FakeServer();
+  if (scenario.saved) server.add(scenario.saved);
   const context =
     scenario.sameBrowserAs?.context ??
     (await browser.newContext(
@@ -298,15 +565,33 @@ export async function openPost(
   await page.route('**/*', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.href === STATS_URL) {
+      const body = notFoundHtml(viewer);
+      return route.fulfill({status: 404, contentType: 'text/html', body});
+    }
     if (url.href === POST_URL && request.method() === 'GET') {
-      return route.fulfill({contentType: 'text/html', body: postHtml()});
+      return route.fulfill({contentType: 'text/html', body: postHtml(viewer)});
     }
     if (url.href === POST_URL) {
       const form = new URLSearchParams(request.postData() ?? '');
       sent.push((form.get('post[tag_string]') ?? '').replace(/\r\n/g, '\n'));
       return route.fulfill({contentType: 'text/html', body: 'saved'});
     }
+    if (url.pathname.startsWith('/dmails')) {
+      dmails.push({method: request.method(), body: request.postDataJSON()});
+      return route.fulfill({json: {id: 5, key: 'dmail-key'}});
+    }
     requests.push(url.pathname);
+    if (url.pathname === '/users.json') {
+      const ids = url.searchParams.get('search[id]')?.split(',') ?? [];
+      return route.fulfill({
+        json: ids.map(id => ({
+          id: Number(id),
+          name: `name_${id}`,
+          level_string: id === '5' ? 'Gold' : 'Member',
+        })),
+      });
+    }
     if (url.pathname === '/tag_implications.json') {
       if (implications === 'no answer') return route.abort();
       const rows = url.searchParams
@@ -322,22 +607,59 @@ export async function openPost(
     return route.abort();
   });
 
-  await page.addInitScript(gmStandIns);
-  await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
-  if (scenario.saved) await page.evaluate(storeAccess, scenario.saved);
-  if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
-  await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
-  // The circles come after the script read the groups.
-  await page
-    .locator(scenario.cannotRead ? '.grouping-tags-toast' : '.gt-ghost')
-    .first()
-    .waitFor({state: 'attached'});
+  const kept: Record<string, unknown> = {
+    grouping_tags_enabled: !scenario.isOff,
+  };
+  if (viewer !== null && !scenario.isUnverified) {
+    kept[`grouping_tags_token.${viewer}`] = {
+      token: 'good',
+      expiresAt: 4e9,
+      isAdmin: scenario.isAdmin === true,
+      verifiedAt: Date.now(),
+    };
+  }
+  await page.exposeFunction('askServer', (request: ServerRequest) =>
+    server.answer(request),
+  );
+  await page.addInitScript(gmStandIns, kept);
+
+  const oldRows = Object.entries(scenario.oldElsewhere ?? {}).map(
+    ([id, groups]) => ({postId: Number(id), isImported: false, groups}),
+  );
+  if (scenario.old) {
+    const isImported = scenario.isImported === true;
+    oldRows.push({postId: POST_ID, isImported, groups: scenario.old});
+  }
+
+  let sentBefore = 0;
+  const isUnread = scenario.cannotRead || scenario.cannotReadOld;
+  const open = async () => {
+    // A form on its way would take the page elsewhere again.
+    if (sent.length > sentBefore) await page.getByText('saved').waitFor();
+    sentBefore = sent.length;
+    await page.goto(scenario.isStatsPage ? STATS_URL : POST_URL, {
+      waitUntil: 'domcontentloaded',
+    });
+    if (oldRows.length > 0) await page.evaluate(writeOldGroups, oldRows);
+    if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
+    if (scenario.cannotReadOld) await page.evaluate(breakOldStore);
+    await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
+    if (scenario.isOff || scenario.isStatsPage) return;
+    // The circles come after the script read the groups.
+    await page
+      .locator(isUnread ? '.grouping-tags-toast' : '.gt-ghost')
+      .first()
+      .waitFor({state: 'attached'});
+  };
+  await open();
 
   const box = page.locator('#post_tag_string');
   const post: PostPage = {
     page,
     context,
     sent,
+    server,
+    dmails,
     requests,
     text: () => box.inputValue(),
     box: () =>
@@ -360,7 +682,23 @@ export async function openPost(
       await page.keyboard.insertText(text);
     },
     submit: () => page.locator('#form input[type=submit]').click(),
-    groups: () => page.evaluate(storeAccess, undefined),
+    groups: () =>
+      Object.keys(server.newest).length > 0 ? server.newest : null,
+    status: async () =>
+      (await page.locator('.grouping-tags-status').textContent()) ?? '',
+    reload: open,
+    runCommand: name =>
+      page.evaluate(
+        name =>
+          (
+            window as unknown as {menuCommands: Record<string, () => void>}
+          ).menuCommands[name](),
+        name,
+      ),
+    commands: () =>
+      page.evaluate(() =>
+        Object.keys((window as unknown as {menuCommands: object}).menuCommands),
+      ),
     toasts: () => page.locator('.grouping-tags-toast').allTextContents(),
     circle: tag =>
       page.locator(
@@ -374,6 +712,14 @@ export async function openPost(
       await page.locator('.grouping-tags-menu-input').fill(name);
       await page.keyboard.press('Enter');
       await page.locator('.grouping-tags-menu').waitFor({state: 'detached'});
+      // The window that asks for more tags of the group.
+      const picker = page.locator('.grouping-tags-pick');
+      const done = await picker
+        .getByRole('button', {name: 'Done'})
+        .elementHandle();
+      await done!.click();
+      // This window: a save that fails opens another.
+      await page.waitForFunction(el => !el.isConnected, done);
     },
     breakSaving: () => page.evaluate(breakStore, 'put'),
     close: async () => {

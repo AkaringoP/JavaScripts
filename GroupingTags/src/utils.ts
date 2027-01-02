@@ -1,3 +1,30 @@
+import {showToast} from './toast';
+
+/** Where Highlight Important Tags has its admin page, with the blocks. */
+export const BLOCKS_PAGE = '/important_tags';
+
+const TIME = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/** A time of the server, which is in seconds, where the user is. */
+export function formatTime(seconds: number): string {
+  return TIME.format(new Date(seconds * 1000));
+}
+
+/** Makes an element with its class and what is in it. */
+export function element<K extends keyof HTMLElementTagNameMap>(
+  name: K,
+  className: string,
+  ...children: Array<Node | string>
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(name);
+  el.className = className;
+  el.append(...children);
+  return el;
+}
+
 /**
  * Whether the page is dark, by the brightness of its background: Danbooru's
  * theme may follow the system, so no attribute of the page says it.
@@ -43,31 +70,5 @@ export function reportStoreError(action: 'read' | 'save', error: unknown) {
   showToast(
     `Grouping Tags could not ${action} this post's groups: ${reasonOf(error)}`,
     'error',
-    6000,
   );
-}
-
-/**
- * Shows a message at the bottom of the screen for a while.
- *
- * @param duration How long, in milliseconds.
- */
-export function showToast(
-  message: string,
-  type: 'info' | 'error' = 'info',
-  duration = 3000,
-) {
-  const toast = document.createElement('div');
-  toast.className = 'grouping-tags-toast';
-  toast.classList.toggle('gt-error', type === 'error');
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  // In the next frame, for the transition to run.
-  requestAnimationFrame(() => toast.classList.add('gt-shown'));
-  setTimeout(() => {
-    toast.classList.remove('gt-shown');
-    // As long as the transition of .grouping-tags-toast.
-    setTimeout(() => toast.remove(), 300);
-  }, duration);
 }

@@ -163,6 +163,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/javascript/src/styles/base/040_colors.scss`
 - Forum labels: `--forum-topic-status-{new,pending,approved,rejected,ignored}-color`, used by `a.topic-status.label` (uppercase, `--text-xxs` = 0.5625rem, 1px border, 0.25rem radius) in `div#c-forum-topics`.
   Source: `app/javascript/src/styles/base/040_colors.scss`, `app/javascript/src/styles/specific/forum.scss`, `app/javascript/src/styles/base/020_base.scss`
+- A link to a user has the classes `user` and `user-<level>`, the level's `level_string` in lower case (`user-gold`, `user-contributor`), plus `user-banned`. `a.user-<level>` sets the name's colour (`--user-<level>-color`, per theme), in any place of the page, so a script's own link gets it by the class alone; Approvers and Contributors share the Builder's. `/users.json` gives `level_string` to anyone. Checked at `71337cc` (2027-01-02).
+  Source: `app/helpers/application_helper.rb` (`link_to_user`), `app/javascript/src/styles/common/user_styles.css`, `app/policies/user_policy.rb`
 - Every `button`, `input[type=button]` and `input[type=submit]` gets the `--form-button-*` look. `button:not(:disabled):hover` / `:active` (specificity 0,2,1) and `button:disabled` (0,1,1) out-rank a single class, so a script's button rules need an id or more classes and must set background, colour, cursor and `box-shadow` themselves.
   Source: `app/javascript/src/styles/common/buttons.scss`
 - `table.striped`: a hovered row's background (`table.striped tbody tr:hover`) out-ranks the even-row stripe (`table.striped tr:nth-child(even)`).

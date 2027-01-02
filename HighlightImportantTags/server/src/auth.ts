@@ -238,6 +238,24 @@ export async function deleteOldAttempts(
     .run();
 }
 
+export interface ActiveBlock {
+  reason: string;
+  expires_at: number | null;
+}
+
+function activeBlock(
+  db: D1Database,
+  userId: number,
+  now: number,
+): Promise<ActiveBlock | null> {
+  return db
+    .prepare(
+      'SELECT reason, expires_at FROM blocks WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)',
+    )
+    .bind(userId, now)
+    .first<ActiveBlock>();
+}
+
 export interface VerifyRequest {
   challenge: string;
   dmailId: number;
@@ -314,13 +332,8 @@ export async function verify(
   }
 
   // Only the user gets here, so only they learn about their block.
-  const block = await db
-    .prepare(
-      'SELECT reason, expires_at FROM blocks WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?)',
-    )
-    .bind(userId, now)
-    .first<{reason: string; expires_at: number | null}>();
-  if (block) return done({ok: false, error: 'blocked', detail: block});
+  const block = await activeBlock(db, userId, now);
+  if (block) return done({ok: false, error: 'blocked', detail: {...block}});
 
   const user = await danbooru.getUser(userId);
   if (!user.ok) return failed(user.reason);
@@ -360,7 +373,16 @@ export async function caller(
   const match = /^Bearer (\S+)$/.exec(
     request.headers.get('Authorization') ?? '',
   );
-  const payload = match ? await readToken(secret, match[1], now) : null;
+  return match ? tokenOwner(match[1], secret, admins, now) : null;
+}
+
+async function tokenOwner(
+  token: string,
+  secret: string,
+  admins: ReadonlySet<number>,
+  now: number,
+): Promise<Caller | null> {
+  const payload = await readToken(secret, token, now);
   if (payload === null) return null;
   const isAdmin = admins.has(payload.uid);
   return {
@@ -368,4 +390,21 @@ export async function caller(
     isAdmin,
     freshAdmin: isAdmin && now - payload.iat <= ADMIN_TOKEN_MAX_AGE_S,
   };
+}
+
+export interface Identified extends Caller {
+  block: ActiveBlock | null;
+}
+
+/** For another Worker: whose token it is, and whether they are blocked. */
+export async function identify(
+  db: D1Database,
+  token: string,
+  secret: string,
+  admins: ReadonlySet<number>,
+  now: number,
+): Promise<Identified | null> {
+  const who = await tokenOwner(token, secret, admins, now);
+  if (who === null) return null;
+  return {...who, block: await activeBlock(db, who.userId, now)};
 }

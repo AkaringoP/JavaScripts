@@ -22,6 +22,9 @@ new one through. The backslash is taken out before the submit.
 Artist, copyright and meta tags cannot be in a group
 (`findRestrictedTags`). The categories come from the sidebar
 (`readTagCategories`), so a tag that is new to the post has none and passes.
+Only a tag the user put into a group holds the submit back. One that was in
+a group already got its category later, or came from a browser without the
+script's check: the server knows no categories.
 
 ## Typing
 
@@ -57,9 +60,12 @@ A deletion in the text takes nothing else out.
 ## The submit
 
 The listener is on `document` in the capture phase, so it runs before any
-listener on the form. It holds back only a submit whose text holds groups:
+listener on the form. It holds back only a submit whose text holds groups, or
+lost the ones the box had:
 
-1. It checks the groups and saves them.
+1. It checks the groups and saves them, which may ask the user to verify their
+   account and waits for the server up to 5 seconds
+   ([storage.md](storage.md)).
 2. It writes the tags alone into the box.
 3. It waits a task (`requestSubmit` does nothing inside the dispatch of a
    submit) and sends the form on with `requestSubmit(submitter)`.
@@ -68,22 +74,25 @@ Its own listener lets that second submit pass, so the listeners after it,
 other userscripts and Danbooru's rails-ujs, see the tags Danbooru will get.
 
 Every other submit goes on at once, untouched: with the script off, with no
-group in the text, or when another script sends on text this script already
-flattened. The saved groups follow such a submit after its dispatch, and
-only when no listener cancelled it (`followPlainSubmit`): tags the post lost
-leave their groups, and groups the user took out of the box are deleted.
+group in the text or taken out of it, or when another script sends on text
+this script already flattened. A flattened box gets no groups written into it
+again (`flattenedBoxes`), since an answer of the server may come between that
+and the submit.
 
-When the groups cannot be saved, nothing is sent and the box keeps its
-groups. The message says that switching the script off sends the tags alone.
+When the browser cannot keep the groups, nothing is sent and the box keeps
+them. The message says that switching the script off sends the tags alone.
 
 ## The groups in the box and in the store
 
-`main.ts` remembers the saved groups the box last took in (`shownGroups`).
-What the user did since is the difference between those and the box. When
-the groups are read again, or saved, that difference is brought into what is
-saved by now (`mergeGroups`, see [storage.md](storage.md)). So a box that is
-read again keeps a group typed and not saved, and a group the user took out
-stays out.
+`main.ts` remembers the saved groups the box last took in (`shownGroups`),
+without the tags the post does not have, which the box does not show. What
+the user did since is the difference between those and the box. When the
+groups change elsewhere, or are saved, that difference is brought into what
+is saved by now (`mergeGroups`, see [storage.md](storage.md)). So the box
+keeps a group typed and not saved, and a group the user took out stays out.
+
+New groups wait for a box that has the focus: new text would move the caret
+of a user who is typing. They come when it loses the focus.
 
 ## Colors in the box
 

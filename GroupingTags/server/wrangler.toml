@@ -1,0 +1,28 @@
+name = "groupingtags-api"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+# Daily clean-up of the request counts.
+[triggers]
+crons = ["41 4 * * *"]
+
+# Created with `wrangler d1 create groupingtags` on 2027-01-02.
+[[d1_databases]]
+binding = "DB"
+database_name = "groupingtags"
+database_id = "e81065f9-40f8-4160-b167-38978fac1a2c"
+migrations_dir = "migrations"
+
+# Who a token belongs to, and whether they are blocked. Deploy hit-api first:
+# it has to have this entrypoint.
+[[services]]
+binding = "HIT"
+service = "hit-api"
+entrypoint = "Identity"
+
+# Keeps what the Worker itself writes (`console.error` of a 500) for a few
+# days. Not the requests: they carry addresses, which are stored nowhere.
+[observability.logs]
+enabled = true
+invocation_logs = false

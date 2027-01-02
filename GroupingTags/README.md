@@ -2,8 +2,8 @@
 
 A userscript for [Danbooru](https://danbooru.donmai.us) that lets you put the
 tags of a post into named groups, such as one group for each character of a
-picture with several. Danbooru gets the same tags as before: the groups are
-kept in your browser.
+picture with several. Everyone who uses the script sees the same groups and
+can change them. Danbooru gets the same tags as before.
 
 ```
 1girl solo highres
@@ -44,8 +44,8 @@ The script runs on the post pages of danbooru.donmai.us. The switch
   space between the name and the bracket.
 
 When you submit, Danbooru gets the tags alone, on the lines it wrote them.
-The groups are saved in your browser and shown again the next time you open
-the post.
+The groups are shared and shown to everyone who opens the post with the
+script.
 
 ## In the sidebar
 
@@ -58,18 +58,51 @@ screen. A tag in several groups has a black or white one.
 - **Click a circle** for a menu of the post's groups. Click a group to put
   the tag in or take it out, or "New Group" to make one. The menu saves when
   it closes.
+- **A new group asks for its tags**: after its name, tick the tags it is to
+  have in the list that opens, then "Done".
 - **Keys**, while the menu is open: `1` to `9` for the groups from top to
   bottom, `Space` for a new group, `Enter` to save and close, `Esc` to close
   without saving.
 - **View: Groups**, in the list above the tags, shows the sidebar by group.
+  There the + beside a group's name asks for the tags of that group.
 
 The circles work without opening the edit form.
 
 ## Where the groups are kept
 
-In the browser you made them in (IndexedDB). They are not sent anywhere and
-are not shared between browsers or devices. If the browser cannot read or
-save them, the script says so.
+On a server of the script's own, one version after each change. When two
+people change the groups of a post at once, both changes stay.
+
+- **Seeing groups** needs no account. To show them, the script asks the server
+  for a post's groups when you open the post with the switch on.
+- **Changing groups** needs a verified account, at least seven days old. The
+  first time, a window asks you: the script sends a DMail with a one-time code
+  from your account to yourself, the server checks it, and the DMail is moved
+  to your deleted ones. That lasts 90 days in that browser. An edit of the tags
+  alone asks for nothing.
+- **What you change is public**: the server keeps each change with your
+  Danbooru user id and the time. It gets no password, no API key and no cookie.
+- **The history** of a post's groups is under "Tag groups" in the sidebar's
+  History list. "Restore…" beside an earlier state brings it back, for everyone.
+- **To keep groups to yourself**, answer the window with "Keep in this
+  browser only". A small line above the tags then says "Only in this browser",
+  with a "Share" button for when you change your mind.
+- **When the server does not answer**, your tags are saved all the same. The
+  groups wait in your browser ("Not shared yet") and go out the next time you
+  open the post.
+
+Groups you made before they were shared stay in your browser and are shown
+where the server has none. They are shared when you change the groups of that
+post or press "Share". "Share all…" beside it, or "Share old groups…" in the
+menu of your userscript manager, shares the ones of all posts. Where others
+made groups by then, theirs stay and yours are kept in the history.
+
+How many people share groups, and on how many posts, is on
+<https://danbooru.donmai.us/grouping_tags>, a page the script draws.
+
+A user can be blocked from sharing, together with Highlight Important Tags.
+The message says why and until when. An admin can also take back what a user
+changed, and stop all changes for a while.
 
 ## Development
 

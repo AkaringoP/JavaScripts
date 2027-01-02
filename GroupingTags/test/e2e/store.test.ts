@@ -112,9 +112,28 @@ describe('a browser that cannot save the groups', () => {
     await expect
       .poll(post.toasts)
       .toEqual([expect.stringContaining("could not save this post's groups")]);
+    // The window asks again, with the same choice: another try, or none.
+    const picker = post.page.locator('.grouping-tags-pick');
+    await picker.waitFor();
+    expect(await picker.locator('input[value="blush"]').isChecked()).toBe(true);
+    await picker.getByRole('button', {name: 'Cancel'}).click();
     expect(await post.circle('blush').getAttribute('class')).toContain(
       'gt-ghost',
     );
+  });
+});
+
+describe('a browser that cannot read the old groups', () => {
+  it('keeps no change, which would take their place', async () => {
+    post = await openPost(browser, {cannotReadOld: true});
+    await post.focusBox();
+    await post.type('Mei[blush ');
+    await post.submit();
+    await expect
+      .poll(post.toasts)
+      .toContainEqual(expect.stringContaining('the groups could not be kept'));
+    expect(post.sent).toEqual([]);
+    expect(post.server.saves).toEqual([]);
   });
 });
 
