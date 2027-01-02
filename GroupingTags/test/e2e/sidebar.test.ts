@@ -208,6 +208,17 @@ describe('the Groups view', () => {
       'Ungrouped',
       'Meta',
     ]);
+    // The color of a group is in the line under its name, which is read.
+    expect(
+      await headings
+        .nth(2)
+        .evaluate(el => [
+          (el as HTMLElement).style.color,
+          getComputedStyle(el).color === getComputedStyle(document.body).color,
+          getComputedStyle(el).borderBottomColor !==
+            getComputedStyle(el.parentElement!.lastElementChild!).color,
+        ]),
+    ).toEqual(['', true, true]);
 
     await view.selectOption('default');
     expect(await rows()).toEqual(before);

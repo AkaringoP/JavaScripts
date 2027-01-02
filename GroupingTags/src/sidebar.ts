@@ -251,9 +251,11 @@ export class SidebarInjector {
       const header = document.createElement('h3');
       header.className = 'grouping-tags-heading';
       header.textContent = heading;
+      // The line has the group's color, not the text: many of the colors
+      // are too light to read on the page.
       if (color) {
-        header.style.color = color;
-        header.style.borderBottomColor = color;
+        header.classList.add('gt-group');
+        header.style.setProperty('--group-color', color);
       }
       const list = document.createElement('ul');
       // Danbooru's class, for the look of its lists.

@@ -80,6 +80,11 @@ export const GLOBAL_CSS = `
 .grouping-tags-dark .grouping-tags-heading {
   color: #aaa;
 }
+/* A group: its name as the page's headings, its color in the line. */
+.grouping-tags-heading.gt-group {
+  border-bottom: 2px solid var(--group-color);
+  color: inherit;
+}
 #tag-list .grouping-tags-hidden {
   display: none;
 }
