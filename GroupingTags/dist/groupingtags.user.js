@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.17
+// @version      1.1.99.18
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -1629,6 +1629,7 @@ hit-verify:${code}`
   }
   async function tokenFor(userId, purpose) {
     const stored = purpose === "admin" ? freshToken : storedToken;
+    if (purpose === "admin" && !storedToken(userId)) return null;
     if (!stored(userId)) await askToSignIn(userId, purpose);
     return stored(userId);
   }
@@ -1745,8 +1746,10 @@ hit-verify:${code}`
   let unnamed = new Map();
   function showUser(link, user) {
     link.textContent = user.name;
-    const level = String(user.level_string).toLowerCase();
-    if (/^[a-z]+$/.test(level)) link.classList.add(`user-${level}`);
+    const level = user.level_string;
+    if (typeof level === "string" && /^[a-z]+$/i.test(level)) {
+      link.classList.add(`user-${level.toLowerCase()}`);
+    }
   }
   async function nameLinks() {
     const asked = unnamed;
@@ -2768,7 +2771,8 @@ async holdBack(why) {
       const onKeyDown = (e) => {
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         const target = e.target;
-        if (e.key === "Escape") {
+        if (e.key === "Enter" && e.repeat && el.contains(target)) ;
+        else if (e.key === "Escape") {
           close(null);
         } else if (e.key === "Enter" && !target?.closest(
           "button, a, select, textarea, input:not([type=checkbox])"
@@ -2787,7 +2791,13 @@ async holdBack(why) {
         if (!isClosed) document.addEventListener("click", onClickOutside, true);
       }, 0);
       document.body.append(el);
-      const settle = () => place(el, question.anchor, question.side);
+      let isPlaced = false;
+      const settle = () => {
+        const anchor = question.anchor();
+        if (!anchor && isPlaced) return;
+        place(el, anchor, question.side);
+        isPlaced = true;
+      };
       settle();
       window.visualViewport?.addEventListener("resize", settle);
       document.addEventListener("pointerdown", stay, true);
@@ -3300,7 +3310,7 @@ async pickTags(name, first, back, side) {
           isNew,
           impliedBy: (tag) => implications.impliedBy(tag).filter((implied) => postTags.has(implied)),
           ready,
-          anchor: back(),
+          anchor: back,
           side
         });
         if (!answer) break;
@@ -3454,11 +3464,10 @@ async showTotals(why = "") {
         this.content.append(allTime(total), element("p", "gt-none", note));
       }
       const { viewerId } = this;
-      const mayBeAdmin = viewerId !== null && (isAdmin(viewerId) || !storedToken(viewerId));
-      if (!mayBeAdmin) return;
-      const more = makeButton(why ? "Try again" : "Admins: show more", "outline");
-      more.addEventListener("click", () => void this.showDetails(viewerId));
-      this.content.append(more);
+      if (!why || viewerId === null || !isAdmin(viewerId)) return;
+      const again = makeButton("Try again", "outline");
+      again.addEventListener("click", () => void this.showDetails(viewerId));
+      this.content.append(again);
     }
 async showDetails(adminId) {
       const asked = ++this.asked;
