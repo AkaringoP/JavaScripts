@@ -1,5 +1,5 @@
 /**
- * @fileoverview The numbers of the page at /gt_admin, out of the server's
+ * @fileoverview The numbers of the page at /grouping_tags, out of the server's
  * answers.
  */
 

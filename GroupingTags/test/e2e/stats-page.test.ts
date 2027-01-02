@@ -1,5 +1,5 @@
 /**
- * @fileoverview Scenarios of the page with the numbers at /gt_admin.
+ * @fileoverview Scenarios of the page with the numbers at /grouping_tags.
  */
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import type {Browser} from 'playwright-core';

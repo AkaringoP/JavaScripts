@@ -97,6 +97,9 @@ post or press "Share". "Share all…" beside it, or "Share old groups…" in the
 menu of your userscript manager, shares the ones of all posts. Where others
 made groups by then, theirs stay and yours are kept in the history.
 
+How many people share groups, and on how many posts, is on
+<https://danbooru.donmai.us/grouping_tags>, a page the script draws.
+
 A user can be blocked from sharing, together with Highlight Important Tags.
 The message says why and until when. An admin can also take back what a user
 changed, and stop all changes for a while.

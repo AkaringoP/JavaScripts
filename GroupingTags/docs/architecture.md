@@ -1,6 +1,6 @@
 # Architecture
 
-The script runs on `https://danbooru.donmai.us/posts/*`, and on `/gt_admin`
+The script runs on `https://danbooru.donmai.us/posts/*`, and on `/grouping_tags`
 for its page with numbers. Its grants are
 `GM_getValue`, `GM_setValue` and `GM_deleteValue`, for the on/off choice and
 the sign-in, `GM_registerMenuCommand` for sharing old groups and for admins, and `GM_xmlhttpRequest` for two hosts: the server with the

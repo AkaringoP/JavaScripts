@@ -30,7 +30,7 @@ const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
 export const POST_ID = 9000000;
 const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
-const STATS_URL = 'https://danbooru.donmai.us/gt_admin';
+const STATS_URL = 'https://danbooru.donmai.us/grouping_tags';
 
 /** The user who is logged in on the post page. */
 export const VIEWER = 20;

@@ -20,7 +20,7 @@ export default defineConfig({
         // Posts, and the page with the numbers in `src/stats-page.ts`.
         match: [
           'https://danbooru.donmai.us/posts/*',
-          'https://danbooru.donmai.us/gt_admin',
+          'https://danbooru.donmai.us/grouping_tags',
         ],
         grant: [
           'GM_setValue',

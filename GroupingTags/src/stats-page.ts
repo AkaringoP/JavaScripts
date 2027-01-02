@@ -1,5 +1,5 @@
 /**
- * @fileoverview The page at /gt_admin. Everyone sees how many people share
+ * @fileoverview The page at /grouping_tags. Everyone sees how many people share
  * groups; admins also what they do, and the switch that stops all changes.
  * Danbooru has no page there, so it is drawn in place of its "Page not
  * found".
@@ -13,7 +13,7 @@ import {getViewerId, isAdmin, storedToken} from './sign-in';
 import {userLink} from './users';
 import {BLOCKS_PAGE, element, formatTime} from './utils';
 
-export const STATS_PAGE = '/gt_admin';
+export const STATS_PAGE = '/grouping_tags';
 
 const PERIODS = [7, 30, 90];
 

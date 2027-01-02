@@ -45,7 +45,7 @@ changes are stopped until somebody saves. The admin page does.
 
 ## The page with the numbers
 
-`https://danbooru.donmai.us/gt_admin`, drawn by `stats-page.ts` in place of
+`https://danbooru.donmai.us/grouping_tags`, drawn by `stats-page.ts` in place of
 Danbooru's "Page not found". It works with the script switched off too.
 
 **Everyone** sees "All time", logged in or not, and nobody's name. The numbers
