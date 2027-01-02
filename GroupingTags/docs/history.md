@@ -14,7 +14,8 @@ them, for everyone, logged in or not.
 - Old groups that came when the post had others have no version. They are
   marked "not shown", with all their tags.
 - The server knows user ids only. The names come from Danbooru
-  (`users.ts`), in one request for a page. Without an answer the ids stay.
+  (`users.ts`), in one request for a page, with the level: a name has the color
+  Danbooru gives it. Without an answer the ids stay.
 
 ## Restoring
 

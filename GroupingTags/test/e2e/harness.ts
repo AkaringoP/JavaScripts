@@ -585,7 +585,11 @@ export async function openPost(
     if (url.pathname === '/users.json') {
       const ids = url.searchParams.get('search[id]')?.split(',') ?? [];
       return route.fulfill({
-        json: ids.map(id => ({id: Number(id), name: `name_${id}`})),
+        json: ids.map(id => ({
+          id: Number(id),
+          name: `name_${id}`,
+          level_string: id === '5' ? 'Gold' : 'Member',
+        })),
       });
     }
     if (url.pathname === '/tag_implications.json') {

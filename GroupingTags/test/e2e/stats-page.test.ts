@@ -114,6 +114,13 @@ describe('an admin', () => {
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('/posts/77');
+    // In the colors of their levels, also where a name was known already.
+    const classes = (name: string) =>
+      root()
+        .getByRole('link', {name})
+        .evaluateAll(links => links.map(link => link.className));
+    expect(await classes('name_5')).toEqual(['user-gold', 'user-gold']);
+    expect(await classes('name_6')).toEqual(['user-member']);
     expect(await post.page.title()).toBe('Grouping Tags | Danbooru');
     // Nothing of a post: no switch, no groups asked for.
     expect(server.requests.map(({path}) => path)).toEqual([
