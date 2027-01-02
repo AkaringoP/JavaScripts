@@ -112,7 +112,7 @@ back.**
 | The save, as the user is blocked or the groups got too many | "Not shared", with the reason | Tags are sent. The groups stay, and "Try again" sends them |
 | A rule the script can check (50 groups, 64 characters) | A message | Nothing is sent. The box keeps its groups |
 | The server, while all old groups are sent | The window says why it stopped, and how many posts are left | What was sent stays. The button sends the rest |
-| The browser cannot read the groups | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone |
+| The browser cannot read the groups | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone. A group typed all the same is read for again, and holds the submit back when that fails: it would take the place of groups nobody saw |
 | The browser cannot keep a change | A message | Nothing is sent. The box and the circles stay as they were |
 | Implications | Nothing: a warning in the console | The tag moves alone |
 

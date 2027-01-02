@@ -119,6 +119,8 @@ export class PostGroups {
       this.show(row);
     } catch (error) {
       reportStoreError('read', error);
+      // The next one who asks tries again.
+      this.loading = null;
       return false;
     }
     void this.refresh();
@@ -180,6 +182,15 @@ export class PostGroups {
     return row;
   }
 
+  /**
+   * Reads the groups when that did not work before.
+   * @throws When it still does not: old groups that could not be read are
+   *     not to be taken for none, which a change would replace.
+   */
+  private async needLoaded(): Promise<void> {
+    if (!(await this.load())) throw new Error('The groups could not be read.');
+  }
+
   /** Takes in what was written of the post without this object. */
   async reread(): Promise<void> {
     this.show(await readRow(this.postId));
@@ -210,7 +221,7 @@ export class PostGroups {
    * @throws When the browser cannot keep the groups.
    */
   async change(change: (groups: Groups) => Groups): Promise<Outcome> {
-    await this.load();
+    await this.needLoaded();
     const hold: Hold = {why: 'waiting', userId: this.viewerId};
     const row = await readRow(this.postId);
     const changed = changeRow(row, this.old, change, hold);
@@ -235,6 +246,7 @@ export class PostGroups {
       : await this.askUser(this.viewerId);
     if (choice === 'cancel') return {kind: 'cancelled'};
     if (choice === 'keep') return DONE;
+    await this.needLoaded();
     const hold: Hold = {why: 'waiting', userId: this.viewerId};
     await this.update(row => {
       const {groups} = viewOf(row, this.old);

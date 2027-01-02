@@ -208,6 +208,8 @@ export interface Scenario {
   isPhone?: boolean;
   /** The browser cannot read the groups. */
   cannotRead?: boolean;
+  /** The browser cannot open the groups from before there was a server. */
+  cannotReadOld?: boolean;
 }
 
 /** A post page with the script running in it. */
@@ -497,6 +499,16 @@ function breakStore(method: string) {
   };
 }
 
+function breakOldStore() {
+  const open = IDBFactory.prototype.open;
+  IDBFactory.prototype.open = function (name, version) {
+    if (name === 'GroupingTagsDB') {
+      throw new DOMException('The database is broken.', 'UnknownError');
+    }
+    return open.call(this, name, version);
+  };
+}
+
 /** Opens the post and runs the script in it. */
 export async function openPost(
   browser: Browser,
@@ -581,6 +593,7 @@ export async function openPost(
   }
 
   let sentBefore = 0;
+  const isUnread = scenario.cannotRead || scenario.cannotReadOld;
   const open = async () => {
     // A form on its way would take the page elsewhere again.
     if (sent.length > sentBefore) await page.getByText('saved').waitFor();
@@ -588,11 +601,12 @@ export async function openPost(
     await page.goto(POST_URL, {waitUntil: 'domcontentloaded'});
     if (oldRows.length > 0) await page.evaluate(writeOldGroups, oldRows);
     if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
+    if (scenario.cannotReadOld) await page.evaluate(breakOldStore);
     await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
     if (scenario.isOff) return;
     // The circles come after the script read the groups.
     await page
-      .locator(scenario.cannotRead ? '.grouping-tags-toast' : '.gt-ghost')
+      .locator(isUnread ? '.grouping-tags-toast' : '.gt-ghost')
       .first()
       .waitFor({state: 'attached'});
   };

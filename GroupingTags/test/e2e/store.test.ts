@@ -118,6 +118,20 @@ describe('a browser that cannot save the groups', () => {
   });
 });
 
+describe('a browser that cannot read the old groups', () => {
+  it('keeps no change, which would take their place', async () => {
+    post = await openPost(browser, {cannotReadOld: true});
+    await post.focusBox();
+    await post.type('Mei[blush ');
+    await post.submit();
+    await expect
+      .poll(post.toasts)
+      .toContainEqual(expect.stringContaining('the groups could not be kept'));
+    expect(post.sent).toEqual([]);
+    expect(post.server.saves).toEqual([]);
+  });
+});
+
 describe('a browser that cannot read the groups', () => {
   it('says so once, shows no circles and leaves the groups as they are', async () => {
     post = await openPost(browser, {
