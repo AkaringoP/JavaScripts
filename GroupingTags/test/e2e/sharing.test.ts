@@ -139,7 +139,7 @@ describe('a submit', () => {
     await post.setText('Mei[ blush ]');
     await post.submit();
     await expectSent();
-    expect(post.server.saves.at(-1)?.groups).toEqual({Mei: ['blush']});
+    expect(post.server.saves[0].body).toMatchObject({groups: {Mei: ['blush']}});
   });
 
   it('is held back by more groups than a post can have', async () => {
