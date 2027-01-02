@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.5
+// @version      1.1.99.6
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -1589,7 +1589,7 @@ hit-verify:${code}`
     return "the server did not answer";
   }
   async function revertUser(adminId, { userId, since }, isDryRun, progress) {
-    let count = 0;
+    const done = { posts: 0, tooLarge: 0 };
     let cursor = 0;
     do {
       const answer = await ask(adminId, "reverts", {
@@ -1599,16 +1599,17 @@ hit-verify:${code}`
         dry_run: isDryRun
       });
       if (typeof answer === "string") return answer;
-      const { posts, cursor: next } = answer.body;
+      const { posts, too_large: tooLarge, cursor: next } = answer.body;
       const isLater = Number.isSafeInteger(next) && Number(next) > Number(cursor);
       if (!Array.isArray(posts) || !(next === null || isLater)) {
         return "the answer of the server could not be read";
       }
-      count += posts.length;
+      done.posts += posts.length;
+      if (Array.isArray(tooLarge)) done.tooLarge += tooLarge.length;
       cursor = next;
-      progress(count);
+      progress(done.posts);
     } while (cursor !== null);
-    return count;
+    return done;
   }
   function openFreezeDialog(adminId, on) {
     const { dialog, setStatus, actions } = makeDialog(
@@ -1884,25 +1885,26 @@ question(item) {
       const { setStatus } = this.parts;
       const revert = { userId: entry.userId, since: entry.createdAt };
       const since = `since ${timeOf(entry)}`;
-      const counted = (posts2) => {
-        text.textContent = `Counting: ${posts2} posts so far…`;
+      const counted = (posts) => {
+        text.textContent = `Counting: ${posts} posts so far…`;
       };
       counted(0);
-      const posts = await revertUser(adminId, revert, true, counted);
-      if (typeof posts === "string") {
+      const found = await revertUser(adminId, revert, true, counted);
+      if (typeof found === "string") {
         box.remove();
-        setStatus(`Nothing was taken back: ${posts}.`, true);
+        setStatus(`Nothing was taken back: ${found}.`, true);
         return;
       }
-      const count = `${posts} ${posts === 1 ? "post" : "posts"}`;
-      if (posts === 0) {
-        text.textContent = `There is nothing left to take back ${since}.`;
+      const count = countOf(found.posts);
+      const left = leftOut(found.tooLarge);
+      if (found.posts === 0) {
+        text.textContent = `There is nothing to take back ${since}.${left}`;
         return;
       }
       text.replaceChildren(
         "Takes back what ",
         userLink(entry.userId),
-        ` changed ${since}, on ${count}. What others changed later stays.`
+        ` changed ${since}, on ${count}. What others changed later stays.${left}`
       );
       offer(`Revert ${count}`, async () => {
         let soFar = 0;
@@ -1912,10 +1914,15 @@ question(item) {
         });
         await this.posts.reread();
         await this.start(
-          typeof result === "string" ? `Stopped after ${soFar} of ${count}: ${result}.` : `Taken back on ${result} ${result === 1 ? "post" : "posts"}.`
+          typeof result === "string" ? `Stopped after ${soFar} of ${count}: ${result}.` : `Taken back on ${countOf(result.posts)}.${leftOut(result.tooLarge)}`
         );
       });
     }
+  }
+  const countOf = (posts) => `${posts} ${posts === 1 ? "post" : "posts"}`;
+  function leftOut(posts) {
+    if (posts === 0) return "";
+    return ` ${countOf(posts)} ${posts === 1 ? "stays as it is" : "stay as they are"}: with what others added since, the groups would be too many.`;
   }
   function addHistoryLink(posts) {
     const list = document.querySelector("#post-history ul");
@@ -1947,12 +1954,15 @@ question(item) {
     }
     return kept;
   }
+  function showsOld(row, old) {
+    const isNewToServer = (row.server?.version ?? 0) === 0;
+    return old !== null && !row.mine && isNewToServer && !row.isOldReplaced;
+  }
   function viewOf(row, old) {
     if (row.mine) {
       return { groups: copyOf(row.mine), hold: row.hold, isOld: false };
     }
-    const isNewToServer = (row.server?.version ?? 0) === 0;
-    if (old && isNewToServer && !row.isOldReplaced) {
+    if (showsOld(row, old)) {
       return { groups: copyOf(old.groups), hold: null, isOld: !row.isOldSent };
     }
     const groups = copyOf(row.server?.groups ?? emptyGroups());
@@ -1967,7 +1977,8 @@ question(item) {
       server: row.server,
       mine: isShared ? null : after,
       hold: isShared ? null : hold,
-      isOldReplaced: true
+
+isOldReplaced: row.isOldReplaced || showsOld(row, old)
     };
   }
   function takeAnswer(row, state, known, sent) {
@@ -2024,7 +2035,7 @@ question(item) {
   }
   function oldGroupsOf(row) {
     const groups = emptyGroups();
-    for (const [name, tags] of Object.entries(row.groups)) {
+    for (const [name, tags] of Object.entries(normalizeGroups(row.groups))) {
       if (tags.length > 0) groups[name] = tags;
     }
     if (Object.keys(groups).length === 0) return null;
@@ -2056,6 +2067,24 @@ question(item) {
   }
   async function readRow(postId) {
     return await read(SHARED, postId) ?? emptyRow();
+  }
+  async function clearOldSent() {
+    const db = await open(SHARED);
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(SHARED.name, "readwrite");
+      const request2 = transaction.objectStore(SHARED.name).openCursor();
+      request2.onsuccess = () => {
+        const cursor = request2.result;
+        if (!cursor) return;
+        const { isOldSent, ...row } = cursor.value;
+        if (isOldSent && isBlank(row)) cursor.delete();
+        else if (isOldSent) cursor.update(row);
+        cursor.continue();
+      };
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
   }
   function isBlank(row) {
     return !row.mine && !row.isOldReplaced && !row.isOldSent && (row.server?.version ?? 0) === 0;
@@ -2094,6 +2123,10 @@ question(item) {
     const found = chooseUploads(old, rows);
     if (found.posts.length === 0) _GM_setValue(NONE_LEFT_KEY, total);
     return found;
+  }
+  async function forgetOldSent() {
+    _GM_deleteValue(NONE_LEFT_KEY);
+    await clearOldSent();
   }
   const REQUESTS_AT_ONCE = 15;
   const PAUSE_MS = 2500;
@@ -2167,12 +2200,12 @@ question(item) {
       `This browser has groups of ${postsOf(posts.length)} from before groups were shared. Everyone who uses Grouping Tags will see them and can change them. They are kept in a public history with your Danbooru user id.`,
       "Where a post has other groups by now, those stay, and yours are only in its history. Nothing is deleted from this browser."
     ];
-    const leftOut = [
+    const leftOut2 = [
       imported && `${postsOf(imported)} with groups another user made`,
       isPrivate && `${postsOf(isPrivate)} you chose to keep in this browser`,
       broken && `${postsOf(broken)} with groups the server does not take`
     ].filter(Boolean);
-    if (leftOut.length > 0) texts.push(`Left out: ${leftOut.join(", ")}.`);
+    if (leftOut2.length > 0) texts.push(`Left out: ${leftOut2.join(", ")}.`);
     if (posts.length > LIMITS.uploadsPerDay) {
       texts.push(
         `The server takes ${postsOf(LIMITS.uploadsPerDay)} a day. The rest can go tomorrow.`
@@ -2342,6 +2375,7 @@ load() {
         this.show(row);
       } catch (error) {
         reportStoreError("read", error);
+        this.loading = null;
         return false;
       }
       void this.refresh();
@@ -2391,6 +2425,19 @@ async update(change) {
       this.show(row);
       return row;
     }
+async take(state, known, sent) {
+      let isBack = false;
+      const row = await this.update((before) => {
+        const after = takeAnswer(before, state, known, sent);
+        isBack = before.isOldSent === true && !after.isOldSent;
+        return after;
+      });
+      if (isBack) await forgetOldSent();
+      return row;
+    }
+async needLoaded() {
+      if (!await this.load()) throw new Error("The groups could not be read.");
+    }
 async reread() {
       this.show(await readRow(this.postId));
       await this.refresh();
@@ -2400,7 +2447,7 @@ async refresh() {
       const state = await fetchState(this.postId);
       if (!state) return;
       try {
-        const { hold } = await this.update((row) => takeAnswer(row, state, known));
+        const { hold } = await this.take(state, known);
         if (hold?.why === "waiting" && hold.userId === this.viewerId) {
           await this.send({ ask: false });
         }
@@ -2409,7 +2456,7 @@ async refresh() {
       }
     }
 async change(change) {
-      await this.load();
+      await this.needLoaded();
       const hold = { why: "waiting", userId: this.viewerId };
       const row = await readRow(this.postId);
       const changed = changeRow(row, this.old, change, hold);
@@ -2429,6 +2476,7 @@ async share() {
       const choice = storedToken(this.viewerId) ? "yes" : await this.askUser(this.viewerId);
       if (choice === "cancel") return { kind: "cancelled" };
       if (choice === "keep") return DONE;
+      await this.needLoaded();
       const hold = { why: "waiting", userId: this.viewerId };
       await this.update((row) => {
         const { groups } = viewOf(row, this.old);
@@ -2475,7 +2523,7 @@ send(options) {
       const { status, state } = answer;
       if (state) {
         const taken = status === 200 ? mine : void 0;
-        await this.update((row) => takeAnswer(row, state, base, taken));
+        await this.take(state, base, taken);
         if (status === 200) return DONE;
       }
       if (status === 401) {
@@ -2497,7 +2545,7 @@ async restore(base, { groups }, token) {
       const known = this.knownVersion;
       const answer = await sendGroups(this.postId, base, groups, token);
       const { status, state } = answer;
-      if (state) await this.update((row) => takeAnswer(row, state, known));
+      if (state) await this.take(state, known);
       if (status === 200) return DONE;
       if (status === 401) {
         dropToken(this.viewerId, token);
@@ -2740,10 +2788,10 @@ createMenuRow(text, key) {
       hint.className = "grouping-tags-menu-key";
       hint.textContent = key;
       row.append(circle, label, hint);
-      return { row, circle, label };
+      return { row, circle, label, hint };
     }
 createNewGroupRow(onName) {
-      const { row, circle, label } = this.createMenuRow("New Group", "Space");
+      const { row, circle, label, hint } = this.createMenuRow("New Group", "Space");
       circle.classList.add("gt-plus");
       const input = document.createElement("input");
       input.className = "grouping-tags-menu-input";
@@ -2755,11 +2803,13 @@ createNewGroupRow(onName) {
       const open2 = () => {
         if (input.isConnected) return;
         label.replaceWith(input);
+        hint.textContent = "Enter";
         input.focus();
       };
       const reset = () => {
         input.value = "";
         input.replaceWith(label);
+        hint.textContent = "Space";
         circle.className = "grouping-tags-menu-circle gt-plus";
         row.style.removeProperty("--group-color");
       };
@@ -3685,7 +3735,10 @@ textarea.gh-input.gh-ghost::selection {
         try {
           if (postGroups) {
             const categories = readTagCategories();
-            const restricted = findRestrictedTags(groups, categories);
+            const before = new Set(Object.values(shown).flat());
+            const restricted = findRestrictedTags(groups, categories).filter(
+              (tag) => !before.has(tag.toLowerCase())
+            );
             if (restricted.length > 0) {
               const first = restricted.slice(0, 3).join(", ");
               showToast(
