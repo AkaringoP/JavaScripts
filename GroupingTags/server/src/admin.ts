@@ -5,7 +5,7 @@
  */
 
 import {mergeGroups, sameGroups} from '../../src/core/merge';
-import {groupsFrom} from '../../src/core/rules';
+import {checkSize, groupsFrom} from '../../src/core/rules';
 import {Json, fail, idOf} from './http';
 import {Caller} from './identity';
 import {isVersionTaken} from './store';
@@ -48,6 +48,18 @@ async function postsToRevert(
   };
 }
 
+/** The versions to write, and the posts whose groups would not fit. */
+interface Plan {
+  posts: Array<{p: number; v: number; g: string}>;
+  tooLarge: number[];
+}
+
+/** The ids of the posts that changed, and of those that could not. */
+interface Done {
+  posts: number[];
+  tooLarge: number[];
+}
+
 /**
  * The next version of each post without the user's changes: from the newest
  * change to the oldest, each is merged the other way round, so that what
@@ -58,7 +70,7 @@ async function planRevert(
   userId: number,
   since: number,
   ids: number[],
-): Promise<Array<{p: number; v: number; g: string}>> {
+): Promise<Plan> {
   const {results} = await db
     .prepare(
       'SELECT v.post_id, v.version, v.user_id, v.cause, v.groups, v.created_at ' +
@@ -67,7 +79,7 @@ async function planRevert(
     )
     .bind(JSON.stringify(ids))
     .all<Row>();
-  const planned = [];
+  const plan: Plan = {posts: [], tooLarge: []};
   for (const id of ids) {
     const rows = results.filter(row => row.post_id === id);
     const newest = rows[rows.length - 1];
@@ -86,14 +98,17 @@ async function planRevert(
         groups,
       );
     }
-    if (!sameGroups(groups, before)) {
-      planned.push({p: id, v: newest.version + 1, g: JSON.stringify(groups)});
-    }
+    if (sameGroups(groups, before)) continue;
+    // With what others added since, the groups can be more than a post may
+    // have. No browser would read them.
+    const checked = checkSize(groups);
+    if (!checked.ok) plan.tooLarge.push(id);
+    else plan.posts.push({p: id, v: newest.version + 1, g: checked.text});
   }
-  return planned;
+  return plan;
 }
 
-/** Reverts one piece; the ids of the posts that changed, or null if busy. */
+/** Reverts one piece; null if busy. */
 async function revertPiece(
   db: D1Database,
   adminId: number,
@@ -101,10 +116,10 @@ async function revertPiece(
   since: number,
   ids: number[],
   now: number,
-): Promise<number[] | null> {
+): Promise<Done | null> {
   for (let i = 0; i < TRIES; i++) {
-    const planned = await planRevert(db, userId, since, ids);
-    if (planned.length === 0) return [];
+    const {posts: planned, tooLarge} = await planRevert(db, userId, since, ids);
+    if (planned.length === 0) return {posts: [], tooLarge};
     try {
       await db
         .prepare(
@@ -113,7 +128,7 @@ async function revertPiece(
         )
         .bind(JSON.stringify(planned), adminId, now)
         .run();
-      return planned.map(({p}) => p);
+      return {posts: planned.map(({p}) => p), tooLarge};
     } catch (error) {
       if (!isVersionTaken(error)) throw error;
     }
@@ -144,16 +159,19 @@ async function handleRevert(
     cursor as number,
   );
   const isDryRun = body.dry_run === true;
-  const reverted =
-    ids.length === 0
-      ? []
-      : isDryRun
-        ? (await planRevert(db, userId, from, ids)).map(({p}) => p)
-        : await revertPiece(db, adminId, userId, from, ids, now);
-  if (reverted === null) return fail(503, 'busy');
+  let done: Done | null = {posts: [], tooLarge: []};
+  if (ids.length > 0 && isDryRun) {
+    const plan = await planRevert(db, userId, from, ids);
+    done = {posts: plan.posts.map(({p}) => p), tooLarge: plan.tooLarge};
+  } else if (ids.length > 0) {
+    done = await revertPiece(db, adminId, userId, from, ids, now);
+  }
+  if (done === null) return fail(503, 'busy');
+  const reverted = done.posts;
   return Response.json({
     dry_run: isDryRun,
     posts: reverted,
+    too_large: done.tooLarge,
     unchanged: ids.filter(id => !reverted.includes(id)),
     cursor: hasMore ? ids[ids.length - 1] : null,
   });

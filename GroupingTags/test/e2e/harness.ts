@@ -304,6 +304,8 @@ export class FakeServer {
   readonly unshown: Array<{id: number; user_id: number; groups: Groups}> = [];
   /** How many posts a revert changes. */
   reverts = 0;
+  /** How many it cannot change. */
+  tooLarge = 0;
   role: 'user' | 'admin' = 'user';
 
   private historyBefore(before: number) {
@@ -393,6 +395,7 @@ export class FakeServer {
           status: 200,
           body: {
             posts: Array.from({length: this.reverts}, (_, i) => i + 1),
+            too_large: Array.from({length: this.tooLarge}, (_, i) => i + 90),
             cursor: null,
           },
         };

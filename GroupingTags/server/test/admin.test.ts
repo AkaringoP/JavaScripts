@@ -66,6 +66,27 @@ describe('a revert', () => {
     });
   });
 
+  it('leaves a post whose groups would be too many', async () => {
+    const named = (from: number, to: number) =>
+      Object.fromEntries(
+        Array.from({length: to - from}, (_, i) => [`G${from + i}`, ['x']]),
+      );
+    await seed([
+      {post: 1, version: 1, user: 1, groups: named(0, 50), at: NOW - 50},
+      {post: 1, version: 2, user: VANDAL, groups: named(10, 50)},
+      {post: 1, version: 3, user: 2, groups: named(10, 60)},
+      {post: 2, version: 1, user: VANDAL, groups: {Bad: ['a']}},
+    ]);
+    for (const dry_run of [true, false]) {
+      expect((await revert({dry_run})).body).toMatchObject({
+        posts: [2],
+        too_large: [1],
+        unchanged: [1],
+      });
+    }
+    expect((await get('/v1/posts/1')).body.version).toBe(3);
+  });
+
   it('goes on from its cursor', async () => {
     await seed(
       Array.from({length: 60}, (_, i) => ({

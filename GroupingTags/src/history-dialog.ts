@@ -234,21 +234,22 @@ class HistoryWindow {
       text.textContent = `Counting: ${posts} posts so far…`;
     };
     counted(0);
-    const posts = await revertUser(adminId, revert, true, counted);
-    if (typeof posts === 'string') {
+    const found = await revertUser(adminId, revert, true, counted);
+    if (typeof found === 'string') {
       box.remove();
-      setStatus(`Nothing was taken back: ${posts}.`, true);
+      setStatus(`Nothing was taken back: ${found}.`, true);
       return;
     }
-    const count = `${posts} ${posts === 1 ? 'post' : 'posts'}`;
-    if (posts === 0) {
-      text.textContent = `There is nothing left to take back ${since}.`;
+    const count = countOf(found.posts);
+    const left = leftOut(found.tooLarge);
+    if (found.posts === 0) {
+      text.textContent = `There is nothing to take back ${since}.${left}`;
       return;
     }
     text.replaceChildren(
       'Takes back what ',
       userLink(entry.userId),
-      ` changed ${since}, on ${count}. What others changed later stays.`,
+      ` changed ${since}, on ${count}. What others changed later stays.${left}`,
     );
     offer(`Revert ${count}`, async () => {
       let soFar = 0;
@@ -260,10 +261,18 @@ class HistoryWindow {
       await this.start(
         typeof result === 'string'
           ? `Stopped after ${soFar} of ${count}: ${result}.`
-          : `Taken back on ${result} ${result === 1 ? 'post' : 'posts'}.`,
+          : `Taken back on ${countOf(result.posts)}.${leftOut(result.tooLarge)}`,
       );
     });
   }
+}
+
+const countOf = (posts: number) => `${posts} ${posts === 1 ? 'post' : 'posts'}`;
+
+/** What to say of the posts a revert cannot change. */
+function leftOut(posts: number): string {
+  if (posts === 0) return '';
+  return ` ${countOf(posts)} ${posts === 1 ? 'stays as it is' : 'stay as they are'}: with what others added since, the groups would be too many.`;
 }
 
 /** Puts the history of the groups into the sidebar's list of histories. */

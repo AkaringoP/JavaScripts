@@ -36,7 +36,7 @@ verification of the last 24 hours and ask for one.
 
 | Tool | Where | What it does |
 |---|---|---|
-| Revert since… | Under another user's change | Takes back what the user changed from then on, on every post. Counts the posts first (`dry_run`). What others changed later stays |
+| Revert since… | Under another user's change | Takes back what the user changed from then on, on every post. Counts the posts first (`dry_run`). What others changed later stays. A post that would then have more groups than one may have is left as it is, and counted apart |
 | Block user… | Beside it | Opens HIT's admin page, which needs that script. A block there counts for both |
 | Admin: stop all changes…, Admin: allow changes… | The userscript manager's menu | Nobody else can save. Groups are still shown, and changes wait in the browsers they were made in |
 

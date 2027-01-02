@@ -88,7 +88,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 | `POST /v1/posts/{id}/groups` | Token | Saves |
 | `POST /v1/uploads` | Token | Sends groups made before 1.2.0, up to 50 posts a request |
 | `GET /v1/admin/users/{id}/versions` | Admin | What a user did |
-| `POST /v1/admin/reverts` | Admin | Takes a user's changes back, from a time on. `dry_run` only lists them |
+| `POST /v1/admin/reverts` | Admin | Takes a user's changes back, from a time on. `dry_run` only lists them. A post whose groups would then be over the limits stays, in `too_large` |
 | `POST /v1/admin/freeze` | Admin | Stops or allows all writes |
 
 A post's state, in every answer about one post, refusals included:

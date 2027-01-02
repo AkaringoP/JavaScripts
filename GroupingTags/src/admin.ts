@@ -44,19 +44,26 @@ export interface Revert {
   since: number;
 }
 
+/** How many posts a revert changes. */
+export interface Reverted {
+  posts: number;
+  /** Posts left as they are: without the changes their groups are too many. */
+  tooLarge: number;
+}
+
 /**
  * Takes the changes back, or only counts the posts it would change.
  *
  * @param progress Is told of the posts so far.
- * @returns The number of posts, or why it stopped.
+ * @returns The posts, or why it stopped.
  */
 export async function revertUser(
   adminId: number,
   {userId, since}: Revert,
   isDryRun: boolean,
   progress: (posts: number) => void,
-): Promise<number | string> {
-  let count = 0;
+): Promise<Reverted | string> {
+  const done: Reverted = {posts: 0, tooLarge: 0};
   let cursor: unknown = 0;
   do {
     const answer = await ask(adminId, 'reverts', {
@@ -66,17 +73,18 @@ export async function revertUser(
       dry_run: isDryRun,
     });
     if (typeof answer === 'string') return answer;
-    const {posts, cursor: next} = answer.body;
+    const {posts, too_large: tooLarge, cursor: next} = answer.body;
     // Anything but a later post or null would never end the loop.
     const isLater = Number.isSafeInteger(next) && Number(next) > Number(cursor);
     if (!Array.isArray(posts) || !(next === null || isLater)) {
       return 'the answer of the server could not be read';
     }
-    count += posts.length;
+    done.posts += posts.length;
+    if (Array.isArray(tooLarge)) done.tooLarge += tooLarge.length;
     cursor = next;
-    progress(count);
+    progress(done.posts);
   } while (cursor !== null);
-  return count;
+  return done;
 }
 
 /** Asks the admin, and stops or allows the changes of everyone. */

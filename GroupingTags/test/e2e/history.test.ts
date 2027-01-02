@@ -140,10 +140,14 @@ describe('an admin', () => {
   it('takes back what a user changed, after seeing how much', async () => {
     const server = twoVersions();
     server.reverts = 7;
+    server.tooLarge = 2;
     await open({server, isAdmin: true});
     await press('Revert since…', items().nth(0));
     const question = dialog().locator('.grouping-tags-question');
     await expect.poll(() => question.textContent()).toContain('on 7 posts');
+    expect(await question.textContent()).toContain(
+      '2 posts stay as they are: with what others added since',
+    );
     await press('Revert 7 posts', question);
     await expectStatus('Taken back on 7 posts.');
     const sent = server.requests.filter(r => r.path === '/v1/admin/reverts');
@@ -173,7 +177,7 @@ describe('an admin', () => {
     );
     await expect
       .poll(() => dialog().locator('.grouping-tags-question').textContent())
-      .toContain('nothing left to take back');
+      .toContain('nothing to take back');
   });
 
   it('stops all changes from the menu', async () => {
