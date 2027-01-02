@@ -35,7 +35,13 @@ export interface PickQuestion {
   side: 'start' | 'end';
 }
 
-/** Puts the window under its anchor, or over it, and always in sight. */
+/** The window is not made lower than this to spare its anchor. */
+const MIN_HEIGHT = 220;
+
+/**
+ * Puts the window under its anchor, or over it where there is more room, and
+ * makes it as low as the room is: the anchor shows whose window it is.
+ */
 function place(
   el: HTMLElement,
   anchor: HTMLElement | null,
@@ -43,23 +49,26 @@ function place(
 ) {
   const gap = 5;
   // What is in sight: on a phone `innerHeight` is larger when the page is
-  // wider than the screen, or zoomed in.
+  // wider than the screen, zoomed in, or under the keyboard.
   const sight = window.visualViewport;
-  const start = sight?.offsetTop ?? 0;
-  const end = start + (sight?.height ?? window.innerHeight);
+  const start = (sight?.offsetTop ?? 0) + gap;
+  const end =
+    (sight?.offsetTop ?? 0) + (sight?.height ?? window.innerHeight) - gap;
   const from = anchor?.getBoundingClientRect() ?? {
     top: start,
     bottom: start,
     left: 0,
     right: 0,
   };
-  const height = el.offsetHeight + gap;
-  let top = from.bottom + gap;
-  if (top + height > end && from.top - height >= start) {
-    top = from.top - height;
-  }
+  const under = end - from.bottom - gap;
+  const over = from.top - gap - start;
+  el.style.maxHeight = '';
+  const isOver = el.offsetHeight > under && over > under;
+  el.style.maxHeight = `${Math.max(MIN_HEIGHT, isOver ? over : under)}px`;
+  const height = el.offsetHeight;
+  const wanted = isOver ? from.top - gap - height : from.bottom + gap;
   // Neither has the room: over the anchor then, but whole.
-  top = Math.max(start + gap, Math.min(top, end - height));
+  const top = Math.max(start, Math.min(wanted, end - height));
   const left = Math.min(
     side === 'end' ? from.right - el.offsetWidth : from.left,
     document.documentElement.clientWidth - el.offsetWidth - gap,
@@ -179,11 +188,16 @@ export function askTags(question: PickQuestion): Promise<string[] | null> {
   void question.ready.then(update);
 
   return new Promise(resolve => {
+    const stay = () => {
+      window.visualViewport?.removeEventListener('resize', settle);
+      document.removeEventListener('pointerdown', stay, true);
+    };
     let isClosed = false;
     const close = (answer: string[] | null) => {
       isClosed = true;
       document.removeEventListener('click', onClickOutside, true);
       document.removeEventListener('keydown', onKeyDown, true);
+      stay();
       el.remove();
       resolve(answer);
     };
@@ -225,7 +239,13 @@ export function askTags(question: PickQuestion): Promise<string[] | null> {
 
     // On the body, so that no list of the page cuts it off.
     document.body.append(el);
-    place(el, question.anchor, question.side);
+    const settle = () => place(el, question.anchor, question.side);
+    settle();
+    // A phone's keyboard, open for the name, goes down only now and leaves
+    // more room. Once the user is at it the window stays where it is: a bar of
+    // the browser that comes and goes with a scroll changes the room too.
+    window.visualViewport?.addEventListener('resize', settle);
+    document.addEventListener('pointerdown', stay, true);
     // Enter after the name's Enter makes a group of the one tag. Else Tab
     // goes on to the first tag.
     (isNew ? done : el).focus({preventScroll: true});

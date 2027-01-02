@@ -252,8 +252,11 @@ li:hover .grouping-tags-indicator.gt-active {
 .grouping-tags-pick.gt-dark .grouping-tags-pick-row small {
   color: #aaa;
 }
+/* Lower where the window has less room. */
 .grouping-tags-pick-list {
-  max-height: min(50vh, 300px);
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 300px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   border-block: 1px solid rgba(128, 128, 128, 0.35);
@@ -311,10 +314,10 @@ li:hover .grouping-tags-indicator.gt-active {
     line-height: 20px;
   }
   .grouping-tags-pick-list {
-    max-height: min(55vh, 400px);
+    max-height: 330px;
   }
   .grouping-tags-pick-row {
-    padding-block: 8px;
+    padding-block: 6px;
   }
   .grouping-tags-pick-row input {
     width: 18px;

@@ -252,6 +252,55 @@ describe('the menu of a circle', () => {
       .toBe('Groups: Mei, Face');
   });
 
+  it('opens beside its circle once the keyboard of a phone is down', async () => {
+    post = await openPost(browser, {isPhone: true});
+    // In the middle: neither side has the room for the whole window.
+    const circle = post.circle('blush');
+    await post.page.evaluate(() => {
+      document.body.style.paddingBlock = '100vh';
+    });
+    await circle.evaluate(el => {
+      scrollBy(0, el.getBoundingClientRect().top - innerHeight / 2);
+    });
+    await circle.tap();
+    await menu().locator('> .grouping-tags-menu-row').tap();
+    await menu().locator('.grouping-tags-menu-input').fill('Face');
+    // The keyboard: less is in sight, and the page does not change.
+    await post.page.evaluate(() => {
+      const height = visualViewport!.height;
+      let isUp = true;
+      Object.defineProperty(visualViewport!, 'height', {
+        get: () => (isUp ? height * 0.55 : height),
+      });
+      Object.assign(window, {
+        lowerKeyboard: () => {
+          isUp = false;
+          visualViewport!.dispatchEvent(new Event('resize'));
+        },
+      });
+    });
+    await post.press('Enter');
+    await picker().waitFor();
+    await post.page.evaluate(() =>
+      (window as unknown as {lowerKeyboard(): void}).lowerKeyboard(),
+    );
+    const at = (await picker().boundingBox())!;
+    const from = (await circle.boundingBox())!;
+    const {height} = post.page.viewportSize()!;
+    expect(at.y).toBeGreaterThanOrEqual(0);
+    expect(at.y + at.height).toBeLessThanOrEqual(height);
+    // Beside the circle, not on it.
+    const space =
+      at.y > from.y ? at.y - from.y - from.height : from.y - at.y - at.height;
+    expect(space).toBeGreaterThanOrEqual(0);
+    expect(space).toBeLessThan(10);
+    // The buttons are in it, whatever its height.
+    const done = (await picker()
+      .getByRole('button', {name: 'Done'})
+      .boundingBox())!;
+    expect(done.y + done.height).toBeLessThanOrEqual(at.y + at.height);
+  });
+
   it('makes no group when the window is left', async () => {
     post = await openPost(browser);
     for (const leave of [

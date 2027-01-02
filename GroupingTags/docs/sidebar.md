@@ -52,6 +52,10 @@ column that scrolls, with a box each, the tag of the menu ticked.
   one tag.
 - It is no window over the whole page: the post stays in sight, and a
   click on another circle answers it and opens that circle's menu.
+- It opens on the side of the circle with more room, and is as low as that
+  room, so that the circle stays in sight. On a phone the keyboard of the
+  name is still up then: it is placed again when the keyboard goes down,
+  until the first touch.
 - A ticked tag brings the tags of the post it implies, as in the menu.
   Their boxes are ticked and cannot be changed, with the tag that brings
   them named under them. They go when that tag goes.
