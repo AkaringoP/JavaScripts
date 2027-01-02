@@ -279,16 +279,17 @@ export class SidebarInjector {
       const header = document.createElement('h3');
       header.className = 'grouping-tags-heading';
       header.textContent = heading;
+      const list = document.createElement('ul');
+      // Danbooru's class, for the look of its lists.
+      list.className = 'general-tag-list';
+      const shown = tags.filter(tag => moveOrCopy(tag, list));
       // The line has the group's color, not the text: many of the colors
       // are too light to read on the page.
       if (color) {
         header.classList.add('gt-group');
         header.style.setProperty('--group-color', color);
+        header.append(this.createPickButton(heading, shown));
       }
-      const list = document.createElement('ul');
-      // Danbooru's class, for the look of its lists.
-      list.className = 'general-tag-list';
-      const shown = tags.filter(tag => moveOrCopy(tag, list));
       if (shown.length > 0) container.append(header, list);
     };
 
@@ -658,6 +659,41 @@ export class SidebarInjector {
     menu.style.top = `${top + window.scrollY}px`;
     menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
     menu.classList.toggle('gt-over', isOver);
+  }
+
+  /**
+   * The button of a group's heading in the view by group: the tags of the
+   * group are picked from there, as the heading stands for the group and a
+   * circle for its tag.
+   *
+   * @param tags The tags of the group that have a row.
+   */
+  private createPickButton(name: string, tags: readonly string[]) {
+    // Not a button element: Danbooru styles every one of those. Its plus
+    // is drawn by the style, so that the heading's text is the name alone.
+    const btn = document.createElement('span');
+    btn.className = 'grouping-tags-heading-pick';
+    btn.setAttribute('role', 'button');
+    btn.tabIndex = 0;
+    btn.title = `Pick the tags of ${name}`;
+    btn.setAttribute('aria-label', btn.title);
+    btn.addEventListener('click', () => {
+      // It goes out of sight: a keyboard goes on at the group's first tag.
+      const hadFocus = btn.matches(':focus-visible');
+      const list = btn.parentElement?.nextElementSibling;
+      this.startPicking(name, tags);
+      if (hadFocus) {
+        list?.querySelector<HTMLElement>('.grouping-tags-indicator')?.focus();
+      }
+    });
+    btn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      // Space would scroll the page.
+      e.preventDefault();
+      e.stopPropagation();
+      btn.click();
+    });
+    return btn;
   }
 
   /** The group whose tags are being picked, null when none is. */

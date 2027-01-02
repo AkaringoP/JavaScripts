@@ -95,6 +95,51 @@ export const GLOBAL_CSS = `
   border-bottom: 2px solid var(--group-color);
   color: inherit;
 }
+/* Picks the tags of the group. Its plus is not text of the heading. */
+.grouping-tags-heading.gt-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.grouping-tags-heading-pick {
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: linear-gradient(currentColor, currentColor) center / 8px 1px
+      no-repeat,
+    linear-gradient(currentColor, currentColor) center / 1px 8px no-repeat;
+  opacity: 0.55;
+  cursor: pointer;
+}
+.grouping-tags-heading-pick:hover,
+.grouping-tags-heading-pick:focus-visible {
+  opacity: 1;
+}
+.grouping-tags-heading-pick:focus-visible {
+  outline: 2px solid #0075ff;
+  outline-offset: 2px;
+}
+/* One group at a time. */
+.grouping-tags-picking .grouping-tags-heading-pick {
+  visibility: hidden;
+}
+@media (hover: none) {
+  .grouping-tags-heading-pick {
+    position: relative;
+    width: 22px;
+    height: 22px;
+    opacity: 0.75;
+  }
+  .grouping-tags-heading-pick::after {
+    content: '';
+    position: absolute;
+    inset: -7px;
+  }
+}
 #tag-list .grouping-tags-hidden {
   display: none;
 }

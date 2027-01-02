@@ -278,6 +278,50 @@ describe('the menu of a circle', () => {
     await expect.poll(post.groups).toEqual({Outfit: ['blush']});
   });
 
+  it('picks the tags of a group from its heading', async () => {
+    post = await openPost(browser, {
+      saved: {Hair: ['bow', 'long_hair'], Outfit: ['corset']},
+    });
+    const pick = post.page.locator('.grouping-tags-heading-pick:visible');
+    // The view by tag has no place for a group.
+    expect(await pick.count()).toBe(0);
+    await post.page
+      .locator('.grouping-tags-view-switch select')
+      .selectOption('groups');
+    expect(await pick.count()).toBe(2);
+    expect(await pick.first().getAttribute('aria-label')).toBe(
+      'Pick the tags of Hair',
+    );
+    // Not text of the heading.
+    expect(
+      await post.page.locator('#tag-list h3.gt-group').allTextContents(),
+    ).toEqual(['Hair', 'Outfit']);
+
+    await pick.first().click();
+    await expect.poll(() => bar().innerText()).toContain('2 tags');
+    // One group at a time.
+    expect(await pick.count()).toBe(0);
+    expect(await post.circle('bow').getAttribute('aria-pressed')).toBe('true');
+    expect(await post.circle('corset').getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    await post.circle('bow').click();
+    await post.circle('blush').click();
+    await bar().getByText('Done').click();
+    await expect
+      .poll(post.groups)
+      .toEqual({Hair: ['blush', 'long_hair'], Outfit: ['corset']});
+    await expect.poll(() => pick.count()).toBe(2);
+
+    // All taken out: the group is gone.
+    await pick.first().click();
+    await post.circle('blush').first().click();
+    await post.circle('long_hair').first().click();
+    expect(await bar().innerText()).toContain('no tags');
+    await bar().getByText('Done').click();
+    await expect.poll(post.groups).toEqual({Outfit: ['corset']});
+  });
+
   it('opens in sight on a phone with a page wider than it', async () => {
     post = await openPost(browser, {isPhone: true});
     await post.page.evaluate(() => {

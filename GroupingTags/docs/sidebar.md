@@ -55,6 +55,11 @@ has "Cancel" and "Done".
   another tab may have changed it since.
 - A save that does not go through, or a verification that is cancelled,
   leaves the choice as it is.
+- In the view by group the heading of a group has a button that picks the
+  tags of that group the same way, with its tags picked at the start. It is
+  not in the menu of a circle, which says of one tag which groups it is in:
+  the heading stands for the group. The view by tag has no such place, and
+  no such button. Done with no tag left takes the group off the post.
 
 ## Groups that are not shared
 

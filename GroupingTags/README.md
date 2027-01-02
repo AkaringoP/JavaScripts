@@ -64,6 +64,7 @@ screen. A tag in several groups has a black or white one.
   bottom, `Space` for a new group, `Enter` to save and close, `Esc` to close
   without saving.
 - **View: Groups**, in the list above the tags, shows the sidebar by group.
+  There the + beside a group's name picks the tags of that group.
 
 The circles work without opening the edit form.
 
