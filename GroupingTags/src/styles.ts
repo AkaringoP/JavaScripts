@@ -105,18 +105,19 @@ export const GLOBAL_CSS = `
 .grouping-tags-heading-pick {
   flex-shrink: 0;
   box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  background: linear-gradient(currentColor, currentColor) center / 8px 1px
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(currentColor, currentColor) center / 10px 1.5px
       no-repeat,
-    linear-gradient(currentColor, currentColor) center / 1px 8px no-repeat;
-  opacity: 0.55;
+    linear-gradient(currentColor, currentColor) center / 1.5px 10px no-repeat;
+  opacity: 0.5;
   cursor: pointer;
 }
+/* Quiet until it is meant: then it has the ground of a button. */
 .grouping-tags-heading-pick:hover,
 .grouping-tags-heading-pick:focus-visible {
+  background-color: rgba(128, 128, 128, 0.25);
   opacity: 1;
 }
 .grouping-tags-heading-pick:focus-visible {
@@ -126,14 +127,14 @@ export const GLOBAL_CSS = `
 @media (hover: none) {
   .grouping-tags-heading-pick {
     position: relative;
-    width: 22px;
-    height: 22px;
-    opacity: 0.75;
+    width: 24px;
+    height: 24px;
+    opacity: 0.7;
   }
   .grouping-tags-heading-pick::after {
     content: '';
     position: absolute;
-    inset: -7px;
+    inset: -6px;
   }
 }
 #tag-list .grouping-tags-hidden {

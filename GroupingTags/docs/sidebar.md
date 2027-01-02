@@ -64,6 +64,8 @@ column that scrolls, with a box each, the tag of the menu ticked.
   circle, which says of one tag which groups it is in: the heading stands
   for the group. The view by tag has no such place, and no such button.
   With no tag left the group is taken off the post.
+- That button is a plus without a frame, faint until the mouse or the
+  keyboard is on it, as the actions of a section are in other sidebars.
 
 ## Groups that are not shared
 
