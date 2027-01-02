@@ -96,6 +96,8 @@ chooses what goes, `old-groups.ts` sends it.
   reading 5,000 posts takes 0.4 s, counting them 2 ms.
 - When the server answers that a marked post never had groups, its database
   was emptied: the mark goes, and "Share" comes back on that post.
+- Old groups are read in lower case, each tag once: an old release kept a tag
+  as it was typed, and the box would take the difference for a change.
 
 ## When something fails
 

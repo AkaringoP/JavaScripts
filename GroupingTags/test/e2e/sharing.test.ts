@@ -314,6 +314,15 @@ describe('groups from before there was a server', () => {
     expect(post.groups()).toEqual({Old: ['smile'], Face: ['blush']});
   });
 
+  it('are no change of the groups when they were kept as typed', async () => {
+    await open({old: {Old: ['Smile', 'smile', 'BLUSH']}, isUnverified: true});
+    await expect.poll(post.text).toContain('Old[ smile blush ]');
+    await post.submit();
+    await expectSent();
+    expect(await dialog().count()).toBe(0);
+    expect(post.server.saves).toEqual([]);
+  });
+
   it('give way to the ones on the server', async () => {
     await open({old: {Old: ['smile']}, saved: {Face: ['blush']}});
     await expect.poll(post.text).toContain('Face[ blush ]');

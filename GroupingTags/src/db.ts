@@ -7,7 +7,7 @@
  */
 import {emptyRow} from './core/shared';
 import type {OldGroups, SharedRow} from './core/shared';
-import {emptyGroups} from './parser';
+import {emptyGroups, normalizeGroups} from './parser';
 import type {Groups} from './parser';
 import type {PostTagData} from './types';
 
@@ -70,7 +70,9 @@ async function readAll<T>(store: Store): Promise<T[]> {
 
 function oldGroupsOf(row: PostTagData): OldGroups | null {
   const groups: Groups = emptyGroups();
-  for (const [name, tags] of Object.entries(row.groups)) {
+  // In lower case and each tag once, as groups are kept now. An old release
+  // kept a tag as it was typed, which is not how the box shows it.
+  for (const [name, tags] of Object.entries(normalizeGroups(row.groups))) {
     if (tags.length > 0) groups[name] = tags;
   }
   if (Object.keys(groups).length === 0) return null;
