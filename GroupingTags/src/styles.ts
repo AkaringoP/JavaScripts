@@ -479,11 +479,36 @@ input.grouping-tags-menu-input.gt-invalid {
   border: 1px solid var(--default-border-color, #ccc);
   border-radius: 4px;
 }
+.grouping-tags-dialog details {
+  margin: 0 0 8px;
+}
+.grouping-tags-dialog summary {
+  color: var(--link-color, #0075f8);
+  cursor: pointer;
+}
+.grouping-tags-dialog details[open] summary {
+  margin-bottom: 8px;
+}
 .grouping-tags-dialog-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   justify-content: flex-end;
+}
+/* A finger must not hit the button beside the one it means: some of them
+   publish. */
+@media (hover: none) {
+  .grouping-tags-dialog button {
+    min-height: 36px;
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+  .grouping-tags-dialog-actions {
+    gap: 12px;
+  }
+  .grouping-tags-dialog summary {
+    padding-block: 6px;
+  }
 }
 
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */

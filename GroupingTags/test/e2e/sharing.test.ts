@@ -201,10 +201,31 @@ describe('a server that does not take the groups', () => {
 });
 
 describe('a user who is not verified', () => {
+  it('is told in a few lines, with the rest for who opens it', async () => {
+    await open({isUnverified: true});
+    await submitGroup();
+    await dialog().waitFor();
+    const how = dialog().locator('details');
+    expect(await how.evaluate(el => (el as HTMLDetailsElement).open)).toBe(
+      false,
+    );
+    expect(await how.locator('summary').textContent()).toBe(
+      'How the verification works',
+    );
+    expect(await dialog().textContent()).toContain(
+      '"Cancel" goes back without saving.',
+    );
+    expect(await dialog().getByRole('button').allTextContents()).toEqual([
+      'Cancel',
+      'Keep in this browser',
+      'Verify and share',
+    ]);
+  });
+
   it('verifies with a DMail, and the submit goes on', async () => {
     await open({isUnverified: true});
     await submitGroup();
-    await press('Verify');
+    await press('Verify and share');
     await expectSent();
     expect(post.dmails.map(({method}) => method)).toEqual(['POST', 'PUT']);
     expect(post.dmails[0].body).toMatchObject({
@@ -252,7 +273,7 @@ describe('a user who is not verified', () => {
     expect(await dialog().count()).toBe(0);
 
     await post.page.locator('.grouping-tags-status button').click();
-    await press('Verify');
+    await press('Verify and share');
     await expect.poll(post.groups).toEqual({Face: ['blush'], Hair: ['bow']});
     await expect.poll(post.status).toBe('');
   });
@@ -265,7 +286,7 @@ describe('a user who is not verified', () => {
         : null;
     await open({server});
     await submitGroup();
-    await press('Verify');
+    await press('Verify and share');
     await expectSent();
     expect(server.newest).toEqual({Face: ['blush']});
   });
@@ -278,7 +299,7 @@ describe('a user who is not verified', () => {
         : null;
     await open({server, isUnverified: true});
     await submitGroup();
-    await press('Verify');
+    await press('Verify and share');
     await expect
       .poll(() => dialog().locator('[role=status]').textContent())
       .toContain('seven days after sign-up');
@@ -295,7 +316,7 @@ describe('a user who is not verified', () => {
       path === '/v1/auth/challenge' ? 'no answer' : null;
     await open({server, isUnverified: true});
     await post.newGroup('blush', 'Face');
-    await press('Verify');
+    await press('Verify and share');
     await expectToast('warn', 'Not verified yet. The server did not answer');
     // A click closes it, with the window still open.
     await toast().click();

@@ -129,7 +129,7 @@ describe('sharing all old groups', () => {
     await open({isUnverified: true, oldElsewhere: elsewhere(2)});
     await expect.poll(post.commands).toEqual([COMMAND]);
     await post.runCommand(COMMAND);
-    await press('Verify');
+    await press('Verify and share');
     await press('Share 2 posts');
     await expectText('Your old groups are shared');
   });

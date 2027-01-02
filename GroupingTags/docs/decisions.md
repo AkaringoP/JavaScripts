@@ -33,3 +33,5 @@
 | 2027-01-02 | Old groups go out with a button on a post that has some, and a command in the userscript manager's menu | It is done once, so it takes no lasting place on the page. The menu is there for users who do not come across such a post |
 | 2027-01-02 | The history has "Restore" for a whole earlier state, and no button to take one change out of the middle | Two buttons that differ only when others edited later are easy to mix up. The circles take back a single change |
 | 2027-01-02 | Admins block users on the page of Highlight Important Tags. The history only links there | The block list is one for both scripts, and so is the place where it is kept |
+| 2027-01-02 | The window that asks to verify says in sight that a DMail is sent, and the rest of how it works unfolds | Three paragraphs before the first group were not read. What is done to the account is not to be hidden |
+| 2027-01-02 | On a touch screen the buttons of a window are 36 pixels high, and the lines of a circle's menu too, not 44 | 44 looks out of place beside Danbooru's text of 14 pixels, and 36 with its gap is still hit well |

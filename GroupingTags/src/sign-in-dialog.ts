@@ -20,9 +20,13 @@ export type SignInChoice = {token: string} | 'keep' | 'cancel';
 type Purpose = 'share' | 'restore' | 'admin';
 
 /** What the window says first, and the toast once it passed. */
-const WORDS: Record<Purpose, {title: string; text: string; done: string}> = {
+const WORDS: Record<
+  Purpose,
+  {title: string; text: string; done: string; verify: string}
+> = {
   share: {
     title: 'Share your groups?',
+    verify: 'Verify and share',
     text:
       'Groups are shared: everyone who uses Grouping Tags sees them and can change them. ' +
       'What you change is kept in a public history with your Danbooru user id.',
@@ -30,6 +34,7 @@ const WORDS: Record<Purpose, {title: string; text: string; done: string}> = {
   },
   restore: {
     title: 'Verify your account',
+    verify: 'Verify',
     text:
       'Everyone who uses Grouping Tags sees the groups you restore. ' +
       'The change is kept in a public history with your Danbooru user id.',
@@ -37,18 +42,43 @@ const WORDS: Record<Purpose, {title: string; text: string; done: string}> = {
   },
   admin: {
     title: 'Verify your account',
+    verify: 'Verify',
     text: 'The admin tools need a verification from the last 24 hours.',
     done: 'Account verified.',
   },
 };
 
+/** What the verification does to the account: always in sight. */
+const DMAIL =
+  'To verify your account, the script sends one DMail from you to yourself.';
+
+/** The rest, for who wants to know: the window is to be read at a glance. */
 const HOW = [
-  'To know which account you are, the script sends a DMail from your account to yourself ' +
-    'with a one-time code, has the server check it, and moves it to your deleted DMails. ' +
-    'If you get emails for new DMails, Danbooru also emails you a copy.',
-  'For this the server gets the code and nothing else: no password, no API key, no cookie. ' +
+  'The DMail has a one-time code. The server checks it, and the script moves the DMail ' +
+    'to your deleted ones. If you get emails for new DMails, Danbooru also emails you a copy.',
+  'The server gets the code and nothing else: no password, no API key, no cookie. ' +
     'You stay verified in this browser for 90 days.',
 ];
+
+/** What the two other buttons do, where there are three. */
+const KEEP =
+  '"Keep in this browser" saves your groups for you alone, until you share them. ' +
+  '"Cancel" goes back without saving.';
+
+function paragraph(text: string): HTMLParagraphElement {
+  const p = document.createElement('p');
+  p.textContent = text;
+  return p;
+}
+
+/** The closed part of the window that says how the verification works. */
+function howItWorks(): HTMLDetailsElement {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  summary.textContent = 'How the verification works';
+  details.append(summary, ...HOW.map(paragraph));
+  return details;
+}
 
 function formatWait(ms: number): string {
   const minutes = Math.ceil(ms / 60_000);
@@ -63,13 +93,17 @@ function tellFailure({error, isPassing}: Failure): void {
 }
 
 function openDialog(userId: number, purpose: Purpose): Promise<SignInChoice> {
-  const {dialog, setStatus, actions} = makeDialog(WORDS[purpose].title, [
+  const {dialog, body, setStatus, actions} = makeDialog(WORDS[purpose].title, [
     WORDS[purpose].text,
-    ...HOW,
+    DMAIL,
   ]);
-  const verify = makeButton('Verify', 'primary');
+  body.append(howItWorks());
+  if (purpose === 'share') body.append(paragraph(KEEP));
+  const verify = makeButton(WORDS[purpose].verify, 'primary');
   const keep = makeButton('Keep in this browser', 'outline');
   const cancel = makeButton('Cancel', 'outline');
+  // Else the window opens with the line that unfolds marked.
+  cancel.autofocus = true;
   actions.append(cancel, ...(purpose === 'share' ? [keep] : []), verify);
 
   const checkWait = (before = '') => {
