@@ -5,6 +5,8 @@
 import {GM_xmlhttpRequest} from '$';
 
 import type {HistoryEntry} from './core/history';
+import {totalsFrom} from './core/overview';
+import type {Totals} from './core/overview';
 import {LIMITS, checkGroups} from './core/rules';
 import type {ServerState} from './core/shared';
 import {OUTCOMES} from './core/uploads';
@@ -147,6 +149,13 @@ export async function fetchHistory(
     entries: entries as HistoryEntry[],
     isLast: list.length < LIMITS.historyPage,
   };
+}
+
+/** How many take part, null when the server did not say. */
+export async function fetchTotals(): Promise<Totals | null> {
+  const url = `${GROUPS_ORIGIN}/v1/stats`;
+  const {status, body} = await request('GET', url, TIMEOUT_MS);
+  return status === 200 ? totalsFrom(body) : null;
 }
 
 /** A request only admins may make. Without a body it only reads. */

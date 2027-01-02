@@ -30,7 +30,7 @@ const PREINSTALLED_CHROMIUM = '/opt/pw-browsers/chromium';
 
 export const POST_ID = 9000000;
 const POST_URL = `https://danbooru.donmai.us/posts/${POST_ID}`;
-const ADMIN_URL = 'https://danbooru.donmai.us/gt_admin';
+const STATS_URL = 'https://danbooru.donmai.us/gt_admin';
 
 /** The user who is logged in on the post page. */
 export const VIEWER = 20;
@@ -210,8 +210,8 @@ export interface Scenario {
   isAdmin?: boolean;
   /** The server, when the scenario is to decide how it behaves. */
   server?: FakeServer;
-  /** The admin page instead of the post. */
-  isAdminPage?: boolean;
+  /** The page with the numbers instead of the post. */
+  isStatsPage?: boolean;
   /** The script is switched off. */
   isOff?: boolean;
   /** Other implications than Danbooru's, or none at all: it does not answer. */
@@ -344,7 +344,9 @@ export class FakeServer {
 
   /** Whether all changes are stopped. */
   frozen = false;
-  /** What the admin page gets, for the days it asks for. */
+  /** What everyone may know of all groups. */
+  totals: unknown = {};
+  /** What an admin gets, for the days asked for. */
   overview: (days: number) => unknown = () => ({});
 
   get newest(): Groups {
@@ -421,6 +423,8 @@ export class FakeServer {
       case '/v1/admin/freeze':
         this.frozen = request.body?.['on'] === true;
         return {status: 200, body: {frozen: this.frozen}};
+      case '/v1/stats':
+        return {status: 200, body: this.totals};
       case '/v1/admin/overview': {
         const days = new URLSearchParams(request.query).get('days');
         return {status: 200, body: this.overview(Number(days))};
@@ -561,7 +565,7 @@ export async function openPost(
   await page.route('**/*', async (route: Route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.href === ADMIN_URL) {
+    if (url.href === STATS_URL) {
       const body = notFoundHtml(viewer);
       return route.fulfill({status: 404, contentType: 'text/html', body});
     }
@@ -629,14 +633,14 @@ export async function openPost(
     // A form on its way would take the page elsewhere again.
     if (sent.length > sentBefore) await page.getByText('saved').waitFor();
     sentBefore = sent.length;
-    await page.goto(scenario.isAdminPage ? ADMIN_URL : POST_URL, {
+    await page.goto(scenario.isStatsPage ? STATS_URL : POST_URL, {
       waitUntil: 'domcontentloaded',
     });
     if (oldRows.length > 0) await page.evaluate(writeOldGroups, oldRows);
     if (scenario.cannotRead) await page.evaluate(breakStore, 'get');
     if (scenario.cannotReadOld) await page.evaluate(breakOldStore);
     await page.addScriptTag({content: readFileSync(BUNDLE, 'utf8')});
-    if (scenario.isOff || scenario.isAdminPage) return;
+    if (scenario.isOff || scenario.isStatsPage) return;
     // The circles come after the script read the groups.
     await page
       .locator(isUnread ? '.grouping-tags-toast' : '.gt-ghost')

@@ -1,7 +1,7 @@
 # Architecture
 
 The script runs on `https://danbooru.donmai.us/posts/*`, and on `/gt_admin`
-for its admin page. Its grants are
+for its page with numbers. Its grants are
 `GM_getValue`, `GM_setValue` and `GM_deleteValue`, for the on/off choice and
 the sign-in, `GM_registerMenuCommand` for sharing old groups and for admins, and `GM_xmlhttpRequest` for two hosts: the server with the
 groups, and the one of Highlight Important Tags that signs users in.
@@ -25,7 +25,7 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/history-dialog.ts`, `src/users.ts` | The history of the post's groups, and the names of its users |
 | `src/pick-popover.ts` | The small window that asks which tags of the post a group has |
 | `src/admin.ts` | What the server lets its admins do |
-| `src/admin-page.ts`, `src/core/overview.ts` | The admin page with its numbers, and the reading of the answer they come in |
+| `src/stats-page.ts`, `src/core/overview.ts` | The page with the numbers, and the reading of the answers they come in |
 | `src/dialog.ts` | What the windows have in common |
 | `src/core/history.ts` | What each version of the groups changed |
 | `src/core/uploads.ts` | Which old groups are sent, and in which requests |

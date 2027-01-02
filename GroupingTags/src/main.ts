@@ -32,7 +32,6 @@ import {
 } from './parser';
 import {mergeGroups, sameGroups} from './core/merge';
 import {addAdminCommands} from './admin';
-import {ADMIN_PAGE, openAdminPage} from './admin-page';
 import {addHistoryLink} from './history-dialog';
 import {findOldToShare} from './old-groups';
 import {shareOldGroups} from './old-groups-dialog';
@@ -41,6 +40,7 @@ import {getViewerId} from './sign-in';
 import {showCarriedToast, showToast} from './toast';
 import {getPostId, reportStoreError} from './utils';
 import {SidebarInjector} from './sidebar';
+import {STATS_PAGE, openStatsPage} from './stats-page';
 import {GLOBAL_CSS} from './styles';
 import {TagCounter} from './tag-counter';
 
@@ -522,8 +522,8 @@ function main() {
   document.head.appendChild(style);
   showCarriedToast();
 
-  if (location.pathname === ADMIN_PAGE) {
-    openAdminPage();
+  if (location.pathname === STATS_PAGE) {
+    openStatsPage();
     return;
   }
 

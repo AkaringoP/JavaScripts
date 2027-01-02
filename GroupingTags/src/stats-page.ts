@@ -1,17 +1,19 @@
 /**
- * @fileoverview The admin page at /gt_admin: how many people share groups,
- * what they do, and the switch that stops all changes. Danbooru has no page
- * there, so it is drawn in place of its "Page not found".
+ * @fileoverview The page at /gt_admin. Everyone sees how many people share
+ * groups; admins also what they do, and the switch that stops all changes.
+ * Danbooru has no page there, so it is drawn in place of its "Page not
+ * found".
  */
 import {ask, openFreezeDialog} from './admin';
+import {fetchTotals} from './api';
 import {overviewFrom} from './core/overview';
-import type {Overview} from './core/overview';
+import type {Overview, Totals} from './core/overview';
 import {makeButton} from './dialog';
-import {getViewerId} from './sign-in';
+import {getViewerId, isAdmin, storedToken} from './sign-in';
 import {userLink} from './users';
 import {BLOCKS_PAGE, element, formatTime} from './utils';
 
-export const ADMIN_PAGE = '/gt_admin';
+export const STATS_PAGE = '/gt_admin';
 
 const PERIODS = [7, 30, 90];
 
@@ -24,16 +26,23 @@ function toNode(cell: Cell): Node | string {
 }
 
 /** Large numbers, each with what it counts. */
-function tiles(...items: Array<[label: string, value: number]>): HTMLElement {
+function tiles(
+  ...items: Array<[label: string, value: number, more?: string]>
+): HTMLElement {
   return element(
     'dl',
     'gt-tiles',
-    ...items.map(([label, value]) =>
+    ...items.map(([label, value, more]) =>
       element(
         'div',
         '',
         element('dt', '', label),
-        element('dd', '', COUNT.format(value)),
+        element(
+          'dd',
+          '',
+          COUNT.format(value),
+          ...(more ? [element('small', '', more)] : []),
+        ),
       ),
     ),
   );
@@ -112,7 +121,24 @@ function latestRow(change: Overview['latest'][number]): Cell[] {
   ];
 }
 
-class AdminPage {
+/** What everyone did until now. */
+function allTime(total: Totals): HTMLElement {
+  const saves = COUNT.format(total.saves);
+  const uploads = COUNT.format(total.uploads);
+  return section(
+    'All time',
+    tiles(
+      ['People', total.people],
+      ['Posts with groups', total.posts],
+      ['Changes', total.changes, `${saves} saves, ${uploads} old groups`],
+    ),
+  );
+}
+
+const PEOPLE =
+  'People are users who changed or shared groups. Who only looks at them is not counted';
+
+class StatsPage {
   private readonly content = element('div', '');
   private readonly status = element('p', 'gt-none');
   private days = PERIODS[0];
@@ -120,39 +146,62 @@ class AdminPage {
 
   constructor(
     root: HTMLElement,
-    private readonly adminId: number,
+    private readonly viewerId: number | null,
   ) {
     this.status.setAttribute('role', 'status');
     root.append(this.status, this.content);
-    void this.load();
+    if (viewerId !== null && isAdmin(viewerId)) {
+      void this.showDetails(viewerId);
+    } else {
+      void this.showTotals();
+    }
   }
 
-  private async load(): Promise<void> {
+  /** What everyone sees, and why it is not more when that was asked for. */
+  private async showTotals(why = ''): Promise<void> {
+    this.status.textContent = why || 'Loading…';
+    const total = await fetchTotals();
+    this.status.textContent =
+      why || (total ? '' : 'The server did not answer. Try again later.');
+    this.content.replaceChildren();
+    if (total) {
+      const note = `${PEOPLE}. The numbers are counted once an hour.`;
+      this.content.append(allTime(total), element('p', 'gt-none', note));
+    }
+    const {viewerId} = this;
+    // Who is verified and no admin has nothing more to see.
+    const mayBeAdmin =
+      viewerId !== null && (isAdmin(viewerId) || !storedToken(viewerId));
+    if (!mayBeAdmin) return;
+    const more = makeButton(why ? 'Try again' : 'Admins: show more', 'outline');
+    more.addEventListener('click', () => void this.showDetails(viewerId));
+    this.content.append(more);
+  }
+
+  /** What admins see. */
+  private async showDetails(adminId: number): Promise<void> {
     const asked = ++this.asked;
     this.status.textContent = 'Loading…';
-    const answer = await ask(this.adminId, `overview?days=${this.days}`);
+    const answer = await ask(adminId, `overview?days=${this.days}`);
     // Another period was chosen meanwhile.
     if (asked !== this.asked) return;
     const overview =
       typeof answer === 'string' ? null : overviewFrom(answer.body);
     if (overview) {
       this.status.textContent = '';
-      this.draw(overview);
+      this.draw(overview, adminId);
       return;
     }
     const why =
       typeof answer === 'string'
         ? answer
         : 'the answer of the server could not be read';
-    const again = makeButton('Try again', 'outline');
-    again.addEventListener('click', () => void this.load());
-    // Numbers of another period would look like the ones asked for.
-    this.content.replaceChildren(again);
-    this.status.textContent = `The numbers cannot be shown: ${why}.`;
+    await this.showTotals(`The details cannot be shown: ${why}.`);
   }
 
   /** The period, and what stops everyone's changes. */
-  private bar({frozen}: Overview): HTMLElement {
+  private bar({frozen}: Overview, adminId: number): HTMLElement {
+    const show = () => void this.showDetails(adminId);
     const period = element('select', '');
     period.setAttribute('aria-label', 'Period');
     for (const days of PERIODS) {
@@ -161,7 +210,7 @@ class AdminPage {
     period.value = String(this.days);
     period.addEventListener('change', () => {
       this.days = Number(period.value);
-      void this.load();
+      show();
     });
     const state = element(
       'span',
@@ -173,26 +222,19 @@ class AdminPage {
       'outline',
     );
     freeze.addEventListener('click', () =>
-      openFreezeDialog(this.adminId, !frozen, () => void this.load()),
+      openFreezeDialog(adminId, !frozen, show),
     );
     const blocks = element('a', '', 'Blocked users');
     blocks.href = BLOCKS_PAGE;
     blocks.title = 'The admin page of Highlight Important Tags, for both';
-    return element('div', 'gt-admin-bar', period, state, freeze, blocks);
+    return element('div', 'gt-stats-bar', period, state, freeze, blocks);
   }
 
-  private draw(overview: Overview): void {
-    const {total, period} = overview;
+  private draw(overview: Overview, adminId: number): void {
+    const {period} = overview;
     this.content.replaceChildren(
-      this.bar(overview),
-      section(
-        'All time',
-        tiles(
-          ['People', total.people],
-          ['Posts with groups', total.posts],
-          ['Changes', total.changes],
-        ),
-      ),
+      this.bar(overview, adminId),
+      allTime(overview.total),
       section(
         `Last ${this.days} days`,
         tiles(
@@ -240,24 +282,22 @@ class AdminPage {
       element(
         'p',
         'gt-none',
-        'People are users who changed or shared groups. Who only looks at them is not counted, and days without changes are left out.',
+        `${PEOPLE}, and days without changes are left out.`,
       ),
     );
   }
 }
 
 /** Draws the page in place of Danbooru's "Page not found". */
-export function openAdminPage(): void {
+export function openStatsPage(): void {
   const notFound = document.querySelector('#a-not-found');
   if (!notFound) return;
-  document.title = 'Grouping Tags admin | Danbooru';
+  document.title = 'Grouping Tags | Danbooru';
   const root = element(
     'div',
-    'grouping-tags-admin',
-    element('h1', '', 'Grouping Tags: admin'),
+    'grouping-tags-stats',
+    element('h1', '', 'Grouping Tags'),
   );
   notFound.replaceChildren(root);
-  const viewerId = getViewerId();
-  if (viewerId === null) root.append('Log in to see this page.');
-  else new AdminPage(root, viewerId);
+  new StatsPage(root, getViewerId());
 }

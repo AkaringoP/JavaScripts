@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the server does not answer, your tags are saved all the same, and the groups are sent the next time you open the post.
 - A new group asks for its tags: after you name it, a small list of the post's tags opens by the circle. Tick the tags of the group, and "Done", Enter or a click outside saves them all at once. Enter right after the name makes the group of the one tag, as before.
 - In "View: Groups" the + at the end of a group's name opens the same list for that group.
-- Admins of the server have a page at `/gt_admin` with how many people share groups and what they do, and the button that stops all changes. The script runs on that address too.
+- A page at `https://danbooru.donmai.us/gt_admin` shows how many people share groups, on how many posts, and how many changes there were. Admins of the server also see the details there. The script runs on that address too.
 
 ### Changed
 - On a touch screen the menu of a circle is smaller: its text is as large as the page's, and "Done" is a small button at the right.

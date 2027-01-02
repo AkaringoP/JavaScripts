@@ -43,16 +43,22 @@ verification of the last 24 hours and ask for one.
 The menu always has both commands: on a post the server does not say whether
 changes are stopped until somebody saves. The admin page does.
 
-## The admin page
+## The page with the numbers
 
-`https://danbooru.donmai.us/gt_admin`, drawn by `admin-page.ts` in place of
-Danbooru's "Page not found". It works with the script switched off too. The
-numbers come from `GET /v1/admin/overview` ([server.md](server.md)).
+`https://danbooru.donmai.us/gt_admin`, drawn by `stats-page.ts` in place of
+Danbooru's "Page not found". It works with the script switched off too.
+
+**Everyone** sees "All time", logged in or not, and nobody's name. The numbers
+come from `GET /v1/stats` ([server.md](server.md)) and can be an hour old. A
+browser that is not verified also has the button "Admins: show more": nobody is
+asked to verify just for opening the page.
+
+**Admins** see all of this, from `GET /v1/admin/overview`, as it is now:
 
 | Part | Says |
 |---|---|
 | The bar | The period (7, 30 or 90 days), whether changes are stopped and the button for it, a link to the blocks |
-| All time | People who ever took part, posts that have groups now, all changes |
+| All time | People who ever took part, posts that have groups now, all changes, and how many of them were saves and old groups |
 | The period | Active people, those who took part for the first time, posts changed, changes, and the same by day |
 | Most active people, Most changed posts | Ten each, in the period |
 | Latest changes | Fifty, whatever the period. What a user uploaded in a day is one line |

@@ -1,5 +1,5 @@
 /**
- * @fileoverview Scenarios of the admin page at /gt_admin.
+ * @fileoverview Scenarios of the page with the numbers at /gt_admin.
  */
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import type {Browser} from 'playwright-core';
@@ -19,10 +19,18 @@ afterEach(() => post.close());
 /** A server whose numbers are the days asked for. */
 function busyServer(): FakeServer {
   const server = new FakeServer();
+  const total = {
+    people: 1234,
+    posts: 56,
+    changes: 7890,
+    saves: 7000,
+    uploads: 880,
+  };
+  server.totals = total;
   server.overview = days => ({
     days,
     frozen: server.frozen,
-    total: {people: 1234, posts: 56, changes: 7890},
+    total,
     period: {people: 12, newcomers: 3, posts: 45, changes: days},
     daily: [
       {day: '2027-01-15', saves: 30, uploads: 9, reverts: 1, people: 4},
@@ -39,10 +47,10 @@ function busyServer(): FakeServer {
 }
 
 async function open(scenario: Scenario) {
-  post = await openPost(browser, {isAdminPage: true, ...scenario});
+  post = await openPost(browser, {isStatsPage: true, ...scenario});
 }
 
-const root = () => post.page.locator('.grouping-tags-admin');
+const root = () => post.page.locator('.grouping-tags-stats');
 const section = (name: string) =>
   root().locator('section', {
     has: post.page.getByRole('heading', {name, exact: true}),
@@ -52,13 +60,42 @@ const press = (name: string) =>
 const expectText = (text: string) =>
   expect.poll(() => root().textContent()).toContain(text);
 
-describe('the admin page', () => {
+const TOTALS = [
+  'People1,234',
+  'Posts with groups56',
+  'Changes7,8907,000 saves, 880 old groups',
+];
+const expectTotals = () =>
+  expect
+    .poll(() => section('All time').locator('dl > div').allTextContents())
+    .toEqual(TOTALS);
+
+describe('everyone', () => {
+  it('sees how many take part, and no more', async () => {
+    for (const viewer of [null, 20]) {
+      const server = busyServer();
+      await open({server, viewer});
+      await expectTotals();
+      expect(await root().locator('section').count()).toBe(1);
+      expect(await root().getByRole('button').count()).toBe(0);
+      expect(server.requests).toMatchObject([{path: '/v1/stats', token: null}]);
+      if (viewer === null) await post.close();
+    }
+  });
+
+  it('is told when there is no answer', async () => {
+    const server = busyServer();
+    server.refuse = () => 'no answer';
+    await open({server});
+    await expectText('The server did not answer. Try again later.');
+  });
+});
+
+describe('an admin', () => {
   it('shows who takes part and what they do', async () => {
     const server = busyServer();
     await open({server, isAdmin: true});
-    await expect
-      .poll(() => section('All time').locator('dl > div').allTextContents())
-      .toEqual(['People1,234', 'Posts with groups56', 'Changes7,890']);
+    await expectTotals();
     const days = section('Last 7 days').locator('tbody tr');
     expect(await days.allTextContents()).toEqual([
       '2027-01-154030914',
@@ -77,7 +114,7 @@ describe('the admin page', () => {
         .getByRole('link')
         .getAttribute('href'),
     ).toBe('/posts/77');
-    expect(await post.page.title()).toBe('Grouping Tags admin | Danbooru');
+    expect(await post.page.title()).toBe('Grouping Tags | Danbooru');
     // Nothing of a post: no switch, no groups asked for.
     expect(server.requests.map(({path}) => path)).toEqual([
       '/v1/admin/overview',
@@ -104,31 +141,36 @@ describe('the admin page', () => {
     await expectText('Changes are allowed.');
   });
 
-  it('asks to verify first, and again when that was not done', async () => {
+  it('verifies with a button where the browser does not know them', async () => {
     const server = busyServer();
     server.role = 'admin';
     await open({server, isUnverified: true});
+    await expectTotals();
+    await press('Admins: show more');
     await press('Cancel');
     await expectText('cannot be shown: your account was not verified.');
+    await expectTotals();
     await press('Try again');
     await press('Verify');
-    await expectText('1,234');
+    await section('Latest changes').waitFor();
     expect(server.requests.at(-1)).toMatchObject({token: 'new'});
   });
 
-  it('shows nothing to others', async () => {
+  it('who is none for the server sees what everyone sees', async () => {
     const server = busyServer();
-    server.refuse = () => ({status: 403, body: {error: 'not_admin'}});
-    await open({server});
+    server.refuse = ({path}) =>
+      path.startsWith('/v1/admin/')
+        ? {status: 403, body: {error: 'not_admin'}}
+        : null;
+    await open({server, isAdmin: true});
     await expectText('cannot be shown: your account is not an admin.');
-    await post.close();
-    await open({viewer: null});
-    await expectText('Log in to see this page.');
-    expect(post.server.requests).toEqual([]);
+    await expectTotals();
   });
 
-  it('says when the answer is none it knows', async () => {
-    await open({isAdmin: true});
+  it('is told when the answer is none it knows', async () => {
+    const server = busyServer();
+    server.overview = () => ({});
+    await open({server, isAdmin: true});
     await expectText('the answer of the server could not be read');
   });
 });

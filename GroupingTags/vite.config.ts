@@ -17,7 +17,7 @@ export default defineConfig({
         version: pkg.version,
         description: 'Grouping Tags for Danbooru',
         author: 'AkaringoP',
-        // Posts, and the admin page in `src/admin-page.ts`.
+        // Posts, and the page with the numbers in `src/stats-page.ts`.
         match: [
           'https://danbooru.donmai.us/posts/*',
           'https://danbooru.donmai.us/gt_admin',

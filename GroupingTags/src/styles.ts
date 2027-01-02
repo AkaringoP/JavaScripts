@@ -697,31 +697,31 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
-/* The admin page, in place of Danbooru's "Page not found". */
-.grouping-tags-admin {
+/* The page with the numbers, in place of Danbooru's "Page not found". */
+.grouping-tags-stats {
   max-width: 60rem;
   font-size: 14px;
   line-height: 1.5;
 }
-.grouping-tags-admin h1 {
+.grouping-tags-stats h1 {
   margin: 0 0 12px;
   font-size: 21px;
 }
-.grouping-tags-admin h2 {
+.grouping-tags-stats h2 {
   margin: 24px 0 8px;
   font-size: 16px;
 }
-.grouping-tags-admin .gt-none {
+.grouping-tags-stats .gt-none {
   margin: 8px 0;
   color: var(--muted-text-color, #777);
 }
-.gt-admin-bar {
+.gt-stats-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
 }
-.grouping-tags-admin .gt-stopped {
+.grouping-tags-stats .gt-stopped {
   color: var(--error-color, #c00004);
   font-weight: bold;
 }
@@ -745,6 +745,12 @@ input.grouping-tags-menu-input.gt-invalid {
   margin: 0;
   font-size: 24px;
   line-height: 1.3;
+}
+.gt-tiles small {
+  display: block;
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .gt-columns {
   display: grid;

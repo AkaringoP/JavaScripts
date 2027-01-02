@@ -1,14 +1,19 @@
 /**
- * @fileoverview The numbers of the admin page, out of the server's answer.
+ * @fileoverview The numbers of the page at /gt_admin, out of the server's
+ * answers.
  */
 
 /** A row of numbers, and of the texts named in `T`. */
 type Row<N extends string, T extends string = never> = Record<N, number> &
   Record<T, string>;
 
+/** What everyone sees. */
+export type Totals = Row<'people' | 'posts' | 'changes' | 'saves' | 'uploads'>;
+
+/** What admins see. */
 export interface Overview {
   frozen: boolean;
-  total: Row<'people' | 'posts' | 'changes'>;
+  total: Totals;
   period: Row<'people' | 'newcomers' | 'posts' | 'changes'>;
   daily: Array<Row<'saves' | 'uploads' | 'reverts' | 'people', 'day'>>;
   topUsers: Array<Row<'user_id' | 'saves' | 'uploads'>>;
@@ -25,6 +30,12 @@ function isRow(value: unknown, numbers: string[], texts: string[]): boolean {
   );
 }
 
+/** The totals, null when the answer does not have all of them. */
+export function totalsFrom(value: unknown): Totals | null {
+  const names = ['people', 'posts', 'changes', 'saves', 'uploads'];
+  return isRow(value, names, []) ? (value as Totals) : null;
+}
+
 /** The numbers, null when the answer does not have all of them. */
 export function overviewFrom(body: Record<string, unknown>): Overview | null {
   const row = (name: string, ...numbers: string[]) =>
@@ -35,7 +46,7 @@ export function overviewFrom(body: Record<string, unknown>): Overview | null {
   };
   const isGood =
     typeof body['frozen'] === 'boolean' &&
-    row('total', 'people', 'posts', 'changes') &&
+    totalsFrom(body['total']) !== null &&
     row('period', 'people', 'newcomers', 'posts', 'changes') &&
     rows('daily', ['saves', 'uploads', 'reverts', 'people'], ['day']) &&
     rows('top_users', ['user_id', 'saves', 'uploads']) &&
