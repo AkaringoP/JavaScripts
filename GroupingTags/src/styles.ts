@@ -205,6 +205,9 @@ li:hover .grouping-tags-indicator.gt-active {
   background-color: #222;
   color: #eee;
 }
+.grouping-tags-menu.gt-dark .grouping-tags-menu-key {
+  color: #aaa;
+}
 .grouping-tags-menu.gt-open {
   opacity: 1;
   transform: none;
@@ -241,7 +244,7 @@ li:hover .grouping-tags-indicator.gt-active {
 .grouping-tags-menu-key {
   margin-left: auto;
   padding-left: 8px;
-  color: var(--menu-muted);
+  color: #595959;
   font: inherit;
   font-size: 10px;
 }
