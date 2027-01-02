@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Groups are shared: everyone who uses the script sees the same groups on a post and can change them. When two people change them at once, both changes stay. What you change is kept in a public history with your Danbooru user id.
-- The first change of groups asks you to verify your account with a DMail to yourself, as Highlight Important Tags does. "Keep in this browser" keeps your groups to yourself instead. An edit of the tags alone never asks and shares nothing.
+- The first change of groups asks you to verify your account with a DMail to yourself, as Highlight Important Tags does. "Keep in this browser only" keeps your groups to yourself instead. An edit of the tags alone never asks and shares nothing.
 - A message tells how the verification ended: green when it passed, brown when another try can help, red when it cannot, with the reason.
 - A line beside the view switch says when only your browser has a post's groups, with a button to share them. Groups from before this release are shown where nobody shared any, and stay in your browser until you share them or change them.
 - "Share all…" on that line, and "Share old groups…" in the userscript manager's menu, share all your old groups at once. A window says how many posts it is before anything is sent. Groups that are on a post already stay, and yours go into its history. Groups imported from other users are not sent, nor ones you chose to keep to yourself.

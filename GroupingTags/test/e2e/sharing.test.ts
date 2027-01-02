@@ -217,7 +217,7 @@ describe('a user who is not verified', () => {
     );
     expect(await dialog().getByRole('button').allTextContents()).toEqual([
       'Cancel',
-      'Keep in this browser',
+      'Keep in this browser only',
       'Verify and share',
     ]);
   });
@@ -259,7 +259,7 @@ describe('a user who is not verified', () => {
   it('may keep the groups in this browser, and share them later', async () => {
     await open({isUnverified: true});
     await submitGroup();
-    await press('Keep in this browser');
+    await press('Keep in this browser only');
     await expectSent();
     expect(post.server.saves).toEqual([]);
 
@@ -306,7 +306,7 @@ describe('a user who is not verified', () => {
     await expectToast('error', 'Not verified. Accounts can share groups');
     // The DMail goes all the same.
     await expect.poll(() => post.dmails).toHaveLength(2);
-    await press('Keep in this browser');
+    await press('Keep in this browser only');
     await expectSent();
   });
 

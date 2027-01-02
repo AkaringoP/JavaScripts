@@ -62,7 +62,7 @@ const HOW = [
 
 /** What the two other buttons do, where there are three. */
 const KEEP =
-  '"Keep in this browser" saves your groups for you alone, until you share them. ' +
+  '"Keep in this browser only" saves your groups for you alone, until you share them. ' +
   '"Cancel" goes back without saving.';
 
 function paragraph(text: string): HTMLParagraphElement {
@@ -100,7 +100,7 @@ function openDialog(userId: number, purpose: Purpose): Promise<SignInChoice> {
   body.append(howItWorks());
   if (purpose === 'share') body.append(paragraph(KEEP));
   const verify = makeButton(WORDS[purpose].verify, 'primary');
-  const keep = makeButton('Keep in this browser', 'outline');
+  const keep = makeButton('Keep in this browser only', 'outline');
   const cancel = makeButton('Cancel', 'outline');
   // Else the window opens with the line that unfolds marked.
   cancel.autofocus = true;

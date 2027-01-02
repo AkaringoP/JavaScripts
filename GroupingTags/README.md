@@ -85,8 +85,8 @@ people change the groups of a post at once, both changes stay.
 - **The history** of a post's groups is under "Tag groups" in the sidebar's
   History list. "Restore…" beside an earlier state brings it back, for everyone.
 - **To keep groups to yourself**, answer the window with "Keep in this
-  browser". A small line above the tags then says "Only in this browser", with
-  a "Share" button for when you change your mind.
+  browser only". A small line above the tags then says "Only in this browser",
+  with a "Share" button for when you change your mind.
 - **When the server does not answer**, your tags are saved all the same. The
   groups wait in your browser ("Not shared yet") and go out the next time you
   open the post.

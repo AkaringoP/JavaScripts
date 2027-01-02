@@ -66,7 +66,7 @@ keeps the token per account in the userscript manager for 90 days. The window
 | Choice | What happens |
 |---|---|
 | Verify | The change is shared |
-| Keep in this browser | The change is kept as `private`. The window does not come by itself again, only with "Share" |
+| Keep in this browser only | The change is kept as `private`. The window does not come by itself again, only with "Share" |
 | Cancel | Nothing is changed, and a submit waits |
 
 A toast (`toast.ts`) says how the verification ended: passed, not passed but
