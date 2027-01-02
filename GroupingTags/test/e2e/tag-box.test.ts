@@ -54,6 +54,15 @@ describe('typing a group', () => {
     expect((await post.text()).match(/Mei\[/g)).toHaveLength(1);
   });
 
+  it('takes a name in other letters for the same group', async () => {
+    await open({saved: {Mei: ['blush']}});
+    await expect.poll(post.text).toContain('Mei[ blush ]');
+    await post.focusBox();
+    await post.type('mei[');
+    await expect.poll(post.box).toMatch(/Mei\[ blush +\| \]/);
+    expect((await post.text()).match(/mei\[/gi)).toHaveLength(1);
+  });
+
   it('completes the brackets for a keyboard that names no keys', async () => {
     await open();
     for (const letter of 'Mei[') await post.page.keyboard.insertText(letter);

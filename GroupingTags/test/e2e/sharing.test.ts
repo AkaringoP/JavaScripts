@@ -123,6 +123,25 @@ describe('a submit', () => {
     expect(post.server.saves).toEqual([]);
   });
 
+  it('shows two groups as one when their names differ in case', async () => {
+    await open({saved: {Mei: ['blush'], mei: ['bow']}});
+    await expect.poll(post.text).toContain('Mei[ blush bow ]');
+    // Seeing them as one is no change of the user.
+    await post.setText('new_tag Mei[ blush bow ]');
+    await post.submit();
+    await expectSent();
+    expect(post.server.saves).toEqual([]);
+  });
+
+  it('spells a group as the user changed it in the box', async () => {
+    await open({saved: {mei: ['blush']}});
+    await expect.poll(post.text).toContain('mei[ blush ]');
+    await post.setText('Mei[ blush ]');
+    await post.submit();
+    await expectSent();
+    expect(post.server.saves.at(-1)?.groups).toEqual({Mei: ['blush']});
+  });
+
   it('is held back by more groups than a post can have', async () => {
     const names = Array.from({length: 51}, (_, i) => `G${i}[ blush ]`);
     await open();

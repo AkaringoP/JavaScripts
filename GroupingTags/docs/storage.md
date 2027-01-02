@@ -50,7 +50,8 @@ here and on the server:
 
 When nothing was saved in between, the result is `mine`. Else it is
 `theirs`, with the tags the user put into a group here and without the ones
-taken out here.
+taken out here. Names that differ in case are one group. It is spelled as in
+`theirs`, unless the user changed the spelling here.
 
 **Only a change of the groups is sent.** A tag that leaves the post stays in
 its saved group, where nobody sees it, until the groups change: an edit of

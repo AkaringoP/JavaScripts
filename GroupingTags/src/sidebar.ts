@@ -4,7 +4,7 @@ import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import type {Outcome, PostGroups} from './post-groups';
-import {GROUP_NAME, emptyGroups} from './parser';
+import {GROUP_NAME, emptyGroups, findName} from './parser';
 import {askTags} from './pick-popover';
 import type {Groups} from './parser';
 import {showToast} from './toast';
@@ -446,7 +446,8 @@ export class SidebarInjector {
       circle.classList.toggle('gt-selected', !!name);
       // The color the group will have.
       if (name) {
-        row.style.setProperty('--group-color', this.colors(name).get(name)!);
+        const group = findName(this.allGroups, name) ?? name;
+        row.style.setProperty('--group-color', this.colors(group).get(group)!);
       } else {
         row.style.removeProperty('--group-color');
       }
@@ -542,8 +543,9 @@ export class SidebarInjector {
 
       const change = (saved: Groups) => {
         for (const name of toggled) {
-          const tags = saved[name] ?? [];
-          saved[name] = selectedGroups.has(name)
+          const group = findName(saved, name) ?? name;
+          const tags = saved[group] ?? [];
+          saved[group] = selectedGroups.has(name)
             ? withImplied(
                 tags,
                 tagName,
@@ -595,7 +597,8 @@ export class SidebarInjector {
     // A name no group has: its tags are picked once the menu is closed.
     let newName: string | null = null;
     const newGroup = this.createNewGroupRow(name => {
-      if (name in this.allGroups) selectedGroups.add(name);
+      const existing = findName(this.allGroups, name);
+      if (existing !== undefined) selectedGroups.add(existing);
       else newName = name;
     });
 
@@ -719,7 +722,7 @@ export class SidebarInjector {
     side: 'start' | 'end',
   ) {
     const postTags = readTagCategories();
-    const isNew = !(name in this.allGroups);
+    const isNew = findName(this.allGroups, name) === undefined;
     const ready = implications.load(postTags.keys());
     const before = new Set(isNew ? [] : first);
     let picked = first;
@@ -749,8 +752,9 @@ export class SidebarInjector {
       const removed = new Set([...before].filter(tag => !now.has(tag)));
       if (added.length === 0 && removed.size === 0) break;
       const change = (saved: Groups) => {
-        const kept = (saved[name] ?? []).filter(tag => !removed.has(tag));
-        saved[name] = [...new Set([...kept, ...added])];
+        const group = findName(saved, name) ?? name;
+        const kept = (saved[group] ?? []).filter(tag => !removed.has(tag));
+        saved[group] = [...new Set([...kept, ...added])];
         sortGroupTags(saved, postTags);
         return saved;
       };

@@ -12,6 +12,11 @@ Groups are held in objects from `emptyGroups()`, which have no prototype: a
 group may be called `constructor`. Tags are saved in lower case, as Danbooru
 saves them.
 
+**`Mei` and `mei` are one group**, spelled as it was first written. Groups
+become one where they enter (`uniteGroups`: the box, the server's answers,
+the browser's storage), and a name that is typed is looked up with
+`findName`, never with `in`. To spell a name differently, change it in the box.
+
 ## A broken group stops the submit
 
 `name[` is a valid tag name on Danbooru, so an unclosed group would become a

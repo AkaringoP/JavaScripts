@@ -165,6 +165,13 @@ describe('Parser Logic', () => {
     });
   });
 
+  it('makes one group of names that differ in case', () => {
+    expect(parseGroupedTags('Mei[ a b ] mei[ b c ] x')).toEqual({
+      groups: {Mei: ['a', 'b', 'c']},
+      originalTags: ['x'],
+    });
+  });
+
   it('saves and finds tags in lower case', () => {
     const saved = normalizeGroups(
       parseGroupedTags('Clothes[ Shirt shirt Hat ]').groups,

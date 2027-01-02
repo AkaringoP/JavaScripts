@@ -1,6 +1,7 @@
 import {implications} from './core/implications';
 import {
   GROUP_NAME,
+  isSameName,
   bracketDepth,
   findGroups,
   finishedGroupTags,
@@ -123,7 +124,9 @@ export class SmartInputHandler {
     const name = text.slice(nameStart, nameEnd);
     if (!GROUP_NAME.test(name)) return false;
 
-    const existing = findGroups(text).find(group => group.name === name);
+    const existing = findGroups(text).find(group =>
+      isSameName(group.name, name),
+    );
     this.edit(() => {
       if (!existing) {
         this.input.setSelectionRange(nameEnd, end);

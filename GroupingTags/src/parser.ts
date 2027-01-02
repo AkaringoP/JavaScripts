@@ -44,6 +44,36 @@ export function emptyGroups(): Groups {
   return Object.create(null) as Groups;
 }
 
+/** `Mei` and `mei` are one group: several people write its name. */
+export function isSameName(a: string, b: string): boolean {
+  return a.toLowerCase() === b.toLowerCase();
+}
+
+/** The name as the groups spell it, undefined when none has it. */
+export function findName(groups: Groups, name: string): string | undefined {
+  return Object.keys(groups).find(other => isSameName(other, name));
+}
+
+/**
+ * Makes groups of names and tags, one of those with the same name. It is
+ * spelled as the first of them.
+ */
+export function uniteGroups(
+  entries: Iterable<readonly [name: string, tags: readonly string[]]>,
+): Groups {
+  // By the name in lower case, and in one go: a request can have thousands.
+  const united = new Map<string, {name: string; tags: Set<string>}>();
+  for (const [name, tags] of entries) {
+    const key = name.toLowerCase();
+    const group = united.get(key) ?? {name, tags: new Set()};
+    united.set(key, group);
+    for (const tag of tags) group.tags.add(tag);
+  }
+  const groups = emptyGroups();
+  for (const {name, tags} of united.values()) groups[name] = [...tags];
+  return groups;
+}
+
 /** A bracket after a backslash is part of a tag, whatever is around it. */
 function isBracket(text: string, index: number, bracket: '[' | ']'): boolean {
   return text[index] === bracket && text[index - 1] !== '\\';
@@ -158,13 +188,12 @@ function cutGroups(text: string): {
  */
 export function parseGroupedTags(text: string): ParsedTags {
   const {loose, groups: cut} = cutGroups(text);
-  const groups = emptyGroups();
-  for (const {name, content} of cut) {
-    const tags = splitWords(content).map(unescapeBrackets);
-    groups[name] = groups[name]
-      ? Array.from(new Set([...groups[name], ...tags]))
-      : tags;
-  }
+  const groups = uniteGroups(
+    cut.map(({name, content}) => [
+      name,
+      splitWords(content).map(unescapeBrackets),
+    ]),
+  );
   return {groups, originalTags: splitWords(loose).map(unescapeBrackets)};
 }
 
@@ -375,11 +404,12 @@ export function flattenTags(text: string): string {
  * they are found on the post again.
  */
 export function normalizeGroups(groups: Groups): Groups {
-  const normalized = emptyGroups();
-  for (const [name, tags] of Object.entries(groups)) {
-    normalized[name] = [...new Set(tags.map(tag => tag.toLowerCase()))];
-  }
-  return normalized;
+  return uniteGroups(
+    Object.entries(groups).map(([name, tags]) => [
+      name,
+      tags.map(tag => tag.toLowerCase()),
+    ]),
+  );
 }
 
 /**
