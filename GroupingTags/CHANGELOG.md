@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A group whose last tag is taken out is gone from the menu at once.
 - While the name of a new group is typed, the menu names Enter beside it, the key that makes the group.
 - In the view by group a group's name has the color of the page's text, and the group's color is in the line under it: many colors were hard to read on a light page.
+- The circles can be reached with Tab and opened with Enter or Space, and a screen reader names the tag and its groups.
 
 ### Fixed
 - A tag that became an artist, copyright or meta tag after it was put into a group no longer stops the post's tags from being saved. Only such a tag you put into a group yourself does.

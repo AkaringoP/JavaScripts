@@ -120,6 +120,12 @@ li.grouping-tags-item {
   border-radius: 50%;
   cursor: pointer;
 }
+/* Reached with Tab: also a circle that only shows under the mouse. */
+.grouping-tags-indicator:focus-visible {
+  opacity: 1;
+  outline: 2px solid #0075ff;
+  outline-offset: 2px;
+}
 /* A tag in several groups: black or white, a color no group has. */
 .grouping-tags-indicator.gt-multi {
   background-color: #000;

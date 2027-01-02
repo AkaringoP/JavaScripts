@@ -17,6 +17,12 @@ A click on a circle opens `toggleGroupMenu` under it, or over it at the end
 of what is in sight (`visualViewport`). The circle glows while its menu is open: on a phone it shows
 which tag was tapped.
 
+The circle is a `span` with the role of a button, not a `button`: Danbooru
+styles every one of those, with more weight than a class has. Tab reaches
+it, Enter or Space opens its menu, and its label names the tag and its
+groups for a screen reader. When the menu closes the keyboard is back at the
+circle, also after the circles were drawn anew.
+
 - The menu lists the post's groups by name, long names cut at 16
   characters, and a line for a new group.
 - **It saves when it closes, however it closes, except by Esc**: a click

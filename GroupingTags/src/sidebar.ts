@@ -296,10 +296,22 @@ export class SidebarInjector {
     colors: Map<string, string>,
   ) {
     const existing = li.querySelector('.grouping-tags-indicator');
+    // Asked before it goes: the keyboard is to stay at the circle.
+    const hadFocus = existing !== null && existing === document.activeElement;
     existing?.remove();
 
+    // Not a button element: Danbooru styles every one of those.
     const btn = document.createElement('span');
     btn.className = 'grouping-tags-indicator';
+    btn.setAttribute('role', 'button');
+    btn.tabIndex = 0;
+    btn.setAttribute('aria-haspopup', 'true');
+    btn.setAttribute('aria-expanded', 'false');
+    const tag = li.dataset.tagName ?? '';
+    btn.setAttribute(
+      'aria-label',
+      `Groups of ${tag}: ${groupNames.join(', ') || 'none'}`,
+    );
     if (groupNames.length === 0) {
       btn.classList.add('gt-ghost');
       btn.title = 'No Group (Click to add?)';
@@ -315,6 +327,14 @@ export class SidebarInjector {
     li.prepend(btn);
     // Another menu's save draws the circles anew while this one's is open.
     if (existing && existing === this.menuButton) this.markMenuButton(btn);
+    if (hadFocus) btn.focus();
+
+    btn.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      // Space would scroll the page.
+      e.preventDefault();
+      btn.click();
+    });
 
     btn.addEventListener('click', e => {
       e.preventDefault();
@@ -431,7 +451,9 @@ export class SidebarInjector {
   /** Marks the circle the menu is about, and no other. */
   private markMenuButton(btn: HTMLElement | null) {
     this.menuButton?.classList.remove('gt-active');
+    this.menuButton?.setAttribute('aria-expanded', 'false');
     btn?.classList.add('gt-active');
+    btn?.setAttribute('aria-expanded', 'true');
     this.menuButton = btn;
   }
 
@@ -444,6 +466,10 @@ export class SidebarInjector {
 
     const menu = document.createElement('div');
     menu.className = 'grouping-tags-menu';
+    let hadFocus = false;
+    menu.addEventListener('focusin', () => {
+      hadFocus = true;
+    });
     menu.classList.toggle('gt-dark', detectDarkTheme());
 
     // The groups the tag is in: as the menu shows them, and as it opened.
@@ -461,6 +487,12 @@ export class SidebarInjector {
       document.removeEventListener('click', outsideClickListener);
       document.removeEventListener('keydown', onKeyDown, true);
       this.closeMenu = null;
+      // The field of a new name goes with the menu: the keyboard stays at
+      // the circle, unless the user went on to something else.
+      const active = document.activeElement;
+      if (hadFocus && (active === document.body || menu.contains(active))) {
+        this.menuButton?.focus({preventScroll: true});
+      }
       this.markMenuButton(null);
 
       menu.classList.remove('gt-open');

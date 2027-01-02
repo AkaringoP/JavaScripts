@@ -42,6 +42,30 @@ describe('the menu of a circle', () => {
     expect(await post.page.locator('.gt-active').count()).toBe(0);
   });
 
+  it('opens for a keyboard, and leaves it at the circle', async () => {
+    post = await openPost(browser, {saved: {Mei: ['blush']}});
+    const circle = post.circle('blush');
+    await expect
+      .poll(() => circle.getAttribute('aria-label'))
+      .toBe('Groups of blush: Mei');
+    await circle.focus();
+    await post.press('Enter');
+    await expect.poll(() => menu().count()).toBe(1);
+    expect(await circle.getAttribute('aria-expanded')).toBe('true');
+
+    await post.press('Space');
+    await post.type('Face');
+    await post.press('Enter');
+    await expect.poll(post.groups).toEqual({Mei: ['blush'], Face: ['blush']});
+    await expect
+      .poll(() =>
+        post.page.evaluate(() =>
+          document.activeElement?.getAttribute('aria-label'),
+        ),
+      )
+      .toBe('Groups of blush: Mei, Face');
+  });
+
   it('makes a group with Space, a name and Enter', async () => {
     post = await openPost(browser);
     await post.circle('blush').click();
