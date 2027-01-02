@@ -240,7 +240,7 @@ requests. HIT keeps what it keeps for a verification today.
 | `stats.ts`, `overview.ts` | The totals for everyone, the numbers for admins |
 
 It uses `mergeGroups` and the rules for groups (`core/rules.ts`) from the
-script's own `src/`, so the two cannot differ. From `server/`: `npm ci`, then `npm run check` (lint,
+script's own `src/`, so the two cannot differ. After `npm ci` in both folders, from `server/`: `npm run check` (lint,
 types, tests). The tests answer for HIT. Both Workers together were started
 from their `wrangler.toml` on 2027-01-01: saving, a forged token and a block
 set in HIT did what this page says, also with the built script in a browser

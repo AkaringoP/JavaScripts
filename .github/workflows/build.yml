@@ -65,7 +65,15 @@ jobs:
         with:
           node-version: '22'
           cache: 'npm'
-          cache-dependency-path: GroupingTags/server/package-lock.json
+          cache-dependency-path: |
+            GroupingTags/package-lock.json
+            GroupingTags/server/package-lock.json
+
+      # The server uses some of the script's sources, and those need the
+      # settings that come with the script's packages.
+      - name: Install the script's dependencies
+        working-directory: GroupingTags
+        run: npm ci
 
       - name: Install dependencies
         run: npm ci
