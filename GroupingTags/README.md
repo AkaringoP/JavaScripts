@@ -22,7 +22,7 @@ The script runs on the post pages of danbooru.donmai.us. The switch
 
 ## In the tag box
 
-<img width="651" height="308" alt="The tag box with two groups" src="https://github.com/user-attachments/assets/3237a7fa-0726-4896-aa18-96d88a25a76c" />
+<img width="420" alt="The tag box with three groups, each name and bracket in the color of its group" src="https://github.com/user-attachments/assets/9023324c-a4b3-4516-a219-83a078ee0203" />
 
 - **A group** is a name, a bracket, tags and a closing bracket, with spaces
   inside: `Mei[ long_hair hair_bow ]`. Type `Mei[` and the script writes the
@@ -53,7 +53,7 @@ script.
 
 ## In the sidebar
 
-<img width="400" height="445" alt="Circles beside the tags of the sidebar" src="https://github.com/user-attachments/assets/1b2378a6-700e-4d89-a0e9-ac4264521a54" />
+<img width="640" alt="The menu of a circle with the name of a new group, and the list that asks for its tags" src="https://github.com/user-attachments/assets/2b409d6f-0563-438a-9637-067e92669f2f" />
 
 Each character and general tag has a circle at its left, in the color of its
 group. A tag without a group shows it under the mouse, or always on a touch
