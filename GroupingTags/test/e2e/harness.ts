@@ -654,11 +654,15 @@ export async function openPost(
   }
 
   let sentBefore = 0;
+  /** Waits for the page a form on its way leads to. */
+  const arrive = async () => {
+    if (sent.length > sentBefore) await page.getByText('saved').waitFor();
+    sentBefore = sent.length;
+  };
   const isUnread = scenario.cannotRead || scenario.cannotReadOld;
   const open = async () => {
     // A form on its way would take the page elsewhere again.
-    if (sent.length > sentBefore) await page.getByText('saved').waitFor();
-    sentBefore = sent.length;
+    await arrive();
     await page.goto(scenario.isStatsPage ? STATS_URL : POST_URL, {
       waitUntil: 'domcontentloaded',
     });
@@ -745,6 +749,9 @@ export async function openPost(
     },
     breakSaving: () => page.evaluate(breakStore, 'put'),
     close: async () => {
+      // A page closed while a form takes it elsewhere is not closed at once:
+      // the browser waits for it, and on a slow machine without an end.
+      await arrive();
       await page.close();
       if (!scenario.sameBrowserAs) await context.close();
     },
