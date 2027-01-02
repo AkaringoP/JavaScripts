@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.13
+// @version      1.1.99.14
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
 // @downloadURL  https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
 // @updateURL    https://github.com/AkaringoP/JavaScripts/raw/build/groupingtags.user.js
 // @match        https://danbooru.donmai.us/posts/*
+// @match        https://danbooru.donmai.us/gt_admin
 // @connect      groupingtags-api.akaringop.workers.dev
 // @connect      hit-api.akaringop.workers.dev
 // @grant        GM_deleteValue
@@ -439,6 +440,20 @@
     sessionStorage.removeItem(CARRIED_KEY);
     const { message, type, at } = JSON.parse(saved);
     if (Date.now() - at < CARRIED_MS) showToast(message, type);
+  }
+  const BLOCKS_PAGE = "/important_tags";
+  const TIME = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short"
+  });
+  function formatTime(seconds) {
+    return TIME.format(new Date(seconds * 1e3));
+  }
+  function element(name, className, ...children) {
+    const el = document.createElement(name);
+    el.className = className;
+    el.append(...children);
+    return el;
   }
   function detectDarkTheme() {
     const bg = window.getComputedStyle(document.body).backgroundColor;
@@ -1185,9 +1200,10 @@ anonymous: true,
       isLast: list.length < LIMITS.historyPage
     };
   }
-  function askAdmin(route, body, token) {
+  function askAdmin(route, token, body) {
     const url = `${GROUPS_ORIGIN}/v1/admin/${route}`;
-    return request("POST", url, UPLOAD_TIMEOUT_MS, body, token);
+    const method = body ? "POST" : "GET";
+    return request(method, url, UPLOAD_TIMEOUT_MS, body, token);
   }
   function outcomesFrom(value) {
     if (!Array.isArray(value)) return null;
@@ -1594,7 +1610,7 @@ hit-verify:${code}`
   async function ask(adminId, route, body) {
     const token = await tokenFor(adminId, "admin");
     if (!token) return "your account was not verified";
-    const answer = await askAdmin(route, body, token);
+    const answer = await askAdmin(route, token, body);
     const error = answer.body["error"];
     if (answer.status === 200) return answer;
     if (error === "fresh_token_required") {
@@ -1631,7 +1647,7 @@ hit-verify:${code}`
     } while (cursor !== null);
     return done;
   }
-  function openFreezeDialog(adminId, on) {
+  function openFreezeDialog(adminId, on, onDone) {
     const { dialog, setStatus, actions } = makeDialog(
       on ? "Stop all changes?" : "Allow changes again?",
       [
@@ -1656,6 +1672,7 @@ hit-verify:${code}`
         on ? "All changes are stopped." : "Changes are allowed again.",
         "success"
       );
+      onDone?.();
     });
     dialog.addEventListener("close", () => dialog.remove());
     document.body.append(dialog);
@@ -1672,32 +1689,21 @@ hit-verify:${code}`
       () => openFreezeDialog(viewerId, false)
     );
   }
-  function diffGroups(before, after) {
-    const changes = [];
-    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
-    for (const name of names2) {
-      const old = before[name] ?? [];
-      const now = after[name] ?? [];
-      const added = now.filter((tag) => !old.includes(tag));
-      const removed = old.filter((tag) => !now.includes(tag));
-      if (added.length + removed.length === 0) continue;
-      const kind = old.length === 0 ? "new" : now.length === 0 ? "gone" : "changed";
-      changes.push({ name, kind, added, removed });
-    }
-    return changes;
+  function isRow(value, numbers, texts) {
+    if (typeof value !== "object" || value === null) return false;
+    const row = value;
+    return numbers.every((name) => Number.isSafeInteger(row[name])) && texts.every((name) => typeof row[name] === "string");
   }
-  function describeEntries(entries, isComplete) {
-    const described = [];
-    for (const [i, entry] of entries.entries()) {
-      let before = emptyGroups();
-      if (entry.version !== null && entry.version > 1) {
-        const previous = entries.slice(i + 1).find((e) => e.version !== null);
-        if (!previous && !isComplete) break;
-        before = previous?.groups ?? before;
-      }
-      described.push({ entry, changes: diffGroups(before, entry.groups) });
-    }
-    return described;
+  function overviewFrom(body) {
+    const row = (name, ...numbers) => isRow(body[name], numbers, []);
+    const rows = (name, numbers, texts = []) => {
+      const list = body[name];
+      return Array.isArray(list) && list.every((x) => isRow(x, numbers, texts));
+    };
+    const isGood = typeof body["frozen"] === "boolean" && row("total", "people", "posts", "changes") && row("period", "people", "newcomers", "posts", "changes") && rows("daily", ["saves", "uploads", "reverts", "people"], ["day"]) && rows("top_users", ["user_id", "saves", "uploads"]) && rows("top_posts", ["post_id", "changes", "people"]) && rows("latest", ["post_id", "posts", "user_id", "created_at"], ["cause"]);
+    if (!isGood) return null;
+    const { top_users: topUsers, top_posts: topPosts, ...rest } = body;
+    return { ...rest, topUsers, topPosts };
   }
   const names = new Map();
   let unnamed = new Map();
@@ -1732,18 +1738,252 @@ hit-verify:${code}`
     }
     return link;
   }
-  const BLOCKS_PAGE = "/important_tags";
-  const TIME = new Intl.DateTimeFormat("en-US", {
-    dateStyle: "medium",
-    timeStyle: "short"
-  });
-  const timeOf = ({ createdAt }) => TIME.format(new Date(createdAt * 1e3));
-  function element(name, className, ...children) {
-    const el = document.createElement(name);
-    el.className = className;
-    el.append(...children);
-    return el;
+  const ADMIN_PAGE = "/gt_admin";
+  const PERIODS = [7, 30, 90];
+  const COUNT = new Intl.NumberFormat("en-US");
+  function toNode(cell) {
+    return typeof cell === "number" ? COUNT.format(cell) : cell;
   }
+  function tiles(...items) {
+    return element(
+      "dl",
+      "gt-tiles",
+      ...items.map(
+        ([label, value]) => element(
+          "div",
+          "",
+          element("dt", "", label),
+          element("dd", "", COUNT.format(value))
+        )
+      )
+    );
+  }
+  function table(heads, rows, className = "") {
+    if (rows.length === 0) return element("p", "gt-none", "None yet.");
+    const classOf = (column) => typeof rows[0][column] === "number" ? "gt-number" : "";
+    const head = heads.map((text, i) => {
+      const th = element("th", classOf(i), text);
+      th.scope = "col";
+      return th;
+    });
+    const body = rows.map(
+      (cells) => element(
+        "tr",
+        "",
+        ...cells.map((cell, i) => element("td", classOf(i), toNode(cell)))
+      )
+    );
+    return element(
+      "div",
+      "gt-scroll",
+      element(
+        "table",
+        className,
+        element("thead", "", element("tr", "", ...head)),
+        element("tbody", "", ...body)
+      )
+    );
+  }
+  function section(title, ...children) {
+    return element("section", "", element("h2", "", title), ...children);
+  }
+  function postLink(postId) {
+    const link = element("a", "", `#${postId}`);
+    link.href = `/posts/${postId}`;
+    return link;
+  }
+  function dayTable(daily) {
+    const all = daily.map((day) => day.saves + day.uploads + day.reverts);
+    const most = Math.max(...all);
+    return table(
+      ["Day (UTC)", "", "Changes", "Saves", "Old groups", "Reverts", "People"],
+      daily.map((day, i) => {
+        const bar = element("div", "gt-bar");
+        bar.style.setProperty("--part", String(all[i] / most));
+        const { saves, uploads, reverts, people } = day;
+        return [day.day, bar, all[i], saves, uploads, reverts, people];
+      })
+    );
+  }
+  function latestRow(change) {
+    const { posts, cause } = change;
+    const what = {
+      save: "changed the groups",
+      upload: "shared old groups",
+      revert: "took changes back"
+    };
+    const where = element("span", "", postLink(change.post_id));
+    if (posts > 1) where.append(` and ${COUNT.format(posts - 1)} more`);
+    return [
+      formatTime(change.created_at),
+      userLink(change.user_id),
+      what[cause] ?? cause,
+      where
+    ];
+  }
+  class AdminPage {
+    constructor(root, adminId) {
+      this.adminId = adminId;
+      this.status.setAttribute("role", "status");
+      root.append(this.status, this.content);
+      void this.load();
+    }
+    content = element("div", "");
+    status = element("p", "gt-none");
+    days = PERIODS[0];
+    asked = 0;
+    async load() {
+      const asked = ++this.asked;
+      this.status.textContent = "Loading…";
+      const answer = await ask(this.adminId, `overview?days=${this.days}`);
+      if (asked !== this.asked) return;
+      const overview = typeof answer === "string" ? null : overviewFrom(answer.body);
+      if (overview) {
+        this.status.textContent = "";
+        this.draw(overview);
+        return;
+      }
+      const why = typeof answer === "string" ? answer : "the answer of the server could not be read";
+      const again = makeButton("Try again", "outline");
+      again.addEventListener("click", () => void this.load());
+      this.content.replaceChildren(again);
+      this.status.textContent = `The numbers cannot be shown: ${why}.`;
+    }
+bar({ frozen }) {
+      const period = element("select", "");
+      period.setAttribute("aria-label", "Period");
+      for (const days of PERIODS) {
+        period.append(new Option(`Last ${days} days`, String(days)));
+      }
+      period.value = String(this.days);
+      period.addEventListener("change", () => {
+        this.days = Number(period.value);
+        void this.load();
+      });
+      const state = element(
+        "span",
+        frozen ? "gt-stopped" : "",
+        frozen ? "All changes are stopped." : "Changes are allowed."
+      );
+      const freeze = makeButton(
+        frozen ? "Allow changes…" : "Stop all changes…",
+        "outline"
+      );
+      freeze.addEventListener(
+        "click",
+        () => openFreezeDialog(this.adminId, !frozen, () => void this.load())
+      );
+      const blocks = element("a", "", "Blocked users");
+      blocks.href = BLOCKS_PAGE;
+      blocks.title = "The admin page of Highlight Important Tags, for both";
+      return element("div", "gt-admin-bar", period, state, freeze, blocks);
+    }
+    draw(overview) {
+      const { total, period } = overview;
+      this.content.replaceChildren(
+        this.bar(overview),
+        section(
+          "All time",
+          tiles(
+            ["People", total.people],
+            ["Posts with groups", total.posts],
+            ["Changes", total.changes]
+          )
+        ),
+        section(
+          `Last ${this.days} days`,
+          tiles(
+            ["People", period.people],
+            ["For the first time", period.newcomers],
+            ["Posts changed", period.posts],
+            ["Changes", period.changes]
+          ),
+          dayTable(overview.daily)
+        ),
+        element(
+          "div",
+          "gt-columns",
+          section(
+            "Most active people",
+            table(
+              ["User", "Saves", "Old groups"],
+              overview.topUsers.map((row) => [
+                userLink(row.user_id),
+                row.saves,
+                row.uploads
+              ])
+            )
+          ),
+          section(
+            "Most changed posts",
+            table(
+              ["Post", "Changes", "People"],
+              overview.topPosts.map((row) => [
+                postLink(row.post_id),
+                row.changes,
+                row.people
+              ])
+            )
+          )
+        ),
+        section(
+          "Latest changes",
+          table(
+            ["Time", "User", "What", "Post"],
+            overview.latest.map(latestRow),
+            "gt-latest"
+          )
+        ),
+        element(
+          "p",
+          "gt-none",
+          "People are users who changed or shared groups. Who only looks at them is not counted, and days without changes are left out."
+        )
+      );
+    }
+  }
+  function openAdminPage() {
+    const notFound = document.querySelector("#a-not-found");
+    if (!notFound) return;
+    document.title = "Grouping Tags admin | Danbooru";
+    const root = element(
+      "div",
+      "grouping-tags-admin",
+      element("h1", "", "Grouping Tags: admin")
+    );
+    notFound.replaceChildren(root);
+    const viewerId = getViewerId();
+    if (viewerId === null) root.append("Log in to see this page.");
+    else new AdminPage(root, viewerId);
+  }
+  function diffGroups(before, after) {
+    const changes = [];
+    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const name of names2) {
+      const old = before[name] ?? [];
+      const now = after[name] ?? [];
+      const added = now.filter((tag) => !old.includes(tag));
+      const removed = old.filter((tag) => !now.includes(tag));
+      if (added.length + removed.length === 0) continue;
+      const kind = old.length === 0 ? "new" : now.length === 0 ? "gone" : "changed";
+      changes.push({ name, kind, added, removed });
+    }
+    return changes;
+  }
+  function describeEntries(entries, isComplete) {
+    const described = [];
+    for (const [i, entry] of entries.entries()) {
+      let before = emptyGroups();
+      if (entry.version !== null && entry.version > 1) {
+        const previous = entries.slice(i + 1).find((e) => e.version !== null);
+        if (!previous && !isComplete) break;
+        before = previous?.groups ?? before;
+      }
+      described.push({ entry, changes: diffGroups(before, entry.groups) });
+    }
+    return described;
+  }
+  const timeOf = ({ createdAt }) => formatTime(createdAt);
   function changeList(changes) {
     const list = element("ul", "grouping-tags-changes");
     for (const { name, kind, added, removed } of changes) {
@@ -2646,14 +2886,14 @@ async holdBack(why) {
     for (const [category, heading] of SECTIONS) {
       const names2 = [...tags.keys()].filter((tag) => tags.get(tag) === category).sort();
       if (names2.length === 0) continue;
-      const section = document.createElement("div");
-      section.className = `gt-category-${category}`;
-      section.setAttribute("role", "group");
-      section.setAttribute("aria-label", heading);
+      const section2 = document.createElement("div");
+      section2.className = `gt-category-${category}`;
+      section2.setAttribute("role", "group");
+      section2.setAttribute("aria-label", heading);
       const header = document.createElement("div");
       header.className = "grouping-tags-pick-heading";
       header.textContent = heading;
-      section.append(header);
+      section2.append(header);
       for (const tag of names2) {
         const row = document.createElement("label");
         row.className = "grouping-tags-pick-row";
@@ -2668,7 +2908,7 @@ async holdBack(why) {
         const note = document.createElement("small");
         text.append(shown, note);
         row.append(box, text);
-        section.append(row);
+        section2.append(row);
         boxes.set(tag, { box, note });
         box.addEventListener("change", () => {
           if (box.checked) {
@@ -2680,7 +2920,7 @@ async holdBack(why) {
           update();
         });
       }
-      list.append(section);
+      list.append(section2);
     }
     const actions = document.createElement("div");
     actions.className = "grouping-tags-pick-actions";
@@ -2879,7 +3119,7 @@ nativeSections() {
         ...document.querySelectorAll(
           "#tag-list .character-tag-list, #tag-list .general-tag-list"
         )
-      ].filter((section) => !container2?.contains(section));
+      ].filter((section2) => !container2?.contains(section2));
     }
 renderDefaultView() {
       for (const [li, { parent, nextSibling }] of [
@@ -2889,8 +3129,8 @@ renderDefaultView() {
       }
       this.originalParents.clear();
       document.getElementById("grouping-tags-custom-list")?.remove();
-      for (const section of this.nativeSections()) {
-        section.classList.remove("grouping-tags-hidden");
+      for (const section2 of this.nativeSections()) {
+        section2.classList.remove("grouping-tags-hidden");
       }
     }
 renderGroupView() {
@@ -2946,8 +3186,8 @@ renderGroupView() {
         ...document.querySelectorAll("li[data-tag-name]")
       ].map((row) => row.dataset.tagName).filter((tag) => !grouped.has(tag));
       addSection("Ungrouped", ungrouped);
-      for (const section of this.nativeSections()) {
-        section.classList.add("grouping-tags-hidden");
+      for (const section2 of this.nativeSections()) {
+        section2.classList.add("grouping-tags-hidden");
       }
     }
 colors(newName) {
@@ -3987,6 +4227,116 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
+/* The admin page, in place of Danbooru's "Page not found". */
+.grouping-tags-admin {
+  max-width: 60rem;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.grouping-tags-admin h1 {
+  margin: 0 0 12px;
+  font-size: 21px;
+}
+.grouping-tags-admin h2 {
+  margin: 24px 0 8px;
+  font-size: 16px;
+}
+.grouping-tags-admin .gt-none {
+  margin: 8px 0;
+  color: var(--muted-text-color, #777);
+}
+.gt-admin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+}
+.grouping-tags-admin .gt-stopped {
+  color: var(--error-color, #c00004);
+  font-weight: bold;
+}
+.gt-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.gt-tiles > div {
+  padding: 8px 12px;
+  border: 1px solid var(--default-border-color, #ccc);
+  border-radius: 6px;
+}
+.gt-tiles dt {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  font-weight: normal;
+}
+.gt-tiles dd {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.3;
+}
+.gt-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0 32px;
+}
+.gt-scroll {
+  overflow-x: auto;
+}
+.gt-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.gt-scroll th,
+.gt-scroll td {
+  padding: 4px 12px 4px 0;
+  border-bottom: 1px solid var(--default-border-color, #ccc);
+  text-align: left;
+  white-space: nowrap;
+}
+.gt-scroll th {
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  font-weight: normal;
+}
+.gt-scroll .gt-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* One color for all: the length says how many. */
+.gt-bar {
+  width: calc(var(--part) * 12rem);
+  min-width: 2px;
+  height: 10px;
+  border-radius: 0 4px 4px 0;
+  background: var(--link-color, #0075f8);
+}
+/* All columns are to be in sight on a phone: the post is the last one. */
+@media (max-width: 660px) {
+  .gt-bar {
+    width: calc(var(--part) * 2rem);
+  }
+  .gt-scroll table {
+    font-size: 13px;
+  }
+  .gt-scroll th,
+  .gt-scroll td {
+    padding-right: 8px;
+    white-space: normal;
+  }
+  .gt-scroll a {
+    overflow-wrap: anywhere;
+  }
+  .gt-scroll td:first-child,
+  .gt-scroll .gt-number {
+    white-space: nowrap;
+  }
+  .gt-scroll .gt-latest td:first-child {
+    white-space: normal;
+  }
+}
+
 /* The highlighting of the tag box: a backdrop behind a transparent textarea. */
 .gh-container {
   position: relative;
@@ -4359,6 +4709,10 @@ textarea.gh-input.gh-ghost::selection {
     style.textContent = GLOBAL_CSS;
     document.head.appendChild(style);
     showCarriedToast();
+    if (location.pathname === ADMIN_PAGE) {
+      openAdminPage();
+      return;
+    }
     const postId = getPostId();
     postGroups = postId ? new PostGroups(postId) : null;
     postGroups?.onChange(() => void loadAndRestoreTags());
