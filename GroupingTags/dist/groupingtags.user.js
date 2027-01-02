@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.12
+// @version      1.1.99.13
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -2592,23 +2592,26 @@ async holdBack(why) {
     [4, "Character"],
     [0, "General"]
   ];
+  const MIN_HEIGHT = 220;
   function place(el, anchor, side) {
     const gap = 5;
     const sight = window.visualViewport;
-    const start = sight?.offsetTop ?? 0;
-    const end = start + (sight?.height ?? window.innerHeight);
+    const start = (sight?.offsetTop ?? 0) + gap;
+    const end = (sight?.offsetTop ?? 0) + (sight?.height ?? window.innerHeight) - gap;
     const from = anchor?.getBoundingClientRect() ?? {
       top: start,
       bottom: start,
       left: 0,
       right: 0
     };
-    const height = el.offsetHeight + gap;
-    let top = from.bottom + gap;
-    if (top + height > end && from.top - height >= start) {
-      top = from.top - height;
-    }
-    top = Math.max(start + gap, Math.min(top, end - height));
+    const under = end - from.bottom - gap;
+    const over = from.top - gap - start;
+    el.style.maxHeight = "";
+    const isOver = el.offsetHeight > under && over > under;
+    el.style.maxHeight = `${Math.max(MIN_HEIGHT, isOver ? over : under)}px`;
+    const height = el.offsetHeight;
+    const wanted = isOver ? from.top - gap - height : from.bottom + gap;
+    const top = Math.max(start, Math.min(wanted, end - height));
     const left = Math.min(
       side === "end" ? from.right - el.offsetWidth : from.left,
       document.documentElement.clientWidth - el.offsetWidth - gap
@@ -2706,11 +2709,16 @@ async holdBack(why) {
     update();
     void question.ready.then(update);
     return new Promise((resolve) => {
+      const stay = () => {
+        window.visualViewport?.removeEventListener("resize", settle);
+        document.removeEventListener("pointerdown", stay, true);
+      };
       let isClosed = false;
       const close = (answer) => {
         isClosed = true;
         document.removeEventListener("click", onClickOutside, true);
         document.removeEventListener("keydown", onKeyDown, true);
+        stay();
         el.remove();
         resolve(answer);
       };
@@ -2740,7 +2748,10 @@ async holdBack(why) {
         if (!isClosed) document.addEventListener("click", onClickOutside, true);
       }, 0);
       document.body.append(el);
-      place(el, question.anchor, question.side);
+      const settle = () => place(el, question.anchor, question.side);
+      settle();
+      window.visualViewport?.addEventListener("resize", settle);
+      document.addEventListener("pointerdown", stay, true);
       (isNew ? done : el).focus({ preventScroll: true });
     });
   }
@@ -3531,8 +3542,11 @@ li:hover .grouping-tags-indicator.gt-active {
 .grouping-tags-pick.gt-dark .grouping-tags-pick-row small {
   color: #aaa;
 }
+/* Lower where the window has less room. */
 .grouping-tags-pick-list {
-  max-height: min(50vh, 300px);
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 300px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   border-block: 1px solid rgba(128, 128, 128, 0.35);
@@ -3590,10 +3604,10 @@ li:hover .grouping-tags-indicator.gt-active {
     line-height: 20px;
   }
   .grouping-tags-pick-list {
-    max-height: min(55vh, 400px);
+    max-height: 330px;
   }
   .grouping-tags-pick-row {
-    padding-block: 8px;
+    padding-block: 6px;
   }
   .grouping-tags-pick-row input {
     width: 18px;
