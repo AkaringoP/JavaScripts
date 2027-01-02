@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.8
+// @version      1.1.99.9
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -2588,6 +2588,111 @@ async holdBack(why) {
       await this.update((row) => row.mine ? { ...row, hold } : row);
     }
   }
+  const SECTIONS = [
+    [4, "Character"],
+    [0, "General"]
+  ];
+  function askTags(question) {
+    const { name, tags, isNew, impliedBy } = question;
+    const picked = new Set(question.picked.filter((tag) => tags.has(tag)));
+    const { dialog, title, body, setStatus, actions } = makeDialog(
+      `Tags of ${name}`,
+      []
+    );
+    dialog.classList.add("grouping-tags-wide", "grouping-tags-pick");
+    dialog.style.setProperty("--group-color", question.color);
+    const circle = document.createElement("span");
+    circle.className = "grouping-tags-menu-circle gt-selected";
+    title.prepend(circle);
+    const boxes = new Map();
+    const list = document.createElement("div");
+    list.className = "grouping-tags-pick-list";
+    for (const [category, heading] of SECTIONS) {
+      const names2 = [...tags.keys()].filter((tag) => tags.get(tag) === category).sort();
+      if (names2.length === 0) continue;
+      const section = document.createElement("div");
+      section.className = `grouping-tags-pick-tags gt-category-${category}`;
+      section.setAttribute("role", "group");
+      section.setAttribute("aria-label", heading);
+      const legend = document.createElement("div");
+      legend.className = "grouping-tags-pick-heading";
+      legend.textContent = heading;
+      section.append(legend);
+      for (const tag of names2) {
+        const row = document.createElement("label");
+        row.className = "grouping-tags-pick-row";
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = tag;
+        const text = document.createElement("span");
+        text.className = "grouping-tags-pick-tag";
+        text.textContent = tag.replaceAll("_", " ");
+        const note = document.createElement("small");
+        row.append(box, text, note);
+        section.append(row);
+        boxes.set(tag, { box, note });
+        box.addEventListener("change", () => {
+          if (box.checked) {
+            picked.add(tag);
+          } else {
+            picked.delete(tag);
+            impliedBy(tag).forEach((implied) => picked.delete(implied));
+          }
+          update();
+        });
+      }
+      list.append(section);
+    }
+    body.append(list);
+    const cancel = makeButton("Cancel", "outline");
+    const done = makeButton("Done", "primary");
+    actions.append(cancel, done);
+    const update = () => {
+      const brought = new Map();
+      for (const tag of picked) {
+        for (const implied of impliedBy(tag)) {
+          if (boxes.has(implied)) brought.set(implied, tag);
+        }
+      }
+      let count = 0;
+      for (const [tag, { box, note }] of boxes) {
+        const bringer = brought.get(tag);
+        box.checked = picked.has(tag) || bringer !== void 0;
+        box.disabled = bringer !== void 0;
+        note.textContent = bringer === void 0 ? "" : `with ${bringer.replaceAll("_", " ")}`;
+        if (box.checked) count++;
+      }
+      setStatus(
+        count === 0 ? "No tags" : `${count} ${count === 1 ? "tag" : "tags"}`
+      );
+      done.disabled = isNew && count === 0;
+    };
+    update();
+    void question.ready.then(update);
+    return new Promise((resolve) => {
+      let answer = null;
+      const finish = () => {
+        if (done.disabled) return;
+        answer = [...picked];
+        dialog.close();
+      };
+      cancel.addEventListener("click", () => dialog.close());
+      done.addEventListener("click", finish);
+      dialog.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target.closest("button")) return;
+        e.preventDefault();
+        finish();
+      });
+      dialog.addEventListener("close", () => {
+        dialog.remove();
+        resolve(answer);
+      });
+      document.body.append(dialog);
+      if (isNew) done.autofocus = true;
+      dialog.showModal();
+    });
+  }
   function isTextField(target) {
     return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
   }
@@ -2826,10 +2931,8 @@ createButton(li, groupNames, colors) {
         e.stopPropagation();
         const tagName = li.dataset.tagName;
         if (!tagName) return;
-        if (this.picking) this.togglePick(tagName);
-        else this.toggleGroupMenu(btn, tagName);
+        this.toggleGroupMenu(btn, tagName);
       });
-      this.paintPick(btn, tag);
     }
 createMenuRow(text, key) {
       const row = document.createElement("div");
@@ -2944,7 +3047,9 @@ markMenuButton(btn) {
         this.markMenuButton(null);
         menu.classList.remove("gt-open");
         setTimeout(() => menu.remove(), 300);
-        if (newName !== null) this.startPicking(newName, [tagName]);
+        if (newName !== null) {
+          void this.pickTags(newName, [tagName], () => this.circleOf(tagName));
+        }
         await implicationsReady;
         const toggled = [
           ... new Set([...selectedGroups, ...selectedBefore])
@@ -3041,6 +3146,11 @@ markMenuButton(btn) {
       menu.style.left = `${Math.max(0, left) + window.scrollX}px`;
       menu.classList.toggle("gt-over", isOver);
     }
+circleOf(tag) {
+      return document.querySelector(
+        `#tag-list li[data-tag-name="${CSS.escape(tag)}"] > .grouping-tags-indicator`
+      );
+    }
 createPickButton(name, tags) {
       const btn = document.createElement("span");
       btn.className = "grouping-tags-heading-pick";
@@ -3049,12 +3159,13 @@ createPickButton(name, tags) {
       btn.title = `Pick the tags of ${name}`;
       btn.setAttribute("aria-label", btn.title);
       btn.addEventListener("click", () => {
-        const hadFocus = btn.matches(":focus-visible");
-        const list = btn.parentElement?.nextElementSibling;
-        this.startPicking(name, tags);
-        if (hadFocus) {
-          list?.querySelector(".grouping-tags-indicator")?.focus();
-        }
+        void this.pickTags(
+          name,
+          tags,
+          () => document.querySelector(
+            `.grouping-tags-heading-pick[aria-label="${CSS.escape(btn.title)}"]`
+          )
+        );
       });
       btn.addEventListener("keydown", (e) => {
         if (e.key !== "Enter" && e.key !== " ") return;
@@ -3064,84 +3175,32 @@ createPickButton(name, tags) {
       });
       return btn;
     }
-picking = null;
-startPicking(name, first) {
-      this.picking?.end();
+async pickTags(name, first, back) {
       const postTags = readTagCategories();
       const isNew = !(name in this.allGroups);
-      const color = this.colors(name).get(name);
-      const picked = new Set(first);
-      const withAll = () => {
+      const ready = implications.load(postTags.keys());
+      const before = new Set(isNew ? [] : first);
+      let picked = first;
+      for (; ; ) {
+        const answer = await askTags({
+          name,
+          color: this.colors(name).get(name),
+          tags: postTags,
+          picked,
+          isNew,
+          impliedBy: (tag) => implications.impliedBy(tag).filter((implied) => postTags.has(implied)),
+          ready
+        });
+        if (!answer) break;
+        await ready;
         let tags = [];
-        for (const tag of picked) {
+        for (const tag of answer) {
           tags = withImplied(tags, tag, implications.impliedBy(tag), postTags);
         }
-        return new Set(tags);
-      };
-      const before = isNew ? new Set() : withAll();
-      const bar = document.createElement("div");
-      bar.className = "grouping-tags-pick-bar";
-      bar.classList.toggle("gt-dark", detectDarkTheme());
-      bar.setAttribute("role", "group");
-      bar.setAttribute("aria-label", `The tags of the group ${name}`);
-      bar.style.setProperty("--group-color", color);
-      const circle = document.createElement("span");
-      circle.className = "grouping-tags-menu-circle gt-selected";
-      const label = document.createElement("b");
-      label.className = "grouping-tags-pick-name";
-      label.textContent = name;
-      label.title = name;
-      const count = document.createElement("span");
-      count.className = "grouping-tags-pick-count";
-      count.setAttribute("aria-live", "polite");
-      const cancel = makeButton("Cancel", "outline");
-      const done = makeButton("Done", "primary");
-      bar.append(circle, label, count, cancel, done);
-      let isSaving = false;
-      let hadBarFocus = false;
-      const state = {
-        name,
-        color,
-        picked,
-        shown: new Set(),
-        end: () => {
-          document.removeEventListener("keydown", onKeyDown, true);
-          document.body.classList.remove("grouping-tags-picking");
-          const hadFocus = hadBarFocus || bar.contains(document.activeElement);
-          bar.remove();
-          this.picking = null;
-          this.injectIndicators();
-          if (hadFocus && first.length > 0) {
-            document.querySelector(
-              `#tag-list li[data-tag-name="${CSS.escape(first[0])}"] > .grouping-tags-indicator`
-            )?.focus({ preventScroll: true });
-          }
-        },
-        update: () => {
-          state.shown = withAll();
-          const size = state.shown.size;
-          count.textContent = size === 0 ? "no tags" : `${size} ${size === 1 ? "tag" : "tags"}`;
-          done.disabled = isSaving || isNew && size === 0;
-          for (const btn of document.querySelectorAll(
-            "#tag-list li[data-tag-name] > .grouping-tags-indicator"
-          )) {
-            this.paintPick(btn, btn.parentElement.dataset.tagName);
-          }
-        }
-      };
-      const finish = async () => {
-        if (done.disabled) return;
-        hadBarFocus = bar.contains(document.activeElement);
-        isSaving = true;
-        state.update();
-        await implications.load(postTags.keys());
-        const now = withAll();
-        const added = [...now].filter((tag) => !before.has(tag));
+        const now = new Set(tags);
+        const added = tags.filter((tag) => !before.has(tag));
         const removed = new Set([...before].filter((tag) => !now.has(tag)));
-        if (added.length === 0 && removed.size === 0) {
-          state.end();
-          return;
-        }
+        if (added.length === 0 && removed.size === 0) break;
         const change = (saved) => {
           const kept = (saved[name] ?? []).filter((tag) => !removed.has(tag));
           saved[name] = [... new Set([...kept, ...added])];
@@ -3149,76 +3208,12 @@ startPicking(name, first) {
           return saved;
         };
         const outcome = await this.save(() => this.postGroups.change(change));
-        isSaving = false;
-        if (this.picking !== state) return;
-        if (outcome?.kind === "done" || outcome?.kind === "not-shared") {
-          state.end();
-        } else {
-          state.update();
-          if (hadBarFocus) done.focus({ preventScroll: true });
-          hadBarFocus = false;
-        }
-      };
-      const onKeyDown = (e) => {
-        if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-        if (isTextField(e.target) || document.querySelector("dialog[open]")) {
-          return;
-        }
-        const target = e.target;
-        if (e.key === "Escape") {
-          state.end();
-        } else if (e.key === "Enter" && !target?.closest('a, button, select, [role="button"]')) {
-          void finish();
-        } else {
-          return;
-        }
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      };
-      document.addEventListener("keydown", onKeyDown, true);
-      cancel.addEventListener("click", () => state.end());
-      done.addEventListener("click", () => void finish());
-      this.picking = state;
-      document.body.classList.add("grouping-tags-picking");
-      document.body.append(bar);
-      state.update();
-      if (isNew) done.focus({ preventScroll: true });
-      void implications.load(postTags.keys()).then(() => {
-        if (this.picking === state) state.update();
-      });
-    }
-togglePick(tag) {
-      const state = this.picking;
-      if (!state) return;
-      const bringer = [...state.picked].find(
-        (name) => name !== tag && implications.impliedBy(name).includes(tag)
-      );
-      if (bringer !== void 0) {
-        showToast(
-          `${tag} comes with ${bringer}: a tag brings what it implies.`,
-          "warn"
-        );
-        return;
+        if (outcome?.kind === "done" || outcome?.kind === "not-shared") break;
+        picked = answer;
       }
-      if (!state.picked.delete(tag)) state.picked.add(tag);
-      state.update();
-    }
-paintPick(btn, tag) {
-      const state = this.picking;
-      if (!state) return;
-      const isIn = state.shown.has(tag);
-      btn.className = "grouping-tags-indicator gt-pick";
-      btn.classList.toggle("gt-picked", isIn);
-      btn.style.backgroundColor = "";
-      btn.style.setProperty("--group-color", state.color);
-      btn.removeAttribute("aria-haspopup");
-      btn.removeAttribute("aria-expanded");
-      btn.setAttribute("aria-pressed", String(isIn));
-      btn.setAttribute(
-        "aria-label",
-        `${tag}: ${isIn ? "in" : "not in"} the group ${state.name}`
-      );
-      btn.title = isIn ? `In ${state.name}` : `Add to ${state.name}`;
+      if (document.activeElement === document.body) {
+        back()?.focus({ preventScroll: true });
+      }
     }
   }
   const GLOBAL_CSS = `
@@ -3345,10 +3340,6 @@ paintPick(btn, tag) {
   outline: 2px solid #0075ff;
   outline-offset: 2px;
 }
-/* One group at a time. */
-.grouping-tags-picking .grouping-tags-heading-pick {
-  visibility: hidden;
-}
 @media (hover: none) {
   .grouping-tags-heading-pick {
     position: relative;
@@ -3423,75 +3414,8 @@ li:hover .grouping-tags-indicator.gt-active {
   box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
     0 0 10px 3px rgba(80, 160, 255, 0.4);
 }
-/* While the tags of a group are picked every circle is a switch of its
-   color, and all are in sight. */
-.grouping-tags-indicator.gt-pick,
-li:hover .grouping-tags-indicator.gt-pick {
-  border: 2px solid var(--group-color);
-  background-color: transparent;
-  box-shadow: none;
-  opacity: 1;
-}
-.grouping-tags-indicator.gt-pick.gt-picked {
-  background-color: var(--group-color);
-}
-/* The bar that ends the picking, over the page at the end of the screen. */
-.grouping-tags-pick-bar {
-  position: fixed;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  max-width: calc(100vw - 16px);
-  padding: 8px 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  background: #fff;
-  color: #222;
-  font-size: 14px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-}
-.grouping-tags-pick-bar.gt-dark {
-  border-color: #555;
-  background: #2a2a3a;
-  color: #eee;
-}
-.grouping-tags-pick-name {
-  min-width: 0;
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.grouping-tags-pick-count {
-  margin-right: 8px;
-  white-space: nowrap;
-}
-.grouping-tags-pick-count::before {
-  content: '· ';
-}
-.grouping-tags-pick-bar button {
-  flex-shrink: 0;
-}
-/* A message is not to lie on the bar. */
-.grouping-tags-picking .grouping-tags-toasts {
-  bottom: 72px;
-}
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
-  .grouping-tags-pick-bar {
-    bottom: 12px;
-    padding: 8px 10px;
-  }
-  .grouping-tags-pick-bar button {
-    min-height: 36px;
-    padding-inline: 14px;
-    font-size: 14px;
-  }
   .grouping-tags-indicator.gt-ghost {
     opacity: 1;
     border-color: rgba(150, 150, 150, 0.5);
@@ -3777,6 +3701,69 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-dialog.grouping-tags-wide {
   width: min(44rem, calc(100vw - 16px));
+}
+/* The window that asks for the tags of a group: its list scrolls, and its
+   buttons stay in sight. */
+.grouping-tags-pick h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.grouping-tags-pick-list {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+/* From left to right, as the list scrolls: columns would each go on
+   under what is in sight. */
+.grouping-tags-pick-tags {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  column-gap: 16px;
+  margin-bottom: 8px;
+}
+.grouping-tags-pick-heading {
+  grid-column: 1 / -1;
+  font-weight: bold;
+}
+.grouping-tags-pick-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  font-weight: normal;
+  cursor: pointer;
+}
+.grouping-tags-pick-row input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--group-color);
+  /* With the first line of a name that takes two. */
+  transform: translateY(2px);
+}
+.grouping-tags-pick-tag {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--general-tag-color, inherit);
+}
+.gt-category-4 .grouping-tags-pick-tag {
+  color: var(--character-tag-color, inherit);
+}
+.grouping-tags-pick-row small {
+  color: var(--muted-text-color, #777);
+  white-space: nowrap;
+}
+.grouping-tags-pick-row small:empty {
+  display: none;
+}
+@media (hover: none) {
+  .grouping-tags-pick-row {
+    padding: 7px 0;
+  }
+  .grouping-tags-pick-row input {
+    width: 18px;
+    height: 18px;
+  }
 }
 /* The history scrolls, and its buttons stay in sight. */
 .grouping-tags-history {
