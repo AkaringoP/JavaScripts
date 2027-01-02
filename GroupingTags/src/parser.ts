@@ -127,12 +127,52 @@ export function findGroups(text: string): GroupRange[] {
   return found;
 }
 
-/** Whether a `[` typed just before the index starts a group. */
+/** Whether a `[` typed at the index starts a group. */
 export function opensGroup(text: string, open: number): boolean {
   if (!isBracket(text, open, '[') || bracketDepth(text, open) > 0) return false;
-  if (!GROUP_NAME.test(text.slice(wordStart(text, open), open))) return false;
+  const name = text.slice(wordStart(text, open), open);
+  const groups = findGroups(text);
+  if (!canOpenGroup(name, groups)) return false;
   const close = closingBracket(text, open);
-  return close === -1 || findGroups(text).some(group => group.open === open);
+  return close === -1 || groups.some(group => group.open === open);
+}
+
+/**
+ * Whether a `[` typed after the word makes a group of it. After an underscore
+ * it does not, unless there is a group of that name: nobody ends a name with
+ * one, and tags such as `haison_shoujo_[ni]_gaiden` have it.
+ */
+export function canOpenGroup(
+  word: string,
+  groups: readonly GroupRange[],
+): boolean {
+  if (!GROUP_NAME.test(word)) return false;
+  return !word.endsWith('_') || groups.some(({name}) => isSameName(name, word));
+}
+
+/**
+ * The group of that name when it holds no more than one word, as it does
+ * while a tag such as `00_qan[t]` is typed.
+ *
+ * @returns Where its text is, and the tag that text would be without the
+ *     spaces. A second `]` right after the group is part of that text: the
+ *     box made one before the user typed theirs.
+ */
+export function asBracketTag(
+  text: string,
+  name: string,
+): {start: number; end: number; open: number; tag: string} | null {
+  const group = findGroups(text).find(group => isSameName(group.name, name));
+  if (!group) return null;
+  const word = text.slice(group.open + 1, group.close).trim();
+  if (/\s/.test(word)) return null;
+  const extra = /^ *\](?: (?=\s|$))?/.exec(text.slice(group.close + 1));
+  return {
+    start: group.start,
+    end: group.close + 1 + (extra?.[0].length ?? 0),
+    open: group.open,
+    tag: `${group.name}[${word}`,
+  };
 }
 
 /** The words of a text: its tags, when it has no groups. */

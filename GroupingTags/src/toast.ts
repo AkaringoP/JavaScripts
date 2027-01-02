@@ -3,8 +3,14 @@
  * that just happened. A fact that stays true is written where it applies.
  */
 
-/** Green, brown for trouble that passes by itself, and red. */
-export type ToastType = 'success' | 'warn' | 'error';
+/** Green, brown for trouble that passes by itself, red, and blue. */
+export type ToastType = 'success' | 'warn' | 'error' | 'info';
+
+/** A button of a toast. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
 
 /** Long enough to read: bounds, and the time a character takes. */
 const MIN_MS = 5000;
@@ -36,7 +42,33 @@ function container(): HTMLElement {
   const el = document.createElement('div');
   el.className = 'grouping-tags-toasts';
   parent.append(el);
+  // A phone's keyboard lies over the bottom of the page.
+  const sight = window.visualViewport;
+  const lift = () => {
+    const hidden = sight
+      ? window.innerHeight - sight.height - sight.offsetTop
+      : 0;
+    el.style.setProperty('--gt-hidden', `${Math.max(0, hidden)}px`);
+  };
+  lift();
+  sight?.addEventListener('resize', lift);
+  sight?.addEventListener('scroll', lift);
   return el;
+}
+
+function actionButtons(actions: readonly ToastAction[]): HTMLElement {
+  const row = document.createElement('div');
+  row.className = 'grouping-tags-toast-actions';
+  for (const {label, run} of actions) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    // The focus stays in the tag box, and a phone's keyboard open.
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', run);
+    row.append(button);
+  }
+  return row;
 }
 
 /**
@@ -44,12 +76,17 @@ function container(): HTMLElement {
  *
  * @param options.isCarried Shows it again on the next page when this one is
  *     left before its time is over, as a submit does.
+ * @param options.actions Buttons under the message. Each closes it too.
+ * @returns Closes it.
  */
 export function showToast(
   message: string,
   type: ToastType,
-  {isCarried = false} = {},
-): void {
+  {
+    isCarried = false,
+    actions = [],
+  }: {isCarried?: boolean; actions?: readonly ToastAction[]} = {},
+): () => void {
   const parent = container();
   for (const shown of parent.children) {
     if (shown.textContent === message) shown.remove();
@@ -61,6 +98,7 @@ export function showToast(
     toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
   }
   toast.textContent = message;
+  if (actions.length > 0) toast.append(actionButtons(actions));
   parent.append(toast);
   // In the next frame, for the transition to run.
   requestAnimationFrame(() => toast.classList.add('gt-shown'));
@@ -91,9 +129,10 @@ export function showToast(
   toast.addEventListener('click', close);
   toast.addEventListener('pointerenter', () => clearTimeout(timer));
   toast.addEventListener('pointerleave', () => closeIn(REST_MS));
-  closeIn(
-    Math.min(MAX_MS, Math.max(MIN_MS, message.length * MS_PER_CHARACTER)),
-  );
+  const readingMs = Math.max(MIN_MS, message.length * MS_PER_CHARACTER);
+  // To choose takes longer than to read.
+  closeIn(actions.length > 0 ? MAX_MS : Math.min(MAX_MS, readingMs));
+  return close;
 }
 
 /** Shows the toast that the page before had no time for. */

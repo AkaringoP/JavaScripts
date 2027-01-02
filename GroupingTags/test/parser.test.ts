@@ -12,6 +12,8 @@ import {
   flattenTags,
   normalizeGroups,
   opensGroup,
+  asBracketTag,
+  canOpenGroup,
   parseGroupedTags,
   planMoves,
   reconstructTags,
@@ -223,6 +225,30 @@ describe('Parser Logic', () => {
     expect(opensGroup('00_qan\\[', 7)).toBe(false);
     expect(opensGroup('exe:late[', 8)).toBe(false);
     expect(opensGroup('G[ 00_qan[ ]', 9)).toBe(false);
+  });
+
+  it('takes a bracket after an underscore for a part of a tag', () => {
+    expect(opensGroup('haison_shoujo[', 13)).toBe(true);
+    expect(opensGroup('haison_shoujo_[', 14)).toBe(false);
+    expect(canOpenGroup('odd_', findGroups('Odd_[ a ] '))).toBe(true);
+    expect(canOpenGroup('odd_', findGroups('Odd[ a ] '))).toBe(false);
+  });
+
+  it('reads a group of one word as the tag it may be', () => {
+    expect(asBracketTag('a 00_qan[ t] ] b', '00_QAN')).toEqual({
+      start: 2,
+      end: 14,
+      open: 8,
+      tag: '00_qan[t',
+    });
+    expect(asBracketTag('00_qan[  ] ', '00_qan')).toMatchObject({
+      end: 10,
+      tag: '00_qan[',
+    });
+    // The space after the second bracket goes when it would end the line.
+    expect(asBracketTag('00_qan[ t] ] \nb', '00_qan')?.end).toBe(13);
+    expect(asBracketTag('00_qan[ t u ] ', '00_qan')).toBeNull();
+    expect(asBracketTag('00_qan[t] ', '00_qan')).toBeNull();
   });
 
   it('gives the place of each group', () => {

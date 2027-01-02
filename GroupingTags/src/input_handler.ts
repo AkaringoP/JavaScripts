@@ -1,8 +1,10 @@
+import {bracketTags} from './bracket-tags';
 import {implications} from './core/implications';
 import {
-  GROUP_NAME,
+  asBracketTag,
   isSameName,
   bracketDepth,
+  canOpenGroup,
   findGroups,
   finishedGroupTags,
   opensGroup,
@@ -10,6 +12,10 @@ import {
   tagsInText,
   wordStart,
 } from './parser';
+import {showToast} from './toast';
+
+/** The most tags a toast offers. */
+const MAX_OFFERED = 3;
 
 /**
  * The typing help of the tag box:
@@ -19,6 +25,9 @@ import {
  * - The caret keeps a space on both sides inside the brackets: Danbooru's
  *   autocomplete takes `tag]` for one word.
  * - Tab leaves the group.
+ * - A name that tags with a bracket begin with, such as `00_qan[t]`, makes a
+ *   group and a toast that offers those tags. Typed to its `]`, it becomes
+ *   the tag.
  * - A tag finished inside a group is taken from the tags outside the groups,
  *   as if it had been cut from there. The tags it implies come along.
  *
@@ -37,6 +46,10 @@ export class SmartInputHandler {
   private waiting: {group: string; tag: string}[] = [];
   /** The key pressed last in the box, null after a click or a touch. */
   private lastKey: string | null = null;
+  /** The names a toast was shown for: each is asked about once. */
+  private offeredNames = new Set<string>();
+  /** The toast that offers tags for the group of that name. */
+  private offer: {name: string; close: () => void} | null = null;
 
   constructor(
     private input: HTMLTextAreaElement,
@@ -56,6 +69,7 @@ export class SmartInputHandler {
       this.onTyped();
     });
     input.addEventListener('input', e => this.onInput(e as InputEvent));
+    input.addEventListener('input', () => this.checkOffer());
     // Asked before the first tag is typed, so that the answer is there.
     input.addEventListener('focus', () => {
       if (this.checkEnabled()) void implications.load(tagsInText(input.value));
@@ -122,11 +136,10 @@ export class SmartInputHandler {
     // name. Nor is a name with a backslash after it.
     const nameStart = wordStart(text, nameEnd);
     const name = text.slice(nameStart, nameEnd);
-    if (!GROUP_NAME.test(name)) return false;
+    const groups = findGroups(text);
+    if (!canOpenGroup(name, groups)) return false;
 
-    const existing = findGroups(text).find(group =>
-      isSameName(group.name, name),
-    );
+    const existing = groups.find(group => isSameName(group.name, name));
     this.edit(() => {
       if (!existing) {
         this.input.setSelectionRange(nameEnd, end);
@@ -145,7 +158,84 @@ export class SmartInputHandler {
       this.input.blur();
       this.input.focus();
     });
+    if (!existing) void this.offerTags(name);
     return true;
+  }
+
+  /** Asks whether a tag was meant by the group just made, if there is one. */
+  private async offerTags(name: string) {
+    await bracketTags.load();
+    const key = name.toLowerCase();
+    if (this.offeredNames.has(key) || !this.checkEnabled()) return;
+    const tags = bracketTags.startingWith(`${name}[`);
+    if (tags.length === 0 || !this.canBeTag(name)) return;
+    this.offeredNames.add(key);
+    this.offer?.close();
+    const close = showToast('Did you mean a tag?', 'info', {
+      actions: tags.slice(0, MAX_OFFERED).map(tag => ({
+        label: tag,
+        run: () => this.takeTag(name, tag),
+      })),
+    });
+    this.offer = {name, close};
+  }
+
+  /** Whether the group of that name can still become a tag with a bracket. */
+  private canBeTag(name: string): boolean {
+    const typed = asBracketTag(this.input.value, name);
+    return !!typed && bracketTags.startingWith(typed.tag).length > 0;
+  }
+
+  /** Takes the toast away once the group is one, or gone. */
+  private checkOffer() {
+    if (!this.offer || this.canBeTag(this.offer.name)) return;
+    this.offer.close();
+    this.offer = null;
+  }
+
+  /** Puts the tag in the place of the group. */
+  private takeTag(name: string, tag: string) {
+    const typed = asBracketTag(this.input.value, name);
+    if (!typed) return;
+    this.input.focus();
+    this.replace(typed.start, typed.end, tag);
+    // Ready for the next tag.
+    const {value: text, selectionStart: caret} = this.input;
+    if (text[caret] === ' ') this.edit(() => this.moveCaret(1));
+  }
+
+  /**
+   * After a `]` was typed: `00_qan[ t]| ]` becomes `00_qan[t]|` when a tag
+   * begins so.
+   */
+  private async closeTag() {
+    const {value: text, selectionStart: caret} = this.input;
+    const group = findGroups(text).find(({close}) => close === caret - 1);
+    if (!group) return;
+    if (!bracketTags.isLoaded) {
+      await bracketTags.load();
+      // The user typed on, and the group is theirs to keep.
+      if (this.input.value !== text || this.input.selectionStart !== caret) {
+        return;
+      }
+    }
+    const typed = asBracketTag(text, group.name);
+    if (typed?.open !== group.open) return;
+    const tag = `${typed.tag}]`;
+    if (bracketTags.startingWith(tag).length === 0) return;
+    this.replace(typed.start, typed.end, tag);
+  }
+
+  /** Writes over a part of the text, in one step for the browser's undo. */
+  private replace(start: number, end: number, text: string) {
+    this.edit(() => {
+      this.input.setSelectionRange(start, end);
+      this.insert(text);
+    });
+    this.finished = finishedGroupTags(
+      this.input.value,
+      this.input.selectionStart,
+    );
   }
 
   private onInput(e: InputEvent) {
@@ -175,6 +265,8 @@ export class SmartInputHandler {
         this.moveCaret(-1);
       });
     }
+    // Before the word is taken for a finished tag of the group.
+    if (text[caret - 1] === ']') void this.closeTag();
     this.tidy();
   }
 

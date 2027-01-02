@@ -37,8 +37,10 @@ The script runs on the post pages of danbooru.donmai.us. The switch
   Danbooru's tag categories. The names and brackets show it when you stop
   typing for a moment.
 - **A tag with brackets** such as `00_qan[t]` stays a tag: a group has a
-  space inside its brackets. To type such a tag by hand, put `\` before its
-  bracket: `00_qan\[t]`.
+  space inside its brackets. Typed by hand, its name makes a group first and
+  a message offers the tag. Type on to the `]`, or tap the tag in the
+  message. `\` before a bracket makes it a part of a tag anywhere:
+  `00_qan\[t]`.
 - **Artist, copyright and meta tags** cannot be in a group.
 - **A group that is not closed** stops the submit with a message, as would a
   space between the name and the bracket.

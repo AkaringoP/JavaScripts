@@ -5,6 +5,12 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Tags with a bracket in their name, such as `00_qan[t]`, can be typed as they are. The name still makes a group first, and a message offers the tags that begin so: one tap puts the tag in the group's place. Typed on to its `]`, the group becomes the tag by itself. Undo brings the group back.
+- A `[` typed after an underscore makes no group: `haison_shoujo_[ni]_gaiden_~senshi_bankou~` is typed as it is. A group whose name ends with an underscore still opens.
+
 ## [1.2.1] - 2027-01-02
 
 ### Changed

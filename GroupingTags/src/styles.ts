@@ -532,7 +532,7 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-toasts {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(16px + var(--gt-hidden, 0px));
   z-index: 10000;
   display: flex;
   flex-direction: column;
@@ -544,7 +544,7 @@ input.grouping-tags-menu-input.gt-invalid {
 @media (max-width: 480px) {
   .grouping-tags-toasts {
     right: 8px;
-    bottom: 8px;
+    bottom: calc(8px + var(--gt-hidden, 0px));
     left: 8px;
     align-items: stretch;
     max-width: none;
@@ -580,6 +580,39 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-toast.gt-error {
   background-color: #c93c37;
+}
+.grouping-tags-toast.gt-info {
+  background-color: #0b57b0;
+}
+.grouping-tags-toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.grouping-tags-toast-actions button {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 4px;
+  background: #fff;
+  color: #0b57b0;
+  font: inherit;
+  font-weight: bold;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.grouping-tags-toast-actions button:hover {
+  background: #dce9fb;
+}
+.grouping-tags-toast-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .grouping-tags-toast-actions button {
+    min-height: 44px;
+  }
 }
 .grouping-tags-toast.gt-shown {
   opacity: 1;

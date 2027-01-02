@@ -13,6 +13,7 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/main.ts` | The start: the switch, the groups written into the tag box, the submit |
 | `src/parser.ts` | The group syntax. Text in, text or groups out, no page |
 | `src/input_handler.ts` | Typing help in the tag box: brackets, Tab, moved tags |
+| `src/bracket-tags.ts` | Danbooru's tags with a bracket in their name, asked once a day |
 | `src/highlighter.ts` | The colors of the group names in the tag box |
 | `src/tag-counter.ts` | Danbooru's tag counter, corrected for the group syntax |
 | `src/sidebar.ts` | The circles, their menu and the view by group |

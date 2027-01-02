@@ -46,6 +46,20 @@ after it. The one place the caret does not rest is right after a group's
 none: going left it moves on, out of the group, and a click there goes one
 step in (`stepOffBracket`).
 
+**Danbooru has tags with a bracket in their name** (`00_qan[t]`, about
+fifteen). A name they begin with makes a group like any other, and a toast
+offers up to three of them, the one with the most posts first: its buttons
+put the tag in the group's place (`offerTags`, `takeTag`). A name is asked
+about once a page. When the `]` is typed and the group's one word makes such
+a tag or its beginning, the group becomes the tag (`closeTag`): the spaces
+and the `]` the box made go. Undo brings the group back, and it stays.
+`bracket-tags.ts` asks Danbooru for the names when the first group is typed
+and keeps them for a day. Without an answer the group stays a group.
+
+A `[` after an underscore makes no group (`canOpenGroup`), unless there is a
+group of that name: no tag and hardly a name ends with one, and the tags
+with `_[` are typed as they are, also before the names are known.
+
 **A tag finished in a group is taken from outside the groups.** Finished
 means the caret is off it. Only tags new in a group since the last look
 count, and after a deletion or an undo the text is taken as it is, so that
