@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.18
+// @version      1.1.99.19
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -1521,7 +1521,7 @@ hit-verify:${code}`
     "The DMail has a one-time code. The server checks it, and the script moves the DMail to your deleted ones. If you get emails for new DMails, Danbooru also emails you a copy.",
     "The server gets the code and nothing else: no password, no API key, no cookie. You stay verified in this browser for 90 days."
   ];
-  const KEEP = '"Keep in this browser" saves your groups for you alone, until you share them. "Cancel" goes back without saving.';
+  const KEEP = '"Keep in this browser only" saves your groups for you alone, until you share them. "Cancel" goes back without saving.';
   function paragraph(text) {
     const p = document.createElement("p");
     p.textContent = text;
@@ -1552,7 +1552,7 @@ hit-verify:${code}`
     body.append(howItWorks());
     if (purpose === "share") body.append(paragraph(KEEP));
     const verify = makeButton(WORDS[purpose].verify, "primary");
-    const keep = makeButton("Keep in this browser", "outline");
+    const keep = makeButton("Keep in this browser only", "outline");
     const cancel = makeButton("Cancel", "outline");
     cancel.autofocus = true;
     actions.append(cancel, ...purpose === "share" ? [keep] : [], verify);
