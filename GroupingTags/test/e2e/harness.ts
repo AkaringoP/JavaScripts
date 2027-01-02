@@ -35,6 +35,17 @@ const STATS_URL = 'https://danbooru.donmai.us/grouping_tags';
 /** The user who is logged in on the post page. */
 export const VIEWER = 20;
 
+/** Danbooru's tags with brackets, the one with the most posts first. */
+const BRACKET_TAGS = [
+  'under_night_in-birth_exe:late[st]',
+  '00_qan[t]',
+  'els_qan[t]',
+  '00_qan[t]_full_saber',
+  'kaina[not_arm.]',
+  '00_qan[t]_(cosplay)',
+  'haison_shoujo_[ni]_gaiden_~senshi_bankou~',
+];
+
 /** Danbooru's categories in the order of its sidebar. */
 const CATEGORIES = [
   {id: 1, name: 'artist', heading: 'Artist'},
@@ -221,6 +232,8 @@ export interface Scenario {
   isOff?: boolean;
   /** Other implications than Danbooru's, or none at all: it does not answer. */
   implications?: Record<string, string[]> | 'no answer';
+  /** Danbooru does not answer which tags have a bracket in their name. */
+  noBracketTags?: boolean;
   /** A second tab of the browser that has this page. */
   sameBrowserAs?: PostPage;
   /** A phone: touch, and no mouse to hover with. */
@@ -596,6 +609,10 @@ export async function openPost(
           level_string: id === '5' ? 'Gold' : 'Member',
         })),
       });
+    }
+    if (url.pathname === '/tags.json') {
+      if (scenario.noBracketTags) return route.abort();
+      return route.fulfill({json: BRACKET_TAGS.map(name => ({name}))});
     }
     if (url.pathname === '/tag_implications.json') {
       if (implications === 'no answer') return route.abort();

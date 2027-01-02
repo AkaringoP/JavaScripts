@@ -86,6 +86,8 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
   Source: `app/components/autocomplete_component/autocomplete_component.html.erb`, `app/javascript/src/javascripts/autocomplete.js`
 - A completion is written without a native `input` event. `insertCompletion` sets the text with `$.fn.replaceFieldText`, which assigns `value` directly on a field that has Danbooru's own undo stack (every field with autocomplete, in a browser that knows `beforeinput`), and then calls `$(input).trigger("input")`. jQuery's `trigger` runs the handlers bound through jQuery only: a listener added with `addEventListener('input', …)` does not hear it. The caret moves, so `selectionchange` on the document fires. The same holds for the word deletions the autocomplete handles itself (Ctrl+Backspace, Ctrl+Delete).
   Source: `app/javascript/src/javascripts/autocomplete.js` (`insertCompletion`), `utility.js` (`replaceFieldText`), `undo_stack.js` (`initialize_fields`), at `71337cc` (2026-12-30); seen with the page's own scripts in Chromium, 2027-01-01
+- That undo stack keeps one step for a run of inputs of the same type (`insertText`, `deleteContentBackward`, …): a new step is saved only when the type changes and the text differs from the last step. Ctrl+Z after typing takes back everything typed since the last deletion, paste or completion, and a script's own `execCommand('insertText')` falls into the typing run. The native undo is never used: `historyUndo` is cancelled at `beforeinput` (live page's scripts, 2027-01-02).
+  Source: `app/javascript/src/javascripts/undo_stack.js` (`save`, `undo`, `initialize_fields`)
 
 ### Tag and wiki links
 - A tag's category class is `tag-type-<N>`: 0 general, 1 artist, 3 copyright, 4 character, 5 meta.

@@ -38,6 +38,22 @@ const without = (line: string, ...tags: string[]) =>
     .filter(tag => !tags.includes(tag))
     .join(' ');
 
+describe('what a group keeps', () => {
+  it('leaves out tags taken away, metatags and other categories', async () => {
+    await open();
+    await post.type('Mei[-blush rating:e char:mei_(some_series) art:x bow ');
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    // Danbooru gets every word.
+    const sent = post.sent[0].split(/\s+/);
+    for (const word of ['-blush', 'rating:e', 'char:mei_(some_series)']) {
+      expect(sent).toContain(word);
+    }
+    expect(sent).toContain('art:x');
+    expect(post.groups()).toEqual({Mei: ['mei_(some_series)', 'bow']});
+  });
+});
+
 describe('typing a group', () => {
   it('completes the brackets and leaves them with Tab', async () => {
     await open();
@@ -47,6 +63,38 @@ describe('typing a group', () => {
     await post.press('Tab');
     await post.type('x');
     await expect.poll(post.box).toMatch(/Mei\[ new_tag +\] x\|$/);
+  });
+
+  it('takes a closing bracket typed by hand for the one that is there', async () => {
+    await open();
+    await post.type('Mei[new_tag] next');
+    expect(await post.box()).toBe(TAG_STRING + 'Mei[ new_tag ] next| ');
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    expect(post.sent[0].split(/\s+/)).not.toContain(']');
+    expect(post.groups()).toEqual({Mei: ['new_tag']});
+  });
+
+  it('takes it so from a keyboard that names no keys', async () => {
+    await open();
+    for (const key of ['Mei', '[', 'new_tag', ' ', ']', ' ', 'x']) {
+      await post.page.keyboard.insertText(key);
+    }
+    await expect.poll(post.box).toBe(TAG_STRING + 'Mei[ new_tag  ] x| ');
+  });
+
+  it('loses its brackets to Backspace while it is empty', async () => {
+    await open();
+    await post.type('Mei[');
+    await post.press('Backspace');
+    expect(await post.box()).toBe(TAG_STRING + 'Mei|');
+    // A group with tags is deleted letter by letter, as any text.
+    await post.setText('a Mei[ x ] b');
+    await post.press('ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
+    await post.press('Backspace');
+    expect(await post.box()).toBe('a Mei[ | ] b');
+    await post.press('Backspace');
+    expect(await post.box()).toBe('a Mei| b');
   });
 
   it('goes to the group that has the name already', async () => {

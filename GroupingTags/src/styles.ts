@@ -532,7 +532,7 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-toasts {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: calc(16px + var(--gt-hidden, 0px));
   z-index: 10000;
   display: flex;
   flex-direction: column;
@@ -544,7 +544,7 @@ input.grouping-tags-menu-input.gt-invalid {
 @media (max-width: 480px) {
   .grouping-tags-toasts {
     right: 8px;
-    bottom: 8px;
+    bottom: calc(8px + var(--gt-hidden, 0px));
     left: 8px;
     align-items: stretch;
     max-width: none;
@@ -580,6 +580,52 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-toast.gt-error {
   background-color: #c93c37;
+}
+.grouping-tags-toast.gt-info {
+  background-color: #0b57b0;
+}
+.grouping-tags-toast-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+}
+/* The size of a tag on a card of Mistyped Tag Fixer, which asks about tags
+   in the same corner. */
+.grouping-tags-toast-actions button {
+  position: relative;
+  padding: 2px 6px;
+  border: 1px solid #fff;
+  border-radius: 4px;
+  background: #fff;
+  color: #0b57b0;
+  font: inherit;
+  line-height: 1.25;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.grouping-tags-toast-actions button:hover {
+  background: #dce9fb;
+}
+.grouping-tags-toast-actions button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+/* A finger gets 44px: the button reaches past its edges as far as it is
+   short of that, and looks as it does on a computer. */
+@media (pointer: coarse) {
+  .grouping-tags-toast-actions button {
+    min-width: 44px;
+    min-height: 26px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .grouping-tags-toast-actions button::before {
+    content: '';
+    position: absolute;
+    inset: -9px 0;
+  }
 }
 .grouping-tags-toast.gt-shown {
   opacity: 1;

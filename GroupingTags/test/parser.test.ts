@@ -12,6 +12,9 @@ import {
   flattenTags,
   normalizeGroups,
   opensGroup,
+  groupMember,
+  asBracketTag,
+  canOpenGroup,
   parseGroupedTags,
   planMoves,
   reconstructTags,
@@ -223,6 +226,50 @@ describe('Parser Logic', () => {
     expect(opensGroup('00_qan\\[', 7)).toBe(false);
     expect(opensGroup('exe:late[', 8)).toBe(false);
     expect(opensGroup('G[ 00_qan[ ]', 9)).toBe(false);
+  });
+
+  it('takes a bracket after an underscore for a part of a tag', () => {
+    expect(opensGroup('haison_shoujo[', 13)).toBe(true);
+    expect(opensGroup('haison_shoujo_[', 14)).toBe(false);
+    expect(canOpenGroup('odd_', findGroups('Odd_[ a ] '))).toBe(true);
+    expect(canOpenGroup('odd_', findGroups('Odd[ a ] '))).toBe(false);
+  });
+
+  it('reads a group of one word as the tag it may be', () => {
+    expect(asBracketTag('a 00_qan[ t ] b', '00_QAN')).toEqual({
+      start: 2,
+      end: 13,
+      tag: '00_qan[t',
+    });
+    // The space after the bracket goes when it would end the line.
+    expect(asBracketTag('00_qan[  ] ', '00_qan')).toMatchObject({
+      end: 11,
+      tag: '00_qan[',
+    });
+    expect(asBracketTag('00_qan[ t ] \nb', '00_qan')?.end).toBe(12);
+    expect(asBracketTag('00_qan[ t u ] ', '00_qan')).toBeNull();
+    expect(asBracketTag('00_qan[t] ', '00_qan')).toBeNull();
+  });
+
+  it('keeps in a group only what puts a tag of it on the post', () => {
+    expect(groupMember('Blush')).toBe('blush');
+    expect(groupMember('char:mei')).toBe('mei');
+    expect(groupMember('GEN:bow')).toBe('bow');
+    expect(groupMember(':p')).toBe(':p');
+    for (const word of ['-blush', 'rating:e', 'parent:1', '-pool:2', 'art:x']) {
+      expect(groupMember(word)).toBeNull();
+    }
+    const text = 'Mei[ -blush rating:e char:mei Bow 00_qan\\[t\\] ] smile';
+    expect(normalizeGroups(parseGroupedTags(text).groups)).toEqual({
+      Mei: ['mei', 'bow', '00_qan[t]'],
+    });
+    // Danbooru still gets every word.
+    expect(flattenTags(text).split(' ')).toEqual(
+      expect.arrayContaining(['-blush', 'rating:e', 'char:mei', 'Bow']),
+    );
+    expect(finishedGroupTags(text, 0).get('Mei')).toEqual(
+      new Set(['mei', 'bow', '00_qan[t]']),
+    );
   });
 
   it('gives the place of each group', () => {

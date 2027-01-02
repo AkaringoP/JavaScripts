@@ -12,6 +12,11 @@ Groups are held in objects from `emptyGroups()`, which have no prototype: a
 group may be called `constructor`. Tags are saved in lower case, as Danbooru
 saves them.
 
+**A group keeps only what puts a tag of it on the post** (`groupMember`). A
+`-tag`, a metatag such as `rating:e` and a tag named as artist, copyright or
+meta (`art:name`) are words for Danbooru, which gets them as they are typed:
+the saved groups leave them out. `char:name` is kept as `name`.
+
 **`Mei` and `mei` are one group**, spelled as it was first written. Groups
 become one where they enter (`uniteGroups`: the box, the server's answers,
 the browser's storage), and a name that is typed is looked up with
@@ -34,7 +39,11 @@ script's check: the server knows no categories.
 ## Typing
 
 `input_handler.ts` completes `Name[` to `Name[ | ]`, moves the caret out with
-Tab, and goes to the group when its name is typed again. A phone's keyboard
+Tab, and goes to the group when its name is typed again. A `]` typed at the
+end of a group goes over the one that is there (`closeGroup`): a second one
+would end the group before it and stay behind as a word. Backspace in a group
+without tags takes what is left of its brackets away (`removeEmptyGroup`),
+so that a `[` typed by mistake costs one key. A phone's keyboard
 does not say which key was pressed, so the `[` is also found in the `input`
 event.
 
@@ -45,6 +54,25 @@ after it. The one place the caret does not rest is right after a group's
 `[`, where a letter typed would join the bracket and the group would be
 none: going left it moves on, out of the group, and a click there goes one
 step in (`stepOffBracket`).
+
+**Danbooru has tags with a bracket in their name** (`00_qan[t]`, about
+fifteen). A name they begin with makes a group like any other, and a toast
+offers up to three of them, the one with the most posts first: its buttons
+put the tag in the group's place (`offerTags`, `takeTag`). The buttons have
+the size of a tag on a card of Mistyped Tag Fixer, which asks about tags in
+the same corner. A name is asked
+about once a page. When the `]` is typed and the group's one word makes such
+a tag or its beginning, the group becomes the tag (`becomeTag`): the spaces
+the box made go. Inside a group a `[` is a tag's and gets no space, so
+`G[ 00_qan[t] ]` is typed as it reads. After an undo it is not made a tag again. On
+Danbooru the box has the site's own undo, which takes back the whole stretch
+of typing and not this one step.
+`bracket-tags.ts` asks Danbooru for the names when the first group is typed
+and keeps them for a day. Without an answer the group stays a group.
+
+A `[` after an underscore makes no group (`canOpenGroup`), unless there is a
+group of that name: no tag and hardly a name ends with one, and the tags
+with `_[` are typed as they are, also before the names are known.
 
 **A tag finished in a group is taken from outside the groups.** Finished
 means the caret is off it. Only tags new in a group since the last look

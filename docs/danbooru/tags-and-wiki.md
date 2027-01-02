@@ -36,6 +36,9 @@ Checked against danbooru `f3daafd` (2026-12-21), the commit the live site runs.
 - A category change through `char:foo` and the like is made only when the editor may: Admin, Builder on a small tag, or anyone below 50 posts; never for an artist tag that has an artist entry.
   Source: `app/policies/tag_policy.rb` (`can_change_category?`), `app/models/tag.rb` (`find_or_create_by_name`)
 
+- `[` and `]` are plain characters in `search[name_matches]`: `*[*` gives the tags with a bracket in their name. 15 of them have posts (live 2027-01-02), the largest `under_night_in-birth_exe:late[st]` (154 posts) and `00_qan[t]` (147); 10 begin with letters, digits, `_` or `-` right before the bracket.
+  Source: `app/models/tag.rb` (`name_matches`), `app/logical/concerns/searchable.rb` (`where_like`), live `/tags.json`
+
 ### Wildcards
 - A wildcard term in a post search expands to the 100 non-empty tags with the most posts.
   Source: `app/logical/post_query_builder.rb` (`MAX_WILDCARD_TAGS`), `app/models/tag.rb` (`wildcard_matches`)

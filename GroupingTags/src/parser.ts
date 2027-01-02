@@ -127,12 +127,51 @@ export function findGroups(text: string): GroupRange[] {
   return found;
 }
 
-/** Whether a `[` typed just before the index starts a group. */
+/** Whether a `[` typed at the index starts a group. */
 export function opensGroup(text: string, open: number): boolean {
   if (!isBracket(text, open, '[') || bracketDepth(text, open) > 0) return false;
-  if (!GROUP_NAME.test(text.slice(wordStart(text, open), open))) return false;
+  const name = text.slice(wordStart(text, open), open);
+  const groups = findGroups(text);
+  if (!canOpenGroup(name, groups)) return false;
   const close = closingBracket(text, open);
-  return close === -1 || findGroups(text).some(group => group.open === open);
+  return close === -1 || groups.some(group => group.open === open);
+}
+
+/**
+ * Whether a `[` typed after the word makes a group of it. After an underscore
+ * it does not, unless there is a group of that name: nobody ends a name with
+ * one, and tags such as `haison_shoujo_[ni]_gaiden` have it.
+ */
+export function canOpenGroup(
+  word: string,
+  groups: readonly GroupRange[],
+): boolean {
+  if (!GROUP_NAME.test(word)) return false;
+  return !word.endsWith('_') || groups.some(({name}) => isSameName(name, word));
+}
+
+/**
+ * The group of that name when it holds no more than one word, as it does
+ * while a tag such as `00_qan[t]` is typed.
+ *
+ * @returns Where its text is, and the tag that text would be without the
+ *     spaces. The space the box put after the group is part of that text
+ *     when it would end the line.
+ */
+export function asBracketTag(
+  text: string,
+  name: string,
+): {start: number; end: number; tag: string} | null {
+  const group = findGroups(text).find(group => isSameName(group.name, name));
+  if (!group) return null;
+  const word = text.slice(group.open + 1, group.close).trim();
+  if (/\s/.test(word)) return null;
+  const after = text.slice(group.close + 1);
+  return {
+    start: group.start,
+    end: group.close + 1 + (/^ (?=\s|$)/.test(after) ? 1 : 0),
+    tag: `${group.name}[${word}`,
+  };
 }
 
 /** The words of a text: its tags, when it has no groups. */
@@ -197,6 +236,29 @@ export function parseGroupedTags(text: string): ParsedTags {
   return {groups, originalTags: splitWords(loose).map(unescapeBrackets)};
 }
 
+/** Danbooru's names for the categories a group can hold, and for the others. */
+const GROUPED_PREFIX = /^(?:ch|char|character|gen|general):(?=.)/i;
+const OTHER_PREFIX = /^(?:art|artist|co|copy|copyright|meta):/i;
+/** What Danbooru reads as an order about the post, and not as a tag. */
+const METATAG =
+  /^(?:parent|rating|source|status|newpool|newfavgroup|pool|favgroup|fav|child|upvote|downvote|disapproved):/i;
+
+/**
+ * The tag a word of a group stands for, as Danbooru saves it.
+ *
+ * @param word The word without the backslashes of the group syntax.
+ * @returns Null for a word that puts no tag of a group on the post: a tag
+ *     taken away (-tag), a metatag, or a tag of another category by its
+ *     prefix. Danbooru still gets the word.
+ */
+export function groupMember(word: string): string | null {
+  const tag = word.toLowerCase();
+  if (tag.startsWith('-') || METATAG.test(tag) || OTHER_PREFIX.test(tag)) {
+    return null;
+  }
+  return tag.replace(GROUPED_PREFIX, '');
+}
+
 /** The words between two places of the text. */
 function wordsBetween(
   text: string,
@@ -215,6 +277,14 @@ function tagOf(word: string): string {
   return unescapeBrackets(word).toLowerCase();
 }
 
+/** The group the index is in: after its opening bracket, up to the closing. */
+export function groupAt(text: string, index: number): GroupRange | null {
+  return (
+    findGroups(text).find(({open, close}) => open < index && index <= close) ??
+    null
+  );
+}
+
 /**
  * The tags inside each group, by the group's name, without the one the caret
  * touches: that one may still be half typed.
@@ -228,7 +298,8 @@ export function finishedGroupTags(
     const tags = finished.get(name) ?? new Set();
     finished.set(name, tags);
     for (const {word, start, end} of wordsBetween(text, open + 1, close)) {
-      if (caret < start || caret > end) tags.add(tagOf(word));
+      const tag = groupMember(unescapeBrackets(word));
+      if (tag !== null && (caret < start || caret > end)) tags.add(tag);
     }
   }
   return finished;
@@ -441,14 +512,14 @@ export function flattenTags(text: string, original = ''): string {
 }
 
 /**
- * The groups as they are saved: in lower case, as Danbooru saves tags, so that
- * they are found on the post again.
+ * The groups as they are saved: the tags as Danbooru saves them, so that they
+ * are found on the post again, and without the words that put no tag there.
  */
 export function normalizeGroups(groups: Groups): Groups {
   return uniteGroups(
     Object.entries(groups).map(([name, tags]) => [
       name,
-      tags.map(tag => tag.toLowerCase()),
+      tags.map(groupMember).filter(tag => tag !== null),
     ]),
   );
 }
