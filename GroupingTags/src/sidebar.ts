@@ -1,3 +1,5 @@
+import {GM_getValue, GM_setValue} from '$';
+
 import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
@@ -32,6 +34,9 @@ function groupsByTag(groups: Groups): Groups {
   }
   return byTag;
 }
+
+/** Where the view chosen last is kept: `default` or `groups`. */
+const VIEW_KEY = 'grouping_tags_view';
 
 /**
  * The circles left of the tags in the sidebar: one shows the tag's group by
@@ -78,7 +83,12 @@ export class SidebarInjector {
       option.textContent = text;
       select.append(option);
     }
+    // The view the user chose last, on whatever post: the circles are drawn
+    // after this, and with them the view by group.
+    if (GM_getValue<string>(VIEW_KEY, 'default') === 'groups')
+      select.value = 'groups';
     select.addEventListener('change', () => {
+      GM_setValue(VIEW_KEY, select.value);
       if (select.value === 'groups') this.renderGroupView();
       else this.renderDefaultView();
     });

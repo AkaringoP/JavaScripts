@@ -215,6 +215,23 @@ describe('the Groups view', () => {
       .toEqual(['Artist', 'Copyright', 'Face', 'Mood', 'Ungrouped', 'Meta']);
   });
 
+  it('is the view of the next post too, once chosen', async () => {
+    post = await openPost(browser, {saved: {Hair: ['bow']}});
+    const view = post.page.locator('.grouping-tags-view-switch select');
+    expect(await view.inputValue()).toBe('default');
+    await view.selectOption('groups');
+    await post.reload();
+    await expect.poll(() => view.inputValue()).toBe('groups');
+    await expect
+      .poll(() => post.page.locator('#tag-list h3:visible').allTextContents())
+      .toContain('Hair');
+
+    await view.selectOption('default');
+    await post.reload();
+    await post.page.waitForTimeout(200);
+    expect(await view.inputValue()).toBe('default');
+  });
+
   it('shows the tags by group, and Default puts them back', async () => {
     post = await openPost(browser, {
       saved: {Hair: ['bow', 'long_hair'], Outfit: ['bow', 'corset']},
