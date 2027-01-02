@@ -235,18 +235,17 @@ describe('Parser Logic', () => {
   });
 
   it('reads a group of one word as the tag it may be', () => {
-    expect(asBracketTag('a 00_qan[ t] ] b', '00_QAN')).toEqual({
+    expect(asBracketTag('a 00_qan[ t ] b', '00_QAN')).toEqual({
       start: 2,
-      end: 14,
-      open: 8,
+      end: 13,
       tag: '00_qan[t',
     });
+    // The space after the bracket goes when it would end the line.
     expect(asBracketTag('00_qan[  ] ', '00_qan')).toMatchObject({
-      end: 10,
+      end: 11,
       tag: '00_qan[',
     });
-    // The space after the second bracket goes when it would end the line.
-    expect(asBracketTag('00_qan[ t] ] \nb', '00_qan')?.end).toBe(13);
+    expect(asBracketTag('00_qan[ t ] \nb', '00_qan')?.end).toBe(12);
     expect(asBracketTag('00_qan[ t u ] ', '00_qan')).toBeNull();
     expect(asBracketTag('00_qan[t] ', '00_qan')).toBeNull();
   });

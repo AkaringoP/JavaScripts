@@ -70,9 +70,9 @@ describe('a tag with a bracket', () => {
     await post.type('00_qan[t]');
     await expect.poll(typed).toBe('00_qan[t]|');
     await post.press('Control+z');
-    expect(await post.text()).toBe(TAG_STRING + '00_qan[ t] ] ');
+    expect(await post.text()).toBe(TAG_STRING + '00_qan[ t ] ');
     await post.press('ArrowRight', 'ArrowLeft');
-    expect(await post.text()).toBe(TAG_STRING + '00_qan[ t] ] ');
+    expect(await post.text()).toBe(TAG_STRING + '00_qan[ t ] ');
   });
 
   it('is asked about once for a name', async () => {
@@ -94,7 +94,7 @@ describe('a tag with a bracket', () => {
     await open();
     await post.type('Face[new_tag]');
     await post.page.waitForTimeout(300);
-    expect(await typed()).toBe('Face[ new_tag]| ] ');
+    expect(await typed()).toBe('Face[ new_tag ]| ');
     expect(await post.toasts()).toEqual([]);
   });
 
@@ -102,7 +102,7 @@ describe('a tag with a bracket', () => {
     await open({noBracketTags: true});
     await post.type('00_qan[t]');
     await post.page.waitForTimeout(300);
-    expect(await typed()).toBe('00_qan[ t]| ] ');
+    expect(await typed()).toBe('00_qan[ t ]| ');
     expect(await post.toasts()).toEqual([]);
   });
 
@@ -122,6 +122,24 @@ describe('a tag with a bracket', () => {
     await post.page.keyboard.insertText('haison_shoujo_');
     await post.page.keyboard.insertText('[');
     expect(await typed()).toBe('haison_shoujo_[|');
+  });
+
+  it('comes of the group for a keyboard that names no keys', async () => {
+    await open();
+    for (const key of ['00_qan', '[', 't', ']']) {
+      await post.page.keyboard.insertText(key);
+    }
+    await expect.poll(typed).toBe('00_qan[t]|');
+  });
+
+  it('is typed as it is inside a group', async () => {
+    await open();
+    await post.type('G[00_qan[t] bow ');
+    // Both are tags of the post, and came from their lines.
+    expect(await post.box()).toMatch(/ G\[ 00_qan\[t\] bow \| \] $/);
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    expect(post.groups()).toEqual({G: ['00_qan[t]', 'bow']});
   });
 
   it('gives way to a group whose name ends with an underscore', async () => {

@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tags with a bracket in their name, such as `00_qan[t]`, can be typed as they are. The name still makes a group first, and a message offers the tags that begin so: one tap puts the tag in the group's place. Typed on to its `]`, the group becomes the tag by itself.
 - A `[` typed after an underscore makes no group: `haison_shoujo_[ni]_gaiden_~senshi_bankou~` is typed as it is. A group whose name ends with an underscore still opens.
 
+### Fixed
+- A `]` typed at the end of a group goes over the one that is there. Before, it made a second bracket: the tags typed after it were outside the group, and the bracket left over was sent to Danbooru as a word.
+- A tag with a bracket can be typed inside a group: `G[ 00_qan[t] ]`. Before, a space came into the tag and the post was not saved.
+- Backspace in a group without tags takes its brackets away, so a `[` typed by mistake is gone with one key. Before, it took three and left a `]` behind.
+
 ## [1.2.1] - 2027-01-02
 
 ### Changed

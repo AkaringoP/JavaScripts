@@ -49,6 +49,38 @@ describe('typing a group', () => {
     await expect.poll(post.box).toMatch(/Mei\[ new_tag +\] x\|$/);
   });
 
+  it('takes a closing bracket typed by hand for the one that is there', async () => {
+    await open();
+    await post.type('Mei[new_tag] next');
+    expect(await post.box()).toBe(TAG_STRING + 'Mei[ new_tag ] next| ');
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    expect(post.sent[0].split(/\s+/)).not.toContain(']');
+    expect(post.groups()).toEqual({Mei: ['new_tag']});
+  });
+
+  it('takes it so from a keyboard that names no keys', async () => {
+    await open();
+    for (const key of ['Mei', '[', 'new_tag', ' ', ']', ' ', 'x']) {
+      await post.page.keyboard.insertText(key);
+    }
+    await expect.poll(post.box).toBe(TAG_STRING + 'Mei[ new_tag  ] x| ');
+  });
+
+  it('loses its brackets to Backspace while it is empty', async () => {
+    await open();
+    await post.type('Mei[');
+    await post.press('Backspace');
+    expect(await post.box()).toBe(TAG_STRING + 'Mei|');
+    // A group with tags is deleted letter by letter, as any text.
+    await post.setText('a Mei[ x ] b');
+    await post.press('ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft');
+    await post.press('Backspace');
+    expect(await post.box()).toBe('a Mei[ | ] b');
+    await post.press('Backspace');
+    expect(await post.box()).toBe('a Mei| b');
+  });
+
   it('goes to the group that has the name already', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');

@@ -7,6 +7,7 @@ import {
   canOpenGroup,
   findGroups,
   finishedGroupTags,
+  groupAt,
   opensGroup,
   planMoves,
   tagsInText,
@@ -24,7 +25,8 @@ const MAX_OFFERED = 3;
  *   is one.
  * - The caret keeps a space on both sides inside the brackets: Danbooru's
  *   autocomplete takes `tag]` for one word.
- * - Tab leaves the group.
+ * - Tab leaves the group, and so does a `]`: the one that is there is gone
+ *   over. Backspace in a group without tags takes its brackets away.
  * - A name that tags with a bracket begin with, such as `00_qan[t]`, makes a
  *   group and a toast that offers those tags. Typed to its `]`, it becomes
  *   the tag.
@@ -50,6 +52,8 @@ export class SmartInputHandler {
   private offeredNames = new Set<string>();
   /** The toast that offers tags for the group of that name. */
   private offer: {name: string; close: () => void} | null = null;
+  /** Where the empty group opens that a deletion began in. */
+  private emptiedAt: number | null = null;
 
   constructor(
     private input: HTMLTextAreaElement,
@@ -68,6 +72,7 @@ export class SmartInputHandler {
       this.isComposing = false;
       this.onTyped();
     });
+    input.addEventListener('beforeinput', e => this.onBeforeInput(e));
     input.addEventListener('input', e => this.onInput(e as InputEvent));
     input.addEventListener('input', () => this.checkOffer());
     // Asked before the first tag is typed, so that the answer is there.
@@ -91,12 +96,7 @@ export class SmartInputHandler {
         e.preventDefault();
       }
     } else if (e.key === ']') {
-      // Typed over the one that is there.
-      const caret = this.input.selectionStart;
-      if (this.input.value[caret] === ']') {
-        e.preventDefault();
-        this.input.setSelectionRange(caret + 1, caret + 1);
-      }
+      if (this.closeGroup()) e.preventDefault();
     }
   }
 
@@ -105,18 +105,92 @@ export class SmartInputHandler {
     const {value: text, selectionStart: caret} = this.input;
     // After a letter, Tab belongs to the autocomplete.
     if (caret > 0 && /[^\s[]/.test(text[caret - 1])) return;
-    // Not past a line break, into the next group.
-    const match = /^[ \t]*\]([ \t]*)/.exec(text.slice(caret));
-    if (!match || !this.closesGroup(text, caret + match[0].indexOf(']'))) {
-      return;
-    }
+    const group = this.groupToClose(text, caret);
+    if (!group) return;
 
     e.preventDefault();
     e.stopImmediatePropagation();
-    // At once: a letter typed right after Tab has to land outside.
-    const target = caret + match[0].length;
+    this.goPast(group.close);
+  }
+
+  /**
+   * The group whose `]` comes after the caret with nothing but spaces
+   * between, on the same line: not past a line break, into the next group.
+   */
+  private groupToClose(text: string, caret: number) {
+    // In `G[ 00_qan[t| ]` a tag's bracket is open, and a `]` closes that.
+    if (bracketDepth(text, caret) !== 1) return null;
+    const close = caret + /^[ \t]*/.exec(text.slice(caret))![0].length;
+    const group = groupAt(text, caret);
+    return group?.close === close ? group : null;
+  }
+
+  /** Puts the caret after the `]` and the spaces that follow it. */
+  private goPast(close: number) {
+    const spaces = /^[ \t]*/.exec(this.input.value.slice(close + 1))![0];
+    const target = close + 1 + spaces.length;
+    // At once: a letter typed right after has to land outside.
     this.input.setSelectionRange(target, target);
-    if (match[1] === '') this.edit(() => this.insert(' '));
+    if (spaces === '') this.edit(() => this.insert(' '));
+  }
+
+  /**
+   * A `]` typed at the end of a group goes over the one that is there: a
+   * second one would end the group before it, and stay behind as a word.
+   *
+   * @returns Whether the caret was at the end of a group.
+   */
+  private closeGroup(): boolean {
+    const {value: text, selectionStart: caret, selectionEnd} = this.input;
+    if (caret !== selectionEnd) return false;
+    const group = this.groupToClose(text, caret);
+    if (!group) return false;
+    // Right after the bracket, where the key would have put the caret: the
+    // space comes next, as after any word.
+    const leave = () =>
+      this.input.setSelectionRange(group.close + 1, group.close + 1);
+    if (bracketTags.isLoaded) {
+      if (!this.becomeTag(group.name)) leave();
+      return true;
+    }
+    leave();
+    const left = {text: this.input.value, caret: this.input.selectionStart};
+    void bracketTags.load().then(() => {
+      const {value, selectionStart} = this.input;
+      // The user typed on, and the group is theirs to keep.
+      if (value === left.text && selectionStart === left.caret) {
+        this.becomeTag(group.name);
+      }
+    });
+    return true;
+  }
+
+  /**
+   * Notes a deletion that begins in a group without tags: what is left of
+   * its brackets goes with it.
+   */
+  private onBeforeInput(e: InputEvent) {
+    this.emptiedAt = null;
+    if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
+    if (e.inputType !== 'deleteContentBackward') return;
+    const {value: text, selectionStart: caret, selectionEnd} = this.input;
+    if (caret !== selectionEnd) return;
+    const group = groupAt(text, caret);
+    const isEmpty =
+      group && text.slice(group.open + 1, group.close).trim() === '';
+    if (isEmpty) this.emptiedAt = group.open;
+  }
+
+  /**
+   * After a Backspace in `Mei[ | ]`: takes the rest of the brackets away, as
+   * if the `[` had not been typed. One by one, the keys left a `]` behind.
+   */
+  private removeEmptyGroup(open: number) {
+    const {value: text, selectionStart: caret} = this.input;
+    // The opening bracket is there still, or was what the key deleted.
+    const from = text[open] === '[' ? open : caret;
+    const rest = /^\[?[ \t]*\](?: (?=\s|$))?/.exec(text.slice(from));
+    if (rest) this.edit(() => this.remove(from, from + rest[0].length));
   }
 
   /**
@@ -201,29 +275,23 @@ export class SmartInputHandler {
     this.replace(typed.start, typed.end, tag);
     // Ready for the next tag.
     const {value: text, selectionStart: caret} = this.input;
-    if (text[caret] === ' ') this.edit(() => this.moveCaret(1));
+    this.edit(() => {
+      if (text[caret] === ' ') this.moveCaret(1);
+      else this.insert(' ');
+    });
   }
 
   /**
-   * After a `]` was typed: `00_qan[ t]| ]` becomes `00_qan[t]|` when a tag
-   * begins so.
+   * Makes the tag of a group whose `]` was typed, when a tag begins so:
+   * `00_qan[ t ]` becomes `00_qan[t]`.
    */
-  private async closeTag() {
-    const {value: text, selectionStart: caret} = this.input;
-    const group = findGroups(text).find(({close}) => close === caret - 1);
-    if (!group) return;
-    if (!bracketTags.isLoaded) {
-      await bracketTags.load();
-      // The user typed on, and the group is theirs to keep.
-      if (this.input.value !== text || this.input.selectionStart !== caret) {
-        return;
-      }
-    }
-    const typed = asBracketTag(text, group.name);
-    if (typed?.open !== group.open) return;
+  private becomeTag(name: string): boolean {
+    const typed = asBracketTag(this.input.value, name);
+    if (!typed) return false;
     const tag = `${typed.tag}]`;
-    if (bracketTags.startingWith(tag).length === 0) return;
+    if (bracketTags.startingWith(tag).length === 0) return false;
     this.replace(typed.start, typed.end, tag);
+    return true;
   }
 
   /** Writes over a part of the text, in one step for the browser's undo. */
@@ -241,6 +309,8 @@ export class SmartInputHandler {
   private onInput(e: InputEvent) {
     if (this.isEditing || this.isComposing || !this.checkEnabled()) return;
     if (/^(delete|history)/.test(e.inputType ?? '')) {
+      if (this.emptiedAt !== null) this.removeEmptyGroup(this.emptiedAt);
+      this.emptiedAt = null;
       this.settle();
       return;
     }
@@ -258,6 +328,7 @@ export class SmartInputHandler {
       opensGroup(text, caret - 1) &&
       !findGroups(text).some(group => group.open === caret - 1);
     if (isNewBracket && this.openGroup(caret - 1, caret)) return;
+    if (text[caret - 1] === ']' && this.retypeBracket()) return;
     if (/[^\s[]/.test(text[caret - 1] ?? '') && this.closesGroup(text, caret)) {
       // The caret stays at the letter just typed.
       this.edit(() => {
@@ -265,9 +336,19 @@ export class SmartInputHandler {
         this.moveCaret(-1);
       });
     }
-    // Before the word is taken for a finished tag of the group.
-    if (text[caret - 1] === ']') void this.closeTag();
     this.tidy();
+  }
+
+  /**
+   * A `]` from a keyboard that names no keys is in the text already: takes
+   * it out where the key would have gone over the group's own.
+   */
+  private retypeBracket(): boolean {
+    const {value: text, selectionStart: caret} = this.input;
+    const before = text.slice(0, caret - 1) + text.slice(caret);
+    if (!this.groupToClose(before, caret - 1)) return false;
+    this.edit(() => this.remove(caret - 1, caret));
+    return this.closeGroup();
   }
 
   private onSelectionChange() {
@@ -376,6 +457,9 @@ export class SmartInputHandler {
   private stepOffBracket() {
     const {value: text, selectionStart: caret} = this.input;
     if (text[caret - 1] !== '[') return;
+    // A bracket typed inside a group is a tag's: `G[ 00_qan[| ]` is to
+    // become `G[ 00_qan[t] ]`, with no space in the tag.
+    if (bracketDepth(text, caret - 1) > 0) return;
     if (!findGroups(text).some(group => group.open === caret - 1)) return;
     // Going left, on out of the group. Every other way leads into it.
     if (this.lastKey === 'ArrowLeft') this.edit(() => this.moveCaret(-1));

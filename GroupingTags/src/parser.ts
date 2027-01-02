@@ -155,22 +155,21 @@ export function canOpenGroup(
  * while a tag such as `00_qan[t]` is typed.
  *
  * @returns Where its text is, and the tag that text would be without the
- *     spaces. A second `]` right after the group is part of that text: the
- *     box made one before the user typed theirs.
+ *     spaces. The space the box put after the group is part of that text
+ *     when it would end the line.
  */
 export function asBracketTag(
   text: string,
   name: string,
-): {start: number; end: number; open: number; tag: string} | null {
+): {start: number; end: number; tag: string} | null {
   const group = findGroups(text).find(group => isSameName(group.name, name));
   if (!group) return null;
   const word = text.slice(group.open + 1, group.close).trim();
   if (/\s/.test(word)) return null;
-  const extra = /^ *\](?: (?=\s|$))?/.exec(text.slice(group.close + 1));
+  const after = text.slice(group.close + 1);
   return {
     start: group.start,
-    end: group.close + 1 + (extra?.[0].length ?? 0),
-    open: group.open,
+    end: group.close + 1 + (/^ (?=\s|$)/.test(after) ? 1 : 0),
     tag: `${group.name}[${word}`,
   };
 }
@@ -253,6 +252,14 @@ function wordsBetween(
 /** A word of the text as Danbooru saves the tag. */
 function tagOf(word: string): string {
   return unescapeBrackets(word).toLowerCase();
+}
+
+/** The group the index is in: after its opening bracket, up to the closing. */
+export function groupAt(text: string, index: number): GroupRange | null {
+  return (
+    findGroups(text).find(({open, close}) => open < index && index <= close) ??
+    null
+  );
 }
 
 /**
