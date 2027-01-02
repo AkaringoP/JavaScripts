@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.1.99.14
+// @version      1.1.99.15
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -1032,6 +1032,26 @@ replaceSelection(text) {
     }
     return merged;
   }
+  function isRow(value, numbers, texts) {
+    if (typeof value !== "object" || value === null) return false;
+    const row = value;
+    return numbers.every((name) => Number.isSafeInteger(row[name])) && texts.every((name) => typeof row[name] === "string");
+  }
+  function totalsFrom(value) {
+    const names2 = ["people", "posts", "changes", "saves", "uploads"];
+    return isRow(value, names2, []) ? value : null;
+  }
+  function overviewFrom(body) {
+    const row = (name, ...numbers) => isRow(body[name], numbers, []);
+    const rows = (name, numbers, texts = []) => {
+      const list = body[name];
+      return Array.isArray(list) && list.every((x) => isRow(x, numbers, texts));
+    };
+    const isGood = typeof body["frozen"] === "boolean" && totalsFrom(body["total"]) !== null && row("period", "people", "newcomers", "posts", "changes") && rows("daily", ["saves", "uploads", "reverts", "people"], ["day"]) && rows("top_users", ["user_id", "saves", "uploads"]) && rows("top_posts", ["post_id", "changes", "people"]) && rows("latest", ["post_id", "posts", "user_id", "created_at"], ["cause"]);
+    if (!isGood) return null;
+    const { top_users: topUsers, top_posts: topPosts, ...rest } = body;
+    return { ...rest, topUsers, topPosts };
+  }
   const LIMITS = {
     groups: 50,
     name: 64,
@@ -1199,6 +1219,11 @@ anonymous: true,
       entries,
       isLast: list.length < LIMITS.historyPage
     };
+  }
+  async function fetchTotals() {
+    const url = `${GROUPS_ORIGIN}/v1/stats`;
+    const { status, body } = await request("GET", url, TIMEOUT_MS);
+    return status === 200 ? totalsFrom(body) : null;
   }
   function askAdmin(route, token, body) {
     const url = `${GROUPS_ORIGIN}/v1/admin/${route}`;
@@ -1689,21 +1714,32 @@ hit-verify:${code}`
       () => openFreezeDialog(viewerId, false)
     );
   }
-  function isRow(value, numbers, texts) {
-    if (typeof value !== "object" || value === null) return false;
-    const row = value;
-    return numbers.every((name) => Number.isSafeInteger(row[name])) && texts.every((name) => typeof row[name] === "string");
+  function diffGroups(before, after) {
+    const changes = [];
+    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
+    for (const name of names2) {
+      const old = before[name] ?? [];
+      const now = after[name] ?? [];
+      const added = now.filter((tag) => !old.includes(tag));
+      const removed = old.filter((tag) => !now.includes(tag));
+      if (added.length + removed.length === 0) continue;
+      const kind = old.length === 0 ? "new" : now.length === 0 ? "gone" : "changed";
+      changes.push({ name, kind, added, removed });
+    }
+    return changes;
   }
-  function overviewFrom(body) {
-    const row = (name, ...numbers) => isRow(body[name], numbers, []);
-    const rows = (name, numbers, texts = []) => {
-      const list = body[name];
-      return Array.isArray(list) && list.every((x) => isRow(x, numbers, texts));
-    };
-    const isGood = typeof body["frozen"] === "boolean" && row("total", "people", "posts", "changes") && row("period", "people", "newcomers", "posts", "changes") && rows("daily", ["saves", "uploads", "reverts", "people"], ["day"]) && rows("top_users", ["user_id", "saves", "uploads"]) && rows("top_posts", ["post_id", "changes", "people"]) && rows("latest", ["post_id", "posts", "user_id", "created_at"], ["cause"]);
-    if (!isGood) return null;
-    const { top_users: topUsers, top_posts: topPosts, ...rest } = body;
-    return { ...rest, topUsers, topPosts };
+  function describeEntries(entries, isComplete) {
+    const described = [];
+    for (const [i, entry] of entries.entries()) {
+      let before = emptyGroups();
+      if (entry.version !== null && entry.version > 1) {
+        const previous = entries.slice(i + 1).find((e) => e.version !== null);
+        if (!previous && !isComplete) break;
+        before = previous?.groups ?? before;
+      }
+      described.push({ entry, changes: diffGroups(before, entry.groups) });
+    }
+    return described;
   }
   const names = new Map();
   let unnamed = new Map();
@@ -1737,251 +1773,6 @@ hit-verify:${code}`
       unnamed.set(userId, [...unnamed.get(userId) ?? [], link]);
     }
     return link;
-  }
-  const ADMIN_PAGE = "/gt_admin";
-  const PERIODS = [7, 30, 90];
-  const COUNT = new Intl.NumberFormat("en-US");
-  function toNode(cell) {
-    return typeof cell === "number" ? COUNT.format(cell) : cell;
-  }
-  function tiles(...items) {
-    return element(
-      "dl",
-      "gt-tiles",
-      ...items.map(
-        ([label, value]) => element(
-          "div",
-          "",
-          element("dt", "", label),
-          element("dd", "", COUNT.format(value))
-        )
-      )
-    );
-  }
-  function table(heads, rows, className = "") {
-    if (rows.length === 0) return element("p", "gt-none", "None yet.");
-    const classOf = (column) => typeof rows[0][column] === "number" ? "gt-number" : "";
-    const head = heads.map((text, i) => {
-      const th = element("th", classOf(i), text);
-      th.scope = "col";
-      return th;
-    });
-    const body = rows.map(
-      (cells) => element(
-        "tr",
-        "",
-        ...cells.map((cell, i) => element("td", classOf(i), toNode(cell)))
-      )
-    );
-    return element(
-      "div",
-      "gt-scroll",
-      element(
-        "table",
-        className,
-        element("thead", "", element("tr", "", ...head)),
-        element("tbody", "", ...body)
-      )
-    );
-  }
-  function section(title, ...children) {
-    return element("section", "", element("h2", "", title), ...children);
-  }
-  function postLink(postId) {
-    const link = element("a", "", `#${postId}`);
-    link.href = `/posts/${postId}`;
-    return link;
-  }
-  function dayTable(daily) {
-    const all = daily.map((day) => day.saves + day.uploads + day.reverts);
-    const most = Math.max(...all);
-    return table(
-      ["Day (UTC)", "", "Changes", "Saves", "Old groups", "Reverts", "People"],
-      daily.map((day, i) => {
-        const bar = element("div", "gt-bar");
-        bar.style.setProperty("--part", String(all[i] / most));
-        const { saves, uploads, reverts, people } = day;
-        return [day.day, bar, all[i], saves, uploads, reverts, people];
-      })
-    );
-  }
-  function latestRow(change) {
-    const { posts, cause } = change;
-    const what = {
-      save: "changed the groups",
-      upload: "shared old groups",
-      revert: "took changes back"
-    };
-    const where = element("span", "", postLink(change.post_id));
-    if (posts > 1) where.append(` and ${COUNT.format(posts - 1)} more`);
-    return [
-      formatTime(change.created_at),
-      userLink(change.user_id),
-      what[cause] ?? cause,
-      where
-    ];
-  }
-  class AdminPage {
-    constructor(root, adminId) {
-      this.adminId = adminId;
-      this.status.setAttribute("role", "status");
-      root.append(this.status, this.content);
-      void this.load();
-    }
-    content = element("div", "");
-    status = element("p", "gt-none");
-    days = PERIODS[0];
-    asked = 0;
-    async load() {
-      const asked = ++this.asked;
-      this.status.textContent = "Loading…";
-      const answer = await ask(this.adminId, `overview?days=${this.days}`);
-      if (asked !== this.asked) return;
-      const overview = typeof answer === "string" ? null : overviewFrom(answer.body);
-      if (overview) {
-        this.status.textContent = "";
-        this.draw(overview);
-        return;
-      }
-      const why = typeof answer === "string" ? answer : "the answer of the server could not be read";
-      const again = makeButton("Try again", "outline");
-      again.addEventListener("click", () => void this.load());
-      this.content.replaceChildren(again);
-      this.status.textContent = `The numbers cannot be shown: ${why}.`;
-    }
-bar({ frozen }) {
-      const period = element("select", "");
-      period.setAttribute("aria-label", "Period");
-      for (const days of PERIODS) {
-        period.append(new Option(`Last ${days} days`, String(days)));
-      }
-      period.value = String(this.days);
-      period.addEventListener("change", () => {
-        this.days = Number(period.value);
-        void this.load();
-      });
-      const state = element(
-        "span",
-        frozen ? "gt-stopped" : "",
-        frozen ? "All changes are stopped." : "Changes are allowed."
-      );
-      const freeze = makeButton(
-        frozen ? "Allow changes…" : "Stop all changes…",
-        "outline"
-      );
-      freeze.addEventListener(
-        "click",
-        () => openFreezeDialog(this.adminId, !frozen, () => void this.load())
-      );
-      const blocks = element("a", "", "Blocked users");
-      blocks.href = BLOCKS_PAGE;
-      blocks.title = "The admin page of Highlight Important Tags, for both";
-      return element("div", "gt-admin-bar", period, state, freeze, blocks);
-    }
-    draw(overview) {
-      const { total, period } = overview;
-      this.content.replaceChildren(
-        this.bar(overview),
-        section(
-          "All time",
-          tiles(
-            ["People", total.people],
-            ["Posts with groups", total.posts],
-            ["Changes", total.changes]
-          )
-        ),
-        section(
-          `Last ${this.days} days`,
-          tiles(
-            ["People", period.people],
-            ["For the first time", period.newcomers],
-            ["Posts changed", period.posts],
-            ["Changes", period.changes]
-          ),
-          dayTable(overview.daily)
-        ),
-        element(
-          "div",
-          "gt-columns",
-          section(
-            "Most active people",
-            table(
-              ["User", "Saves", "Old groups"],
-              overview.topUsers.map((row) => [
-                userLink(row.user_id),
-                row.saves,
-                row.uploads
-              ])
-            )
-          ),
-          section(
-            "Most changed posts",
-            table(
-              ["Post", "Changes", "People"],
-              overview.topPosts.map((row) => [
-                postLink(row.post_id),
-                row.changes,
-                row.people
-              ])
-            )
-          )
-        ),
-        section(
-          "Latest changes",
-          table(
-            ["Time", "User", "What", "Post"],
-            overview.latest.map(latestRow),
-            "gt-latest"
-          )
-        ),
-        element(
-          "p",
-          "gt-none",
-          "People are users who changed or shared groups. Who only looks at them is not counted, and days without changes are left out."
-        )
-      );
-    }
-  }
-  function openAdminPage() {
-    const notFound = document.querySelector("#a-not-found");
-    if (!notFound) return;
-    document.title = "Grouping Tags admin | Danbooru";
-    const root = element(
-      "div",
-      "grouping-tags-admin",
-      element("h1", "", "Grouping Tags: admin")
-    );
-    notFound.replaceChildren(root);
-    const viewerId = getViewerId();
-    if (viewerId === null) root.append("Log in to see this page.");
-    else new AdminPage(root, viewerId);
-  }
-  function diffGroups(before, after) {
-    const changes = [];
-    const names2 = new Set([...Object.keys(before), ...Object.keys(after)]);
-    for (const name of names2) {
-      const old = before[name] ?? [];
-      const now = after[name] ?? [];
-      const added = now.filter((tag) => !old.includes(tag));
-      const removed = old.filter((tag) => !now.includes(tag));
-      if (added.length + removed.length === 0) continue;
-      const kind = old.length === 0 ? "new" : now.length === 0 ? "gone" : "changed";
-      changes.push({ name, kind, added, removed });
-    }
-    return changes;
-  }
-  function describeEntries(entries, isComplete) {
-    const described = [];
-    for (const [i, entry] of entries.entries()) {
-      let before = emptyGroups();
-      if (entry.version !== null && entry.version > 1) {
-        const previous = entries.slice(i + 1).find((e) => e.version !== null);
-        if (!previous && !isComplete) break;
-        before = previous?.groups ?? before;
-      }
-      described.push({ entry, changes: diffGroups(before, entry.groups) });
-    }
-    return described;
   }
   const timeOf = ({ createdAt }) => formatTime(createdAt);
   function changeList(changes) {
@@ -3529,6 +3320,251 @@ async pickTags(name, first, back, side) {
       }
     }
   }
+  const STATS_PAGE = "/gt_admin";
+  const PERIODS = [7, 30, 90];
+  const COUNT = new Intl.NumberFormat("en-US");
+  function toNode(cell) {
+    return typeof cell === "number" ? COUNT.format(cell) : cell;
+  }
+  function tiles(...items) {
+    return element(
+      "dl",
+      "gt-tiles",
+      ...items.map(
+        ([label, value, more]) => element(
+          "div",
+          "",
+          element("dt", "", label),
+          element(
+            "dd",
+            "",
+            COUNT.format(value),
+            ...more ? [element("small", "", more)] : []
+          )
+        )
+      )
+    );
+  }
+  function table(heads, rows, className = "") {
+    if (rows.length === 0) return element("p", "gt-none", "None yet.");
+    const classOf = (column) => typeof rows[0][column] === "number" ? "gt-number" : "";
+    const head = heads.map((text, i) => {
+      const th = element("th", classOf(i), text);
+      th.scope = "col";
+      return th;
+    });
+    const body = rows.map(
+      (cells) => element(
+        "tr",
+        "",
+        ...cells.map((cell, i) => element("td", classOf(i), toNode(cell)))
+      )
+    );
+    return element(
+      "div",
+      "gt-scroll",
+      element(
+        "table",
+        className,
+        element("thead", "", element("tr", "", ...head)),
+        element("tbody", "", ...body)
+      )
+    );
+  }
+  function section(title, ...children) {
+    return element("section", "", element("h2", "", title), ...children);
+  }
+  function postLink(postId) {
+    const link = element("a", "", `#${postId}`);
+    link.href = `/posts/${postId}`;
+    return link;
+  }
+  function dayTable(daily) {
+    const all = daily.map((day) => day.saves + day.uploads + day.reverts);
+    const most = Math.max(...all);
+    return table(
+      ["Day (UTC)", "", "Changes", "Saves", "Old groups", "Reverts", "People"],
+      daily.map((day, i) => {
+        const bar = element("div", "gt-bar");
+        bar.style.setProperty("--part", String(all[i] / most));
+        const { saves, uploads, reverts, people } = day;
+        return [day.day, bar, all[i], saves, uploads, reverts, people];
+      })
+    );
+  }
+  function latestRow(change) {
+    const { posts, cause } = change;
+    const what = {
+      save: "changed the groups",
+      upload: "shared old groups",
+      revert: "took changes back"
+    };
+    const where = element("span", "", postLink(change.post_id));
+    if (posts > 1) where.append(` and ${COUNT.format(posts - 1)} more`);
+    return [
+      formatTime(change.created_at),
+      userLink(change.user_id),
+      what[cause] ?? cause,
+      where
+    ];
+  }
+  function allTime(total) {
+    const saves = COUNT.format(total.saves);
+    const uploads = COUNT.format(total.uploads);
+    return section(
+      "All time",
+      tiles(
+        ["People", total.people],
+        ["Posts with groups", total.posts],
+        ["Changes", total.changes, `${saves} saves, ${uploads} old groups`]
+      )
+    );
+  }
+  const PEOPLE = "People are users who changed or shared groups. Who only looks at them is not counted";
+  class StatsPage {
+    constructor(root, viewerId) {
+      this.viewerId = viewerId;
+      this.status.setAttribute("role", "status");
+      root.append(this.status, this.content);
+      if (viewerId !== null && isAdmin(viewerId)) {
+        void this.showDetails(viewerId);
+      } else {
+        void this.showTotals();
+      }
+    }
+    content = element("div", "");
+    status = element("p", "gt-none");
+    days = PERIODS[0];
+    asked = 0;
+async showTotals(why = "") {
+      this.status.textContent = why || "Loading…";
+      const total = await fetchTotals();
+      this.status.textContent = why || (total ? "" : "The server did not answer. Try again later.");
+      this.content.replaceChildren();
+      if (total) {
+        const note = `${PEOPLE}. The numbers are counted once an hour.`;
+        this.content.append(allTime(total), element("p", "gt-none", note));
+      }
+      const { viewerId } = this;
+      const mayBeAdmin = viewerId !== null && (isAdmin(viewerId) || !storedToken(viewerId));
+      if (!mayBeAdmin) return;
+      const more = makeButton(why ? "Try again" : "Admins: show more", "outline");
+      more.addEventListener("click", () => void this.showDetails(viewerId));
+      this.content.append(more);
+    }
+async showDetails(adminId) {
+      const asked = ++this.asked;
+      this.status.textContent = "Loading…";
+      const answer = await ask(adminId, `overview?days=${this.days}`);
+      if (asked !== this.asked) return;
+      const overview = typeof answer === "string" ? null : overviewFrom(answer.body);
+      if (overview) {
+        this.status.textContent = "";
+        this.draw(overview, adminId);
+        return;
+      }
+      const why = typeof answer === "string" ? answer : "the answer of the server could not be read";
+      await this.showTotals(`The details cannot be shown: ${why}.`);
+    }
+bar({ frozen }, adminId) {
+      const show = () => void this.showDetails(adminId);
+      const period = element("select", "");
+      period.setAttribute("aria-label", "Period");
+      for (const days of PERIODS) {
+        period.append(new Option(`Last ${days} days`, String(days)));
+      }
+      period.value = String(this.days);
+      period.addEventListener("change", () => {
+        this.days = Number(period.value);
+        show();
+      });
+      const state = element(
+        "span",
+        frozen ? "gt-stopped" : "",
+        frozen ? "All changes are stopped." : "Changes are allowed."
+      );
+      const freeze = makeButton(
+        frozen ? "Allow changes…" : "Stop all changes…",
+        "outline"
+      );
+      freeze.addEventListener(
+        "click",
+        () => openFreezeDialog(adminId, !frozen, show)
+      );
+      const blocks = element("a", "", "Blocked users");
+      blocks.href = BLOCKS_PAGE;
+      blocks.title = "The admin page of Highlight Important Tags, for both";
+      return element("div", "gt-stats-bar", period, state, freeze, blocks);
+    }
+    draw(overview, adminId) {
+      const { period } = overview;
+      this.content.replaceChildren(
+        this.bar(overview, adminId),
+        allTime(overview.total),
+        section(
+          `Last ${this.days} days`,
+          tiles(
+            ["People", period.people],
+            ["For the first time", period.newcomers],
+            ["Posts changed", period.posts],
+            ["Changes", period.changes]
+          ),
+          dayTable(overview.daily)
+        ),
+        element(
+          "div",
+          "gt-columns",
+          section(
+            "Most active people",
+            table(
+              ["User", "Saves", "Old groups"],
+              overview.topUsers.map((row) => [
+                userLink(row.user_id),
+                row.saves,
+                row.uploads
+              ])
+            )
+          ),
+          section(
+            "Most changed posts",
+            table(
+              ["Post", "Changes", "People"],
+              overview.topPosts.map((row) => [
+                postLink(row.post_id),
+                row.changes,
+                row.people
+              ])
+            )
+          )
+        ),
+        section(
+          "Latest changes",
+          table(
+            ["Time", "User", "What", "Post"],
+            overview.latest.map(latestRow),
+            "gt-latest"
+          )
+        ),
+        element(
+          "p",
+          "gt-none",
+          `${PEOPLE}, and days without changes are left out.`
+        )
+      );
+    }
+  }
+  function openStatsPage() {
+    const notFound = document.querySelector("#a-not-found");
+    if (!notFound) return;
+    document.title = "Grouping Tags | Danbooru";
+    const root = element(
+      "div",
+      "grouping-tags-stats",
+      element("h1", "", "Grouping Tags")
+    );
+    notFound.replaceChildren(root);
+    new StatsPage(root, getViewerId());
+  }
   const GLOBAL_CSS = `
 /* The on/off switch beside the heading of the tag box. The switch itself is
    Danbooru's (input.toggle-switch). */
@@ -4227,31 +4263,31 @@ input.grouping-tags-menu-input.gt-invalid {
   }
 }
 
-/* The admin page, in place of Danbooru's "Page not found". */
-.grouping-tags-admin {
+/* The page with the numbers, in place of Danbooru's "Page not found". */
+.grouping-tags-stats {
   max-width: 60rem;
   font-size: 14px;
   line-height: 1.5;
 }
-.grouping-tags-admin h1 {
+.grouping-tags-stats h1 {
   margin: 0 0 12px;
   font-size: 21px;
 }
-.grouping-tags-admin h2 {
+.grouping-tags-stats h2 {
   margin: 24px 0 8px;
   font-size: 16px;
 }
-.grouping-tags-admin .gt-none {
+.grouping-tags-stats .gt-none {
   margin: 8px 0;
   color: var(--muted-text-color, #777);
 }
-.gt-admin-bar {
+.gt-stats-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: center;
 }
-.grouping-tags-admin .gt-stopped {
+.grouping-tags-stats .gt-stopped {
   color: var(--error-color, #c00004);
   font-weight: bold;
 }
@@ -4275,6 +4311,12 @@ input.grouping-tags-menu-input.gt-invalid {
   margin: 0;
   font-size: 24px;
   line-height: 1.3;
+}
+.gt-tiles small {
+  display: block;
+  color: var(--muted-text-color, #777);
+  font-size: 12px;
+  line-height: 1.5;
 }
 .gt-columns {
   display: grid;
@@ -4709,8 +4751,8 @@ textarea.gh-input.gh-ghost::selection {
     style.textContent = GLOBAL_CSS;
     document.head.appendChild(style);
     showCarriedToast();
-    if (location.pathname === ADMIN_PAGE) {
-      openAdminPage();
+    if (location.pathname === STATS_PAGE) {
+      openStatsPage();
       return;
     }
     const postId = getPostId();
