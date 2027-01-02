@@ -23,6 +23,11 @@ export interface Hold {
    */
   why: 'waiting' | 'private' | 'refused';
   message?: string;
+  /**
+   * The user is blocked, until this time in Unix seconds or until an admin
+   * lifts it (null): sending again cannot help before.
+   */
+  blockedUntil?: number | null;
   /** Whose they are: another account of this browser does not send them. */
   userId: number | null;
 }

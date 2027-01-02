@@ -40,6 +40,10 @@ groups, with "Share" or "Try again" for a user who is logged in
 other posts have some too ([storage.md](storage.md)). Nothing stands there otherwise. While groups are on
 their way it stays empty, so that it does not flash at every save.
 
+Groups the server refused are said in a warning color. A blocked user gets
+no "Try again" before the block ends: it would end the same. Any change of
+the groups sends them again.
+
 Touch screens (`hover: none`) get their sizes in `styles.ts` alone: lines of
 36 pixels, rows 24 pixels apart. More than that looks out of place beside
 Danbooru's text of 14 pixels. The close line is the same element, drawn

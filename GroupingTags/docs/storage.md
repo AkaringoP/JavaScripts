@@ -13,7 +13,7 @@ Database `GroupingTagsShared`, store `posts`, one row a post:
 | `postId` | The key |
 | `server` | The newest version and groups the server answered |
 | `mine` | The groups as the user wants them, when the server does not have them so |
-| `hold` | Why `mine` is not shared: `waiting`, `private` or `refused`, and whose it is |
+| `hold` | Why `mine` is not shared: `waiting`, `private` or `refused`, and whose it is. With a block, until when (`blockedUntil`) |
 | `isOldReplaced` | The user changed the old groups below while they were shown: they are not shown any more |
 | `isOldSent` | The server got the old ones with the button for all of them |
 
@@ -110,7 +110,7 @@ back.**
 |---|---|---|
 | The server, when a post is opened | Nothing | The copy is shown |
 | The server, at a save, or a limit of it | "Not shared yet" beside the view switch | Tags are sent. The groups are sent when the post is opened again |
-| The save, as the user is blocked or the groups got too many | "Not shared", with the reason | Tags are sent. The groups stay, and "Try again" sends them |
+| The save, as the user is blocked or the groups got too many | "Not shared", with the reason | Tags are sent. The groups stay, and "Try again" (not offered while a block stands) sends them |
 | A rule the script can check (50 groups, 64 characters) | A message | Nothing is sent. The box keeps its groups |
 | The server, while all old groups are sent | The window says why it stopped, and how many posts are left | What was sent stays. The button sends the rest |
 | The browser cannot read the groups | A message, once a page | No circles. The box has no groups. A submit leaves the saved groups alone. A group typed all the same is read for again, and holds the submit back when that fails: it would take the place of groups nobody saw |

@@ -55,6 +55,12 @@ export interface Status {
 
 const DONE: Outcome = {kind: 'done'};
 
+/** Whether a block still stands, so that sending again would end the same. */
+function isBlockedNow({blockedUntil}: Hold): boolean {
+  if (blockedUntil === undefined) return false;
+  return blockedUntil === null || blockedUntil * 1000 > Date.now();
+}
+
 /** Why the groups cannot be shared, null when they can. */
 function ruleBroken(groups: Groups): string | null {
   const checked = checkGroups(groups);
@@ -159,7 +165,7 @@ export class PostGroups {
       case 'refused':
         return {
           text: `Not shared: ${view.hold.message}`,
-          button: again,
+          button: isBlockedNow(view.hold) ? null : again,
           isOld: false,
           isWarning: true,
         };
@@ -339,7 +345,11 @@ export class PostGroups {
       return {kind: 'not-shared', message: 'your account is not verified'};
     }
     const message = refusalOf(answer);
-    if (status === 403 || status === 422) {
+    if (status === 403) {
+      const end = answer.body['expires_at'];
+      const blockedUntil = Number.isInteger(end) ? (end as number) : null;
+      await this.holdBack({why: 'refused', message, blockedUntil});
+    } else if (status === 422) {
       await this.holdBack({why: 'refused', message});
     }
     return {kind: 'not-shared', message};

@@ -167,9 +167,24 @@ describe('a server that does not take the groups', () => {
     await expect
       .poll(post.status)
       .toBe(
-        'Not shared: your account is blocked from sharing (spam), until 2030-03-17Try again',
+        'Not shared: your account is blocked from sharing (spam), until 2030-03-17',
       );
     expect(server.saves).toHaveLength(1);
+    expect(
+      await post.page.locator('.grouping-tags-status.gt-warn').count(),
+    ).toBe(1);
+  });
+
+  it('offers a blocked user another try once the block is over', async () => {
+    const server = refusing({
+      status: 403,
+      body: {error: 'blocked', reason: 'spam', expires_at: 1_000_000_000},
+    });
+    await open({server});
+    await submitGroup();
+    await expectSent();
+    await post.reload();
+    await expect.poll(post.status).toContain('until 2001-09-09Try again');
   });
 
   it('is told of by a circle, which keeps the group', async () => {
