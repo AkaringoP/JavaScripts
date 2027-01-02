@@ -13,28 +13,9 @@ import type {PostGroups} from './post-groups';
 import {getViewerId, isAdmin} from './sign-in';
 import {tokenFor} from './sign-in-dialog';
 import {userLink} from './users';
-import {reportStoreError} from './utils';
+import {BLOCKS_PAGE, element, formatTime, reportStoreError} from './utils';
 
-/** Where Highlight Important Tags has its admin page, with the blocks. */
-const BLOCKS_PAGE = '/important_tags';
-
-const TIME = new Intl.DateTimeFormat('en-US', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-});
-const timeOf = ({createdAt}: HistoryEntry) =>
-  TIME.format(new Date(createdAt * 1000));
-
-function element<K extends keyof HTMLElementTagNameMap>(
-  name: K,
-  className: string,
-  ...children: Array<Node | string>
-): HTMLElementTagNameMap[K] {
-  const el = document.createElement(name);
-  el.className = className;
-  el.append(...children);
-  return el;
-}
+const timeOf = ({createdAt}: HistoryEntry) => formatTime(createdAt);
 
 /** The changes as a list, one line a group. */
 function changeList(changes: GroupChange[]): HTMLElement {

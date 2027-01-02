@@ -1,5 +1,30 @@
 import {showToast} from './toast';
 
+/** Where Highlight Important Tags has its admin page, with the blocks. */
+export const BLOCKS_PAGE = '/important_tags';
+
+const TIME = new Intl.DateTimeFormat('en-US', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+});
+
+/** A time of the server, which is in seconds, where the user is. */
+export function formatTime(seconds: number): string {
+  return TIME.format(new Date(seconds * 1000));
+}
+
+/** Makes an element with its class and what is in it. */
+export function element<K extends keyof HTMLElementTagNameMap>(
+  name: K,
+  className: string,
+  ...children: Array<Node | string>
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(name);
+  el.className = className;
+  el.append(...children);
+  return el;
+}
+
 /**
  * Whether the page is dark, by the brightness of its background: Danbooru's
  * theme may follow the system, so no attribute of the page says it.
