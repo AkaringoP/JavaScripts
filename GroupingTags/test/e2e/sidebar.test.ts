@@ -419,9 +419,9 @@ describe('the Groups view', () => {
     await post.page
       .locator('.grouping-tags-view-switch select')
       .selectOption('groups');
-    expect(
-      await post.page.locator('#tag-list h3:visible').allTextContents(),
-    ).toEqual(['Artist', 'Copyright', 'Face', 'Ungrouped', 'Meta']);
+    await expect
+      .poll(() => post.page.locator('#tag-list h3:visible').allTextContents())
+      .toEqual(['Artist', 'Copyright', 'Face', 'Ungrouped', 'Meta']);
 
     await post.newGroup('smile', 'Mood');
     await expect
