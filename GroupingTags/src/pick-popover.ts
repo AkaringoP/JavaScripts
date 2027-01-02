@@ -26,8 +26,11 @@ export interface PickQuestion {
   impliedBy(tag: string): string[];
   /** Over when `impliedBy` knows its answers. */
   ready: Promise<unknown>;
-  /** What the window opens beside: a circle, or a group's heading. */
-  anchor: HTMLElement | null;
+  /**
+   * What the window opens beside: a circle, or a group's heading. Asked for
+   * each time the window is placed: a save draws the circles anew.
+   */
+  anchor(): HTMLElement | null;
   /**
    * Which side the window has in one line with its anchor: the end for the
    * button at the end of a heading, so that it opens over the sidebar.
@@ -239,7 +242,14 @@ export function askTags(question: PickQuestion): Promise<string[] | null> {
 
     // On the body, so that no list of the page cuts it off.
     document.body.append(el);
-    const settle = () => place(el, question.anchor, question.side);
+    let isPlaced = false;
+    const settle = () => {
+      const anchor = question.anchor();
+      // Gone with its view: the window stays where it is.
+      if (!anchor && isPlaced) return;
+      place(el, anchor, question.side);
+      isPlaced = true;
+    };
     settle();
     // A phone's keyboard, open for the name, goes down only now and leaves
     // more room. Once the user is at it the window stays where it is: a bar of

@@ -733,7 +733,7 @@ export class SidebarInjector {
         impliedBy: tag =>
           implications.impliedBy(tag).filter(implied => postTags.has(implied)),
         ready,
-        anchor: back(),
+        anchor: back,
         side,
       });
       if (!answer) break;

@@ -3,7 +3,7 @@
  * Groups view.
  */
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
-import type {Browser} from 'playwright-core';
+import type {Browser, Locator} from 'playwright-core';
 
 import {launch, openPost} from './harness';
 import type {PostPage} from './harness';
@@ -32,6 +32,59 @@ const rows = () =>
   post.page
     .locator('#tag-list li[data-tag-name]')
     .evaluateAll(list => list.map(li => li.getAttribute('data-tag-name')));
+
+/** Scrolls a tag's circle to the middle of a screen: no side has the room. */
+async function toMiddle(tag: string) {
+  const circle = post.circle(tag);
+  await post.page.evaluate(() => {
+    document.body.style.paddingBlock = '100vh';
+  });
+  await circle.evaluate(el => {
+    scrollBy(0, el.getBoundingClientRect().top - innerHeight / 2);
+  });
+  return circle;
+}
+
+/** A phone's keyboard: less is in sight, and the page does not change. */
+function raiseKeyboard() {
+  return post.page.evaluate(() => {
+    const height = visualViewport!.height;
+    let isUp = true;
+    Object.defineProperty(visualViewport!, 'height', {
+      get: () => (isUp ? height * 0.55 : height),
+    });
+    Object.assign(window, {
+      lowerKeyboard: () => {
+        isUp = false;
+        visualViewport!.dispatchEvent(new Event('resize'));
+      },
+    });
+  });
+}
+
+function lowerKeyboard() {
+  return post.page.evaluate(() =>
+    (window as unknown as {lowerKeyboard(): void}).lowerKeyboard(),
+  );
+}
+
+/** The small list is whole in sight, and beside the circle, not on it. */
+async function expectBeside(circle: Locator) {
+  const at = (await picker().boundingBox())!;
+  const from = (await circle.boundingBox())!;
+  const {height} = post.page.viewportSize()!;
+  expect(at.y).toBeGreaterThanOrEqual(0);
+  expect(at.y + at.height).toBeLessThanOrEqual(height);
+  const space =
+    at.y > from.y ? at.y - from.y - from.height : from.y - at.y - at.height;
+  expect(space).toBeGreaterThanOrEqual(0);
+  expect(space).toBeLessThan(10);
+  // The buttons are in it, whatever its height.
+  const done = (await picker()
+    .getByRole('button', {name: 'Done'})
+    .boundingBox())!;
+  expect(done.y + done.height).toBeLessThanOrEqual(at.y + at.height);
+}
 
 describe('the menu of a circle', () => {
   it('opens under its circle, which it marks, and closes on a second click', async () => {
@@ -254,51 +307,35 @@ describe('the menu of a circle', () => {
 
   it('opens beside its circle once the keyboard of a phone is down', async () => {
     post = await openPost(browser, {isPhone: true});
-    // In the middle: neither side has the room for the whole window.
-    const circle = post.circle('blush');
-    await post.page.evaluate(() => {
-      document.body.style.paddingBlock = '100vh';
-    });
-    await circle.evaluate(el => {
-      scrollBy(0, el.getBoundingClientRect().top - innerHeight / 2);
-    });
+    const circle = await toMiddle('blush');
     await circle.tap();
     await menu().locator('> .grouping-tags-menu-row').tap();
     await menu().locator('.grouping-tags-menu-input').fill('Face');
-    // The keyboard: less is in sight, and the page does not change.
-    await post.page.evaluate(() => {
-      const height = visualViewport!.height;
-      let isUp = true;
-      Object.defineProperty(visualViewport!, 'height', {
-        get: () => (isUp ? height * 0.55 : height),
-      });
-      Object.assign(window, {
-        lowerKeyboard: () => {
-          isUp = false;
-          visualViewport!.dispatchEvent(new Event('resize'));
-        },
-      });
-    });
+    await raiseKeyboard();
     await post.press('Enter');
     await picker().waitFor();
-    await post.page.evaluate(() =>
-      (window as unknown as {lowerKeyboard(): void}).lowerKeyboard(),
-    );
-    const at = (await picker().boundingBox())!;
-    const from = (await circle.boundingBox())!;
-    const {height} = post.page.viewportSize()!;
-    expect(at.y).toBeGreaterThanOrEqual(0);
-    expect(at.y + at.height).toBeLessThanOrEqual(height);
-    // Beside the circle, not on it.
-    const space =
-      at.y > from.y ? at.y - from.y - from.height : from.y - at.y - at.height;
-    expect(space).toBeGreaterThanOrEqual(0);
-    expect(space).toBeLessThan(10);
-    // The buttons are in it, whatever its height.
-    const done = (await picker()
-      .getByRole('button', {name: 'Done'})
-      .boundingBox())!;
-    expect(done.y + done.height).toBeLessThanOrEqual(at.y + at.height);
+    await lowerKeyboard();
+    await expectBeside(circle);
+  });
+
+  it('stays beside its circle when the menu changed another group too', async () => {
+    post = await openPost(browser, {isPhone: true, saved: {Hair: ['bow']}});
+    const circle = await toMiddle('blush');
+    const drawnFirst = await circle.elementHandle();
+    await circle.tap();
+    await menu()
+      .locator('.grouping-tags-menu-row', {hasText: 'Hair'})
+      .first()
+      .tap();
+    await menu().locator('> .grouping-tags-menu-row').tap();
+    await menu().locator('.grouping-tags-menu-input').fill('Face');
+    await raiseKeyboard();
+    await post.press('Enter');
+    await picker().waitFor();
+    // The save of the menu draws the circles anew.
+    await post.page.waitForFunction(el => !el!.isConnected, drawnFirst);
+    await lowerKeyboard();
+    await expectBeside(post.circle('blush'));
   });
 
   it('makes no group when the window is left', async () => {
