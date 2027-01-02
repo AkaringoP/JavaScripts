@@ -498,7 +498,11 @@ export class SidebarInjector {
     const postTags = readTagCategories();
     const implicationsReady = implications.load(postTags.keys());
 
+    let isClosed = false;
     const saveAndClose = async () => {
+      // Once: a second close would ask for the tags of a new group again.
+      if (isClosed) return;
+      isClosed = true;
       document.removeEventListener('click', outsideClickListener);
       document.removeEventListener('keydown', onKeyDown, true);
       this.closeMenu = null;
@@ -555,10 +559,10 @@ export class SidebarInjector {
       if (!e.composedPath().includes(menu)) void saveAndClose();
     };
     // After the click that opened the menu is over: it would close it.
-    setTimeout(
-      () => document.addEventListener('click', outsideClickListener),
-      0,
-    );
+    setTimeout(() => {
+      // A tab in the background runs this late, and the menu may be closed.
+      if (!isClosed) document.addEventListener('click', outsideClickListener);
+    }, 0);
 
     // In the next frame, for the transition to run.
     requestAnimationFrame(() => menu.classList.add('gt-open'));
