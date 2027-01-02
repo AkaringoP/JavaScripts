@@ -49,6 +49,8 @@ export interface Status {
   button: 'Share' | 'Try again' | null;
   /** They are from before there was a server, and the user's own. */
   isOld: boolean;
+  /** The server refused them: more than a note. */
+  isWarning?: boolean;
 }
 
 const DONE: Outcome = {kind: 'done'};
@@ -159,6 +161,7 @@ export class PostGroups {
           text: `Not shared: ${view.hold.message}`,
           button: again,
           isOld: false,
+          isWarning: true,
         };
       default:
         return null;

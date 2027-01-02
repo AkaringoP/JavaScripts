@@ -41,9 +41,19 @@ export const GLOBAL_CSS = `
 }
 /* Groups that only this browser has. */
 .grouping-tags-status {
-  color: var(--muted-text-color, #777);
-  font-size: 11px;
+  color: #555;
+  font-size: 12px;
   overflow-wrap: anywhere;
+}
+.grouping-tags-dark .grouping-tags-status {
+  color: #aaa;
+}
+/* The server refused the groups. */
+.grouping-tags-status.gt-warn {
+  color: #9a4b00;
+}
+.grouping-tags-dark .grouping-tags-status.gt-warn {
+  color: #f0a050;
 }
 .grouping-tags-status:empty {
   display: none;

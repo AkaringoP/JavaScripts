@@ -97,6 +97,7 @@ export class SidebarInjector {
     if (!line) return;
     const {status} = this.postGroups;
     line.replaceChildren(status?.text ?? '');
+    line.classList.toggle('gt-warn', status?.isWarning === true);
     if (!status?.button) return;
     const addButton = (text: string, run: () => void) => {
       const button = document.createElement('button');
