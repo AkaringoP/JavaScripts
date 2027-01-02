@@ -5,7 +5,7 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.1] - 2027-01-02
 
 ### Changed
 - The case of letters in a group's name makes no difference: with `Mei` on the post, typing `mei` puts the tag into `Mei`. Before, they were two groups with two colors. Posts that have both show them as one, with the tags of both. To spell a name differently, change it in the tag box.
