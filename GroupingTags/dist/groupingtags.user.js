@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.2.1.1
+// @version      1.2.1.2
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -4421,18 +4421,21 @@ input.grouping-tags-menu-input.gt-invalid {
 .grouping-tags-toast-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px;
   margin-top: 8px;
 }
+/* The size of a tag on a card of Mistyped Tag Fixer, which asks about tags
+   in the same corner. */
 .grouping-tags-toast-actions button {
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 0;
+  position: relative;
+  padding: 2px 6px;
+  border: 1px solid #fff;
   border-radius: 4px;
   background: #fff;
   color: #0b57b0;
   font: inherit;
-  font-weight: bold;
+  line-height: 1.25;
+  text-align: left;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
@@ -4443,9 +4446,19 @@ input.grouping-tags-menu-input.gt-invalid {
   outline: 2px solid #fff;
   outline-offset: 2px;
 }
+/* A finger gets 44px: the button reaches past its edges as far as it is
+   short of that, and looks as it does on a computer. */
 @media (pointer: coarse) {
   .grouping-tags-toast-actions button {
-    min-height: 44px;
+    min-width: 44px;
+    min-height: 26px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .grouping-tags-toast-actions button::before {
+    content: '';
+    position: absolute;
+    inset: -9px 0;
   }
 }
 .grouping-tags-toast.gt-shown {
