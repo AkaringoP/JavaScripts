@@ -45,9 +45,18 @@ export class SyntaxHighlighter {
   private idleTimer: number | null = null;
   private boxMargin: string | null = null;
 
-  constructor(textarea: HTMLTextAreaElement) {
+  constructor(
+    textarea: HTMLTextAreaElement,
+    private readonly checkEnabled: () => boolean,
+  ) {
     this.textarea = textarea;
     this.init();
+  }
+
+  /** Draws the colors, or none, after the script was switched on or off. */
+  redraw() {
+    this.update();
+    this.showOwnText();
   }
 
   private init() {
@@ -70,12 +79,12 @@ export class SyntaxHighlighter {
     this.textarea.classList.add('gh-input');
     this.syncStyles();
 
-    const redraw = () => {
+    const onText = () => {
       this.onInputDebounced();
       this.showOwnText();
     };
-    this.textarea.addEventListener('input', redraw);
-    this.textarea.addEventListener('change', redraw);
+    this.textarea.addEventListener('input', onText);
+    this.textarea.addEventListener('change', onText);
     // Text set by a script, such as the autocomplete, sends no input event.
     this.textarea.addEventListener('keyup', e => {
       this.onInputDebounced();
@@ -95,8 +104,7 @@ export class SyntaxHighlighter {
     this.textarea.addEventListener('mousedown', () => this.showOwnText());
     this.textarea.addEventListener('blur', () => this.showBackdrop());
 
-    this.update();
-    this.showOwnText();
+    this.redraw();
   }
 
   /** Gives the backdrop the box's text metrics, and both the theme's colors. */
@@ -140,6 +148,11 @@ export class SyntaxHighlighter {
 
   /** Shows the box's own text, until it is left alone for a while. */
   private showOwnText() {
+    // Text a script wrote: nobody types, and the colors can show at once.
+    if (document.activeElement !== this.textarea) {
+      this.showBackdrop();
+      return;
+    }
     this.textarea.classList.remove('gh-ghost');
     this.backdrop.classList.remove('gh-visible');
 
@@ -171,7 +184,7 @@ export class SyntaxHighlighter {
 
     let html = '';
     let cursor = 0;
-    const groups = findGroups(text);
+    const groups = this.checkEnabled() ? findGroups(text) : [];
     const colors = groupColors(
       groups.map(group => group.name),
       detectDarkTheme(),
@@ -200,14 +213,24 @@ export class SyntaxHighlighter {
 export class NativeOverlayMarker {
   private observer: MutationObserver;
 
-  constructor(private overlay: HTMLElement) {
+  constructor(
+    private overlay: HTMLElement,
+    private readonly checkEnabled: () => boolean,
+  ) {
     // Danbooru replaces the overlay's nodes at every redraw.
-    this.observer = new MutationObserver(() => this.mark());
+    this.observer = new MutationObserver(() => this.redraw());
+    this.redraw();
+  }
+
+  /** Colors what Danbooru drew, unless the script is switched off. */
+  redraw() {
+    this.observer.disconnect();
     this.mark();
+    this.observer.observe(this.overlay, {childList: true});
   }
 
   private mark() {
-    this.observer.disconnect();
+    if (!this.checkEnabled()) return;
     const groups = findGroups(this.overlay.textContent ?? '');
     const colors = groupColors(
       groups.map(group => group.name),
@@ -218,7 +241,6 @@ export class NativeOverlayMarker {
       this.color(group.start, group.open + 1, color);
       this.color(group.close, group.close + 1, color);
     }
-    this.observer.observe(this.overlay, {childList: true});
   }
 
   /** Colors the overlay's text between two offsets. */

@@ -3,7 +3,7 @@
  * others, and the script asks the same rules before it sends any.
  */
 
-import {GROUP_NAME, emptyGroups} from '../parser';
+import {GROUP_NAME, uniteGroups} from '../parser';
 import type {Groups} from '../parser';
 
 export const LIMITS = {
@@ -39,14 +39,10 @@ function isTag(tag: unknown): tag is string {
 
 /** Groups as the server's database has them. */
 export function groupsFrom(text: string | undefined): Groups {
-  const groups = emptyGroups();
   // `Object.entries`, as a group may be called `__proto__`.
-  for (const [name, tags] of Object.entries(
-    JSON.parse(text ?? '{}') as Record<string, string[]>,
-  )) {
-    groups[name] = tags;
-  }
-  return groups;
+  return uniteGroups(
+    Object.entries(JSON.parse(text ?? '{}') as Record<string, string[]>),
+  );
 }
 
 /** The size and number of groups, which a merge can take over the limit. */
@@ -64,7 +60,7 @@ export function checkGroups(value: unknown): Checked {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return {ok: false, detail: 'not_groups'};
   }
-  const groups = emptyGroups();
+  const groups: Array<[string, string[]]> = [];
   for (const [name, tags] of Object.entries(value)) {
     if (!GROUP_NAME.test(name) || name.length > LIMITS.name) {
       return {ok: false, detail: `name: ${name.slice(0, LIMITS.name)}`};
@@ -75,7 +71,7 @@ export function checkGroups(value: unknown): Checked {
       const tag = String(tags[wrong]).slice(0, LIMITS.tag);
       return {ok: false, detail: `tag: ${tag}`};
     }
-    if (tags.length > 0) groups[name] = [...new Set(tags as string[])];
+    if (tags.length > 0) groups.push([name, tags as string[]]);
   }
-  return checkSize(groups);
+  return checkSize(uniteGroups(groups));
 }

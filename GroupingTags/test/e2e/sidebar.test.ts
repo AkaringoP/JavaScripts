@@ -355,6 +355,17 @@ describe('the menu of a circle', () => {
     await expect.poll(() => post.groups()).toEqual({Face: ['blush']});
   });
 
+  it('puts the tag into the group that has the name in other letters', async () => {
+    post = await openPost(browser, {saved: {Mei: ['bow']}});
+    await expect.poll(() => post.circle('bow').count()).toBe(1);
+    await post.circle('blush').click();
+    await menu().locator('> .grouping-tags-menu-row').click();
+    await menu().locator('.grouping-tags-menu-input').fill('mei');
+    await post.press('Enter');
+    await expect.poll(() => post.groups()).toEqual({Mei: ['blush', 'bow']});
+    expect(await picker().count()).toBe(0);
+  });
+
   it('makes no group when the window is left', async () => {
     post = await openPost(browser);
     for (const leave of [

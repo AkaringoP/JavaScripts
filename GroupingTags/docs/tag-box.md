@@ -12,6 +12,11 @@ Groups are held in objects from `emptyGroups()`, which have no prototype: a
 group may be called `constructor`. Tags are saved in lower case, as Danbooru
 saves them.
 
+**`Mei` and `mei` are one group**, spelled as it was first written. Groups
+become one where they enter (`uniteGroups`: the box, the server's answers,
+the browser's storage), and a name that is typed is looked up with
+`findName`, never with `in`. To spell a name differently, change it in the box.
+
 ## A broken group stops the submit
 
 `name[` is a valid tag name on Danbooru, so an unclosed group would become a
@@ -66,7 +71,7 @@ lost the ones the box had:
 1. It checks the groups and saves them, which may ask the user to verify their
    account and waits for the server up to 5 seconds
    ([storage.md](storage.md)).
-2. It writes the tags alone into the box.
+2. It writes the tags alone into the box, [each in its place](#where-a-tag-goes-that-leaves-its-group).
 3. It waits a task (`requestSubmit` does nothing inside the dispatch of a
    submit) and sends the form on with `requestSubmit(submitter)`.
 
@@ -81,6 +86,25 @@ and the submit.
 
 When the browser cannot keep the groups, nothing is sent and the box keeps
 them. The message says that switching the script off sends the tags alone.
+
+## The switch
+
+The whole page follows it at once, both ways (`createDisplay` in `main.ts`):
+the text of the box and its colors, the circles and the view switch of the
+sidebar, the line in the History list. What shows the groups is made when the
+script is on for the first time, so a page opened with it off stays as
+Danbooru made it. Only the commands in the userscript manager's menu stay
+after it is switched off.
+
+## Where a tag goes that leaves its group
+
+Danbooru writes each category on a line of its own (artist, copyright,
+character, meta, general), sorted by the alphabet. When the script is
+switched off, at a submit, or when a group is gone, `flattenTags` puts the
+tags of the groups back there. It reads the lines from the box's
+`defaultValue`, the text Danbooru drew the page with, as the script knows no
+category of its own. A tag that was not on the post goes to the end, where a
+new tag is typed. Tags outside the groups are not moved.
 
 ## The groups in the box and in the store
 

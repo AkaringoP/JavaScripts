@@ -256,10 +256,13 @@ function leftOut(posts: number): string {
   return ` ${countOf(posts)} ${posts === 1 ? 'stays as it is' : 'stay as they are'}: with what others added since, the groups would be too many.`;
 }
 
-/** Puts the history of the groups into the sidebar's list of histories. */
-export function addHistoryLink(posts: PostGroups): void {
+/**
+ * Puts the history of the groups into the sidebar's list of histories.
+ * @returns Its line, null on a page without that list.
+ */
+export function addHistoryLink(posts: PostGroups): HTMLElement | null {
   const list = document.querySelector('#post-history ul');
-  if (!list) return;
+  if (!list) return null;
   const link = document.createElement('a');
   link.href = '#';
   link.textContent = 'Tag groups';
@@ -271,4 +274,5 @@ export function addHistoryLink(posts: PostGroups): void {
   item.id = 'post-history-tag-groups';
   item.append(link);
   list.append(item);
+  return item;
 }

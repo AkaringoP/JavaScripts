@@ -4,7 +4,7 @@
  *
  * No page and no requests here: `post-groups.ts` does both.
  */
-import {emptyGroups} from '../parser';
+import {emptyGroups, uniteGroups} from '../parser';
 import type {Groups} from '../parser';
 import {mergeGroups, sameGroups} from './merge';
 
@@ -70,9 +70,7 @@ export function emptyRow(): SharedRow {
 
 /** A copy whose lists may be changed. */
 function copyOf(groups: Groups): Groups {
-  const copy = emptyGroups();
-  for (const [name, tags] of Object.entries(groups)) copy[name] = [...tags];
-  return copy;
+  return uniteGroups(Object.entries(groups));
 }
 
 /** The groups that have a tag. */

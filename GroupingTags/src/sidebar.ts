@@ -4,7 +4,7 @@ import {groupColors} from './colors';
 import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import type {Outcome, PostGroups} from './post-groups';
-import {GROUP_NAME, emptyGroups} from './parser';
+import {GROUP_NAME, emptyGroups, findName} from './parser';
 import {askTags} from './pick-popover';
 import type {Groups} from './parser';
 import {showToast} from './toast';
@@ -48,11 +48,16 @@ export class SidebarInjector {
   /** Shares the old groups of every post, null when there are no others. */
   private shareAll: (() => void) | null = null;
 
+  /** Whether the circles are in the page. */
+  private isShown = false;
+
   constructor(
     private readonly checkEnabled: () => boolean,
     private readonly postGroups: PostGroups,
   ) {
-    void this.init();
+    postGroups.onChange(() => {
+      if (this.isShown) this.injectIndicators();
+    });
   }
 
   /** The post's groups as they are shown. */
@@ -60,14 +65,28 @@ export class SidebarInjector {
     return this.postGroups.groups;
   }
 
-  private async init() {
-    if (!this.checkEnabled()) return;
-
+  /** Puts the circles and the view switch into the sidebar. */
+  async show() {
     // No circles for groups that could not be read: they would show a post
     // without groups.
     if (!(await this.postGroups.load())) return;
+    // Switched off while the groups were read.
+    if (!this.checkEnabled()) return;
+    this.isShown = true;
     this.injectIndicators();
-    this.postGroups.onChange(() => this.injectIndicators());
+  }
+
+  /** Leaves the sidebar as Danbooru drew it. */
+  hide() {
+    this.closeMenu?.();
+    this.isShown = false;
+    this.renderDefaultView();
+    document
+      .querySelectorAll('.grouping-tags-view-switch, .grouping-tags-indicator')
+      .forEach(el => el.remove());
+    document
+      .querySelectorAll('.grouping-tags-item')
+      .forEach(row => row.classList.remove('grouping-tags-item'));
   }
 
   /** The switch between Danbooru's view of the tags and the one by group. */
@@ -446,7 +465,8 @@ export class SidebarInjector {
       circle.classList.toggle('gt-selected', !!name);
       // The color the group will have.
       if (name) {
-        row.style.setProperty('--group-color', this.colors(name).get(name)!);
+        const group = findName(this.allGroups, name) ?? name;
+        row.style.setProperty('--group-color', this.colors(group).get(group)!);
       } else {
         row.style.removeProperty('--group-color');
       }
@@ -542,8 +562,9 @@ export class SidebarInjector {
 
       const change = (saved: Groups) => {
         for (const name of toggled) {
-          const tags = saved[name] ?? [];
-          saved[name] = selectedGroups.has(name)
+          const group = findName(saved, name) ?? name;
+          const tags = saved[group] ?? [];
+          saved[group] = selectedGroups.has(name)
             ? withImplied(
                 tags,
                 tagName,
@@ -595,7 +616,8 @@ export class SidebarInjector {
     // A name no group has: its tags are picked once the menu is closed.
     let newName: string | null = null;
     const newGroup = this.createNewGroupRow(name => {
-      if (name in this.allGroups) selectedGroups.add(name);
+      const existing = findName(this.allGroups, name);
+      if (existing !== undefined) selectedGroups.add(existing);
       else newName = name;
     });
 
@@ -719,7 +741,7 @@ export class SidebarInjector {
     side: 'start' | 'end',
   ) {
     const postTags = readTagCategories();
-    const isNew = !(name in this.allGroups);
+    const isNew = findName(this.allGroups, name) === undefined;
     const ready = implications.load(postTags.keys());
     const before = new Set(isNew ? [] : first);
     let picked = first;
@@ -749,8 +771,9 @@ export class SidebarInjector {
       const removed = new Set([...before].filter(tag => !now.has(tag)));
       if (added.length === 0 && removed.size === 0) break;
       const change = (saved: Groups) => {
-        const kept = (saved[name] ?? []).filter(tag => !removed.has(tag));
-        saved[name] = [...new Set([...kept, ...added])];
+        const group = findName(saved, name) ?? name;
+        const kept = (saved[group] ?? []).filter(tag => !removed.has(tag));
+        saved[group] = [...new Set([...kept, ...added])];
         sortGroupTags(saved, postTags);
         return saved;
       };

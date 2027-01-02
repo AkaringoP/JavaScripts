@@ -67,6 +67,32 @@ describe('a save', () => {
     });
   });
 
+  it('takes names that differ in case for one group', async () => {
+    await save(7, 0, {Mei: ['x']});
+    const {body} = await save(7, 0, {mei: ['y']}, {user: 2});
+    expect(body).toMatchObject({version: 2, groups: {Mei: ['x', 'y']}});
+    // One request can have both, and a user can change how it is spelled.
+    await save(8, 0, {Mei: ['x'], mei: ['y']});
+    expect((await get('/v1/posts/8')).body.groups).toEqual({Mei: ['x', 'y']});
+    await save(8, 1, {mei: ['x', 'y']});
+    expect((await get('/v1/posts/8')).body).toMatchObject({
+      version: 2,
+      groups: {mei: ['x', 'y']},
+    });
+  });
+
+  it('shows two stored groups as one when their names differ in case', async () => {
+    await seed([
+      {post: 7, version: 1, user: 1, groups: {Mei: ['x'], mei: ['y']}},
+    ]);
+    expect((await get('/v1/posts/7')).body.groups).toEqual({Mei: ['x', 'y']});
+    // A browser that shows them as one has not changed them.
+    const {body} = await save(7, 1, {Mei: ['x', 'y']});
+    expect(body.version).toBe(1);
+    const changed = await save(7, 1, {Mei: ['y']});
+    expect(changed.body).toMatchObject({version: 2, groups: {Mei: ['y']}});
+  });
+
   it('lets several at once through', async () => {
     const answers = await Promise.all(
       [1, 2, 3, 4].map(user => save(7, 0, {[`G${user}`]: ['x']}, {user})),

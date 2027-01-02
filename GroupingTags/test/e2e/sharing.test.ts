@@ -123,6 +123,25 @@ describe('a submit', () => {
     expect(post.server.saves).toEqual([]);
   });
 
+  it('shows two groups as one when their names differ in case', async () => {
+    await open({saved: {Mei: ['blush'], mei: ['bow']}});
+    await expect.poll(post.text).toContain('Mei[ blush bow ]');
+    // Seeing them as one is no change of the user.
+    await post.setText('new_tag Mei[ blush bow ]');
+    await post.submit();
+    await expectSent();
+    expect(post.server.saves).toEqual([]);
+  });
+
+  it('spells a group as the user changed it in the box', async () => {
+    await open({saved: {mei: ['blush']}});
+    await expect.poll(post.text).toContain('mei[ blush ]');
+    await post.setText('Mei[ blush ]');
+    await post.submit();
+    await expectSent();
+    expect(post.server.saves[0].body).toMatchObject({groups: {Mei: ['blush']}});
+  });
+
   it('is held back by more groups than a post can have', async () => {
     const names = Array.from({length: 51}, (_, i) => `G${i}[ blush ]`);
     await open();
@@ -133,6 +152,35 @@ describe('a submit', () => {
       .toEqual([expect.stringContaining('50 groups at most')]);
     expect(post.sent).toEqual([]);
     expect(post.server.saves).toEqual([]);
+  });
+});
+
+describe('a change in the sidebar', () => {
+  it('is not said to be unshared while it is on its way', async () => {
+    await open({saved: {Face: ['blush']}});
+    await expect.poll(post.groups).not.toBeNull();
+    await post.page.evaluate(() => {
+      const said: string[] = [];
+      Object.assign(window, {said});
+      new MutationObserver(() => {
+        const text = document.querySelector(
+          '.grouping-tags-status',
+        )?.textContent;
+        if (text) said.push(text);
+      }).observe(document.querySelector('#tag-list')!, {
+        childList: true,
+        subtree: true,
+      });
+    });
+    await post.circle('smile').click();
+    await post.press('1', 'Enter');
+    await expect.poll(post.groups).toEqual({Face: ['blush', 'smile']});
+    await expect.poll(() => post.server.saves.length).toBe(1);
+    expect(
+      await post.page.evaluate(
+        () => (window as unknown as {said: string[]}).said,
+      ),
+    ).toEqual([]);
   });
 });
 

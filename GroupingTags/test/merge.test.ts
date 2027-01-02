@@ -55,4 +55,28 @@ describe('mergeGroups', () => {
       Object.keys(mergeGroups({}, {constructor: ['x']}, {a: ['y']})).sort(),
     ).toEqual(['a', 'constructor']);
   });
+
+  it('takes names that differ in case for one group', () => {
+    // Both made the group at once: it is spelled as the first saved it.
+    expect(mergeGroups({}, {mei: ['x']}, {Mei: ['y']})).toEqual({
+      Mei: ['y', 'x'],
+    });
+    expect(
+      mergeGroups({Mei: ['x', 'y']}, {Mei: ['y']}, {mei: ['x', 'y', 'z']}),
+    ).toEqual({mei: ['y', 'z']});
+  });
+
+  it('spells a name as the user changed it', () => {
+    expect(mergeGroups({mei: ['x']}, {Mei: ['x']}, {mei: ['x', 'y']})).toEqual({
+      Mei: ['x', 'y'],
+    });
+    const mine = {Mei: ['x']};
+    expect(mergeGroups({mei: ['x']}, mine, {mei: ['x']})).toBe(mine);
+  });
+
+  it('loses no tag of groups that are still apart', () => {
+    expect(mergeGroups({}, {Mei: ['x'], mei: ['y']}, {mei: ['z']})).toEqual({
+      mei: ['z', 'x', 'y'],
+    });
+  });
 });

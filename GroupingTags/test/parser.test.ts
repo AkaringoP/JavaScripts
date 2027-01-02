@@ -165,6 +165,13 @@ describe('Parser Logic', () => {
     });
   });
 
+  it('makes one group of names that differ in case', () => {
+    expect(parseGroupedTags('Mei[ a b ] mei[ b c ] x')).toEqual({
+      groups: {Mei: ['a', 'b', 'c']},
+      originalTags: ['x'],
+    });
+  });
+
   it('saves and finds tags in lower case', () => {
     const saved = normalizeGroups(
       parseGroupedTags('Clothes[ Shirt shirt Hat ]').groups,
@@ -235,12 +242,32 @@ describe('Parser Logic', () => {
     );
     // Again with other groups, from a text that has some.
     expect(reconstructTags(grouped, {A: ['miku']})).toBe(
-      'artist \ncopyright \n1girl solo \nhighres \nsmile rin\n\nA[ miku ] ',
+      'artist \ncopyright \n1girl solo \nhighres smile rin\n\nA[ miku ] ',
     );
     expect(flattenTags(grouped)).toBe(
-      'artist \ncopyright \n1girl solo \nhighres \nmiku smile rin ',
+      'artist \ncopyright \n1girl solo \nhighres miku smile rin ',
     );
     expect(flattenTags(' \n ')).toBe('');
+  });
+
+  it('puts the tags of the groups back where Danbooru had them', () => {
+    const original = 'artist \nmiku rin \nhighres \n1girl bow hat smile ';
+    const flat = (text: string) => flattenTags(text, original);
+    expect(
+      flat('artist \nrin \nhighres \n1girl hat\n\nA[ miku smile bow ] '),
+    ).toBe(original);
+    // All of a line was in groups.
+    expect(flat('artist \nhighres\n\nA[ rin hat ] B[ miku Bow 1girl ]')).toBe(
+      'artist \nmiku rin \nhighres \n1girl Bow hat ',
+    );
+    expect(flat('A[ smile miku ]')).toBe('miku \nsmile ');
+    // New ones stand at the end, and what the user moved stays there.
+    expect(flat('hat new \nhighres\n\nA[ other bow smile ]')).toBe(
+      'bow hat new smile \nhighres other ',
+    );
+    expect(
+      reconstructTags('miku \n1girl A[ bow rin ]', {A: ['bow']}, original),
+    ).toBe('miku rin \n1girl\n\nA[ bow ] ');
   });
 
   describe('tags typed into a group', () => {

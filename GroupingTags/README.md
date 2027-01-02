@@ -28,7 +28,7 @@ The script runs on the post pages of danbooru.donmai.us. The switch
   inside: `Mei[ long_hair hair_bow ]`. Type `Mei[` and the script writes the
   rest and puts the caret inside. A name has letters, numbers, `_` and `-`.
 - **Tab** leaves the group. Typing the name of a group that is there already
-  takes you to its end.
+  takes you to its end. `mei` and `Mei` are the same group.
 - **A tag the post has already** moves into the group when you type it there:
   no need to cut and paste it. Undo brings it back.
 - **What the tag implies comes along**, if the post has it: `frilled_corset`
