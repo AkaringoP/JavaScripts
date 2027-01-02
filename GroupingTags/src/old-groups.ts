@@ -2,13 +2,13 @@
  * @fileoverview Sends the groups from before there was a server, all of this
  * browser's at once. See docs/storage.md.
  */
-import {GM_getValue, GM_setValue} from '$';
+import {GM_deleteValue, GM_getValue, GM_setValue} from '$';
 
 import {sendUploads} from './api';
 import type {Answer} from './api';
 import {afterUpload, chooseUploads, packUploads} from './core/uploads';
 import type {OldToShare, Outcome, Upload} from './core/uploads';
-import {countOld, readAllOld, readAllRows, updateRow} from './db';
+import {clearOldSent, countOld, readAllOld, readAllRows, updateRow} from './db';
 import {blockMessage, dropToken} from './sign-in';
 
 /** How many posts had old groups when none was left to share. */
@@ -26,6 +26,12 @@ export async function findOldToShare(): Promise<OldToShare> {
   const found = chooseUploads(old, rows);
   if (found.posts.length === 0) GM_setValue(NONE_LEFT_KEY, total);
   return found;
+}
+
+/** The server lost what it was sent: the old groups can be shared again. */
+export async function forgetOldSent(): Promise<void> {
+  GM_deleteValue(NONE_LEFT_KEY);
+  await clearOldSent();
 }
 
 /** A longer run is slowed down: the server takes 30 requests a minute. */

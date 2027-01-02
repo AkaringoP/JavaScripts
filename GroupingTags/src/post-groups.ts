@@ -10,8 +10,15 @@ import type {Answer} from './api';
 import {sameGroups} from './core/merge';
 import {LIMITS, checkGroups} from './core/rules';
 import {changeRow, takeAnswer, viewOf} from './core/shared';
-import type {Hold, OldGroups, SharedRow, View} from './core/shared';
+import type {
+  Hold,
+  OldGroups,
+  ServerState,
+  SharedRow,
+  View,
+} from './core/shared';
 import {readOldGroups, readRow, updateRow} from './db';
+import {forgetOldSent} from './old-groups';
 import {emptyGroups} from './parser';
 import type {Groups} from './parser';
 import {
@@ -182,6 +189,20 @@ export class PostGroups {
     return row;
   }
 
+  /** Takes in an answer of the server. */
+  private async take(state: ServerState, known: number, sent?: Groups) {
+    let isBack = false;
+    const row = await this.update(before => {
+      const after = takeAnswer(before, state, known, sent);
+      isBack = before.isOldSent === true && !after.isOldSent;
+      return after;
+    });
+    // The server has nothing of a post it took groups of: it lost what it
+    // had, of the other posts too.
+    if (isBack) await forgetOldSent();
+    return row;
+  }
+
   /**
    * Reads the groups when that did not work before.
    * @throws When it still does not: old groups that could not be read are
@@ -204,7 +225,7 @@ export class PostGroups {
     // No answer: what this browser has stays, and the next visit asks again.
     if (!state) return;
     try {
-      const {hold} = await this.update(row => takeAnswer(row, state, known));
+      const {hold} = await this.take(state, known);
       if (hold?.why === 'waiting' && hold.userId === this.viewerId) {
         await this.send({ask: false});
       }
@@ -302,7 +323,7 @@ export class PostGroups {
     const {status, state} = answer;
     if (state) {
       const taken = status === 200 ? mine : undefined;
-      await this.update(row => takeAnswer(row, state, base, taken));
+      await this.take(state, base, taken);
       if (status === 200) return DONE;
     }
     if (status === 401) {
@@ -334,7 +355,7 @@ export class PostGroups {
     const known = this.knownVersion;
     const answer = await sendGroups(this.postId, base, groups, token);
     const {status, state} = answer;
-    if (state) await this.update(row => takeAnswer(row, state, known));
+    if (state) await this.take(state, known);
     if (status === 200) return DONE;
     if (status === 401) {
       dropToken(this.viewerId!, token);

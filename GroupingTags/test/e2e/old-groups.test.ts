@@ -89,6 +89,27 @@ describe('sharing all old groups', () => {
       .toEqual(['There are no old groups left to share.']);
   });
 
+  it('is offered again when the server lost what it had', async () => {
+    const server = new FakeServer();
+    await open({server, old: {Old: ['smile']}, oldElsewhere: elsewhere(2)});
+    await shareAll().click();
+    await press('Share 3 posts');
+    await expectText('Your old groups are shared');
+    await press('Close');
+    await dialog().waitFor({state: 'detached'});
+    await post.reload();
+    await post.page.waitForTimeout(200);
+    expect(await shareAll().count()).toBe(0);
+
+    server.versions.length = 0;
+    // This visit learns it, and the next one offers them.
+    await post.reload();
+    await expect.poll(post.status).toContain('Only in this browser');
+    await post.reload();
+    await shareAll().click();
+    await expectText('groups of 3 posts');
+  });
+
   it('is not offered with one old post, or without an account', async () => {
     await open({old: {Old: ['smile']}});
     await expect.poll(post.commands).toEqual([COMMAND]);

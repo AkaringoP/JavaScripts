@@ -119,6 +119,26 @@ export async function readRow(postId: number): Promise<SharedRow> {
   return (await read<SharedRow>(SHARED, postId)) ?? emptyRow();
 }
 
+/** Forgets of every post that its old groups were sent. */
+export async function clearOldSent(): Promise<void> {
+  const db = await open(SHARED);
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(SHARED.name, 'readwrite');
+    const request = transaction.objectStore(SHARED.name).openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const {isOldSent, ...row} = cursor.value as SharedRow;
+      if (isOldSent && isBlank(row)) cursor.delete();
+      else if (isOldSent) cursor.update(row);
+      cursor.continue();
+    };
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
 /** Whether a row says nothing that an empty one does not. */
 function isBlank(row: SharedRow): boolean {
   return (

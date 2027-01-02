@@ -94,8 +94,9 @@ chooses what goes, `old-groups.ts` sends it.
 - The old database is not written to. When nothing in it is left to share, its
   number of posts is noted in the manager's storage. Every post page asks, and
   reading 5,000 posts takes 0.4 s, counting them 2 ms.
-- When the server answers that a marked post never had groups, its database
-  was emptied: the mark goes, and "Share" comes back on that post.
+- When the server answers that a marked post never had groups, it lost what
+  it had: the marks of all posts go, and so does the note that nothing is
+  left. "Share" is back on that post at once, "Share all…" on the next page.
 - Old groups are read in lower case, each tag once: an old release kept a tag
   as it was typed, and the box would take the difference for a change.
 
