@@ -5,7 +5,7 @@ All notable changes to **Danbooru Grouping Tags** will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.0] - 2027-01-02
 
 ### Added
 - Groups are shared: everyone who uses the script sees the same groups on a post and can change them. When two people change them at once, both changes stay. What you change is kept in a public history with your Danbooru user id.
