@@ -88,6 +88,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 | `POST /v1/posts/{id}/groups` | Token | Saves |
 | `POST /v1/uploads` | Token | Sends groups made before 1.2.0, up to 50 posts a request |
 | `GET /v1/admin/users/{id}/versions` | Admin | What a user did |
+| `GET /v1/admin/overview?days={7}` | Admin | The numbers of the admin page ([history.md](history.md)), for 90 days at most |
 | `POST /v1/admin/reverts` | Admin | Takes a user's changes back, from a time on. `dry_run` only lists them. A post whose groups would then be over the limits stays, in `too_large` |
 | `POST /v1/admin/freeze` | Admin | Stops or allows all writes |
 
@@ -196,12 +197,16 @@ No CORS headers: only a userscript can call it. Every answer has
 | A post page | 1 | 1 | 0 |
 | A save | 1 | up to about 300 | 4 |
 | An uploaded post | 1 for 50 | 2 | 3 |
+| The admin page | 1 | 2 for every version there is, 9 for each of the period, and up to 15,000 for the latest changes | 0 |
 | Allowed a day, for the whole account | 100,000 | 5,000,000 | 100,000 |
 
 Post pages share the 100,000 with HIT, which gets about 450 a day (December
 2026). So the script may ask at every page: it shows its copy of the groups
 first and the server's when they come. A database holds 500 MB, about half a
 million versions.
+
+The admin page reads the whole table, and again when the period is changed.
+With 50,000 versions, one look at 90 days can take a ninth of the day's rows.
 
 Cloudflare's numbers are from its documentation, through a web search on
 2027-01-01 ([D1 limits](https://developers.cloudflare.com/d1/platform/limits/),
@@ -227,6 +232,7 @@ requests. HIT keeps what it keeps for a verification today.
 | `store.ts` | Reading groups and the history |
 | `limits.ts` | The freeze and every limit |
 | `writes.ts`, `uploads.ts`, `admin.ts` | Saving, sending a browser's groups, the admin routes |
+| `overview.ts` | The numbers of the admin page |
 
 It uses `mergeGroups` and the rules for groups (`core/rules.ts`) from the
 script's own `src/`, so the two cannot differ. From `server/`: `npm ci`, then `npm run check` (lint,

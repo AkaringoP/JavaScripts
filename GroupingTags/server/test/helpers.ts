@@ -74,8 +74,9 @@ export function save(
 export async function seed(
   rows: Array<{
     post: number;
-    version: number;
+    version: number | null;
     user: number;
+    cause?: 'save' | 'upload' | 'revert';
     groups?: object;
     at?: number;
   }>,
@@ -83,11 +84,12 @@ export async function seed(
   await env.DB.batch(
     rows.map(row =>
       env.DB.prepare(
-        "INSERT INTO versions (post_id, version, user_id, cause, groups, created_at) VALUES (?, ?, ?, 'save', ?, ?)",
+        'INSERT INTO versions (post_id, version, user_id, cause, groups, created_at) VALUES (?, ?, ?, ?, ?, ?)',
       ).bind(
         row.post,
         row.version,
         row.user,
+        row.cause ?? 'save',
         JSON.stringify(row.groups ?? {A: ['x']}),
         row.at ?? NOW,
       ),

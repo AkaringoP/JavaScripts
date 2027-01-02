@@ -1,6 +1,6 @@
 /**
  * @fileoverview Admin routes under /v1/admin: what a user did, taking it
- * back, and the freeze. Blocks are set on the admin page of
+ * back, the freeze, and the numbers of the admin page. Blocks are set on the admin page of
  * HighlightImportantTags, for both scripts.
  */
 
@@ -8,6 +8,7 @@ import {mergeGroups, sameGroups} from '../../src/core/merge';
 import {checkSize, groupsFrom} from '../../src/core/rules';
 import {Json, fail, idOf} from './http';
 import {Caller} from './identity';
+import {daysOf, overview} from './overview';
 import {isVersionTaken} from './store';
 
 /** How many posts one request takes back. */
@@ -225,6 +226,10 @@ export async function handleAdmin(
     return userVersions(db, Number(user[1]), before);
   }
   switch (`${method} ${url.pathname}`) {
+    case 'GET /v1/admin/overview': {
+      const days = daysOf(url.searchParams.get('days'));
+      return Response.json(await overview(db, days, now));
+    }
     case 'POST /v1/admin/reverts':
       return handleRevert(db, who.userId, body, now);
     case 'POST /v1/admin/freeze':
