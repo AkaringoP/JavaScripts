@@ -87,6 +87,15 @@ and the submit.
 When the browser cannot keep the groups, nothing is sent and the box keeps
 them. The message says that switching the script off sends the tags alone.
 
+## The switch
+
+The whole page follows it at once, both ways (`createDisplay` in `main.ts`):
+the text of the box and its colors, the circles and the view switch of the
+sidebar, the line in the History list. What shows the groups is made when the
+script is on for the first time, so a page opened with it off stays as
+Danbooru made it. Only the commands in the userscript manager's menu stay
+after it is switched off.
+
 ## Where a tag goes that leaves its group
 
 Danbooru writes each category on a line of its own (artist, copyright,

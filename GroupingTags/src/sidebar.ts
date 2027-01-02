@@ -48,11 +48,16 @@ export class SidebarInjector {
   /** Shares the old groups of every post, null when there are no others. */
   private shareAll: (() => void) | null = null;
 
+  /** Whether the circles are in the page. */
+  private isShown = false;
+
   constructor(
     private readonly checkEnabled: () => boolean,
     private readonly postGroups: PostGroups,
   ) {
-    void this.init();
+    postGroups.onChange(() => {
+      if (this.isShown) this.injectIndicators();
+    });
   }
 
   /** The post's groups as they are shown. */
@@ -60,14 +65,28 @@ export class SidebarInjector {
     return this.postGroups.groups;
   }
 
-  private async init() {
-    if (!this.checkEnabled()) return;
-
+  /** Puts the circles and the view switch into the sidebar. */
+  async show() {
     // No circles for groups that could not be read: they would show a post
     // without groups.
     if (!(await this.postGroups.load())) return;
+    // Switched off while the groups were read.
+    if (!this.checkEnabled()) return;
+    this.isShown = true;
     this.injectIndicators();
-    this.postGroups.onChange(() => this.injectIndicators());
+  }
+
+  /** Leaves the sidebar as Danbooru drew it. */
+  hide() {
+    this.closeMenu?.();
+    this.isShown = false;
+    this.renderDefaultView();
+    document
+      .querySelectorAll('.grouping-tags-view-switch, .grouping-tags-indicator')
+      .forEach(el => el.remove());
+    document
+      .querySelectorAll('.grouping-tags-item')
+      .forEach(row => row.classList.remove('grouping-tags-item'));
   }
 
   /** The switch between Danbooru's view of the tags and the one by group. */

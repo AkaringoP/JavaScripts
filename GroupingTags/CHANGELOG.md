@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Switching "Grouping" off puts the tags of the groups back where Danbooru had them: the characters on their line, the general tags in the order of the alphabet. Before, they came on one line at the end. The same goes for a tag you take out of a group in the sidebar.
 
 ### Fixed
+- The switch works at once in both directions. On a page opened with "Grouping" off, switching it on shows the circles, the view switch and the group colors without loading the page again. Switching it off takes them away. Before, only the text of the tag box changed.
 - The sidebar no longer jumps for a moment when you save groups: "Not shared yet" was shown until they were sent.
 
 ## [1.2.0] - 2027-01-02

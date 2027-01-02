@@ -175,8 +175,11 @@ function setupDynamicFormObserver() {
   observer.observe(document.body, {childList: true, subtree: true});
 }
 
-/** The switch that turns the script on and off, with its label. */
-function createToggleSwitch(): HTMLElement {
+/**
+ * The switch that turns the script on and off, with its label.
+ * @param onSwitch Called after the box was changed for it.
+ */
+function createToggleSwitch(onSwitch: () => void): HTMLElement {
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.id = 'grouping-tags-enabled';
@@ -201,6 +204,7 @@ function createToggleSwitch(): HTMLElement {
       // The box shows no groups now: switched on again, it gets them all.
       noteShown(null, emptyGroups());
     }
+    onSwitch();
   });
 
   const label = document.createElement('label');
@@ -217,10 +221,10 @@ function createToggleSwitch(): HTMLElement {
  * Puts the switch beside the heading of the tag box, whose text it changes.
  * The heading goes along into the window that edits the tags alone.
  */
-function insertToggleButton() {
+function insertToggleButton(onSwitch: () => void) {
   const heading = document.querySelector('label[for="post_tag_string"]');
   if (!heading?.parentElement) return;
-  const toggle = createToggleSwitch();
+  const toggle = createToggleSwitch(onSwitch);
   heading.parentElement.append(toggle);
 
   // The form is hidden until it is opened, and has no widths to measure
@@ -514,6 +518,54 @@ async function offerOldGroups(
   if (found > 1) sidebar.offerShareAll(run);
 }
 
+/** Colors the groups in the box, in Danbooru's own colored box or a plain one. */
+function createHighlighter(
+  box: HTMLTextAreaElement,
+): SyntaxHighlighter | NativeOverlayMarker {
+  const overlay = box
+    .closest('.colored-tag-input')
+    ?.querySelector<HTMLElement>('.colored-tag-input-overlay');
+  return overlay
+    ? new NativeOverlayMarker(overlay, isScriptEnabled)
+    : new SyntaxHighlighter(box, isScriptEnabled);
+}
+
+/**
+ * Makes what shows the groups on the page.
+ * @returns Shows it or takes it away, as the switch says. What is not there
+ *     yet is made when the script is on for the first time: a page with the
+ *     script off stays as Danbooru made it.
+ */
+function createDisplay(
+  box: HTMLTextAreaElement | null,
+  posts: PostGroups | null,
+): () => void {
+  const sidebar = posts && new SidebarInjector(isScriptEnabled, posts);
+  let highlighter: ReturnType<typeof createHighlighter> | null = null;
+  let historyLink: HTMLElement | null = null;
+  let isStarted = false;
+
+  const start = () => {
+    isStarted = true;
+    if (box) highlighter = createHighlighter(box);
+    if (!posts || !sidebar) return;
+    historyLink = addHistoryLink(posts);
+    addAdminCommands(getViewerId());
+    offerOldGroups(posts, sidebar).catch(error =>
+      reportStoreError('read', error),
+    );
+  };
+
+  return () => {
+    const isOn = isScriptEnabled();
+    if (isOn && !isStarted) start();
+    highlighter?.redraw();
+    if (historyLink) historyLink.hidden = !isOn;
+    if (isOn) void sidebar?.show();
+    else sidebar?.hide();
+  };
+}
+
 function main() {
   dropGistSyncLeftovers();
 
@@ -531,33 +583,17 @@ function main() {
   postGroups = postId ? new PostGroups(postId) : null;
   postGroups?.onChange(() => void loadAndRestoreTags());
 
-  insertToggleButton();
+  const box = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
+  const display = createDisplay(box, postGroups);
+  insertToggleButton(display);
   setupFormInterception();
   void loadAndRestoreTags();
   setupDynamicFormObserver();
 
-  const box = document.querySelector<HTMLTextAreaElement>(TAG_BOX);
+  if (isScriptEnabled()) display();
   if (box) {
-    if (isScriptEnabled()) {
-      const overlay = box
-        .closest('.colored-tag-input')
-        ?.querySelector<HTMLElement>('.colored-tag-input-overlay');
-      if (overlay) new NativeOverlayMarker(overlay);
-      else new SyntaxHighlighter(box);
-    }
     new SmartInputHandler(box, isScriptEnabled);
     new TagCounter(box, isScriptEnabled);
-  }
-
-  if (postGroups) {
-    const sidebar = new SidebarInjector(isScriptEnabled, postGroups);
-    if (isScriptEnabled()) {
-      addHistoryLink(postGroups);
-      addAdminCommands(getViewerId());
-      offerOldGroups(postGroups, sidebar).catch(error =>
-        reportStoreError('read', error),
-      );
-    }
   }
 }
 
