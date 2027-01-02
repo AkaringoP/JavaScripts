@@ -49,7 +49,9 @@ step in (`stepOffBracket`).
 **Danbooru has tags with a bracket in their name** (`00_qan[t]`, about
 fifteen). A name they begin with makes a group like any other, and a toast
 offers up to three of them, the one with the most posts first: its buttons
-put the tag in the group's place (`offerTags`, `takeTag`). A name is asked
+put the tag in the group's place (`offerTags`, `takeTag`). The buttons have
+the size of a tag on a card of Mistyped Tag Fixer, which asks about tags in
+the same corner. A name is asked
 about once a page. When the `]` is typed and the group's one word makes such
 a tag or its beginning, the group becomes the tag (`closeTag`): the spaces
 and the `]` the box made go. After an undo it is not made a tag again. On
