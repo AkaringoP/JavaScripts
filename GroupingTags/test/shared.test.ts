@@ -53,6 +53,12 @@ describe('changeRow', () => {
     expect(change(changed, {A: ['x']})).toMatchObject({mine: null, hold: null});
   });
 
+  it("leaves old groups to share that the server's hid", () => {
+    const changed = change(row(1, {A: ['x']}), {A: ['x', 'y']}, OLD);
+    expect(changed.isOldReplaced).toBe(false);
+    expect(change(emptyRow(), {Old: ['y']}, OLD).isOldReplaced).toBe(true);
+  });
+
   it('does not bring old groups back that the user took out', () => {
     const changed = change(emptyRow(), {}, OLD);
     expect(changed.mine).toBeNull();

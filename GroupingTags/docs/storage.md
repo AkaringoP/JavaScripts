@@ -14,7 +14,7 @@ Database `GroupingTagsShared`, store `posts`, one row a post:
 | `server` | The newest version and groups the server answered |
 | `mine` | The groups as the user wants them, when the server does not have them so |
 | `hold` | Why `mine` is not shared: `waiting`, `private` or `refused`, and whose it is |
-| `isOldReplaced` | The user changed the groups here: the old ones below are not shown any more |
+| `isOldReplaced` | The user changed the old groups below while they were shown: they are not shown any more |
 | `isOldSent` | The server got the old ones with the button for all of them |
 
 A post without groups has no row. What is shown is `mine`, or `server`
@@ -84,7 +84,7 @@ chooses what goes, `old-groups.ts` sends it.
 |---|---|
 | The user's own | Yes, also when the server has others: those stay, and the server keeps these in the history |
 | `isImported` | No: another user made them |
-| Changed here since there is a server (`isOldReplaced`) | No: the newer ones took their place |
+| Changed here while they were shown (`isOldReplaced`) | No: the newer ones took their place. A change made while the server's groups hid them leaves them to share |
 | Against a rule on names or size | No |
 
 - A request has 50 posts and 250 KB at most. Over 15 requests, they go 2.5 s

@@ -84,12 +84,17 @@ function withoutEmpty(groups: Groups): Groups {
  * post the server has nothing about: a post whose groups were deleted has a
  * version, and shows none.
  */
+/** Whether the old groups are the ones in sight. */
+function showsOld(row: SharedRow, old: OldGroups | null): old is OldGroups {
+  const isNewToServer = (row.server?.version ?? 0) === 0;
+  return old !== null && !row.mine && isNewToServer && !row.isOldReplaced;
+}
+
 export function viewOf(row: SharedRow, old: OldGroups | null): View {
   if (row.mine) {
     return {groups: copyOf(row.mine), hold: row.hold, isOld: false};
   }
-  const isNewToServer = (row.server?.version ?? 0) === 0;
-  if (old && isNewToServer && !row.isOldReplaced) {
+  if (showsOld(row, old)) {
     return {groups: copyOf(old.groups), hold: null, isOld: !row.isOldSent};
   }
   const groups = copyOf(row.server?.groups ?? emptyGroups());
@@ -116,7 +121,9 @@ export function changeRow(
     server: row.server,
     mine: isShared ? null : after,
     hold: isShared ? null : hold,
-    isOldReplaced: true,
+    // Old groups hidden behind the server's were not changed: they can
+    // still be shared, into the post's history.
+    isOldReplaced: row.isOldReplaced || showsOld(row, old),
   };
 }
 
