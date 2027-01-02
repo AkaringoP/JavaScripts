@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Danbooru Grouping Tags
 // @namespace    http://tampermonkey.net/
-// @version      1.2.0.1
+// @version      1.2.0.2
 // @author       AkaringoP
 // @description  Grouping Tags for Danbooru
 // @icon         https://danbooru.donmai.us/favicon.ico
@@ -351,9 +351,36 @@
   function joinLines(lines) {
     return lines.map((line) => line.join(" ")).join(" \n");
   }
-  function flattenTags(text) {
-    const grouped = Object.values(parseGroupedTags(text).groups).flat();
-    const lines = dropRepeated([...looseLines(text), grouped]);
+  function putOnLines(lines, tags, original) {
+    const lineOf = new Map(
+      original.split("\n").flatMap(
+        (line, i) => splitWords(line.toLowerCase()).map((tag) => [tag, i])
+      )
+    );
+    const home = (tag) => lineOf.get(tag.toLowerCase()) ?? -1;
+    for (const tag of tags.filter((name) => home(name) !== -1)) {
+      let line = lines.find((others) => others.some((o) => home(o) === home(tag)));
+      if (!line) {
+        const next2 = lines.findIndex(
+          (others) => others.some((o) => home(o) > home(tag))
+        );
+        line = [];
+        lines.splice(next2 === -1 ? lines.length : next2, 0, line);
+      }
+      const name = tag.toLowerCase();
+      const next = line.findIndex((other) => other.toLowerCase() > name);
+      line.splice(next === -1 ? line.length : next, 0, tag);
+    }
+    const added = tags.filter((name) => home(name) === -1);
+    if (lines.length === 0) lines.push([]);
+    lines[lines.length - 1].push(...added);
+  }
+  function flattenTags(text, original = "") {
+    const lines = dropRepeated(looseLines(text));
+    const loose = new Set(lines.flat());
+    const grouped = new Set(Object.values(parseGroupedTags(text).groups).flat());
+    const tags = [...grouped].filter((tag) => !loose.has(tag));
+    if (tags.length > 0) putOnLines(lines, tags, original);
     return lines.length > 0 ? joinLines(lines) + " " : "";
   }
   function normalizeGroups(groups) {
@@ -364,8 +391,8 @@
       ])
     );
   }
-  function reconstructTags(currentText, groupData) {
-    const lines = flattenTags(currentText).split("\n").map(splitWords);
+  function reconstructTags(currentText, groupData, original = "") {
+    const lines = flattenTags(currentText, original).split("\n").map(splitWords);
     const currentTags = lines.flat();
     const byName2 = new Map(currentTags.map((tag) => [tag.toLowerCase(), tag]));
     const used = new Set();
@@ -2449,7 +2476,7 @@ groups = emptyGroups();
     old = null;
     loading = null;
 sending = Promise.resolve();
-    isSending = false;
+onTheirWay = 0;
     listeners = [];
     viewerId = getViewerId();
 knownVersion = 0;
@@ -2478,7 +2505,7 @@ load() {
     }
 get status() {
       const { view, viewerId } = this;
-      if (!view || this.isSending) return null;
+      if (!view || this.onTheirWay > 0) return null;
       const share = viewerId === null ? null : "Share";
       const again = viewerId === null ? null : "Try again";
       if (view.isOld) {
@@ -2564,8 +2591,10 @@ async change(change) {
         if (choice === "cancel") return { kind: "cancelled" };
         if (choice === "keep") hold.why = "private";
       }
-      await this.update((now) => changeRow(now, this.old, change, hold));
-      return hold.why === "private" ? DONE : this.send({ ask: true });
+      const keep = () => this.update((now) => changeRow(now, this.old, change, hold));
+      if (hold.why !== "private") return this.keepAndSend(keep);
+      await keep();
+      return DONE;
     }
 async share() {
       if (this.viewerId === null) return DONE;
@@ -2574,11 +2603,27 @@ async share() {
       if (choice === "keep") return DONE;
       await this.needLoaded();
       const hold = { why: "waiting", userId: this.viewerId };
-      await this.update((row) => {
-        const { groups } = viewOf(row, this.old);
-        return { ...row, mine: groups, hold, isOldReplaced: true };
+      return this.keepAndSend(
+        () => this.update((row) => {
+          const { groups } = viewOf(row, this.old);
+          return { ...row, mine: groups, hold, isOldReplaced: true };
+        })
+      );
+    }
+async onTheWay(run) {
+      this.onTheirWay++;
+      try {
+        return await run();
+      } finally {
+        this.onTheirWay--;
+        this.notify();
+      }
+    }
+    keepAndSend(keep) {
+      return this.onTheWay(async () => {
+        await keep();
+        return this.send({ ask: true });
       });
-      return this.send({ ask: true });
     }
 async mayShare(ask2) {
       const { viewerId } = this;
@@ -2594,15 +2639,9 @@ async mayShare(ask2) {
       return choice === "keep" ? "keep" : "yes";
     }
 send(options) {
-      const sent = this.sending.then(async () => {
-        this.isSending = true;
-        try {
-          return await this.sendNow(options);
-        } finally {
-          this.isSending = false;
-          this.notify();
-        }
-      });
+      const sent = this.sending.then(
+        () => this.onTheWay(() => this.sendNow(options))
+      );
       this.sending = sent.catch(() => void 0);
       return sent;
     }
@@ -4551,7 +4590,7 @@ textarea.gh-input.gh-ghost::selection {
     const groups = mergeGroups(shownGroups(input), typed, saved);
     noteShown(input, saved);
     if (sameGroups(groups, typed)) return;
-    const newText = reconstructTags(input.value, groups);
+    const newText = reconstructTags(input.value, groups, input.defaultValue);
     if (input.value !== newText) {
       input.value = newText;
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -4597,7 +4636,7 @@ textarea.gh-input.gh-ghost::selection {
         void loadAndRestoreTags();
       } else {
         if (box && findGroups(box.value).length > 0) {
-          box.value = flattenTags(box.value);
+          box.value = flattenTags(box.value, box.defaultValue);
           box.dispatchEvent(new Event("input", { bubbles: true }));
           box.dispatchEvent(new Event("change", { bubbles: true }));
         }
@@ -4757,7 +4796,7 @@ textarea.gh-input.gh-ghost::selection {
           }
           flattenedBoxes.add(input);
           noteShown(input, emptyGroups());
-          input.value = flattenTags(typed);
+          input.value = flattenTags(typed, input.defaultValue);
           input.dispatchEvent(new Event("input", { bubbles: true }));
           input.dispatchEvent(new Event("change", { bubbles: true }));
           checkedText.set(form, input.value);
