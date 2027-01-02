@@ -22,7 +22,7 @@ groups, and the one of Highlight Important Tags that signs users in.
 | `src/sign-in.ts`, `src/sign-in-dialog.ts` | The verification of the account, and its window |
 | `src/old-groups.ts`, `src/old-groups-dialog.ts` | Sharing all groups from before there was a server, and its window |
 | `src/history-dialog.ts`, `src/users.ts` | The history of the post's groups, and the names of its users |
-| `src/pick-dialog.ts` | The window that asks which tags of the post a group has |
+| `src/pick-popover.ts` | The small window that asks which tags of the post a group has |
 | `src/admin.ts` | What the server lets its admins do |
 | `src/dialog.ts` | What the windows have in common |
 | `src/core/history.ts` | What each version of the groups changed |

@@ -25,8 +25,7 @@ const box = (tag: string) => picker().locator(`input[value="${tag}"]`);
 const row = (tag: string) =>
   picker().locator(`label:has(input[value="${tag}"])`);
 /** How many tags that window says are picked. */
-const count = () =>
-  picker().locator('.grouping-tags-dialog-status').textContent();
+const count = () => picker().locator('.grouping-tags-pick-count').textContent();
 
 /** The names of the tags in the sidebar, from top to bottom. */
 const rows = () =>
@@ -195,7 +194,23 @@ describe('the menu of a circle', () => {
     await post.type('Face');
     await post.press('Enter');
     await picker().waitFor();
-    expect(await picker().locator('h2').textContent()).toBe('Tags of Face');
+    expect(await picker().getAttribute('aria-label')).toBe('Tags of Face');
+    // A small window by the circle, whole in sight, its tags in one column.
+    const [at, from, lefts] = await Promise.all([
+      picker().boundingBox(),
+      post.circle('blush').boundingBox(),
+      picker()
+        .locator('input')
+        .evaluateAll(all => [
+          ...new Set(all.map(el => el.getBoundingClientRect().left)),
+        ]),
+    ]);
+    const screen = post.page.viewportSize()!;
+    expect(at!.width).toBeLessThan(300);
+    expect(Math.abs(at!.x - from!.x)).toBeLessThan(10);
+    expect(at!.y).toBeGreaterThanOrEqual(0);
+    expect(at!.y + at!.height).toBeLessThanOrEqual(screen.height);
+    expect(lefts).toHaveLength(1);
     expect(await count()).toBe('1 tag');
     // The characters and the general tags of the post, as the circles.
     expect(
@@ -267,6 +282,20 @@ describe('the menu of a circle', () => {
     expect(await picker().count()).toBe(1);
   });
 
+  it('is answered by a click outside of it, as the menu', async () => {
+    post = await openPost(browser);
+    await post.circle('blush').click();
+    await post.press('Space');
+    await post.type('Face');
+    await post.press('Enter');
+    await box('smile').check();
+    // On another circle: its menu opens with the same click.
+    await post.circle('2girls').click();
+    await expect.poll(post.groups).toEqual({Face: ['blush', 'smile']});
+    expect(await picker().count()).toBe(0);
+    await expect.poll(() => menu().count()).toBe(1);
+  });
+
   it('shows what a picked tag brings, which cannot go alone', async () => {
     post = await openPost(browser);
     await post.circle('blush').click();
@@ -317,7 +346,16 @@ describe('the menu of a circle', () => {
     await pick.first().focus();
     await post.press('Enter');
     await picker().waitFor();
-    expect(await picker().locator('h2').textContent()).toBe('Tags of Hair');
+    expect(await picker().getAttribute('aria-label')).toBe('Tags of Hair');
+    // Under the button, and from there back over the sidebar: the button is
+    // at the heading's end.
+    const [at, from] = await Promise.all([
+      picker().boundingBox(),
+      pick.first().boundingBox(),
+    ]);
+    expect(at!.x).toBeGreaterThanOrEqual(0);
+    expect(at!.x).toBeLessThan(from!.x);
+    expect(at!.y).toBeGreaterThanOrEqual(from!.y + from!.height);
     expect(await count()).toBe('2 tags');
     expect(await box('bow').isChecked()).toBe(true);
     expect(await box('corset').isChecked()).toBe(false);

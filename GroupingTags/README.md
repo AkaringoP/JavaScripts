@@ -59,7 +59,7 @@ screen. A tag in several groups has a black or white one.
   the tag in or take it out, or "New Group" to make one. The menu saves when
   it closes.
 - **A new group asks for its tags**: after its name, tick the tags it is to
-  have in the window that opens, then "Done".
+  have in the list that opens, then "Done".
 - **Keys**, while the menu is open: `1` to `9` for the groups from top to
   bottom, `Space` for a new group, `Enter` to save and close, `Esc` to close
   without saving.

@@ -197,6 +197,133 @@ li:hover .grouping-tags-indicator.gt-active {
   box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
     0 0 10px 3px rgba(80, 160, 255, 0.4);
 }
+/* The small window that asks for the tags of a group, of the menu's look:
+   one list that scrolls, with its buttons in sight. */
+.grouping-tags-pick {
+  position: absolute;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 230px;
+  max-width: calc(100vw - 10px);
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 10px;
+  background-color: #eee;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  color: #222;
+  font-size: 13px;
+  line-height: 18px;
+}
+.grouping-tags-pick.gt-dark {
+  border-color: #444;
+  background-color: #222;
+  color: #eee;
+}
+.grouping-tags-pick:focus {
+  outline: none;
+}
+.grouping-tags-pick-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+}
+.grouping-tags-pick-title b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grouping-tags-pick-count {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: #595959;
+  font-size: 11px;
+}
+.grouping-tags-pick.gt-dark .grouping-tags-pick-count,
+.grouping-tags-pick.gt-dark .grouping-tags-pick-row small {
+  color: #aaa;
+}
+.grouping-tags-pick-list {
+  max-height: min(50vh, 300px);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-block: 1px solid rgba(128, 128, 128, 0.35);
+}
+.grouping-tags-pick-heading {
+  padding: 4px 0 2px;
+  font-weight: bold;
+}
+.grouping-tags-pick-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 2px 4px 2px 2px;
+  border-radius: 6px;
+  font-weight: normal;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .grouping-tags-pick-row:hover {
+    background-color: rgba(128, 128, 128, 0.25);
+  }
+}
+.grouping-tags-pick-row input {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  margin: 2px 0 0;
+  accent-color: var(--group-color);
+}
+/* The tag, and under it the tag that brings it. */
+.grouping-tags-pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.grouping-tags-pick-row small {
+  color: #595959;
+  font-size: 11px;
+  line-height: 14px;
+}
+.grouping-tags-pick-row small:empty {
+  display: none;
+}
+.grouping-tags-pick-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+}
+@media (hover: none) {
+  .grouping-tags-pick {
+    width: 250px;
+    font-size: 14px;
+    line-height: 20px;
+  }
+  .grouping-tags-pick-list {
+    max-height: min(55vh, 400px);
+  }
+  .grouping-tags-pick-row {
+    padding-block: 8px;
+  }
+  .grouping-tags-pick-row input {
+    width: 18px;
+    height: 18px;
+    margin-top: 1px;
+  }
+  .grouping-tags-pick-actions {
+    gap: 12px;
+  }
+  .grouping-tags-pick button {
+    min-height: 36px;
+    padding-inline: 14px;
+    font-size: 14px;
+  }
+}
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
   .grouping-tags-indicator.gt-ghost {
@@ -484,69 +611,6 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-dialog.grouping-tags-wide {
   width: min(44rem, calc(100vw - 16px));
-}
-/* The window that asks for the tags of a group: its list scrolls, and its
-   buttons stay in sight. */
-.grouping-tags-pick h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  overflow-wrap: anywhere;
-}
-.grouping-tags-pick-list {
-  max-height: min(60vh, 32rem);
-  overflow-y: auto;
-}
-/* From left to right, as the list scrolls: columns would each go on
-   under what is in sight. */
-.grouping-tags-pick-tags {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  column-gap: 16px;
-  margin-bottom: 8px;
-}
-.grouping-tags-pick-heading {
-  grid-column: 1 / -1;
-  font-weight: bold;
-}
-.grouping-tags-pick-row {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 2px 0;
-  font-weight: normal;
-  cursor: pointer;
-}
-.grouping-tags-pick-row input {
-  flex-shrink: 0;
-  margin: 0;
-  accent-color: var(--group-color);
-  /* With the first line of a name that takes two. */
-  transform: translateY(2px);
-}
-.grouping-tags-pick-tag {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--general-tag-color, inherit);
-}
-.gt-category-4 .grouping-tags-pick-tag {
-  color: var(--character-tag-color, inherit);
-}
-.grouping-tags-pick-row small {
-  color: var(--muted-text-color, #777);
-  white-space: nowrap;
-}
-.grouping-tags-pick-row small:empty {
-  display: none;
-}
-@media (hover: none) {
-  .grouping-tags-pick-row {
-    padding: 7px 0;
-  }
-  .grouping-tags-pick-row input {
-    width: 18px;
-    height: 18px;
-  }
 }
 /* The history scrolls, and its buttons stay in sight. */
 .grouping-tags-history {

@@ -5,7 +5,7 @@ import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import type {Outcome, PostGroups} from './post-groups';
 import {GROUP_NAME, emptyGroups} from './parser';
-import {askTags} from './pick-dialog';
+import {askTags} from './pick-popover';
 import type {Groups} from './parser';
 import {showToast} from './toast';
 import {detectDarkTheme, reportStoreError} from './utils';
@@ -520,7 +520,12 @@ export class SidebarInjector {
       setTimeout(() => menu.remove(), 300);
 
       if (newName !== null) {
-        void this.pickTags(newName, [tagName], () => this.circleOf(tagName));
+        void this.pickTags(
+          newName,
+          [tagName],
+          () => this.circleOf(tagName),
+          'start',
+        );
       }
 
       await implicationsReady;
@@ -675,10 +680,14 @@ export class SidebarInjector {
     btn.title = `Pick the tags of ${name}`;
     btn.setAttribute('aria-label', btn.title);
     btn.addEventListener('click', () => {
-      void this.pickTags(name, tags, () =>
-        document.querySelector<HTMLElement>(
-          `.grouping-tags-heading-pick[aria-label="${CSS.escape(btn.title)}"]`,
-        ),
+      void this.pickTags(
+        name,
+        tags,
+        () =>
+          document.querySelector<HTMLElement>(
+            `.grouping-tags-heading-pick[aria-label="${CSS.escape(btn.title)}"]`,
+          ),
+        'end',
       );
     });
     btn.addEventListener('keydown', e => {
@@ -692,17 +701,19 @@ export class SidebarInjector {
   }
 
   /**
-   * Asks in a window which tags the group has, and saves the answer as one
+   * Asks in a small window which tags the group has, and saves the answer as one
    * change. A save that is not kept asks again, with the same choice.
    *
    * @param first The tags picked at the start: the one whose menu made the
    *     group, or those an older group has.
-   * @param back Where the keyboard goes afterwards.
+   * @param back What the window opens beside, where the keyboard goes
+   *     afterwards.
    */
   private async pickTags(
     name: string,
     first: readonly string[],
     back: () => HTMLElement | null,
+    side: 'start' | 'end',
   ) {
     const postTags = readTagCategories();
     const isNew = !(name in this.allGroups);
@@ -719,6 +730,8 @@ export class SidebarInjector {
         impliedBy: tag =>
           implications.impliedBy(tag).filter(implied => postTags.has(implied)),
         ready,
+        anchor: back(),
+        side,
       });
       if (!answer) break;
       await ready;
