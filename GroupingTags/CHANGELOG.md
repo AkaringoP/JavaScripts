@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The case of letters in a group's name makes no difference: with `Mei` on the post, typing `mei` puts the tag into `Mei`. Before, they were two groups with two colors. Posts that have both show them as one, with the tags of both. To spell a name differently, change it in the tag box.
 - Switching "Grouping" off puts the tags of the groups back where Danbooru had them: the characters on their line, the general tags in the order of the alphabet. Before, they came on one line at the end. The same goes for a tag you take out of a group in the sidebar.
 
+### Fixed
+- The sidebar no longer jumps for a moment when you save groups: "Not shared yet" was shown until they were sent.
+
 ## [1.2.0] - 2027-01-02
 
 ### Added

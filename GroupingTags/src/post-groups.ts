@@ -102,7 +102,8 @@ export class PostGroups {
   private loading: Promise<boolean> | null = null;
   /** The last request that sends groups: each waits for the one before. */
   private sending: Promise<unknown> = Promise.resolve();
-  private isSending = false;
+  /** Changes on their way to the server, from before the browser has them. */
+  private onTheirWay = 0;
   private readonly listeners: Array<() => void> = [];
   private readonly viewerId = getViewerId();
   /** The newest version of the server this page has seen. */
@@ -145,7 +146,7 @@ export class PostGroups {
   /** What to say of the groups, null when everyone has them. */
   get status(): Status | null {
     const {view, viewerId} = this;
-    if (!view || this.isSending) return null;
+    if (!view || this.onTheirWay > 0) return null;
     const share = viewerId === null ? null : 'Share';
     const again = viewerId === null ? null : 'Try again';
     if (view.isOld) {
@@ -264,8 +265,11 @@ export class PostGroups {
       if (choice === 'cancel') return {kind: 'cancelled'};
       if (choice === 'keep') hold.why = 'private';
     }
-    await this.update(now => changeRow(now, this.old, change, hold));
-    return hold.why === 'private' ? DONE : this.send({ask: true});
+    const keep = () =>
+      this.update(now => changeRow(now, this.old, change, hold));
+    if (hold.why !== 'private') return this.keepAndSend(keep);
+    await keep();
+    return DONE;
   }
 
   /** Shares groups that only this browser has: the user pressed "Share". */
@@ -278,11 +282,33 @@ export class PostGroups {
     if (choice === 'keep') return DONE;
     await this.needLoaded();
     const hold: Hold = {why: 'waiting', userId: this.viewerId};
-    await this.update(row => {
-      const {groups} = viewOf(row, this.old);
-      return {...row, mine: groups, hold, isOldReplaced: true};
+    return this.keepAndSend(() =>
+      this.update(row => {
+        const {groups} = viewOf(row, this.old);
+        return {...row, mine: groups, hold, isOldReplaced: true};
+      }),
+    );
+  }
+
+  /**
+   * Runs what sends groups. Until it is over nothing is said of them: a line
+   * that is there for a moment only would move the page.
+   */
+  private async onTheWay(run: () => Promise<Outcome>): Promise<Outcome> {
+    this.onTheirWay++;
+    try {
+      return await run();
+    } finally {
+      this.onTheirWay--;
+      this.notify();
+    }
+  }
+
+  private keepAndSend(keep: () => Promise<unknown>): Promise<Outcome> {
+    return this.onTheWay(async () => {
+      await keep();
+      return this.send({ask: true});
     });
-    return this.send({ask: true});
   }
 
   /** Whether groups may be sent, after asking the user when that is needed. */
@@ -303,15 +329,9 @@ export class PostGroups {
 
   /** Sends the groups that wait, after the request before is over. */
   private send(options: {ask: boolean}): Promise<Outcome> {
-    const sent = this.sending.then(async () => {
-      this.isSending = true;
-      try {
-        return await this.sendNow(options);
-      } finally {
-        this.isSending = false;
-        this.notify();
-      }
-    });
+    const sent = this.sending.then(() =>
+      this.onTheWay(() => this.sendNow(options)),
+    );
     // A failure is for the caller of this send, not for the next one.
     this.sending = sent.catch(() => undefined);
     return sent;

@@ -155,6 +155,35 @@ describe('a submit', () => {
   });
 });
 
+describe('a change in the sidebar', () => {
+  it('is not said to be unshared while it is on its way', async () => {
+    await open({saved: {Face: ['blush']}});
+    await expect.poll(post.groups).not.toBeNull();
+    await post.page.evaluate(() => {
+      const said: string[] = [];
+      Object.assign(window, {said});
+      new MutationObserver(() => {
+        const text = document.querySelector(
+          '.grouping-tags-status',
+        )?.textContent;
+        if (text) said.push(text);
+      }).observe(document.querySelector('#tag-list')!, {
+        childList: true,
+        subtree: true,
+      });
+    });
+    await post.circle('smile').click();
+    await post.press('1', 'Enter');
+    await expect.poll(post.groups).toEqual({Face: ['blush', 'smile']});
+    await expect.poll(() => post.server.saves.length).toBe(1);
+    expect(
+      await post.page.evaluate(
+        () => (window as unknown as {said: string[]}).said,
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe('a server that does not take the groups', () => {
   it('holds no tags back, and gets them on the next visit', async () => {
     const server = refusing('no answer');
