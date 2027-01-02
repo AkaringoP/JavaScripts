@@ -407,7 +407,13 @@ function setupFormInterception() {
       try {
         if (postGroups) {
           const categories = readTagCategories();
-          const restricted = findRestrictedTags(groups, categories);
+          // Only what the user put into a group now. A tag that was in one
+          // got its category later, or came another way: the server knows no
+          // categories, and the post is not to be held back for it.
+          const before = new Set(Object.values(shown).flat());
+          const restricted = findRestrictedTags(groups, categories).filter(
+            tag => !before.has(tag.toLowerCase()),
+          );
           if (restricted.length > 0) {
             const first = restricted.slice(0, 3).join(', ');
             showToast(

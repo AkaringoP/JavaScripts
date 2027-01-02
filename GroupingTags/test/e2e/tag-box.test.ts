@@ -336,6 +336,14 @@ describe('a submit', () => {
     expect(post.sent).toEqual([]);
   });
 
+  it('does not wait for an artist that was in the group already', async () => {
+    await open({saved: {Mei: ['blush', 'some_artist']}});
+    await post.type('smile');
+    await post.submit();
+    await expect.poll(() => post.sent).toHaveLength(1);
+    expect(await post.toasts()).toEqual([]);
+  });
+
   it('shows the groups again when the script is switched back on', async () => {
     await open({saved: {Mei: ['blush']}});
     await expect.poll(post.text).toContain('Mei[ blush ]');

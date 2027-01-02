@@ -22,6 +22,9 @@ new one through. The backslash is taken out before the submit.
 Artist, copyright and meta tags cannot be in a group
 (`findRestrictedTags`). The categories come from the sidebar
 (`readTagCategories`), so a tag that is new to the post has none and passes.
+Only a tag the user put into a group holds the submit back. One that was in
+a group already got its category later, or came from a browser without the
+script's check: the server knows no categories.
 
 ## Typing
 

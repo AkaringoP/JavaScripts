@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Messages are at the bottom right of the screen, as in Danbooru Insights. They stay as long as they take to read, close with a click, and stand above each other when there are several.
 - A group whose last tag is taken out is gone from the menu at once.
 
+### Fixed
+- A tag that became an artist, copyright or meta tag after it was put into a group no longer stops the post's tags from being saved. Only such a tag you put into a group yourself does.
+
 ## [1.1.0] - 2027-01-01
 
 ### Added
