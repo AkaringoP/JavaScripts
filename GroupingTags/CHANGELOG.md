@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - "Share all…" on that line, and "Share old groups…" in the userscript manager's menu, share all your old groups at once. A window says how many posts it is before anything is sent. Groups that are on a post already stay, and yours go into its history. Groups imported from other users are not sent, nor ones you chose to keep to yourself.
 - "Tag groups" in the sidebar's History list shows who changed the groups of a post, and when. "Restore" brings an earlier state back, after showing what would change.
 - When the server does not answer, your tags are saved all the same, and the groups are sent the next time you open the post.
-- A new group asks for its tags: after you name it, every circle in the sidebar is a switch for the group, and "Done" on the bar at the bottom saves all the tags you picked at once. Enter right after the name makes the group of the one tag, as before.
-- In "View: Groups" the + at the right of a group's name picks the tags of that group the same way.
+- A new group asks for its tags: after you name it, a window lists the post's tags, and "Done" saves all the tags you ticked at once. Enter right after the name makes the group of the one tag, as before.
+- In "View: Groups" the + at the right of a group's name opens the same window for that group.
 
 ### Changed
 - On a touch screen the menu of a circle is smaller: its text is as large as the page's, and "Done" is a small button at the right.

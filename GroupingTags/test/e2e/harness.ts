@@ -674,18 +674,14 @@ export async function openPost(
       await page.locator('.grouping-tags-menu-input').fill(name);
       await page.keyboard.press('Enter');
       await page.locator('.grouping-tags-menu').waitFor({state: 'detached'});
-      // The bar that asks for more tags of the group.
-      await page.locator('.grouping-tags-pick-bar .button-primary').click();
-      // Saved, or not: then the bar stays and its button works again. Or a
-      // window asks something first.
-      await page.waitForFunction(() => {
-        const done = document.querySelector<HTMLButtonElement>(
-          '.grouping-tags-pick-bar .button-primary',
-        );
-        return (
-          !done || !done.disabled || document.querySelector('dialog[open]')
-        );
-      });
+      // The window that asks for more tags of the group.
+      const picker = page.locator('.grouping-tags-pick');
+      const done = await picker
+        .getByRole('button', {name: 'Done'})
+        .elementHandle();
+      await done!.click();
+      // This window: a save that fails opens another.
+      await page.waitForFunction(el => !el.isConnected, done);
     },
     breakSaving: () => page.evaluate(breakStore, 'put'),
     close: async () => {

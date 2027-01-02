@@ -18,7 +18,15 @@ afterAll(() => browser.close());
 afterEach(() => post.close());
 
 const menu = () => post.page.locator('.grouping-tags-menu');
-const bar = () => post.page.locator('.grouping-tags-pick-bar');
+const picker = () => post.page.locator('.grouping-tags-pick');
+/** The box of a tag in the window that asks for a group's tags. */
+const box = (tag: string) => picker().locator(`input[value="${tag}"]`);
+/** The line of a tag there. */
+const row = (tag: string) =>
+  picker().locator(`label:has(input[value="${tag}"])`);
+/** How many tags that window says are picked. */
+const count = () =>
+  picker().locator('.grouping-tags-dialog-status').textContent();
 
 /** The names of the tags in the sidebar, from top to bottom. */
 const rows = () =>
@@ -58,7 +66,7 @@ describe('the menu of a circle', () => {
     await post.type('Face');
     // The first makes the group, the second says it has all its tags.
     await post.press('Enter');
-    await expect.poll(() => bar().count()).toBe(1);
+    await picker().waitFor();
     await post.press('Enter');
     await expect.poll(post.groups).toEqual({Mei: ['blush'], Face: ['blush']});
     await expect
@@ -80,7 +88,7 @@ describe('the menu of a circle', () => {
     expect(await key.textContent()).toBe('Enter');
     await post.type('Mei');
     await post.press('Enter');
-    await bar().getByText('Done').click();
+    await picker().getByRole('button', {name: 'Done'}).click();
     await expect.poll(post.groups).toEqual({Mei: ['blush']});
     await expect
       .poll(() => post.circle('blush').getAttribute('title'))
@@ -171,8 +179,8 @@ describe('the menu of a circle', () => {
     await menu().locator('> .grouping-tags-menu-row').tap();
     await menu().locator('.grouping-tags-menu-input').fill('Face');
     await menu().locator('.grouping-tags-menu-close').tap();
-    await post.circle('smile').tap();
-    const done = bar().getByText('Done');
+    await row('smile').tap();
+    const done = picker().getByRole('button', {name: 'Done'});
     // For a finger.
     expect((await done.boundingBox())!.height).toBeGreaterThanOrEqual(36);
     await done.tap();
@@ -186,57 +194,62 @@ describe('the menu of a circle', () => {
     await post.press('Space');
     await post.type('Face');
     await post.press('Enter');
-    await expect.poll(() => bar().innerText()).toContain('1 tag');
-    await menu().waitFor({state: 'detached'});
-    expect(await post.circle('blush').getAttribute('aria-pressed')).toBe(
-      'true',
-    );
+    await picker().waitFor();
+    expect(await picker().locator('h2').textContent()).toBe('Tags of Face');
+    expect(await count()).toBe('1 tag');
+    // The characters and the general tags of the post, as the circles.
+    expect(
+      await picker()
+        .locator('.grouping-tags-pick-heading, .grouping-tags-pick-tag')
+        .allTextContents(),
+    ).toEqual([
+      'Character',
+      '00 qan[t]',
+      'fuyuko (some series)',
+      'mei (some series)',
+      'General',
+      ...(await post.page
+        .locator('#tag-list li.tag-type-0')
+        .evaluateAll(rows =>
+          rows.map(row =>
+            (row as HTMLElement).dataset.tagName!.replaceAll('_', ' '),
+          ),
+        )),
+    ]);
+    expect(await box('blush').isChecked()).toBe(true);
+    expect(await box('smile').isChecked()).toBe(false);
 
-    // A circle is a switch now, and opens no menu.
-    const smile = post.circle('smile');
-    expect(await smile.getAttribute('aria-pressed')).toBe('false');
-    await smile.click();
-    await post.circle('bow').click();
-    await post.circle('bow').click();
-    expect(await menu().count()).toBe(0);
-    expect(await smile.getAttribute('aria-pressed')).toBe('true');
-    expect(await smile.getAttribute('aria-label')).toBe(
-      'smile: in the group Face',
-    );
-    expect(await bar().innerText()).toContain('2 tags');
-    // Nothing is saved while tags are picked.
+    await box('smile').check();
+    await box('bow').check();
+    await box('bow').uncheck();
+    expect(await count()).toBe('2 tags');
+    // Nothing is saved before the answer.
     expect(post.groups()).toEqual({Mei: ['smile']});
 
-    await bar().getByText('Done').click();
+    await picker().getByRole('button', {name: 'Done'}).click();
     await expect
       .poll(post.groups)
       .toEqual({Mei: ['smile'], Face: ['blush', 'smile']});
-    await expect.poll(() => bar().count()).toBe(0);
+    expect(await picker().count()).toBe(0);
     expect(post.server.requests.length - shared).toBe(1);
-    // The circles are what they were.
     await expect
-      .poll(() => smile.getAttribute('title'))
+      .poll(() => post.circle('smile').getAttribute('title'))
       .toBe('Groups: Mei, Face');
-    await smile.click();
-    await expect.poll(() => menu().count()).toBe(1);
   });
 
-  it('makes no group when the picking is left', async () => {
+  it('makes no group when the window is left', async () => {
     post = await openPost(browser);
     for (const leave of [
-      () => bar().getByText('Cancel').click(),
+      () => picker().getByRole('button', {name: 'Cancel'}).click(),
       () => post.press('Escape'),
     ]) {
       await post.circle('blush').click();
       await post.press('Space');
       await post.type('Face');
       await post.press('Enter');
-      await post.circle('smile').click();
+      await box('smile').check();
       await leave();
-      await expect.poll(() => bar().count()).toBe(0);
-      expect(
-        await post.circle('smile').getAttribute('aria-pressed'),
-      ).toBeNull();
+      await picker().waitFor({state: 'detached'});
     }
     expect(post.groups()).toBeNull();
 
@@ -245,9 +258,13 @@ describe('the menu of a circle', () => {
     await post.press('Space');
     await post.type('Face');
     await post.press('Enter');
-    await post.circle('blush').click();
-    expect(await bar().innerText()).toContain('no tags');
-    expect(await bar().getByText('Done').isDisabled()).toBe(true);
+    await box('blush').uncheck();
+    expect(await count()).toBe('No tags');
+    expect(
+      await picker().getByRole('button', {name: 'Done'}).isDisabled(),
+    ).toBe(true);
+    await post.press('Enter');
+    expect(await picker().count()).toBe(1);
   });
 
   it('shows what a picked tag brings, which cannot go alone', async () => {
@@ -256,29 +273,29 @@ describe('the menu of a circle', () => {
     await post.press('Space');
     await post.type('Outfit');
     await post.press('Enter');
-    await post.circle('frilled_corset').click();
-    await expect
-      .poll(() => post.circle('frills').getAttribute('aria-pressed'))
-      .toBe('true');
-    expect(await bar().innerText()).toContain('4 tags');
-
-    await post.circle('frills').click();
-    await expect
-      .poll(post.toasts)
-      .toEqual([expect.stringContaining('frills comes with frilled_corset')]);
-    expect(await post.circle('frills').getAttribute('aria-pressed')).toBe(
-      'true',
+    await box('frills').check();
+    await box('frilled_corset').check();
+    expect(await count()).toBe('4 tags');
+    expect(await box('corset').isChecked()).toBe(true);
+    expect(await box('corset').isDisabled()).toBe(true);
+    expect(await box('frills').isDisabled()).toBe(true);
+    expect(await row('corset').locator('small').textContent()).toBe(
+      'with frilled corset',
     );
 
-    await post.circle('frilled_corset').click();
-    expect(await post.circle('frills').getAttribute('aria-pressed')).toBe(
-      'false',
-    );
-    await bar().getByText('Done').click();
-    await expect.poll(post.groups).toEqual({Outfit: ['blush']});
+    // They go with the tag that brought them.
+    await box('frilled_corset').uncheck();
+    expect(await box('corset').isChecked()).toBe(false);
+    expect(await box('frills').isChecked()).toBe(false);
+    expect(await box('frills').isDisabled()).toBe(false);
+    await box('frilled_corset').check();
+    await picker().getByRole('button', {name: 'Done'}).click();
+    await expect.poll(post.groups).toEqual({
+      Outfit: ['blush', 'corset', 'frilled_corset', 'frills'],
+    });
   });
 
-  it('picks the tags of a group from its heading', async () => {
+  it('asks for the tags of a group from its heading', async () => {
     post = await openPost(browser, {
       saved: {Hair: ['bow', 'long_hair'], Outfit: ['corset']},
     });
@@ -297,28 +314,34 @@ describe('the menu of a circle', () => {
       await post.page.locator('#tag-list h3.gt-group').allTextContents(),
     ).toEqual(['Hair', 'Outfit']);
 
-    await pick.first().click();
-    await expect.poll(() => bar().innerText()).toContain('2 tags');
-    // One group at a time.
-    expect(await pick.count()).toBe(0);
-    expect(await post.circle('bow').getAttribute('aria-pressed')).toBe('true');
-    expect(await post.circle('corset').getAttribute('aria-pressed')).toBe(
-      'false',
-    );
-    await post.circle('bow').click();
-    await post.circle('blush').click();
-    await bar().getByText('Done').click();
+    await pick.first().focus();
+    await post.press('Enter');
+    await picker().waitFor();
+    expect(await picker().locator('h2').textContent()).toBe('Tags of Hair');
+    expect(await count()).toBe('2 tags');
+    expect(await box('bow').isChecked()).toBe(true);
+    expect(await box('corset').isChecked()).toBe(false);
+    await box('bow').uncheck();
+    await box('blush').check();
+    await post.press('Enter');
     await expect
       .poll(post.groups)
       .toEqual({Hair: ['blush', 'long_hair'], Outfit: ['corset']});
-    await expect.poll(() => pick.count()).toBe(2);
+    // The keyboard is back at the heading.
+    await expect
+      .poll(() =>
+        post.page.evaluate(() =>
+          document.activeElement?.getAttribute('aria-label'),
+        ),
+      )
+      .toBe('Pick the tags of Hair');
 
     // All taken out: the group is gone.
     await pick.first().click();
-    await post.circle('blush').first().click();
-    await post.circle('long_hair').first().click();
-    expect(await bar().innerText()).toContain('no tags');
-    await bar().getByText('Done').click();
+    await box('blush').uncheck();
+    await box('long_hair').uncheck();
+    expect(await count()).toBe('No tags');
+    await picker().getByRole('button', {name: 'Done'}).click();
     await expect.poll(post.groups).toEqual({Outfit: ['corset']});
   });
 

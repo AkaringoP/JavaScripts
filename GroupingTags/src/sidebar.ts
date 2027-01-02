@@ -5,8 +5,8 @@ import {implications, withImplied, withoutImplied} from './core/implications';
 import {readTagCategories, sortGroupTags} from './core/tag-sorter';
 import type {Outcome, PostGroups} from './post-groups';
 import {GROUP_NAME, emptyGroups} from './parser';
+import {askTags} from './pick-dialog';
 import type {Groups} from './parser';
-import {makeButton} from './dialog';
 import {showToast} from './toast';
 import {detectDarkTheme, reportStoreError} from './utils';
 
@@ -34,20 +34,6 @@ function groupsByTag(groups: Groups): Groups {
     for (const tag of tags) (byTag[tag] ??= []).push(name);
   }
   return byTag;
-}
-
-/** A group whose tags the user is picking in the sidebar. */
-interface Picking {
-  name: string;
-  color: string;
-  /** The tags the user picked. */
-  picked: Set<string>;
-  /** Those, and the tags of the post they imply. */
-  shown: Set<string>;
-  /** Draws the circles and the bar after a change. */
-  update(): void;
-  /** Leaves the picking, with nothing saved by it. */
-  end(): void;
 }
 
 /** Where the view chosen last is kept: `default` or `groups`. */
@@ -369,10 +355,8 @@ export class SidebarInjector {
       e.stopPropagation();
       const tagName = li.dataset.tagName;
       if (!tagName) return;
-      if (this.picking) this.togglePick(tagName);
-      else this.toggleGroupMenu(btn, tagName);
+      this.toggleGroupMenu(btn, tagName);
     });
-    this.paintPick(btn, tag);
   }
 
   /**
@@ -531,7 +515,9 @@ export class SidebarInjector {
       // As long as the transition of .grouping-tags-menu.
       setTimeout(() => menu.remove(), 300);
 
-      if (newName !== null) this.startPicking(newName, [tagName]);
+      if (newName !== null) {
+        void this.pickTags(newName, [tagName], () => this.circleOf(tagName));
+      }
 
       await implicationsReady;
 
@@ -661,10 +647,17 @@ export class SidebarInjector {
     menu.classList.toggle('gt-over', isOver);
   }
 
+  /** The circle of a tag: the first, where the view by group has copies. */
+  private circleOf(tag: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(
+      `#tag-list li[data-tag-name="${CSS.escape(tag)}"] > .grouping-tags-indicator`,
+    );
+  }
+
   /**
-   * The button of a group's heading in the view by group: the tags of the
-   * group are picked from there, as the heading stands for the group and a
-   * circle for its tag.
+   * The button of a group's heading in the view by group: it asks which tags
+   * the group has, as the heading stands for the group and a circle for its
+   * tag.
    *
    * @param tags The tags of the group that have a row.
    */
@@ -678,13 +671,11 @@ export class SidebarInjector {
     btn.title = `Pick the tags of ${name}`;
     btn.setAttribute('aria-label', btn.title);
     btn.addEventListener('click', () => {
-      // It goes out of sight: a keyboard goes on at the group's first tag.
-      const hadFocus = btn.matches(':focus-visible');
-      const list = btn.parentElement?.nextElementSibling;
-      this.startPicking(name, tags);
-      if (hadFocus) {
-        list?.querySelector<HTMLElement>('.grouping-tags-indicator')?.focus();
-      }
+      void this.pickTags(name, tags, () =>
+        document.querySelector<HTMLElement>(
+          `.grouping-tags-heading-pick[aria-label="${CSS.escape(btn.title)}"]`,
+        ),
+      );
     });
     btn.addEventListener('keydown', e => {
       if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -696,106 +687,47 @@ export class SidebarInjector {
     return btn;
   }
 
-  /** The group whose tags are being picked, null when none is. */
-  private picking: Picking | null = null;
-
   /**
-   * Lets the user pick the tags of a group in the sidebar: every circle is a
-   * switch of the group's color until the bar at the end of the screen is
-   * answered. Nothing is saved before, so that a new group is one change.
+   * Asks in a window which tags the group has, and saves the answer as one
+   * change. A save that is not kept asks again, with the same choice.
    *
    * @param first The tags picked at the start: the one whose menu made the
    *     group, or those an older group has.
+   * @param back Where the keyboard goes afterwards.
    */
-  private startPicking(name: string, first: readonly string[]) {
-    this.picking?.end();
+  private async pickTags(
+    name: string,
+    first: readonly string[],
+    back: () => HTMLElement | null,
+  ) {
     const postTags = readTagCategories();
     const isNew = !(name in this.allGroups);
-    const color = this.colors(name).get(name)!;
-    const picked = new Set(first);
-    /** The tags of the post that the picked ones bring, and those. */
-    const withAll = () => {
+    const ready = implications.load(postTags.keys());
+    const before = new Set(isNew ? [] : first);
+    let picked = first;
+    for (;;) {
+      const answer = await askTags({
+        name,
+        color: this.colors(name).get(name)!,
+        tags: postTags,
+        picked,
+        isNew,
+        impliedBy: tag =>
+          implications.impliedBy(tag).filter(implied => postTags.has(implied)),
+        ready,
+      });
+      if (!answer) break;
+      await ready;
       let tags: string[] = [];
-      for (const tag of picked) {
+      for (const tag of answer) {
         tags = withImplied(tags, tag, implications.impliedBy(tag), postTags);
       }
-      return new Set(tags);
-    };
-    const before = isNew ? new Set<string>() : withAll();
-
-    const bar = document.createElement('div');
-    bar.className = 'grouping-tags-pick-bar';
-    bar.classList.toggle('gt-dark', detectDarkTheme());
-    bar.setAttribute('role', 'group');
-    bar.setAttribute('aria-label', `The tags of the group ${name}`);
-    bar.style.setProperty('--group-color', color);
-    const circle = document.createElement('span');
-    circle.className = 'grouping-tags-menu-circle gt-selected';
-    const label = document.createElement('b');
-    label.className = 'grouping-tags-pick-name';
-    label.textContent = name;
-    label.title = name;
-    const count = document.createElement('span');
-    count.className = 'grouping-tags-pick-count';
-    count.setAttribute('aria-live', 'polite');
-    const cancel = makeButton('Cancel', 'outline');
-    const done = makeButton('Done', 'primary');
-    bar.append(circle, label, count, cancel, done);
-
-    let isSaving = false;
-    // Noted at a save: a button that cannot be pressed loses the keyboard.
-    let hadBarFocus = false;
-    const state: Picking = {
-      name,
-      color,
-      picked,
-      shown: new Set(),
-      end: () => {
-        document.removeEventListener('keydown', onKeyDown, true);
-        document.body.classList.remove('grouping-tags-picking');
-        const hadFocus = hadBarFocus || bar.contains(document.activeElement);
-        bar.remove();
-        this.picking = null;
-        this.injectIndicators();
-        // The keyboard goes back to where the picking began.
-        if (hadFocus && first.length > 0) {
-          document
-            .querySelector<HTMLElement>(
-              `#tag-list li[data-tag-name="${CSS.escape(first[0])}"] > .grouping-tags-indicator`,
-            )
-            ?.focus({preventScroll: true});
-        }
-      },
-      update: () => {
-        state.shown = withAll();
-        const size = state.shown.size;
-        count.textContent =
-          size === 0 ? 'no tags' : `${size} ${size === 1 ? 'tag' : 'tags'}`;
-        // A group without a tag is none: nothing to make.
-        done.disabled = isSaving || (isNew && size === 0);
-        for (const btn of document.querySelectorAll<HTMLElement>(
-          '#tag-list li[data-tag-name] > .grouping-tags-indicator',
-        )) {
-          this.paintPick(btn, btn.parentElement!.dataset.tagName!);
-        }
-      },
-    };
-
-    const finish = async () => {
-      if (done.disabled) return;
-      hadBarFocus = bar.contains(document.activeElement);
-      isSaving = true;
-      state.update();
-      await implications.load(postTags.keys());
       // What the user changed here, whatever the group is by now: another
       // tab may have saved since.
-      const now = withAll();
-      const added = [...now].filter(tag => !before.has(tag));
+      const now = new Set(tags);
+      const added = tags.filter(tag => !before.has(tag));
       const removed = new Set([...before].filter(tag => !now.has(tag)));
-      if (added.length === 0 && removed.size === 0) {
-        state.end();
-        return;
-      }
+      if (added.length === 0 && removed.size === 0) break;
       const change = (saved: Groups) => {
         const kept = (saved[name] ?? []).filter(tag => !removed.has(tag));
         saved[name] = [...new Set([...kept, ...added])];
@@ -803,90 +735,12 @@ export class SidebarInjector {
         return saved;
       };
       const outcome = await this.save(() => this.postGroups.change(change));
-      isSaving = false;
-      if (this.picking !== state) return;
-      // Not kept: the choice stays, for another try or for Cancel.
-      if (outcome?.kind === 'done' || outcome?.kind === 'not-shared') {
-        state.end();
-      } else {
-        state.update();
-        if (hadBarFocus) done.focus({preventScroll: true});
-        hadBarFocus = false;
-      }
-    };
-
-    // Before the page's own shortcuts, as the keys of the menu.
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
-      // A window that asks something has the keys, and so has a field.
-      if (isTextField(e.target) || document.querySelector('dialog[open]')) {
-        return;
-      }
-      const target = e.target as Element | null;
-      if (e.key === 'Escape') {
-        state.end();
-      } else if (
-        e.key === 'Enter' &&
-        !target?.closest('a, button, select, [role="button"]')
-      ) {
-        void finish();
-      } else {
-        return;
-      }
-      e.preventDefault();
-      e.stopImmediatePropagation();
-    };
-    document.addEventListener('keydown', onKeyDown, true);
-    cancel.addEventListener('click', () => state.end());
-    done.addEventListener('click', () => void finish());
-
-    this.picking = state;
-    document.body.classList.add('grouping-tags-picking');
-    document.body.append(bar);
-    state.update();
-    // Enter after the name's Enter makes a group of the one tag.
-    if (isNew) done.focus({preventScroll: true});
-    // The answer shows which tags come along with the picked ones.
-    void implications.load(postTags.keys()).then(() => {
-      if (this.picking === state) state.update();
-    });
-  }
-
-  /** Picks a tag for the group, or takes it out again. */
-  private togglePick(tag: string) {
-    const state = this.picking;
-    if (!state) return;
-    const bringer = [...state.picked].find(
-      name => name !== tag && implications.impliedBy(name).includes(tag),
-    );
-    if (bringer !== undefined) {
-      showToast(
-        `${tag} comes with ${bringer}: a tag brings what it implies.`,
-        'warn',
-      );
-      return;
+      if (outcome?.kind === 'done' || outcome?.kind === 'not-shared') break;
+      picked = answer;
     }
-    if (!state.picked.delete(tag)) state.picked.add(tag);
-    state.update();
-  }
-
-  /** Shows on a circle whether its tag is picked, while tags are picked. */
-  private paintPick(btn: HTMLElement, tag: string) {
-    const state = this.picking;
-    if (!state) return;
-    const isIn = state.shown.has(tag);
-    // What the circle said before comes back when all are drawn anew.
-    btn.className = 'grouping-tags-indicator gt-pick';
-    btn.classList.toggle('gt-picked', isIn);
-    btn.style.backgroundColor = '';
-    btn.style.setProperty('--group-color', state.color);
-    btn.removeAttribute('aria-haspopup');
-    btn.removeAttribute('aria-expanded');
-    btn.setAttribute('aria-pressed', String(isIn));
-    btn.setAttribute(
-      'aria-label',
-      `${tag}: ${isIn ? 'in' : 'not in'} the group ${state.name}`,
-    );
-    btn.title = isIn ? `In ${state.name}` : `Add to ${state.name}`;
+    // The window gave it back to an element that a save has drawn anew.
+    if (document.activeElement === document.body) {
+      back()?.focus({preventScroll: true});
+    }
   }
 }

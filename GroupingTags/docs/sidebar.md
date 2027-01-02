@@ -40,26 +40,28 @@ circle, also after the circles were drawn anew.
 
 ## Picking the tags of a group
 
-A group named in the menu is not saved at once: `startPicking` makes every
-circle a switch of the new group's color, with the tag of the menu picked,
-and a bar at the end of the screen names the group, counts its tags and
-has "Cancel" and "Done".
+A group named in the menu is not saved at once: `pickTags` opens a window
+(`askTags` in `pick-dialog.ts`) that lists the characters and the general
+tags of the post with a box each, the tag of the menu ticked.
 
 - **Nothing is saved before Done**, so that the group is one change of the
   history and one request. Cancel or Esc leaves no group. Enter is Done,
-  and the bar's button has the keyboard first: the name's Enter and one
-  more make a group of the one tag.
-- A picked tag brings the tags of the post it implies, as in the menu.
-  Those cannot be taken out alone: a click on one says which tag brings it.
-- Done sends what was picked and what was taken out, not the whole group:
+  and that button has the keyboard first: the name's Enter and one more
+  make a group of the one tag.
+- A ticked tag brings the tags of the post it implies, as in the menu.
+  Their boxes are ticked and cannot be changed, with the tag that brings
+  them named beside. They go when that tag goes.
+- The tags go from left to right and the list scrolls. Columns would each
+  go on under what is in sight.
+- Done sends what was ticked and what was unticked, not the whole group:
   another tab may have changed it since.
 - A save that does not go through, or a verification that is cancelled,
-  leaves the choice as it is.
-- In the view by group the heading of a group has a button that picks the
-  tags of that group the same way, with its tags picked at the start. It is
-  not in the menu of a circle, which says of one tag which groups it is in:
-  the heading stands for the group. The view by tag has no such place, and
-  no such button. Done with no tag left takes the group off the post.
+  opens the window again with the same choice.
+- In the view by group the heading of a group has a button that opens the
+  window for that group, its tags ticked. It is not in the menu of a
+  circle, which says of one tag which groups it is in: the heading stands
+  for the group. The view by tag has no such place, and no such button.
+  Done with no tag left takes the group off the post.
 
 ## Groups that are not shared
 

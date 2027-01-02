@@ -112,12 +112,11 @@ describe('a browser that cannot save the groups', () => {
     await expect
       .poll(post.toasts)
       .toEqual([expect.stringContaining("could not save this post's groups")]);
-    // The choice stays for another try, or is given up.
-    const bar = post.page.locator('.grouping-tags-pick-bar');
-    expect(await post.circle('blush').getAttribute('aria-pressed')).toBe(
-      'true',
-    );
-    await bar.getByText('Cancel').click();
+    // The window asks again, with the same choice: another try, or none.
+    const picker = post.page.locator('.grouping-tags-pick');
+    await picker.waitFor();
+    expect(await picker.locator('input[value="blush"]').isChecked()).toBe(true);
+    await picker.getByRole('button', {name: 'Cancel'}).click();
     expect(await post.circle('blush').getAttribute('class')).toContain(
       'gt-ghost',
     );

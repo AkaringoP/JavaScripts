@@ -123,10 +123,6 @@ export const GLOBAL_CSS = `
   outline: 2px solid #0075ff;
   outline-offset: 2px;
 }
-/* One group at a time. */
-.grouping-tags-picking .grouping-tags-heading-pick {
-  visibility: hidden;
-}
 @media (hover: none) {
   .grouping-tags-heading-pick {
     position: relative;
@@ -201,75 +197,8 @@ li:hover .grouping-tags-indicator.gt-active {
   box-shadow: 0 0 4px 1px rgba(80, 160, 255, 0.75),
     0 0 10px 3px rgba(80, 160, 255, 0.4);
 }
-/* While the tags of a group are picked every circle is a switch of its
-   color, and all are in sight. */
-.grouping-tags-indicator.gt-pick,
-li:hover .grouping-tags-indicator.gt-pick {
-  border: 2px solid var(--group-color);
-  background-color: transparent;
-  box-shadow: none;
-  opacity: 1;
-}
-.grouping-tags-indicator.gt-pick.gt-picked {
-  background-color: var(--group-color);
-}
-/* The bar that ends the picking, over the page at the end of the screen. */
-.grouping-tags-pick-bar {
-  position: fixed;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  z-index: 9999;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  max-width: calc(100vw - 16px);
-  padding: 8px 12px;
-  border: 1px solid #ccc;
-  border-radius: 8px;
-  background: #fff;
-  color: #222;
-  font-size: 14px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
-}
-.grouping-tags-pick-bar.gt-dark {
-  border-color: #555;
-  background: #2a2a3a;
-  color: #eee;
-}
-.grouping-tags-pick-name {
-  min-width: 0;
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.grouping-tags-pick-count {
-  margin-right: 8px;
-  white-space: nowrap;
-}
-.grouping-tags-pick-count::before {
-  content: '· ';
-}
-.grouping-tags-pick-bar button {
-  flex-shrink: 0;
-}
-/* A message is not to lie on the bar. */
-.grouping-tags-picking .grouping-tags-toasts {
-  bottom: 72px;
-}
 /* A touch screen has no mouse to show it, and needs more than 12px to hit. */
 @media (hover: none) {
-  .grouping-tags-pick-bar {
-    bottom: 12px;
-    padding: 8px 10px;
-  }
-  .grouping-tags-pick-bar button {
-    min-height: 36px;
-    padding-inline: 14px;
-    font-size: 14px;
-  }
   .grouping-tags-indicator.gt-ghost {
     opacity: 1;
     border-color: rgba(150, 150, 150, 0.5);
@@ -555,6 +484,69 @@ input.grouping-tags-menu-input.gt-invalid {
 }
 .grouping-tags-dialog.grouping-tags-wide {
   width: min(44rem, calc(100vw - 16px));
+}
+/* The window that asks for the tags of a group: its list scrolls, and its
+   buttons stay in sight. */
+.grouping-tags-pick h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.grouping-tags-pick-list {
+  max-height: min(60vh, 32rem);
+  overflow-y: auto;
+}
+/* From left to right, as the list scrolls: columns would each go on
+   under what is in sight. */
+.grouping-tags-pick-tags {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  column-gap: 16px;
+  margin-bottom: 8px;
+}
+.grouping-tags-pick-heading {
+  grid-column: 1 / -1;
+  font-weight: bold;
+}
+.grouping-tags-pick-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 0;
+  font-weight: normal;
+  cursor: pointer;
+}
+.grouping-tags-pick-row input {
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--group-color);
+  /* With the first line of a name that takes two. */
+  transform: translateY(2px);
+}
+.grouping-tags-pick-tag {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--general-tag-color, inherit);
+}
+.gt-category-4 .grouping-tags-pick-tag {
+  color: var(--character-tag-color, inherit);
+}
+.grouping-tags-pick-row small {
+  color: var(--muted-text-color, #777);
+  white-space: nowrap;
+}
+.grouping-tags-pick-row small:empty {
+  display: none;
+}
+@media (hover: none) {
+  .grouping-tags-pick-row {
+    padding: 7px 0;
+  }
+  .grouping-tags-pick-row input {
+    width: 18px;
+    height: 18px;
+  }
 }
 /* The history scrolls, and its buttons stay in sight. */
 .grouping-tags-history {
